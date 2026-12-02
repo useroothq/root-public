@@ -17,6 +17,7 @@ import { useTopBarCrumbs } from "@/components/shell/topBar";
 import { SourcesToolbar, SourceCard, AddSourceCard, SourceGrid, type ManageAction } from "@/components/integrations/SourceCards";
 import { PostHogEventsDialog } from "@/components/integrations/PostHogEventsDialog";
 import { backfillCommand } from "@/lib/getStarted";
+import { apiBaseUrl } from "@/config/agentEndpoints";
 import { accountLine, anySyncing, backfillLabel, backfillLeft, sourceStatus, syncedLabel, type CardConn, type ReadProgress, type SyncProgress } from "@/components/integrations/sourceCardModel";
 import { AddIntegrationDialog, type TileState } from "@/components/integrations/AddIntegrationDialog";
 import { forTab, offeredInCatalog } from "@/components/integrations/integrationCatalog";
@@ -1276,7 +1277,7 @@ export default function Integrations({ embedded = false, connectProvider, chrome
     // or shared and who may connect it.
     const addFromHere = () => { setConnecting(null); setConnTestResult(null); setAddScope(null); setAddOpen(true); };
     const copyBackfill = async () => {
-      try { await navigator.clipboard.writeText(backfillCommand(workspaceId)); toast.success("Command copied. Run it in your terminal."); }
+      try { await navigator.clipboard.writeText(backfillCommand(workspaceId, apiBaseUrl())); toast.success("Command copied. Run it in your terminal."); }
       catch { toast.error("Couldn't copy. Try again."); }
     };
     const connCard = (conn: IntegrationConn & { webhook_registered?: boolean; last_synced_at?: string | null; created_at?: string | null; read_progress?: ReadProgress | null; sync_progress?: SyncProgress | null }) => {

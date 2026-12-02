@@ -22,6 +22,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 import { CodeSnippet } from "@/components/connect/shared";
 import type { SyncStatus } from "@/hooks/useOnboardingChecklist";
 import { SYNC_DAYS, runnerCommand, syncHeadline } from "@/lib/getStarted";
+import { apiBaseUrl } from "@/config/agentEndpoints";
 import { useBillingState } from "@/hooks/useBilling";
 import { usageMeter } from "@/lib/billingModel";
 import { appLocale } from "@/i18n/languages";
@@ -140,7 +141,7 @@ export function SyncDoneDialog({ open, onClose, sync, token, workspaceId, runner
                       </button>
                     ))}
                   </div>
-                  <CodeSnippet code={runnerCommand(workspaceId, agent)} />
+                  <CodeSnippet code={runnerCommand(workspaceId, agent, apiBaseUrl())} />
                   <p className="mt-2 text-[11.5px] text-muted-foreground">Run it once in your terminal. It keeps reading while your computer is on, at no cost to you.</p>
                 </div>
               )}

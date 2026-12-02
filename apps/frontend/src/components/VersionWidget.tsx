@@ -1,31 +1,42 @@
 import { useEffect, useState } from "react";
 import { useAuth } from "@/contexts/AuthContext";
-import { GitBranch, ArrowUpCircle, CheckCircle2, ExternalLink, Globe, Scale, Github, HelpCircle } from "lucide-react";
+import { GitBranch, ArrowUpCircle, CheckCircle2, ExternalLink, HelpCircle } from "lucide-react";
+import { releaseStatus, versionLabel } from "@/lib/versionStatus";
 
 // The public mirror, which is what a self-hosted build tracks. The private repo is no use here:
 // an operator's browser cannot read it, and its shas never appear in public history.
 const REPO = "useroothq/root-public";
-const SITE_URL = "https://useroothq.com";
-const REPO_URL = `https://github.com/${REPO}`;
-// The server is AGPL-3.0. (The CLI and MCP client are Apache-2.0, but that is not what runs here.)
-const LICENSE_URL = `${REPO_URL}/blob/main/LICENSE`;
 
 type Commit = { sha: string; message: string };
 
-// Self-host-only widget: compares the running build (api reports app_commit,
-// set by update.sh) against GitHub's latest main, and shows a concise changelog
-// so the operator can decide whether to run ./update.sh.
+// Self-host-only widget. A prebuilt-image install reports its release (app_version, GET-1727) and
+// is compared against the newest GitHub release; a source build reports its commit (app_commit,
+// set by update.sh) and is compared against the public main, with a short changelog.
 export function VersionWidget({ collapsed = false }: { collapsed?: boolean }) {
   const { userData } = useAuth();
-  const u = userData as { self_hosted?: boolean; app_commit?: string | null } | null;
+  const u = userData as { self_hosted?: boolean; app_commit?: string | null; app_version?: string | null } | null;
   const selfHosted = u?.self_hosted === true;
+  const release = versionLabel(u?.app_version, null);
   const built = (u?.app_commit || "").slice(0, 7);
 
   const [commits, setCommits] = useState<Commit[] | null>(null);
+  const [latestRelease, setLatestRelease] = useState<{ tag: string; url: string } | null>(null);
   const [open, setOpen] = useState(false);
 
   useEffect(() => {
-    if (!selfHosted) return;
+    if (!selfHosted || !release) return;
+    let alive = true;
+    fetch(`https://api.github.com/repos/${REPO}/releases/latest`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (alive && data?.tag_name) setLatestRelease({ tag: String(data.tag_name), url: String(data.html_url || `https://github.com/${REPO}/releases`) });
+      })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, [selfHosted, release]);
+
+  useEffect(() => {
+    if (!selfHosted || release) return;
     let alive = true;
     fetch(`https://api.github.com/repos/${REPO}/commits?per_page=15&sha=main`)
       .then((r) => (r.ok ? r.json() : null))
@@ -40,9 +51,10 @@ export function VersionWidget({ collapsed = false }: { collapsed?: boolean }) {
       })
       .catch(() => {});
     return () => { alive = false; };
-  }, [selfHosted]);
+  }, [selfHosted, release]);
 
   if (!selfHosted) return null;
+  if (release) return <ReleaseVersion collapsed={collapsed} version={release} latest={latestRelease} />;
 
   const latest = commits?.[0]?.sha;
   const known = !!latest && !!built;
@@ -64,8 +76,6 @@ export function VersionWidget({ collapsed = false }: { collapsed?: boolean }) {
     );
   }
 
-  const linkCls = "rounded-md p-1 text-muted-foreground/60 hover:text-foreground hover:bg-muted/50 transition-colors";
-
   return (
     <div className="px-2.5 pb-1 relative">
       <div className="flex items-center gap-0.5">
@@ -75,7 +85,7 @@ export function VersionWidget({ collapsed = false }: { collapsed?: boolean }) {
         >
           <span className="flex items-center gap-2 min-w-0">
             <GitBranch className="h-3.5 w-3.5 text-muted-foreground/70 flex-shrink-0" strokeWidth={1.75} />
-            <span className="text-[11px] text-muted-foreground truncate font-mono">{built ? built : "version"}</span>
+            <span className="text-[11px] text-muted-foreground truncate font-mono">{built || "source build"}</span>
           </span>
           {known && (upToDate ? (
             <span className="flex items-center gap-1 text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
@@ -91,16 +101,6 @@ export function VersionWidget({ collapsed = false }: { collapsed?: boolean }) {
             </span>
           ))}
         </button>
-        {/* Where an operator goes when something is off: the site, the licence, the source. */}
-        <a href={SITE_URL} target="_blank" rel="noreferrer" className={linkCls} title="Root website" aria-label="Root website">
-          <Globe className="h-3.5 w-3.5" strokeWidth={1.75} />
-        </a>
-        <a href={LICENSE_URL} target="_blank" rel="noreferrer" className={linkCls} title="Licence (AGPL-3.0)" aria-label="Licence (AGPL-3.0)">
-          <Scale className="h-3.5 w-3.5" strokeWidth={1.75} />
-        </a>
-        <a href={REPO_URL} target="_blank" rel="noreferrer" className={linkCls} title="View on GitHub" aria-label="View on GitHub">
-          <Github className="h-3.5 w-3.5" strokeWidth={1.75} />
-        </a>
       </div>
 
       {open && (
@@ -146,6 +146,74 @@ export function VersionWidget({ collapsed = false }: { collapsed?: boolean }) {
             className="mt-2 inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground"
           >
             View all on GitHub <ExternalLink className="h-3 w-3" />
+          </a>
+        </div>
+      )}
+    </div>
+  );
+}
+
+const UPDATE_HINT = (
+  <p className="text-muted-foreground">
+    To update: <code className="font-mono bg-muted px-1 rounded">npx @useroothq/cli update</code> on your server.
+  </p>
+);
+
+/** A prebuilt-image install: "0.3.0", and whether a newer release is out. */
+function ReleaseVersion({ collapsed, version, latest }: { collapsed: boolean; version: string; latest: { tag: string; url: string } | null }) {
+  const [open, setOpen] = useState(false);
+  const status = releaseStatus(version, latest?.tag);
+  const newest = latest?.tag.replace(/^v/, "");
+
+  if (collapsed) {
+    return (
+      <div className="px-2.5 pb-1 flex justify-center" title={status === "update" ? `Update available: ${newest}` : version}>
+        <span className={`h-2 w-2 rounded-full ${status === "update" ? "bg-amber-500" : status === "unknown" ? "bg-muted-foreground/40" : "bg-emerald-500"}`} />
+      </div>
+    );
+  }
+
+  return (
+    <div className="px-2.5 pb-1 relative">
+      <button
+        onClick={() => setOpen((o) => !o)}
+        className="flex w-full min-w-0 items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 hover:bg-muted/50 transition-colors"
+      >
+        <span className="flex items-center gap-2 min-w-0">
+          <GitBranch className="h-3.5 w-3.5 text-muted-foreground/70 flex-shrink-0" strokeWidth={1.75} />
+          <span className="text-[11px] text-muted-foreground truncate font-mono">{version}</span>
+        </span>
+        {status === "update" ? (
+          <span className="flex items-center gap-1 text-[10px] font-medium text-amber-600 dark:text-amber-400">
+            <ArrowUpCircle className="h-3 w-3" /> update
+          </span>
+        ) : status === "current" || status === "ahead" ? (
+          <span className="flex items-center gap-1 text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
+            <CheckCircle2 className="h-3 w-3" /> up to date
+          </span>
+        ) : null}
+      </button>
+
+      {open && (
+        <div className="absolute bottom-full left-2.5 right-2.5 mb-1 z-50 rounded-lg border border-border bg-background shadow-lg p-3 text-[12px]">
+          {status === "update" ? (
+            <>
+              <p className="font-semibold text-foreground mb-1">{newest} is out</p>
+              <p className="text-muted-foreground mb-2">You're on <code className="font-mono">{version}</code>.</p>
+              {UPDATE_HINT}
+            </>
+          ) : status === "unknown" ? (
+            <p className="text-muted-foreground">You're on <code className="font-mono">{version}</code>. Checking for a newer release…</p>
+          ) : (
+            <p className="text-foreground">You're on the latest release (<code className="font-mono text-[11px]">{version}</code>).</p>
+          )}
+          <a
+            href={latest?.url || `https://github.com/${REPO}/releases`}
+            target="_blank"
+            rel="noreferrer"
+            className="mt-2 inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground"
+          >
+            Release notes <ExternalLink className="h-3 w-3" />
           </a>
         </div>
       )}

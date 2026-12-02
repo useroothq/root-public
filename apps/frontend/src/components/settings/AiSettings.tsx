@@ -21,6 +21,8 @@ import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { useBillingState } from "@/hooks/useBilling";
 import { billingOff } from "@/lib/billingModel";
+import { runnerCommand } from "@/lib/getStarted";
+import { apiBaseUrl } from "@/config/agentEndpoints";
 import {
   SettingsBadge, SettingsChoice, SettingsGroup, SettingsRow, sectionHintCls, sectionTitleCls,
   settingsTableCls, settingsTdCls, settingsThCls, settingsTrCls, smallSwitchCls,
@@ -50,8 +52,8 @@ const AGENT_NAME: Record<Agent, string> = { claude: "Claude", codex: "Codex" };
 
 /** The command the page hands out: installs the runner for this workspace. Pure. */
 /** Always the person's own plan: Root never asks for an API key. */
-export function installCommand(agent: Agent, workspaceId: string) {
-  return `npx @useroothq/cli@latest runner install --agent ${agent}${workspaceId ? ` --workspace ${workspaceId}` : ""}`;
+export function installCommand(agent: Agent, workspaceId: string, apiBase?: string) {
+  return runnerCommand(workspaceId, agent, apiBase);
 }
 
 async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -198,7 +200,7 @@ export function AiSettings() {
         {open && (
           <div className="mt-3 rounded-xl border border-border/70 bg-card px-5 py-4">
             <p className="mb-2.5 text-[12.5px] text-muted-foreground">{t("settings.ai.runOnce")}</p>
-            <CodeSnippet code={installCommand(open, ws)} />
+            <CodeSnippet code={installCommand(open, ws, apiBaseUrl())} />
             {!mine.some((r) => r.agent === open && r.online) && (
               <p className="mt-3 flex items-center gap-2 text-[12.5px] text-muted-foreground">
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />{t("settings.yourPlan.waiting")}

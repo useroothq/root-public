@@ -431,6 +431,9 @@ meRouter.get('/', verifySupabaseAuth, async (req, res) => {
       // Running build, for the self-host "update available" widget. Set by
       // update.sh (APP_COMMIT=$(git rev-parse --short HEAD)).
       app_commit: process.env.APP_COMMIT || null,
+      // The release a prebuilt-image install runs (ROOT_VERSION, passed in by
+      // docker-compose.release.yaml as APP_VERSION). The sidebar shows it (GET-1727).
+      app_version: process.env.APP_VERSION || null,
     });
   } catch (err) {
     if (err?.code === 'SIGNUPS_DISABLED') {

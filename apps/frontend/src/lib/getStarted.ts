@@ -238,14 +238,25 @@ export function etaLabel(seconds: number | null | undefined): string | null {
 /** A's command: works for anyone, signed in or not, with nothing installed (GET-1087). */
 export const BACKFILL_COMMAND = "npx @useroothq/cli@latest backfill";
 
+/** The CLI talks to Root Cloud unless told otherwise, so on a self-host every command the app
+ *  hands out must carry `--url <this install>` or it signs in to the wrong place (GET-1727).
+ *  `apiBase` is the app's API origin (agentEndpoints' apiBaseUrl()); on Cloud the flag is left off. */
+export function cliUrlFlag(apiBase?: string): string {
+  if (!apiBase) return "";
+  let host: string;
+  try { host = new URL(apiBase).hostname; } catch { return ""; }
+  if (host === "useroothq.com" || host.endsWith(".useroothq.com")) return "";
+  return ` --url ${apiBase.replace(/\/+$/, "")}`;
+}
+
 /** The same command, tied to this workspace: a key saved for another one must not answer it. */
-export const backfillCommand = (workspaceId?: string) =>
-  workspaceId ? `${BACKFILL_COMMAND} --workspace ${workspaceId}` : BACKFILL_COMMAND;
+export const backfillCommand = (workspaceId?: string, apiBase?: string) =>
+  `${BACKFILL_COMMAND}${workspaceId ? ` --workspace ${workspaceId}` : ""}${cliUrlFlag(apiBase)}`;
 
 /** Keeps reading on the person's own plan after the backfill (GET-1294): installs `root runner`. */
 export const RUNNER_COMMAND = "npx @useroothq/cli@latest runner install";
-export const runnerCommand = (workspaceId?: string, agent?: "claude" | "codex") =>
-  `${RUNNER_COMMAND}${agent ? ` --agent ${agent}` : ""}${workspaceId ? ` --workspace ${workspaceId}` : ""}`;
+export const runnerCommand = (workspaceId?: string, agent?: "claude" | "codex", apiBase?: string) =>
+  `${RUNNER_COMMAND}${agent ? ` --agent ${agent}` : ""}${workspaceId ? ` --workspace ${workspaceId}` : ""}${cliUrlFlag(apiBase)}`;
 
 /** "Fireflies synced: 12 new conversations", for a connection after onboarding. Null on the first sync. */
 export function syncHeadline(sync: OnboardingChecklist["sync"]): string | null {
