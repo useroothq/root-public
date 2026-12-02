@@ -121,11 +121,8 @@ An API serves the app, the REST API and the agent tools, a worker runs syncs, ba
 ## Documentation
 
 - [Self-hosting](docs/self-host-bundled.md): install, update and back up your own server
-- [ICP scoring and GTM context](docs/icp-scoring.md): the ICP, the scorer and how closed deals feed it
-- [Context graph](docs/context-graph.md): the customer context your team and agents work from
-- [Identity resolution](docs/identity-resolution.md): how every signal folds into one record per person
-- [Claims](docs/claims.md): the facts Root extracts from conversations
-- [All docs](docs/README.md)
+- [SDKs](docs/sdk.md): the TypeScript and Python clients for the API
+- [Full docs](https://docs.useroothq.com)
 
 ## Contact
 

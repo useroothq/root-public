@@ -129,7 +129,7 @@ export function emailDomain(email: string | null | undefined): string | null {
 
 // Given the incoming email(s) and every (entity_id, email) already active in the
 // workspace, pick the UNIQUE existing person a bare-email record should attach to,
-// per the normalised-local-part tier (docs/identity-resolution.md §Planned).
+// per the normalised-local-part tier (docs/engine/identity-resolution.md §Planned).
 // The identity key is (normalised local part, domain): a record forks into a
 // duplicate only when Step 1 (shared identifier) and Step 2 (name) both miss, and
 // this is the tier that catches `fakelenaquist9@gmail.com` vs `fakelenaquist15@gmail.com`.

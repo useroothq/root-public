@@ -31,7 +31,7 @@ const STAKE_FLOOR = 20;   // only stake a claim once intent clears Dormant (Awar
 
 // Signal catalog. weight = max contribution; halfLifeDays = recency decay.
 // website_visit is wired but inert until the Phase-2 pixel writes those obs.
-// The signal catalog — each row tagged by the 2×2 (see docs/intent-score.md):
+// The signal catalog — each row tagged by the 2×2 (see docs/engine/intent-score.md):
 // PERSON·INTENT (individual behaviour, NOT inherited) and COMPANY·INTENT (inherited
 // by every person at the company). FIT signals (industry/size/exclusion) do NOT
 // live here — they route to the ICP scorecard, not the intent score.

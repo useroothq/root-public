@@ -1,6 +1,6 @@
 // Every category declares its domain, and no reader crosses one (GET-409).
 //
-// The split existed as a table in docs/claims.md; readers keyed on category names. That is how a
+// The split existed as a table in docs/engine/claims.md; readers keyed on category names. That is how a
 // customer's expansion ask, filed as buying_signal, advanced a prospect's pipeline stage for a
 // fortnight. The domain is the rail: a reader for one domain cannot be joined by a category from
 // another, and a taxonomy change that moved a category across the line fails a test here.

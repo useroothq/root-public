@@ -461,7 +461,7 @@ async function resolvePersonByNameFallback(
 }
 
 /**
- * Normalised email local-part fallback (docs/identity-resolution.md §Planned).
+ * Normalised email local-part fallback (docs/engine/identity-resolution.md §Planned).
  * Runs AFTER the name fallback and, unlike it, needs no name hint — it catches
  * the bare-email fork the name tier structurally cannot: a person who signs up
  * as `fakelenaquist9@gmail.com` while an outbound record already exists under

@@ -1,5 +1,5 @@
 // Unit tests for the normalised email local-part identity tier
-// (docs/identity-resolution.md §Planned). Pure functions, no DB.
+// (docs/engine/identity-resolution.md §Planned). Pure functions, no DB.
 //
 // Run: pnpm --filter @useroothq/core build && node --test packages/core/test/localPartMatch.test.mjs
 //
