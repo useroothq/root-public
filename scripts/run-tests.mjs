@@ -13,7 +13,7 @@ import { join } from 'node:path';
 
 const app = process.cwd();
 const files = [];
-for (const dir of ['tests', 'src/cloud/tests', 'test', 'test/cloud']) {
+for (const dir of ['tests', 'src/cloud/tests', 'src/hosted/tests', 'test', 'test/features', 'test/hosted']) {
   const abs = join(app, dir);
   if (!existsSync(abs)) continue;
   for (const f of readdirSync(abs).sort()) if (f.endsWith('.test.mjs')) files.push(join(dir, f));

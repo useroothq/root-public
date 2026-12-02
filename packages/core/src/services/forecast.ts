@@ -171,7 +171,7 @@ export function probCloseWithin(
 // The per-deal half of the forecast, which the deal outlook (forecastRun.ts) reads on its own:
 // how likely a deal is to be won, and to be won inside a window. The revenue roll-up on top of
 // it (amounts, the period total, the simulated band, the weekly snapshot) is Root Cloud's
-// (packages/core/src/cloud/forecast.ts, GET-843).
+// (packages/core/src/features/forecast.ts, GET-843).
 
 export interface ForecastDealInput {
   entityId: string;

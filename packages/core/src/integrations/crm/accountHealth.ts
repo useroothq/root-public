@@ -85,7 +85,7 @@ export interface Mapping {
 // generic defaults: a portal without them returns null for each and contributes nothing, which
 // is the intended behaviour and not a failure. A deployment maps its own portal's names with
 // registerAccountHealthMap. Root Cloud's hosted portals keep their map in the Workspace layer
-// (src/cloud/accountHealthMap.ts, GET-761), loaded below when that folder exists.
+// (src/hosted/accountHealthMap.ts, GET-761; private: it names a customer's portal fields), loaded below when that folder exists.
 //
 // The CS owner is usually an OWNER-referenced picklist, so it resolves through the same owner
 // directory as `hubspot_owner_id`: a SECOND ownership edge, next to the AE, and the two disagree
@@ -122,7 +122,7 @@ const MAPS: Record<string, AccountHealthMap> = { hubspot: DEFAULT_HUBSPOT_HEALTH
 // The hosted portals' map (Cloud). Loaded at import, before index.ts builds its HubSpot property
 // list from it, so every process and script that imports core reads the same map. The path is a
 // URL, not a string literal, and the folder is checked first: the open-source build has none.
-const CLOUD_HEALTH_MAP = new URL('../../cloud/accountHealthMap.js', import.meta.url);
+const CLOUD_HEALTH_MAP = new URL('../../hosted/accountHealthMap.js', import.meta.url);
 if (existsSync(fileURLToPath(CLOUD_HEALTH_MAP))) {
   const mod = await import(CLOUD_HEALTH_MAP.href) as { HOSTED_HUBSPOT_HEALTH_MAP?: AccountHealthMap };
   if (mod.HOSTED_HUBSPOT_HEALTH_MAP) MAPS.hubspot = mod.HOSTED_HUBSPOT_HEALTH_MAP;

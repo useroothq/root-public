@@ -30,10 +30,9 @@
 #   4. Grants and the owner-claim table (post-schema.sql), idempotent, every start.
 #   5. While the instance has no owner, prints the setup link (SELFHOST_SETUP_TOKEN).
 #
-# Only supabase/schema.sql and supabase/migrations are applied: the open-source schema. Root
-# Cloud's own tables come from supabase/cloud/, which the open-source tree does not have and this
-# never reads (GET-924). A database that got Cloud-only tables from an earlier release keeps them:
-# nothing here drops anything, and the ledger keeps their rows, so they are never run again.
+# Only supabase/schema.sql and supabase/migrations are applied. Since GET-1722 that is the whole
+# schema: the tables that used to be Cloud-only (supabase/cloud/, GET-924) moved into
+# supabase/migrations, so an existing install picks them up here on its next update.
 set -eu
 
 export PGHOST=db PGUSER=postgres PGDATABASE=postgres PGPASSWORD="$POSTGRES_PASSWORD"

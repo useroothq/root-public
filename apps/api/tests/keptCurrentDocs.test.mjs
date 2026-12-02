@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 const { writeUpPrompt, normalizeBrief, rankSections, parseRewrite, rewriteRefusal, rewriteDocument, keptCurrentStep, totalCount, keepCurrentPrompt } = await import('@useroothq/core');
-const { signalCatalog } = await import('@useroothq/core/cloud');
+const { signalCatalog } = await import('@useroothq/core/features');
 const { routineForBrief, setKeptCurrent, keptCurrentByDocument, briefOut } = await import('../src/lib/keptCurrentDocs.mjs');
 
 const catalog = signalCatalog({ custom: [{ id: 'd1', key: 'pricing_pushback', name: 'Pricing pushback', rule: 'x', active: true }] });
@@ -258,7 +258,7 @@ test('the rewrite is billed to the workspace like every AI step (automation-hand
 
 test('the Wiki shows what writes to each page: live first, personal workflows only to their owner (GET-1184)', async () => {
   const { writersByPage, triggerLabels } = await import('../src/lib/keptCurrentDocs.mjs');
-  const { signalCatalog } = await import('@useroothq/core/cloud');
+  const { signalCatalog } = await import('@useroothq/core/features');
   const catalog = signalCatalog({ custom: [] });
   const live = { id: 'r1', name: 'Keep Objections current', enabled: true, visibility: 'shared', user_id: 'a', last_run_at: '2026-11-06T10:00:00Z',
     trigger_kind: 'account_signal', trigger_config: { signals: ['objection_raised'], also: [{ kind: 'deal_closed_won', config: {} }] },

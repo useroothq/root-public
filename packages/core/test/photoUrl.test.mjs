@@ -5,7 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { isUsablePhotoUrl, usablePhotoUrl } from '../dist/utils/photoUrl.js';
-import { slackPhotoUrl } from '../dist/cloud/slackIdentity.mjs';
+import { slackPhotoUrl } from '../dist/features/slackIdentity.mjs';
 
 const NOW = Date.parse('2026-10-22T00:00:00Z');
 const li = (e) => `https://media.licdn.com/dms/image/v2/C4E03AQ/profile-displayphoto-shrink_200_200/0/1?e=${e}&v=beta&t=x`;

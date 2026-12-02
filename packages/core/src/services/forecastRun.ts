@@ -22,7 +22,7 @@ import { loadCrmDealStatesByAccount } from './crmAgent.js';
 // The deal scoring every forecast consumer shares: the assembly (rates, timing curves, each
 // account's stage) and scoreOpenDeals, then the deal outlook on top. The revenue forecast that
 // rolls these up for a period (runForecast, the weekly snapshots) is Root Cloud's
-// (packages/core/src/cloud/forecast.ts, GET-843), and reads exactly this scoring, so the
+// (packages/core/src/features/forecast.ts, GET-843), and reads exactly this scoring, so the
 // forecast and the deal outlook never disagree about a deal.
 
 const DAY = 86_400_000;

@@ -295,7 +295,7 @@ export { READING_MODES, RUNNER_ONLINE_MS, readingOf, hostedReadAllowed, runnerOn
 export { PRICING as MODEL_PRICING, priceFor, computeCost, usageRow, usageRowsFor } from './llm/usageCost.mjs';
 // Model provider failures sorted for people and ops, and where Claude calls go (GET-885).
 export { classifyProviderError, providerErrorSummary } from './llm/providerError.mjs';
-// Slack trouble named and alerted once (GET-901) is Cloud's, with Slack: '@useroothq/core/cloud' (GET-910).
+// Slack trouble named and alerted once (GET-901) is Cloud's, with Slack: '@useroothq/core/features' (GET-910).
 export { OPENROUTER_MESSAGES_BASE, openRouterClaudeId, claudeIdFromOpenRouter, claudeProvider, claudeClientOptions, routeClaudeClient } from './llm/claudeRoute.mjs';
 // Deal health — the contextual account score + its signals, shared by the API (account page,
 // /v2/deals) and the worker (nightly refresh). Plain JS, carried into dist by allowJs.
@@ -353,7 +353,7 @@ export {
 } from './db/rules.mjs';
 export * from './services/ruleChecks.js';
 // Deal scoring — P(win), timing and the deal outlook. The revenue forecast that rolls it up
-// for a period is Root Cloud's, in '@useroothq/core/cloud' (GET-843).
+// for a period is Root Cloud's, in '@useroothq/core/features' (GET-843).
 export * from './services/funnelTimeline.js';
 export * from './services/winModel.js';
 export * from './services/forecast.js';
@@ -376,7 +376,7 @@ export { closeTasksBySentEmail, emailCandidatesFor, settleVerdict, parseEmailVer
 export { hubspotObjects, hubspotObjectFields, readHubspotRecords, summarizeRecords, periodsFor } from './services/hubspotRead.mjs';
 export { hubspotFieldChanges, changesFromHistory, changeText } from './services/hubspotFieldTrigger.mjs';
 
-// Cloud-only surfaces built on the automation engine are in '@useroothq/core/cloud' (GET-910); the
+// Cloud-only surfaces built on the automation engine are in '@useroothq/core/features' (GET-910); the
 // engine reaches them through services/automationExtension.mjs.
 // The built-in drafters' email voice block (GET-902); the voice files themselves are Cloud's.
 export { emailVoiceBlock } from './services/emailVoiceBlock.mjs';

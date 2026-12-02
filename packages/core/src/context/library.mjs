@@ -12,7 +12,7 @@
 //   - visibility 'boxes' (the default): its creator, and on Cloud the people who can open a RevBox
 //     it is tagged to. Without RevBoxes (the open-source build) nothing is tagged, so it is the
 //     creator's alone: "Private" in the app.
-// RevBox tags are Cloud's (revbox_context_links, @useroothq/core/cloud revboxes/contextLibrary.mjs): it
+// RevBox tags are Cloud's (revbox_context_links, @useroothq/core/features revboxes/contextLibrary.mjs): it
 // registers them with registerContextBoxes, and every read and write here asks them through it.
 // A file that is a linked document is also subject to the document's own visibility, which the API
 // checks on read.

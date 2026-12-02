@@ -50,7 +50,7 @@ export interface LearnedIcpScorer {
   modelVersion(signals: ScorecardSignal[]): string;
 }
 
-const CLOUD_ENTRY = new URL('../cloud/index.js', import.meta.url);
+const CLOUD_ENTRY = new URL('../features/index.js', import.meta.url);
 const HAS_CLOUD_SCORER = existsSync(fileURLToPath(CLOUD_ENTRY));
 
 let registered: LearnedIcpScorer | null = null;

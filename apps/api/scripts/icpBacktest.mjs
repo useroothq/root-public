@@ -4,12 +4,12 @@
 // account today (best-fitting contact, ICP rules only) and prints how well the score
 // separates winners, raw and with contact coverage controlled. The worker runs the same
 // thing nightly (apps/worker/src/cloud/workers/icpBacktest.mjs); --save stores this run
-// for the ICP page now instead of waiting for it. See packages/core/src/cloud/icpBacktest.ts.
+// for the ICP page now instead of waiting for it. See packages/core/src/features/icpBacktest.ts.
 //
 //   node apps/api/scripts/icpBacktest.mjs [--workspace=<uuid>] [--save] [--json]
 
 import { getSupabaseClient } from '@useroothq/core';
-import { runIcpBacktest, saveIcpBacktest, workspacesToBacktest } from '@useroothq/core/cloud';
+import { runIcpBacktest, saveIcpBacktest, workspacesToBacktest } from '@useroothq/core/features';
 
 const argv = process.argv.slice(2);
 const arg = (name) => (argv.find((a) => a.startsWith(`--${name}=`)) || '').split('=')[1] || null;

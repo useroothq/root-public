@@ -5,7 +5,7 @@
 // their own. That surface lives in src/cloud/, which the open-source export drops, so the engine
 // never names it: it asks the extension registered here. With the cloud folder present, the
 // extension is loaded from it on first use (and registered as soon as anything imports
-// '@useroothq/core/cloud'); without it there is none, and every routine runs as an ordinary automation.
+// '@useroothq/core/features'); without it there is none, and every routine runs as an ordinary automation.
 //
 // Like services/icpScorer.ts, this checks the folder exists before reaching in, and loads lazily so
 // nothing here runs at import time.
@@ -24,7 +24,7 @@
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-const CLOUD_ENTRY = new URL('../cloud/index.js', import.meta.url);
+const CLOUD_ENTRY = new URL('../features/index.js', import.meta.url);
 const HAS_CLOUD = existsSync(fileURLToPath(CLOUD_ENTRY));
 
 let current = null;

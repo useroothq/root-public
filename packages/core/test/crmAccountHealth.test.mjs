@@ -15,7 +15,7 @@ import {
 } from '../dist/integrations/crm/accountHealth.js';
 
 // The public default map, pinned: a Cloud checkout loads its hosted map at import (tested in
-// test/cloud/accountHealthMap.test.mjs), and this file must read the same in both builds.
+// test/hosted/accountHealthMap.test.mjs), and this file must read the same in both builds.
 registerAccountHealthMap('hubspot', DEFAULT_HUBSPOT_HEALTH_MAP);
 
 test('the read asks for every property the map can use, and nothing twice', () => {

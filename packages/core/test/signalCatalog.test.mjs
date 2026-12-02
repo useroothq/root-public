@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { signalCatalog, triggerForSignal, signalLabel, SIGNAL_GROUPS } from '../dist/services/signalCatalog.mjs';
 import { SIGNAL_LABEL } from '../dist/services/automationRun.mjs';
-import { BUILDER_TRIGGERS } from '../dist/cloud/revboxes/revboxBuilder.mjs';
+import { BUILDER_TRIGGERS } from '../dist/features/revboxes/revboxBuilder.mjs';
 
 const CUSTOM = [
   { id: 'd1', key: 'security_review', name: 'Security review needed', rule: 'The buyer asks for a security review.', active: true, version: 3, sources: ['granola'] },
@@ -86,7 +86,7 @@ test('the catalog is a fresh copy every call', () => {
 });
 
 test('an active custom signal loaded from the table shows up as custom.<key> (loadSignalCatalog, customSignalRulesForWorkspace)', async () => {
-  const { loadSignalCatalog, customSignalRulesForWorkspace } = await import('../dist/cloud/revboxes/customSignals.mjs');
+  const { loadSignalCatalog, customSignalRulesForWorkspace } = await import('../dist/features/revboxes/customSignals.mjs');
   const rows = [
     { id: 'd1', workspace_id: 'ws', key: 'security_review', name: 'Security review', rule: 'r', version: 2, active: true, sources: ['granola'], archived_at: null },
     { id: 'd2', workspace_id: 'ws', key: 'draft_rule', name: 'Draft', rule: 'r', version: 1, active: false, sources: [], archived_at: null },

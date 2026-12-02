@@ -8,7 +8,7 @@
 // folder exists first. Cloud code may import public code freely.
 //
 // This fails on any import/export-from/import()/require() whose target is inside a cloud
-// folder, from a file outside one — including core's, as '@useroothq/core/cloud' (the learned ICP
+// folder, from a file outside one — including core's, as '@useroothq/core/features' (the learned ICP
 // scorer, GET-754 slice 8; public core reaches it only through src/services/icpScorer.ts).
 // Frontend public code also may not import @clerk/* (the Clerk SDK is Cloud's).
 //
@@ -26,11 +26,13 @@ const root = argRoot > -1
 const SRC_EXT = /\.(m?[jt]sx?|cjs)$/;
 const FRONTEND_SRC = join(root, 'apps/frontend/src');
 
-// Folders that belong to the Workspace layer (dropped from the open-source export).
+// Folders dropped from the open-source export: the apps' cloud/ folders (being emptied into
+// public code, GET-1722) and every hosted/ folder, which keeps only pricing, billing and running
+// Root Cloud. Core's former cloud/ folder is public as src/features/.
 function isCloudPath(p) {
   const rel = relative(root, p).split(sep).join('/');
-  return /^apps\/[^/]+\/src\/cloud(\/|$)/.test(rel)
-    || /^packages\/[^/]+\/src\/cloud(\/|$)/.test(rel);
+  return /^apps\/[^/]+\/src\/(cloud|hosted)(\/|$)/.test(rel)
+    || /^packages\/[^/]+\/src\/(cloud|hosted)(\/|$)/.test(rel);
 }
 
 function sourceFiles() {
@@ -69,7 +71,7 @@ for (const file of sourceFiles()) {
     let target = null;
     if (spec.startsWith('.')) target = resolve(dirname(file), spec);
     else if (spec.startsWith('@/') && inFrontend) target = join(FRONTEND_SRC, spec.slice(2));
-    if ((target && isCloudPath(target)) || /^@useroothq\/core\/cloud(\/|$)/.test(spec)) {
+    if ((target && isCloudPath(target)) || /^@useroothq\/core\/(cloud|hosted)(\/|$)/.test(spec)) {
       violations.push(`${relative(root, file)} imports '${spec}' (cloud-only code)`);
     } else if (inFrontend && /^@clerk\//.test(spec)) {
       violations.push(`${relative(root, file)} imports '${spec}' (the Clerk SDK is Cloud-only; go through lib/cloud.ts)`);
