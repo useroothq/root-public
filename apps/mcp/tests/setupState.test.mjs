@@ -62,6 +62,15 @@ test('a fresh workspace: whoami names the first step and how to do it', async ()
   assert.match(text, /After that: Connect your CRM \(HubSpot\)\./);
 });
 
+test('the first audit opens the gtm-audit skill before the call', async () => {
+  const { text } = await callTool('whoami', {}, {
+    'GET /v2/workspace/whoami': () => [200, { ...WHO, setup: { onboarded: true }, next_steps: [
+      { id: 'first_audit', skill: 'system:gtm-audit', what: 'Run the GTM audit', why: 'A scorecard.', do: { tool: 'metrics', args: { kind: 'audit' } } },
+    ] }],
+  });
+  assert.match(text, /NEXT → Run the GTM audit: open the skill first, my_desk \{"skill":"system:gtm-audit"\}, and follow it; it will call `metrics` \{"kind":"audit"\}\./);
+});
+
 test('a step the agent cannot do points the user at the page', async () => {
   const { text } = await callTool('whoami', {}, {
     'GET /v2/workspace/whoami': () => [200, { ...WHO, setup: { onboarded: true }, next_steps: [

@@ -15,8 +15,12 @@
  * @param setup   whoami's setup block: { onboarded, has_icp, crm_connected, email_connected,
  *                notetaker_connected, sync, brain: { setup }, audit_readings, audit_roadmaps }
  * @param opts    { tools: the tools this caller may use (null = unknown, all), appUrl, admin }
- * @returns       [{ id, what, why, do: { tool, args } | { open: url, choices?: [{ provider, label, open }] }, optional?, group? }]
+ * @returns       [{ id, what, why, do: { tool, args } | { open: url, choices?: [{ provider, label, open }] }, optional?, group?, skill? }]
+ *                `skill`: the skill to open first (my_desk { skill }) and follow for this step.
  */
+/** The skill the first audit and the roadmap follow (apps/api/src/systemSkills/gtm-audit). */
+export const AUDIT_SKILL = 'system:gtm-audit';
+
 export function setupSteps(setup = {}, { tools = null, appUrl = 'https://app.useroothq.com', admin = true } = {}) {
   const s = setup ?? {};
   const can = (t) => !tools || tools.includes(t);
@@ -26,21 +30,25 @@ export function setupSteps(setup = {}, { tools = null, appUrl = 'https://app.use
 
   // The first audit: once the CRM has synced, read it. Only when we know no reading exists yet
   // (audit_readings is null where the count could not be read, e.g. a self-hosted build without it).
+  // Wherever the person started (the app's /welcome or a chat), the first audit is the first thing the
+  // agent does: the app hands over with "run our first GTM audit" and this step is it. It names the
+  // gtm-audit skill, which holds how to run it (score, interview, then the roadmap and readout).
   const synced = s.crm_connected && (s.sync?.state === 'done' || Number(s.sync?.counts?.accounts ?? 0) > 0);
   if (synced && s.audit_readings === 0 && can('metrics')) {
     steps.push({
-      id: 'first_audit',
+      id: 'first_audit', skill: AUDIT_SKILL,
       what: 'Run the GTM audit',
       why: 'A scorecard of your pipeline, process and data quality, every number computed from your CRM. It is saved, so the next one shows what changed.',
       do: { tool: 'metrics', args: { kind: 'audit' } },
     });
-  } else if (!s.crm_connected && s.audit_readings === 0 && can('metrics')) {
-    // No CRM synced to Root (GET-1677): the agent reads the CRM through its own connector (or a CSV
-    // export) and sends the records. Records and dates only, never notes, emails or transcripts.
+  } else if (!synced && s.audit_readings === 0 && can('metrics')) {
+    // No CRM synced to Root yet (GET-1677), or a sync still running: the agent reads the CRM through its
+    // own connector (or a CSV export). Records and dates only, never notes, emails or transcripts. A big
+    // CRM goes through count mode: totals only.
     steps.push({
-      id: 'first_audit',
+      id: 'first_audit', skill: AUDIT_SKILL,
       what: 'Run the GTM audit through your own CRM connector',
-      why: 'Root does not need your CRM connected to it. Read the deals (with stage history if your connector has it) and the companies through your own HubSpot connector or a CSV export, records and dates only, and send them; Root scores them, keeps the snapshot and the reading, so the next run shows what changed. The metrics tool lists the exact fields.',
+      why: 'Root does not need your CRM connected to it. Read the deals (with stage history if your connector has it) and the companies through your own HubSpot connector or a CSV export, records and dates only, and send them; Root scores them, keeps the snapshot and the reading, so the next run shows what changed. More than a few thousand deals: use count mode (metrics { kind: "audit", mode: "counts", crm }) and send only the totals. The metrics tool lists the exact fields.',
       do: { tool: 'metrics', args: { kind: 'audit', snapshot: { deals: '<deals read through your CRM connector>', stage_history: '<optional>', accounts: '<companies>' } } },
     });
   }
@@ -91,7 +99,7 @@ export function setupSteps(setup = {}, { tools = null, appUrl = 'https://app.use
   // after the first audit. Once one is kept it is no longer a setup step; the agent asks for it again.
   if (roadmapGate(s).ready && Number(s.audit_readings) > 0 && s.audit_roadmaps === 0 && can('metrics')) {
     steps.push({
-      id: 'roadmap',
+      id: 'roadmap', skill: AUDIT_SKILL,
       what: 'Build the fix-first roadmap',
       why: 'The audit says what is wrong; the roadmap says what to change first, who owns it and how you will know it worked. It is kept, so the next one shows what the team closed.',
       do: { tool: 'metrics', args: { kind: 'roadmap' } },

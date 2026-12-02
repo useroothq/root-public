@@ -502,7 +502,7 @@ export const CORE_TOOLS = new Set([
  */
 export const SERVER_INSTRUCTIONS = [
   "Root is the team's GTM Brain: the Brain holds the go-to-market (GTM Strategy, Context Graph, Motions, Plays) and applies it to every account; Intelligence maps every call, email, meeting, deal and market signal to it; the learning loops keep the Brain true as the evidence grows.",
-  "Start a session with my_desk: the guidelines to follow, the skills, and the GTM jobs. On a new workspace with an empty GTM Brain, call brain { action: \"setup\" } first. Call whoami to confirm who you act as (workspace, scope, GTM role).",
+  "Start a session with whoami: who you act as (workspace, scope, GTM role) and, while setup is not finished, next_steps. Follow them in order, whether the person started in the app or in this chat: the first GTM audit (open the gtm-audit skill), the GTM Brain (brain { action: \"setup\" }), email and note-taker (optional), then the roadmap. Steps already done in the app are not listed. Then my_desk: the guidelines to follow, the skills, and the GTM jobs.",
   "Call context before drafting outreach or preparing for a meeting. Call record after every interaction, or whenever you learn something: you observe, Root derives.",
   "GTM JOBS: before you advise on or build anything for a GTM job (objections, win/loss, pre-meeting briefs, pipeline review, forecast, quiet deals, call coaching, CRM cleanup, the ICP), open its skill: my_desk { topic: \"<what they asked, in their words>\" }. It holds how to think about the job, what you can set up, and how to build each.",
   "TWO MODES. Exploring (\"help me with objections\", \"what can we do about X\"): read their data first (search, conversations, find, metrics), then suggest two or three setups as your own advice, tied to what you found (\"You had 14 privacy objections this quarter. I can keep a live Objections dashboard, ...\"). Asked for one specific thing: build exactly that, with no menu.",
@@ -2867,13 +2867,13 @@ LOCKED: you were not on this ${d.kind === "email_thread" ? "thread" : "call"}, a
       // The orientation line — what the agent should do NEXT, right now.
       // Where setup stands (GET-1666): the API ranks the steps; the first is what to do now. An
       // older API sends no list, and the line falls back to the onboarded flag.
-      const how = (st) => st.do?.tool
+      const how = (st) => (st.skill ? `open the skill first, my_desk {"skill":"${st.skill}"}, and follow it; it will ` : "") + (st.do?.tool
         ? `call \`${st.do.tool}\`${Object.keys(st.do.args ?? {}).length ? ` ${JSON.stringify(st.do.args)}` : ""}`
         : st.do?.open ? `ask the user to open ${st.do.open} (you can't connect it for them)` +
           (Array.isArray(st.do.choices) && st.do.choices.length
             ? `, or the link for their tool: ${st.do.choices.map((c) => `${c.label} ${c.open}`).join(", ")}. ` +
               "The page ends on \"Connected. Return to your chat\"; call whoami again to see it"
-            : "") : "";
+            : "") : "");
       const steps = Array.isArray(r.next_steps) ? r.next_steps : null;
       const next = steps
         ? (steps.length
@@ -2883,7 +2883,7 @@ LOCKED: you were not on this ${d.kind === "email_thread" ? "thread" : "call"}, a
             (steps.length > 1 ? `\nAfter that: ${steps.slice(1).map((st) => `${st.what}${st.optional ? " (optional)" : ""}`).join("; ")}.` : "")
           : `Setup: done · ${num(s.accounts || 0)} accounts · ICP ${s.has_icp ? "set" : "not set"}. NEXT → ask what they want to work on; the RevOps skills (pipeline review, forecast, win/loss, ICP, CRM hygiene) run from here.`)
         : !s.onboarded
-        ? "Setup: NOT onboarded yet (fresh workspace). NEXT → call `brain` { action: \"setup\" } if the GTM Brain is empty, then `my_desk`."
+        ? "Setup: NOT onboarded yet (fresh workspace). NEXT → run the first GTM audit (my_desk {\"skill\":\"system:gtm-audit\"}), then `brain` { action: \"setup\" } if the GTM Brain is empty."
         : `Setup: onboarded · ${num(s.accounts || 0)} accounts` +
           `${s.people != null ? ` · ${num(s.people)} people` : ""} · ICP ${s.has_icp ? "set" : "not set"}. ` +
           "NEXT → ask what they want to work on; the RevOps skills (pipeline review, forecast, win/loss, ICP, CRM hygiene) run from here.";

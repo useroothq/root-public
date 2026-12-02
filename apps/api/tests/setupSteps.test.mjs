@@ -45,10 +45,11 @@ test('the CRM synced and no audit yet: the audit is next', () => {
   assert.deepEqual(steps[0].do, { tool: 'metrics', args: { kind: 'audit' } });
 });
 
-test('no audit step when readings cannot be counted, the sync has not run, or the caller lacks reports', () => {
+test('no audit step when readings cannot be counted or the caller lacks metrics; a sync not done yet goes through the connector', () => {
   const base = { has_icp: true, crm_connected: true, email_connected: true, notetaker_connected: true };
   assert.deepEqual(ids(setupSteps({ ...base, sync: { state: 'done' }, audit_readings: null }, APP)), []);
-  assert.deepEqual(ids(setupSteps({ ...base, sync: { state: 'running', counts: { accounts: 0 } }, audit_readings: 0 }, APP)), []);
+  // The first sync can take hours on a big CRM: the audit doesn't wait for it, it reads the CRM through the agent.
+  assert.deepEqual(ids(setupSteps({ ...base, sync: { state: 'running', counts: { accounts: 0 } }, audit_readings: 0 }, APP)), ['first_audit']);
   assert.deepEqual(ids(setupSteps({ ...base, sync: { state: 'done' }, audit_readings: 0 }, { ...APP, tools: ['whoami', 'brain'] })), []);
 });
 
@@ -136,4 +137,18 @@ test('a newly connected source shows on the next whoami (read live, no cache)', 
   const after = setupBlock({ conns: [{ provider: { name: 'gmail_oauth' } }, { provider: { name: 'granola' } }, { provider: { name: 'hubspot' } }], crmConfigs: [] }, { scope: 'admin' });
   assert.deepEqual([after.email_connected, after.notetaker_connected, after.crm_connected], [true, true, true]);
   assert.deepEqual(ids(setupSteps({ ...after, has_icp: true }, APP)), []);
+});
+
+// One onboarding path: from the app or from a chat, the audit comes first and names its skill.
+test('the first audit and the roadmap name the gtm-audit skill; a CRM still syncing goes through the connector', () => {
+  const fromApp = setupSteps({ brain: { setup: 'done' }, has_icp: true, email_connected: true, audit_readings: 0, audit_roadmaps: 0 }, APP);
+  assert.equal(fromApp[0].id, 'first_audit', 'the app hands over to the audit');
+  assert.equal(fromApp[0].skill, 'system:gtm-audit');
+  assert.ok(!ids(fromApp).includes('gtm_brain'), 'a step done in the app is not listed again');
+  const syncing = setupSteps({ crm_connected: true, sync: { state: 'running' }, audit_readings: 0 }, APP);
+  assert.equal(syncing[0].id, 'first_audit');
+  assert.match(syncing[0].why, /count mode/);
+  const roadmap = setupSteps({ brain: { setup: 'done' }, has_icp: true, email_connected: true, notetaker_connected: true, audit_readings: 1, audit_roadmaps: 0 }, APP);
+  assert.deepEqual(ids(roadmap), ['roadmap']);
+  assert.equal(roadmap[0].skill, 'system:gtm-audit');
 });

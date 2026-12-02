@@ -480,7 +480,10 @@ function MailStep({ creator, calendar = true, preview, workspaceId, headers, inb
 /** What a person pastes into their agent once it is connected (GET-1428). The server's own
  *  instructions (my_desk, the GTM Brain) do the rest, so the prompt stays a sentence a person would write. */
 // GET-1465: the agent follows our onboarding file (apps/frontend/public/onboarding.md), Pancake-style.
-export const ONBOARDING_PROMPT = "Help me get started with Root by following https://app.useroothq.com/onboarding.md";
+// The app hands over to the agent for the first GTM audit: wherever a person starts, the audit comes
+// next (whoami's next_steps). The file is served by this app, so a self-hosted Root points at its own.
+const APP_ORIGIN = typeof window !== "undefined" ? window.location.origin : "https://app.useroothq.com";
+export const ONBOARDING_PROMPT = `Set up Root with me and run our first GTM audit, following ${APP_ORIGIN}/onboarding.md`;
 
 type AgentClient = "claude" | "claude-code" | "chatgpt" | "cursor";
 const AGENTS: [AgentClient, string, string][] = [["claude", "Claude", "claude"], ["claude-code", "Claude Code", "claude"], ["chatgpt", "ChatGPT", "chatgpt"], ["cursor", "Cursor", "cursor"]];
@@ -537,7 +540,7 @@ function AgentStep({ workspaceId, headers, preview, onDone }: { workspaceId: str
 
   if (live.connected) {
     return (
-      <Step title={`${name} is connected`} sub="Paste your onboarding prompt in a new chat. Your agent takes it from there."
+      <Step title={`${name} is connected`} sub="Paste this in a new chat. Your agent runs your first GTM audit, every area scored red, yellow or green, then finishes the setup with you."
         visual={<AgentVisual client={client} prompt={ONBOARDING_PROMPT} connected />}>
         <div className="rounded-xl border border-border bg-card px-3.5 py-3 font-mono text-[12.5px] leading-relaxed text-foreground">{ONBOARDING_PROMPT}</div>
         <div className="mt-5 flex items-center gap-2">
@@ -550,7 +553,7 @@ function AgentStep({ workspaceId, headers, preview, onDone }: { workspaceId: str
     );
   }
   return (
-    <Step title="Connect your agent" sub="Root works inside the AI you already use. Add it once and sign in."
+    <Step title="Connect your agent" sub="Root works inside the AI you already use. Add it once and sign in. Your first GTM audit runs there."
       visual={<AgentVisual client={client} prompt={ONBOARDING_PROMPT} connected={false} />}>
       <div role="tablist" aria-label="Your agent" className="grid grid-cols-4 gap-1 rounded-xl bg-muted p-1">
         {AGENTS.map(([id, label, logo]) => (
