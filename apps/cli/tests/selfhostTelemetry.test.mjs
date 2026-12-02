@@ -28,9 +28,9 @@ test("--telemetry opts in, and writes the id once", async () => {
 });
 
 test("the question defaults to no, and only an explicit yes turns it on", async () => {
-  const answers = (list) => { const q = [...list]; return async () => q.shift() ?? ""; };
+  // Answer the telemetry question only; every other question (the Google OAuth one) gets Enter.
   const run = (telemetryAnswer) => collectSettings({ domain: "acme.test" },
-    { env: {}, ask: answers([telemetryAnswer]), askSecret: async () => "k" });
+    { env: {}, ask: async (q) => (/^Share telemetry/.test(q) ? telemetryAnswer : ""), askSecret: async () => "k" });
   assert.equal((await run("")).telemetry, false);      // Enter
   assert.equal((await run("n")).telemetry, false);
   assert.equal((await run("nope")).telemetry, false);  // anything unrecognised

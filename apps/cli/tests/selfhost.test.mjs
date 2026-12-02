@@ -7,7 +7,7 @@ import { join } from "node:path";
 import {
   parseComposeVersion, composeVersionOk, domainsFrom, validDomain, parsePs, stackHealth, pullDenied,
   checkDocker, checkDns, collectSettings, envEdit, runSelfhost, runStatus, runUpdate, stackMode, resolveDir, MARKER,
-  closingNotes, agentHandoff, cloudPitch, isLocalDomain, DATA_PROVIDERS, runKeys,
+  closingNotes, agentHandoff, cloudPitch, isLocalDomain, DATA_PROVIDERS, runKeys, googleOAuthNote, googleRedirectFor,
 } from "../src/selfhost/selfhost.js";
 import { getEnv } from "../src/selfhost/keys.js";
 import { REPO_DIR } from "../src/selfhost/bundle.js";
@@ -378,6 +378,72 @@ test("resolveDir: --dir, else this folder when it is a stack, else ./root", () =
   assert.equal(resolveDir(null, cwd), cwd);
   assert.equal(resolveDir("x", cwd), join(cwd, "x"));
   assert.ok(existsSync(REPO_DIR));
+});
+
+test("Google OAuth client: flags land in root.env, and half a client stops (GET-1720)", async () => {
+  const s = await collectSettings(
+    { local: true, yes: true, googleClientId: "id.apps.googleusercontent.com", googleClientSecret: "GOCSPX-s" },
+    { env: { OPENROUTER_API_KEY: "sk-or-x" } },
+  );
+  const text = envEdit({ ...s })("");
+  assert.equal(getEnv(text, "GOOGLE_CLIENT_ID"), "id.apps.googleusercontent.com");
+  assert.equal(getEnv(text, "GOOGLE_CLIENT_SECRET"), "GOCSPX-s");
+  await assert.rejects(
+    collectSettings({ local: true, yes: true, googleClientId: "id" }, { env: { OPENROUTER_API_KEY: "sk-or-x" } }),
+    /both --google-client-id and --google-client-secret/,
+  );
+  // Not given, so not written.
+  const none = envEdit(await collectSettings({ local: true, yes: true }, { env: { OPENROUTER_API_KEY: "k" } }))("");
+  assert.equal(getEnv(none, "GOOGLE_CLIENT_ID"), "");
+});
+
+test("Google OAuth client: asked as a yes/no, Enter skips, yes asks for both (GET-1720)", async () => {
+  const lines = [];
+  const asks = [];
+  const skip = await collectSettings({ domain: "acme.test" }, {
+    env: {}, log: (l) => lines.push(l),
+    ask: async (q) => { asks.push(q); return ""; }, askSecret: async () => "sk-or-key",
+  });
+  assert.deepEqual(skip.google, { clientId: "", clientSecret: "" });
+  assert.ok(asks.some((q) => /Google OAuth client now\? \[y\/N\]/.test(q)));
+  assert.ok(lines.join("\n").includes("https://api.acme.test/api/oauth/google/callback"));
+
+  const answers = { ask: ["y", "cid", "n"], secret: ["sk-or-key", "", "", "", "csecret"] };
+  const yes = await collectSettings({ domain: "acme.test" }, {
+    env: {}, ask: async (q) => (/^Share telemetry/.test(q) ? "n" : answers.ask.shift() ?? ""),
+    askSecret: async () => answers.secret.shift() ?? "",
+  });
+  assert.deepEqual(yes.google, { clientId: "cid", clientSecret: "csecret" });
+
+  // Already in root.env: not asked again.
+  const asked = [];
+  await collectSettings({ domain: "acme.test" }, {
+    env: {}, existing: "OPENROUTER_API_KEY=k\nGOOGLE_CLIENT_ID=cid\n",
+    ask: async (q) => { asked.push(q); return ""; }, askSecret: async () => "",
+  });
+  assert.ok(!asked.some((q) => /Google/.test(q)));
+});
+
+test("Google OAuth note: the redirect for this install, and the localhost caveat (GET-1720)", () => {
+  assert.equal(googleRedirectFor("api.acme.test"), "https://api.acme.test/api/oauth/google/callback");
+  assert.ok(!/localhost, Google may refuse/.test(googleOAuthNote("api.acme.test")));
+  assert.match(googleOAuthNote("api.localhost"), /On localhost, Google may refuse/);
+  assert.match(googleOAuthNote("api.acme.test"), /#gmail-and-google-calendar/);
+});
+
+test("selfhost keys google: sets both halves and restarts (GET-1720)", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ns-keys-g-"));
+  writeFileSync(join(dir, MARKER), JSON.stringify({ mode: "release" }));
+  writeFileSync(join(dir, "root.env"), "API_DOMAIN=api.acme.test\nCOMPOSE_FILE=docker-compose.yaml\n");
+  const { exec, calls } = fakeExec(dockerOk);
+  const r = await runKeys({ dir, yes: true, provider: "google", googleClientId: "cid", googleClientSecret: "cs" },
+    { exec, log: () => {}, cwd: dir });
+  assert.deepEqual(r.changed, ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"]);
+  assert.equal(r.restarted, true);
+  const env = readFileSync(join(dir, "root.env"), "utf8");
+  assert.equal(getEnv(env, "GOOGLE_CLIENT_SECRET"), "cs");
+  assert.ok(calls.some((c) => c.line.endsWith("up -d")));
+  await assert.rejects(runKeys({ dir, yes: true, provider: "google", googleClientId: "cid" }, { exec, log: () => {}, cwd: dir }), /both/);
 });
 
 test("closingNotes hands off to an agent: Claude Code everywhere, web agents only on a domain (GET-1716)", () => {

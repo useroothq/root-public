@@ -29,6 +29,7 @@ npx @useroothq/cli selfhost --domain root.acme.com --openrouter-key sk-or-... --
 | Flag | What it does |
 |---|---|
 | `--exa-key`, `--blitz-key`, `--apify-token` | Keys for the optional data providers. The installer asks for these too; Enter skips any of them. |
+| `--google-client-id`, `--google-client-secret` | Your Google OAuth client, so people can connect Gmail and Calendar. The installer offers it as a yes/no; `selfhost keys google` sets it later. |
 | `--local` | Run it on this machine at `https://localhost`. The same as `--domain localhost`. |
 | `--domain <domain>` | Uses `app.`, `api.` and `mcp.` under it. Or set each with `--app-domain`, `--api-domain`, `--mcp-domain`. |
 | `--openrouter-key`, `--anthropic-key` | Your AI key. `OPENROUTER_API_KEY` or `ANTHROPIC_API_KEY` in the environment work too. |

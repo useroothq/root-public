@@ -127,7 +127,7 @@ export function resolveDir(dir, cwd = process.cwd()) {
 }
 
 /** The values this command puts into root.env, as an edit for writeSelfhostEnv. Pure. */
-export function envEdit({ domains, openrouterKey, anthropicKey, version, mode, telemetry, deploymentId, providerKeys = {} }) {
+export function envEdit({ domains, openrouterKey, anthropicKey, version, mode, telemetry, deploymentId, providerKeys = {}, google = {} }) {
   return (text) => {
     let t = text;
     // Written either way, so the answer is a fact in the file rather than a default nobody chose.
@@ -139,6 +139,10 @@ export function envEdit({ domains, openrouterKey, anthropicKey, version, mode, t
     if (openrouterKey) t = setEnv(t, "OPENROUTER_API_KEY", openrouterKey);
     if (anthropicKey) t = setEnv(t, "ANTHROPIC_API_KEY", anthropicKey);
     for (const d of DATA_PROVIDERS) if (providerKeys[d.opt]) t = setEnv(t, d.env, providerKeys[d.opt]);
+    if (google.clientId && google.clientSecret) {
+      t = setEnv(t, GOOGLE_OAUTH.idEnv, google.clientId);
+      t = setEnv(t, GOOGLE_OAUTH.secretEnv, google.clientSecret);
+    }
     if (mode === "release") t = setEnv(t, "ROOT_VERSION", version || getEnv(t, "ROOT_VERSION") || "latest");
     return t;
   };
@@ -283,6 +287,41 @@ export const DATA_PROVIDERS = Object.freeze([
     site: "https://apify.com" },
 ]);
 
+// Gmail and Google Calendar connect through a Google OAuth client the operator registers in
+// their own name: Root can't ship one for every install. The API derives the redirect from
+// API_DOMAIN (googleRedirectUri in apps/api/src/providers/googleNative.mjs), so the client ID
+// and secret are all root.env needs (GET-1720).
+export const GOOGLE_OAUTH = Object.freeze({
+  idEnv: "GOOGLE_CLIENT_ID",
+  secretEnv: "GOOGLE_CLIENT_SECRET",
+  unlocks: "connecting Gmail and Google Calendar (each person's email and meetings)",
+  guide: `${GITHUB_URL}/blob/main/docs/self-host-bundled.md#gmail-and-google-calendar`,
+  console: "https://console.cloud.google.com/apis/credentials",
+});
+
+/** The redirect URI to register on the Google OAuth client, for this install. */
+export function googleRedirectFor(apiDomain) {
+  return `https://${apiDomain}/api/oauth/google/callback`;
+}
+
+/** What the operator reads before deciding to set up Google now. */
+export function googleOAuthNote(apiDomain) {
+  const lines = [
+    "",
+    `A Google OAuth client unlocks ${GOOGLE_OAUTH.unlocks}.`,
+    "It's an app you register in Google Cloud, in your own name. It takes about ten minutes:",
+    `  Guide:         ${GOOGLE_OAUTH.guide}`,
+    `  Google Cloud:  ${GOOGLE_OAUTH.console}`,
+    `  Redirect URI:  ${googleRedirectFor(apiDomain)}`,
+  ];
+  if (isLocalDomain(apiDomain)) {
+    lines.push("On localhost, Google may refuse that redirect URI. If it does, skip this and set it up on a domain install.");
+  }
+  lines.push("Skip it and Gmail and Calendar stay off. HubSpot, Granola and Fireflies work without it.",
+    "Add it later with: npx @useroothq/cli selfhost keys google", "");
+  return lines.join("\n");
+}
+
 export const DOMAIN_PROMPT = "Your domain (Root uses app., api. and mcp. under it, e.g. root.acme.com): ";
 
 // No invented figure here: what it costs follows how much history you import and how much
@@ -302,6 +341,7 @@ export async function collectSettings(opts, { ask, askSecret, env = process.env,
   let telemetry = opts.telemetry === true ? true : opts.telemetry === false ? false : undefined;
   const providerKeys = {};
   for (const d of DATA_PROVIDERS) if (opts[d.opt]) providerKeys[d.opt] = String(opts[d.opt]).trim();
+  const google = googleFromOpts(opts);
   const have = (k) => { const v = getEnv(existing, k); return isUnset(v) ? "" : v; };
   domains = { app: domains.app || have("APP_DOMAIN"), api: domains.api || have("API_DOMAIN"), mcp: domains.mcp || have("MCP_DOMAIN") };
   let openrouterKey = opts.openrouterKey || "";
@@ -343,6 +383,15 @@ export async function collectSettings(opts, { ask, askSecret, env = process.env,
       }
     }
 
+    // A yes/no first: this one means a trip to Google Cloud, so Enter must not drop the
+    // operator into a prompt for a value they don't have yet.
+    if (!google.clientId && !have(GOOGLE_OAUTH.idEnv)) {
+      log(googleOAuthNote(domains.api));
+      const a = (await ask("Set up the Google OAuth client now? [y/N] ")).trim().toLowerCase();
+      if (["y", "yes"].includes(a)) Object.assign(google, await askGoogle({ ask, askSecret }));
+      log("");
+    }
+
     // Asked once, here, while the operator is already answering questions. Default no: Enter
     // on a question about being measured should never mean yes.
     if (telemetry === undefined) {
@@ -361,7 +410,25 @@ export async function collectSettings(opts, { ask, askSecret, env = process.env,
   if (!openrouterKey && !anthropicKey && !keyOnFile) {
     throw new Stop("Root needs an AI key. Pass --openrouter-key or --anthropic-key (or set OPENROUTER_API_KEY).");
   }
-  return { domains, openrouterKey, anthropicKey, telemetry: telemetry === true, providerKeys };
+  if (Boolean(google.clientId) !== Boolean(google.clientSecret)) {
+    throw new Stop("A Google OAuth client needs both --google-client-id and --google-client-secret.");
+  }
+  return { domains, openrouterKey, anthropicKey, telemetry: telemetry === true, providerKeys, google };
+}
+
+function googleFromOpts(opts) {
+  return {
+    clientId: opts.googleClientId ? String(opts.googleClientId).trim() : "",
+    clientSecret: opts.googleClientSecret ? String(opts.googleClientSecret).trim() : "",
+  };
+}
+
+/** Both halves, or neither: a client ID with no secret reads as configured and then fails. */
+async function askGoogle({ ask, askSecret }) {
+  const clientId = (await ask(`  ${GOOGLE_OAUTH.idEnv} (Enter to skip): `)).trim();
+  if (!clientId) return { clientId: "", clientSecret: "" };
+  const clientSecret = (await askSecret(`  ${GOOGLE_OAUTH.secretEnv}: `)).trim();
+  return clientSecret ? { clientId, clientSecret } : { clientId: "", clientSecret: "" };
 }
 
 /** Run docker compose in the stack folder with its root.env. */
@@ -590,11 +657,16 @@ export async function runKeys(opts, deps) {
   const before = readFileSync(envPath, "utf8");
 
   const only = opts.provider ? String(opts.provider).toLowerCase() : null;
-  const wanted = only
-    ? DATA_PROVIDERS.filter((d) => d.name.toLowerCase() === only || d.env.toLowerCase() === only)
+  const askGoogleToo = !only || only === "google";
+  const wanted = only === "google" ? []
+    : only ? DATA_PROVIDERS.filter((d) => d.name.toLowerCase() === only || d.env.toLowerCase() === only)
     : DATA_PROVIDERS;
-  if (!wanted.length) {
-    throw new Stop(`Unknown provider "${opts.provider}". One of: ${DATA_PROVIDERS.map((d) => d.name.toLowerCase()).join(", ")}.`);
+  if (only && only !== "google" && !wanted.length) {
+    throw new Stop(`Unknown provider "${opts.provider}". One of: ${[...DATA_PROVIDERS.map((d) => d.name.toLowerCase()), "google"].join(", ")}.`);
+  }
+  const google = googleFromOpts(opts);
+  if (Boolean(google.clientId) !== Boolean(google.clientSecret)) {
+    throw new Stop("A Google OAuth client needs both --google-client-id and --google-client-secret.");
   }
 
   const providerKeys = {};
@@ -612,18 +684,26 @@ export async function runKeys(opts, deps) {
       if (k) providerKeys[d.opt] = k;
       log("");
     }
+    if (askGoogleToo && !google.clientId) {
+      const current = getEnv(before, GOOGLE_OAUTH.idEnv);
+      log(googleOAuthNote(getEnv(before, "API_DOMAIN") || "api.yourdomain.com").replace(/\nAdd it later with:.*$/m, ""));
+      log(`  ${GOOGLE_OAUTH.idEnv} is ${isUnset(current) ? "not set." : "set."}`);
+      Object.assign(google, await askGoogle({ ask: deps.ask || (async () => ""), askSecret: deps.askSecret }));
+      log("");
+    }
   }
 
-  const changed = DATA_PROVIDERS.filter((d) => providerKeys[d.opt]);
+  const changed = DATA_PROVIDERS.filter((d) => providerKeys[d.opt]).map((d) => d.env);
+  if (google.clientId) changed.push(GOOGLE_OAUTH.idEnv, GOOGLE_OAUTH.secretEnv);
   if (!changed.length) { log("Nothing changed."); return { dir, changed: [], restarted: false }; }
 
   if (dry) {
-    log(`Dry run. Would set ${changed.map((d) => d.env).join(", ")} in ${envPath} and restart.`);
-    return { dir, changed: changed.map((d) => d.env), restarted: false };
+    log(`Dry run. Would set ${changed.join(", ")} in ${envPath} and restart.`);
+    return { dir, changed, restarted: false };
   }
 
-  writeSelfhostEnv(envPath, { edit: envEdit({ providerKeys }) });
-  log(`Set ${changed.map((d) => d.env).join(", ")} in ${envPath}.`);
+  writeSelfhostEnv(envPath, { edit: envEdit({ providerKeys, google }) });
+  log(`Set ${changed.join(", ")} in ${envPath}.`);
 
   // Compose only hands new environment to a container when it is recreated, so `up -d` is the
   // step that makes the key real. Without it the file is right and the running app is not.
@@ -633,7 +713,7 @@ export async function runKeys(opts, deps) {
     throw new Stop(`The keys are saved, but the restart failed. Run it yourself:\n  cd ${dir} && docker compose --env-file root.env up -d`);
   }
   log("Done.");
-  return { dir, changed: changed.map((d) => d.env), restarted: true };
+  return { dir, changed, restarted: true };
 }
 
 export async function runStatus(opts, deps) {

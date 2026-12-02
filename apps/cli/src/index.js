@@ -949,6 +949,8 @@ const selfhostOptions = (cmd) => cmd
   .option("--exa-key <key>", "Exa key: the Brain's web research and finding companies")
   .option("--blitz-key <key>", "Blitz key: finding people and their emails")
   .option("--apify-token <token>", "Apify token: LinkedIn posts and the people on them")
+  .option("--google-client-id <id>", "your Google OAuth client ID: connecting Gmail and Calendar")
+  .option("--google-client-secret <secret>", "its client secret (both or neither)")
   .option("--telemetry", "send anonymous install telemetry (off unless you pass this or say yes)")
   .option("--skip-dns", "don't check that the domains point at this machine")
   .option("--timeout <seconds>", "how long to wait for a healthy stack (default 900)")
@@ -970,12 +972,14 @@ selfhostOptions(selfhostCmd
 
 selfhostCmd
   .command("keys")
-  .description("Add or change a provider key (Exa, Blitz, Apify) and restart")
-  .argument("[provider]", "just this one: exa, blitz or apify")
+  .description("Add or change a provider key (Exa, Blitz, Apify) or the Google OAuth client, and restart")
+  .argument("[provider]", "just this one: exa, blitz, apify or google")
   .option("--dir <path>", "the stack folder (default: this folder, or ./root)")
   .option("--exa-key <key>", "set the Exa key without being asked")
   .option("--blitz-key <key>", "set the Blitz key without being asked")
   .option("--apify-token <token>", "set the Apify token without being asked")
+  .option("--google-client-id <id>", "set the Google OAuth client ID without being asked")
+  .option("--google-client-secret <secret>", "and its client secret")
   .option("--dry-run", "print what it would do, change nothing")
   .option("-y, --yes", "ask nothing: take the keys from the flags above")
   .action(async (provider, own, cmd) => {

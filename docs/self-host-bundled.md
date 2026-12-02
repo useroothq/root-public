@@ -299,9 +299,15 @@ registered in your name with that vendor, so they stay off until you set one up.
    app is in *Testing*, add every person who will connect as a test user.
 3. **Credentials → Create credentials → OAuth client ID**, type *Web application*. Authorized
    redirect URI: `https://<API_DOMAIN>/api/oauth/google/callback`.
-4. Put the client ID and secret in `root.env` as `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`
-   (leave `GOOGLE_OAUTH_REDIRECT_URI` empty to derive it from `API_DOMAIN`), then
+4. Give Root the client ID and secret. `npx @useroothq/cli selfhost` offers this during the
+   install, and prints the exact redirect URI for your install. Afterwards, run
+   `npx @useroothq/cli selfhost keys google`, which writes both to `root.env` and restarts.
+   By hand: set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in `root.env` (leave
+   `GOOGLE_OAUTH_REDIRECT_URI` empty to derive it from `API_DOMAIN`), then
    `docker compose --env-file root.env up -d`.
+
+On a localhost install the redirect is `https://api.localhost/...`, which Google may refuse.
+If it does, set Google up on a domain install.
 
 Members then see **Connect with Google** on the Integrations page.
 
