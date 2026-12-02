@@ -116,3 +116,23 @@ jobs:
             VITE_EXTERNAL_IMAGES=true
           cache-from: type=gha,scope=${{ matrix.name }}
           cache-to: type=gha,scope=${{ matrix.name }},mode=max
+
+  # A GitHub Release per tag, once every image is pushed. The self-host sidebar reads
+  # releases/latest to say whether a newer version is out (GET-1727); a bare tag is not a release.
+  github-release:
+    if: github.repository == 'useroothq/root-public'
+    needs: images
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Create the release (skipped when one exists)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $TAG already exists."
+          else
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "$TAG" --generate-notes --verify-tag
+          fi
