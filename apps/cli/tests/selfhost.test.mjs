@@ -304,7 +304,7 @@ test("source mode clones the repo and builds", async () => {
     "rev-parse": { status: 0, stdout: "abc1234\n" },
   });
   const r = await runSelfhost({ ...flags, source: true, dir: join(d0, "ns") }, deps(exec));
-  assert.ok(calls.some((c) => c.line.startsWith("git clone --depth 1 https://github.com/useroothq/root.git")));
+  assert.ok(calls.some((c) => c.line.startsWith("git clone --depth 1 https://github.com/useroothq/root-public.git")));
   assert.ok(calls.some((c) => c.line.endsWith("up -d --build")));
   const env = readFileSync(r.envPath, "utf8");
   assert.equal(getEnv(env, "COMPOSE_FILE"), "docker-compose.yaml:docker-compose.selfhost.yaml");
@@ -313,9 +313,15 @@ test("source mode clones the repo and builds", async () => {
   assert.equal(stackMode(r.dir), "source");
 });
 
-test("a failed clone says the repo is private for now", async () => {
+test("--repo overrides the public repo --source clones", async () => {
+  const { exec, calls } = fakeExec({ ...dockerOk, "git clone": { status: 128 } });
+  await assert.rejects(runSelfhost({ ...flags, source: true, repo: "https://example.com/fork.git" }, deps(exec)), /fork\.git/);
+  assert.ok(calls.some((c) => c.line.startsWith("git clone --depth 1 https://example.com/fork.git")));
+});
+
+test("a failed clone names the repo it tried", async () => {
   const { exec } = fakeExec({ ...dockerOk, "git clone": { status: 128 } });
-  await assert.rejects(runSelfhost({ ...flags, source: true }, deps(exec)), /private for now/);
+  await assert.rejects(runSelfhost({ ...flags, source: true }, deps(exec)), /git clone failed for https:\/\/github\.com\/useroothq\/root-public\.git/);
 });
 
 test("status shows containers, and the setup link while there is no owner", async () => {

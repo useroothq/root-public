@@ -17,10 +17,12 @@ import { getEnv, isUnset, setEnv, setupLink, writeSelfhostEnv, DEFAULT_COMPOSE_F
 import { stackSource, writeStack } from "./bundle.js";
 import { DISCLOSURE, capture, newDeploymentId, telemetryOn } from "./telemetry.js";
 
-export const REPO_URL = "https://github.com/useroothq/root.git";
+// The open-source edition. --source builds what a self-hoster gets, never the private tree
+// with the Cloud code (GET-1718); --repo overrides it.
+export const REPO_URL = "https://github.com/useroothq/root-public.git";
 export const IMAGE_PREFIX = "ghcr.io/useroothq/root-";
 export const APP_SERVICES = ["api", "worker", "mcp", "frontend"];
-export const GITHUB_URL = "https://github.com/useroothq/root";
+export const GITHUB_URL = "https://github.com/useroothq/root-public";
 export const OPENROUTER_SIGNUP = "https://openrouter.ai/keys";
 export const CLOUD_URL = "https://useroothq.com";
 export const LAPTOP_DOCS = `${GITHUB_URL}/blob/main/docs/self-host-bundled.md#trying-it-on-a-laptop`;
@@ -490,7 +492,7 @@ export async function runSelfhost(opts, deps) {
       else {
         const r = exec("git", args, { inherit: true });
         if (r.status !== 0) {
-          throw new Stop(`git clone failed. The repo is private for now: you need access to ${opts.repo || REPO_URL}.\nWithout it, use the prebuilt images: npx @useroothq/cli selfhost (no --source).`);
+          throw new Stop(`git clone failed for ${opts.repo || REPO_URL}. Check the address and your network (a private --repo needs access).\nOr use the prebuilt images: npx @useroothq/cli selfhost (no --source).`);
         }
       }
     }

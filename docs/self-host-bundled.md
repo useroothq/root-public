@@ -67,8 +67,9 @@ npx @useroothq/cli update            # the newest images; --version 1.2.3 for a 
 
 Run both in the stack folder, or pass `--dir`.
 
-The prebuilt images are private for now, so a pull is refused. `root selfhost` says so and
-suggests building from source instead, which needs read access to the repo:
+Until the prebuilt images are public, a pull is refused. `root selfhost` says so and
+suggests building from source instead, which clones the open-source repo
+(`useroothq/root-public`, or another with `--repo`):
 
 ```bash
 npx @useroothq/cli selfhost --source

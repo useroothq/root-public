@@ -34,7 +34,7 @@ npx @useroothq/cli selfhost --domain root.acme.com --openrouter-key sk-or-... --
 | `--openrouter-key`, `--anthropic-key` | Your AI key. `OPENROUTER_API_KEY` or `ANTHROPIC_API_KEY` in the environment work too. |
 | `--dir <path>` | Where the stack goes. Default `./root`. |
 | `--version <x.y.z>` | The image release to run. Default `latest`. |
-| `--source` | Clone the repo and build on this machine instead of pulling images. Needs access to the repo. |
+| `--source` | Clone the open-source repo (`useroothq/root-public`) and build on this machine instead of pulling images. `--repo <url>` clones another. |
 | `--dry-run` | Prints every step and writes the files. Starts nothing. |
 | `--skip-dns` | Skips the check that your domains point at this machine. |
 | `-y, --yes` | Asks nothing. |

@@ -944,7 +944,7 @@ const selfhostOptions = (cmd) => cmd
   .option("--anthropic-key <key>", "Anthropic API key, instead of OpenRouter (or set ANTHROPIC_API_KEY)")
   .option("--dir <path>", "where the stack goes (default ./root)")
   .option("--source", "clone the repo and build on this machine instead of pulling images")
-  .option("--repo <url>", "the repo --source clones (default https://github.com/useroothq/root.git)")
+  .option("--repo <url>", "the repo --source clones (default https://github.com/useroothq/root-public.git, the open-source edition)")
   .option("--version <version>", "image release to run, e.g. 1.2.3 (default latest)")
   .option("--exa-key <key>", "Exa key: the Brain's web research and finding companies")
   .option("--blitz-key <key>", "Blitz key: finding people and their emails")
