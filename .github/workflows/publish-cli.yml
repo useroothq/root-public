@@ -78,8 +78,12 @@ jobs:
       # --access public: @useroothq/* is a scoped package, and scoped packages default to
       # restricted. Without this the first publish of each would 402.
       # --provenance: signed build provenance, so installers can verify where it came from.
+      # npm only accepts provenance from a PUBLIC source repo (422 "Unsupported GitHub Actions
+      # source repository visibility: private"), and this repo is private, so it's added only
+      # when the workflow runs from a public one, e.g. useroothq/root-public (GET-1717).
       - name: Publish
         working-directory: ${{ steps.target.outputs.dir }}
-        run: npm publish --access public --provenance
+        run: npm publish --access public $PROVENANCE
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          PROVENANCE: ${{ github.event.repository.private == false && '--provenance' || '' }}
