@@ -27,7 +27,7 @@ where the team can learn from it.
 note-taker connected.
 
 - No CRM in Root: use your own CRM connector if you have one (closed deals with their reason, amount and
-  close date). Neither: stop and tell the person to connect HubSpot or Salesforce in Root (Settings >
+  close date). Neither: stop and tell the person to connect HubSpot in Root (Settings >
   Integrations) or to give you a CRM connector. There is no win/loss without closed deals.
 - No calls or emails: say so plainly before you start. Without them the read is thin: you can still give
   the numbers (`metrics { kind: "win_loss" }`: win rate, the closed cohort, cycle times) and the CRM's own

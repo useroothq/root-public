@@ -29,7 +29,7 @@ read these fields, so a past close date or a stage nobody updated quietly mislea
 **Check before you run.** Call `whoami` first. It says whether Root has a CRM, an email account and a
 note-taker connected. Then check whether you have a CRM connector of your own, and whether it can write.
 
-- No CRM in Root and no CRM connector: stop. Tell the person to connect HubSpot or Salesforce in Root
+- No CRM in Root and no CRM connector: stop. Tell the person to connect HubSpot in Root
   (Settings > Integrations) or to give you a CRM connector. There is nothing to clean.
 - No calls and no email: say so, then go on. The structural checks work on CRM data alone (past close
   dates, missing next steps, empty amounts, duplicates, stages that skipped steps), but without the

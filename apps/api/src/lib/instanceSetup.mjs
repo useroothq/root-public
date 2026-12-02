@@ -15,15 +15,9 @@ export function integrationStatus(env = process.env) {
   const keyPaste = (id, name, kind) => ({ id, name, kind, ready: true, needs: [] });
   // Self-host connects Google with its own OAuth app only, never Composio (GET-765, GET-837).
   const google = nativeGoogleConfigured(env);
-  const salesforce = set(env, 'SALESFORCE_CLIENT_ID') && set(env, 'SALESFORCE_CLIENT_SECRET') && set(env, 'SALESFORCE_REDIRECT_URI');
   return [
     keyPaste('hubspot', 'HubSpot', 'CRM'),
     keyPaste('attio', 'Attio', 'CRM'),
-    {
-      id: 'salesforce', name: 'Salesforce', kind: 'CRM', ready: salesforce,
-      needs: salesforce ? [] : ['SALESFORCE_CLIENT_ID', 'SALESFORCE_CLIENT_SECRET', 'SALESFORCE_REDIRECT_URI'],
-      guide: `${GUIDE}#salesforce`,
-    },
     {
       id: 'gmail_oauth', name: 'Gmail and Google Calendar', kind: 'Email and calendar', ready: google,
       needs: google ? [] : ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET'],

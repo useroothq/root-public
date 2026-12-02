@@ -26,7 +26,7 @@ answering, while there is still time to do something.
 note-taker connected.
 
 - No CRM in Root: use your own CRM connector if you have one (open deals with account and owner).
-  Neither: stop and tell the person to connect HubSpot or Salesforce in Root (Settings > Integrations) or
+  Neither: stop and tell the person to connect HubSpot in Root (Settings > Integrations) or
   to give you a CRM connector.
 - No email or calls: say so before you start. Without them the list is thin: you can only use the CRM's
   last activity date, which counts the rep's own emails and notes as activity and cannot quote the buyer.

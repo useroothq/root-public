@@ -25,7 +25,7 @@ what is at risk and what to work this week. Every claim names the deal and the e
 note-taker connected.
 
 - No CRM in Root: use your own CRM connector if you have one (open deals with stage, amount, close date
-  and owner, and stage changes). Neither: stop and tell the person to connect HubSpot or Salesforce in
+  and owner, and stage changes). Neither: stop and tell the person to connect HubSpot in
   Root (Settings > Integrations) or to give you a CRM connector. There is no review without deals.
 - No calls or emails: say so before you start. Without them you can still give the structure (totals,
   stage moves, close dates pushed, deals with no activity), but not why a deal is at risk: risk then rests

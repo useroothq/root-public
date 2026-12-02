@@ -126,7 +126,7 @@ export function roadmapGate(setup = {}) {
 export const CONNECT_CHOICES = {
   email: { open: 'gmail', choices: [['gmail', 'Gmail'], ['calendar', 'Google Calendar']] },
   notetaker: { open: 'notetaker', choices: [['granola', 'Granola'], ['fireflies', 'Fireflies'], ['fathom', 'Fathom']] },
-  crm: { open: 'hubspot', choices: [['hubspot', 'HubSpot'], ['salesforce', 'Salesforce']] },
+  crm: { open: 'hubspot', choices: [['hubspot', 'HubSpot']] },   // Salesforce is not offered (GET-1728)
 };
 
 /** A connect step's `do`: the link to open, plus one link per provider. Pure. */

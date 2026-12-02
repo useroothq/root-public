@@ -26,7 +26,7 @@ deal closing this quarter by the evidence, and says which five deals decide the 
 note-taker connected.
 
 - No CRM in Root: use your own CRM connector if you have one (list open deals closing this quarter with
-  amount, close date, stage and owner). Neither: stop and tell the person to connect HubSpot or Salesforce
+  amount, close date, stage and owner). Neither: stop and tell the person to connect HubSpot
   in Root (Settings > Integrations) or to give you a CRM connector. There is no forecast without deals.
 - No calls or emails: say so before you start. Without them you can still give the numbers (`metrics`
   works on CRM data alone: expected revenue, the band, what moved), but every deal stays in Best case or

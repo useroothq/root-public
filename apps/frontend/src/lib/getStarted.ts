@@ -48,12 +48,14 @@ export function notInCrmLine(d: { people: number; accounts: number } | null | un
 export type StepKey = "crm" | "tools" | "backfill" | "agent" | "email" | "notes";
 export type SetupStep = { key: StepKey; title: string; done: boolean };
 
-export const CRMS = [["hubspot", "HubSpot"], ["salesforce", "Salesforce"], ["attio", "Attio"]] as const;
+// Salesforce is not offered as a Root integration (GET-1728); its name stays in TOOL_NAME for
+// workspaces that connected it before.
+export const CRMS = [["hubspot", "HubSpot"], ["attio", "Attio"]] as const;
 export const MAIL = [["gmail_oauth", "Gmail"]] as const;
 export const NOTES = [["fireflies", "Fireflies"], ["granola", "Granola"], ["fathom", "Fathom"], ["wispr", "Wispr Flow"]] as const;
 export const CALENDAR = [["google_calendar", "Google Calendar"]] as const;
 export const TOOL_NAME: Record<string, string> = Object.fromEntries([
-  ...CRMS, ...MAIL, ...NOTES, ...CALENDAR, ["gmail", "Gmail"], ["otter", "Otter"], ["zoom", "Zoom"],
+  ...CRMS, ...MAIL, ...NOTES, ...CALENDAR, ["salesforce", "Salesforce"], ["gmail", "Gmail"], ["otter", "Otter"], ["zoom", "Zoom"],
   ["cal_com", "Cal.com"], ["calendly", "Calendly"], ["slack", "Slack"], ["slack_personal", "Slack"], ["smtp", "Email"], ["fellow", "Fellow"],
 ]);
 /** A tool's name from its id. An id we have no name for reads as words, never "google_calendar". Pure. */
@@ -322,7 +324,7 @@ export function stepStatus(key: StepKey, c: OnboardingChecklist, p: BackfillPrev
       return "Granola, Fireflies or Fathom";
     }
     case "crm": {
-      if (!c.crm.done) return "HubSpot, Salesforce or Attio";
+      if (!c.crm.done) return "HubSpot or Attio";
       const name = c.crm.provider ? toolName(c.crm.provider) : "CRM";
       return c.crm.imported ? `${name} · ${num(c.crm.accounts)} accounts` : `${name} · importing`;
     }

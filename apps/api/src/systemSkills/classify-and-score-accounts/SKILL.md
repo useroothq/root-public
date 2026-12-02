@@ -35,7 +35,7 @@ note-taker connected, and whether the workspace is scored by Root's model or by 
 - No ICP in the brain: stop and offer Build ICP.
 - No CRM in Root: score a pasted list, or the accounts your own CRM connector returns, with
   `score { leads }` (scored inline, nothing written). Neither: ask for the list, or tell them to connect
-  HubSpot or Salesforce in Root (Settings > Integrations).
+  HubSpot in Root (Settings > Integrations).
 - No calls or emails: scoring and any rule on CRM fields work without them. Rules about what was said
   ("a security review came up", "main pain") can't be decided: each of those comes out Unknown, and say so.
 

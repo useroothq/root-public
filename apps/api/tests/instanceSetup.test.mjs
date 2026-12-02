@@ -9,16 +9,14 @@ const byId = (env) => Object.fromEntries(integrationStatus(env).map((i) => [i.id
 test('key-paste integrations are ready on a bare install; OAuth ones say what they need', () => {
   const s = byId({});
   for (const id of ['hubspot', 'attio', 'fireflies', 'granola', 'fathom']) assert.equal(s[id].ready, true, id);
-  assert.equal(s.salesforce.ready, false);
-  assert.deepEqual(s.salesforce.needs, ['SALESFORCE_CLIENT_ID', 'SALESFORCE_CLIENT_SECRET', 'SALESFORCE_REDIRECT_URI']);
+  assert.equal(s.salesforce, undefined, 'Salesforce is not offered (GET-1728)');
   assert.equal(s.gmail_oauth.ready, false);
   assert.match(s.gmail_oauth.guide, /#gmail-and-google-calendar$/);
 });
 
-test('Google is ready only with its own OAuth app (never Composio); Salesforce with its connected app', () => {
+test('Google is ready only with its own OAuth app (never Composio)', () => {
   assert.equal(byId({ GOOGLE_CLIENT_ID: 'id', GOOGLE_CLIENT_SECRET: 's', API_DOMAIN: 'api.acme.com' }).gmail_oauth.ready, true);
   assert.equal(byId({ COMPOSIO_API_KEY: 'ak_1' }).gmail_oauth.ready, false);
-  assert.equal(byId({ SALESFORCE_CLIENT_ID: 'a', SALESFORCE_CLIENT_SECRET: 'b', SALESFORCE_REDIRECT_URI: 'https://api.acme.com/cb' }).salesforce.ready, true);
 });
 
 test('email is ready only with an SMTP host and sender', () => {

@@ -17,7 +17,6 @@ export const CONNECT_SOURCES: ConnectSource[] = [
   source("fireflies", "fireflies", "Fireflies"),
   source("fathom", "fathom", "Fathom"),
   source("hubspot", "hubspot", "HubSpot"),
-  source("salesforce", "salesforce", "Salesforce"),
 ];
 
 /** Other spellings an agent may write. */
@@ -30,7 +29,7 @@ const ALIASES: Record<string, string> = {
 const GROUPS: Record<string, { label: string; slugs: string[] }> = {
   notetaker: { label: "note-taker", slugs: ["granola", "fireflies", "fathom"] },
   email: { label: "email", slugs: ["gmail", "calendar"] },
-  crm: { label: "CRM", slugs: ["hubspot", "salesforce"] },
+  crm: { label: "CRM", slugs: ["hubspot"] },   // Salesforce is not offered (GET-1728)
 };
 
 /** What a /connect/<slug> link opens, or null for a slug we don't know. */

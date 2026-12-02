@@ -33,7 +33,7 @@ narrative, not long justifications.
 note-taker connected.
 
 - No CRM in Root: use your own CRM connector if you have one (closed deals for the last 12 months with
-  their accounts). Neither: stop and tell the person to connect HubSpot or Salesforce in Root (Settings >
+  their accounts). Neither: stop and tell the person to connect HubSpot in Root (Settings >
   Integrations) or to give you a CRM connector. There is no ICP without closed deals.
 - No calls or emails: say so before you start. Without them the structured analysis (step 1) still
   works on CRM data alone: firmographics, deal size, cycle length, where deals die. The lost-deal
