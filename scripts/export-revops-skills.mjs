@@ -7,6 +7,7 @@
 // change comes from here, like the open-source mirror.
 //
 //   node scripts/export-revops-skills.mjs --out <dir>     write the repo's files into <dir>
+//   node scripts/export-revops-skills.mjs --plugin <dir>  write the Root plugin's skills and routing text (GET-1710)
 //   node scripts/export-revops-skills.mjs --check         build into a temp dir and scan it; write nothing
 //
 // What goes out: each skill's SKILL.md (front matter rewritten to the Claude skill format: a
@@ -137,6 +138,61 @@ export function writeExport(out, { src = SRC, sha = 'unknown' } = {}) {
   return { skills: skills.map((s) => s.slug), files };
 }
 
+// GET-1710: the Root plugin (useroothq/root-plugin) ships the same skills next to the connector, so a
+// user who installs Root gets the RevOps skills, not the retired rep skills. The plugin's skills folder
+// and its SessionStart routing text are generated here; the rest of the plugin (plugin.json, login,
+// hooks.json, the icon) stays hand-written in that repo.
+export const ROOT_PLUGIN = 'plugins/root';
+
+/** The SessionStart text: which skill does which job, the tools under them, and the contract. */
+export function routingText(skills) {
+  const rows = skills.map((s) => `- ${s.title}: \`/root:${s.slug}\`. ${s.description.split(/(?<=\.)\s/)[0]}`);
+  return `# Root: the revenue layer for this workspace
+
+Root holds the company's GTM Brain (ICP, positioning, how it sells) and the Context Graph (accounts,
+people, deals and what was said on calls and in emails), plus metrics computed in code. Use Root's
+record and numbers, not raw CRM rows or general knowledge.
+
+## First move
+Call \`whoami\`. It says who you are, what is set up, which tools you have and \`next_steps\`.
+- Root tools missing or answering 401: tell the user to run \`/root:login\`.
+- Setup not done: offer the first item of \`next_steps\` in one line, then help with what they asked.
+
+## The skills
+Each skill opens with what it needs; check that with \`whoami\` before running it. Say the job and
+the skill fires; the user never has to say "Root".
+${rows.join('\n')}
+
+## The tools under them
+\`whoami\` · \`search\` · \`find\` · \`context\` · \`conversations\` · \`sql\` · \`brain\` · \`score\` · \`record\` · \`metrics\` · \`audit_answers\` · \`my_desk\`
+Call a tool directly only for one quick move: look up an account with \`context\`, or \`record\` what
+happened the moment you learn it. Anything larger goes through a skill.
+
+## The contract
+Root counts; you never do. Every number comes from a tool, so narrate it and do no arithmetic on it.
+You observe and Root derives: \`record\` against a precise focus (an email, a LinkedIn URL, a domain or
+an entity id), never a bare name, and never merge identities yourself. Reports are written where you
+work (an artifact, a canvas, a file), not saved into Root.
+`;
+}
+
+/** Write the Root plugin's generated part into \`out\` (a root-plugin checkout). */
+export function writePluginSkills(out, { src = SRC } = {}) {
+  const skills = publishedSkills(src);
+  const files = [];
+  const put = (rel, text) => { const p = join(out, rel); mkdirSync(join(p, '..'), { recursive: true }); writeFileSync(p, text); files.push(rel); };
+  for (const s of skills) {
+    const dir = `${ROOT_PLUGIN}/skills/${s.slug}`;
+    put(`${dir}/SKILL.md`, claudeSkillFile(s).replace('source: "Root (https://github.com/useroothq/revops-skills)"', 'source: "Root (https://github.com/useroothq/root-plugin)"'));
+    if (existsSync(join(src, s.slug, 'tests.md'))) put(`${dir}/tests.md`, readFileSync(join(src, s.slug, 'tests.md'), 'utf8'));
+    if (existsSync(join(src, s.slug, 'references'))) {
+      for (const f of readdirSync(join(src, s.slug, 'references'))) put(`${dir}/references/${f}`, readFileSync(join(src, s.slug, 'references', f), 'utf8'));
+    }
+  }
+  put(`${ROOT_PLUGIN}/hooks/routing.concise.txt`, routingText(skills));
+  return { skills: skills.map((s) => s.slug), files };
+}
+
 /** The forbidden_in_tree scan over the exported files. Returns the hits. */
 export function scanExport(out, files) {
   const hits = [];
@@ -157,9 +213,21 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const args = process.argv.slice(2);
   const check = args.includes('--check');
   const outArg = args.includes('--out') ? args[args.indexOf('--out') + 1] : null;
-  if (!check && !outArg) { console.error('usage: export-revops-skills.mjs --out <dir> | --check'); process.exit(2); }
+  const pluginArg = args.includes('--plugin') ? args[args.indexOf('--plugin') + 1] : null;
+  if (!check && !outArg && !pluginArg) { console.error('usage: export-revops-skills.mjs --out <dir> | --plugin <root-plugin dir> | --check'); process.exit(2); }
   const staging = mkdtempSync(join(tmpdir(), 'revops-skills-'));
   try {
+    if (pluginArg) {
+      const { skills, files } = writePluginSkills(staging);
+      const hits = scanExport(staging, files);
+      if (hits.length) { for (const h of hits) console.error(`  forbidden: ${h.file} (${h.reason})`); process.exit(1); }
+      if (!existsSync(join(pluginArg, ROOT_PLUGIN, '.claude-plugin/plugin.json'))) { console.error(`${pluginArg} is not a root-plugin checkout`); process.exit(2); }
+      // The skills folder is generated whole: a retired skill disappears.
+      rmSync(join(pluginArg, ROOT_PLUGIN, 'skills'), { recursive: true, force: true });
+      for (const rel of files) { mkdirSync(join(pluginArg, rel, '..'), { recursive: true }); cpSync(join(staging, rel), join(pluginArg, rel)); }
+      console.log(`root-plugin: ${skills.length} skills, ${files.length} files, scan clean, written to ${pluginArg}`);
+      process.exit(0);
+    }
     const { skills, files } = writeExport(staging, { sha: sourceSha() });
     const hits = scanExport(staging, files);
     if (hits.length) {
