@@ -114,7 +114,7 @@ test('the package ships backfill, at a version that has it, and says how to carr
   const { readFileSync } = await import('node:fs');
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
   assert.ok(pkg.files.includes('src'), 'src/backfill.js goes in the tarball');
-  assert.equal(pkg.version, '0.21.0');
+  assert.match(pkg.version, /^\d+\.\d+\.\d+$/);
   assert.match(progressLine({ total: 4, done: 1 }, 0), /npx @useroothq\/cli@latest backfill/);
   assert.match(progressLine({ total: 4, done: 1, kind: 'meetings' }, 0), /of 4 meetings/);
 });
@@ -131,7 +131,9 @@ test('the CLI starts, and reports its own version', async () => {
   const { spawnSync } = await import('node:child_process');
   const r = spawnSync(process.execPath, [new URL('../src/index.js', import.meta.url).pathname, '--version'], { encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
-  assert.equal(r.stdout.trim(), '0.21.0');
+  const { readFileSync } = await import('node:fs');
+  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  assert.equal(r.stdout.trim(), pkg.version);
 });
 
 test('an estimate with nothing in it reads as empty', async () => {

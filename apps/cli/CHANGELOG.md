@@ -2,6 +2,18 @@
 
 The CLI was published as `root` up to 0.20.0.
 
+## 0.23.0
+
+### Self-host: DNS and the firewall come first
+
+- On a domain install, `selfhost` prints this server's public IP and the three A records to create,
+  then checks them and waits: Enter checks again, `c` carries on anyway, `q` stops before anything
+  is written. `--yes` and `--skip-dns` still only warn (GET-1729).
+- On Linux, when ufw is on and blocks 80 or 443, `selfhost` offers to open them, or prints the
+  `sudo ufw allow` command.
+- The closing notes on a domain install say what a certificate error right after install usually
+  is (a cached old DNS answer), how to check it with `dig`, and the /etc/hosts workaround.
+
 ## 0.22.0
 
 ### Self-host: Gmail and Calendar, and the open-source repo

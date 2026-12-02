@@ -912,7 +912,7 @@ async function selfhostDeps() {
     });
   };
   return {
-    exec, ask, askSecret, closeInput, localAddresses, cliVersion: version, cwd: process.cwd(), env: process.env,
+    exec, ask, askSecret, closeInput, localAddresses, cliVersion: version, cwd: process.cwd(), env: process.env, platform: process.platform,
     lookup: (host) => lookup(host, { all: true }),
     log: (l) => console.log(l),
     sleep, now: Date.now,

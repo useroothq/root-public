@@ -8,6 +8,7 @@ import {
   parseComposeVersion, composeVersionOk, domainsFrom, validDomain, parsePs, stackHealth, pullDenied,
   checkDocker, checkDns, collectSettings, envEdit, runSelfhost, runStatus, runUpdate, stackMode, resolveDir, MARKER,
   closingNotes, agentHandoff, cloudPitch, isLocalDomain, DATA_PROVIDERS, runKeys, googleOAuthNote, googleRedirectFor,
+  publicIpv4, dnsRecords, ufwMissingPorts,
 } from "../src/selfhost/selfhost.js";
 import { getEnv } from "../src/selfhost/keys.js";
 import { REPO_DIR } from "../src/selfhost/bundle.js";
@@ -457,4 +458,98 @@ test("closingNotes hands off to an agent: Claude Code everywhere, web agents onl
   assert.match(domain, /Set up Root for me/);
   assert.doesNotMatch(closingNotes("/srv/root", false), /Connect your agent/, "no MCP domain, no hand-off");
   assert.equal(agentHandoff("mcp.x.example", false).includes("https://mcp.x.example/mcp"), true);
+});
+
+// ── DNS and firewall before a domain install (GET-1729) ──────────────────────────────────────
+
+test("publicIpv4 skips private, loopback and CGNAT addresses", () => {
+  assert.equal(publicIpv4(["10.0.0.5", "172.17.0.1", "192.168.1.2", "100.90.1.1", "2.31.92.184", "fe80::1"]), "2.31.92.184");
+  assert.equal(publicIpv4(["10.0.0.5"]), null);
+  assert.equal(publicIpv4(), null);
+});
+
+test("dnsRecords lists the three A records at this server", () => {
+  const d = domainsFrom({ domain: "acme.test" });
+  const lines = dnsRecords(d, "2.31.92.184");
+  assert.equal(lines.length, 4);
+  for (const name of ["app.acme.test", "api.acme.test", "mcp.acme.test"]) assert.ok(lines.some((l) => l.includes(name) && l.includes("2.31.92.184")));
+  assert.match(dnsRecords(d, null).join("\n"), /public IP/);
+});
+
+test("ufwMissingPorts reads ufw status", () => {
+  assert.deepEqual(ufwMissingPorts("Status: inactive\n"), []);
+  assert.deepEqual(ufwMissingPorts(""), []);
+  const head = "Status: active\n\nTo                         Action      From\n--                         ------      ----\n";
+  assert.deepEqual(ufwMissingPorts(head + "22/tcp                     ALLOW       Anywhere\n"), [80, 443]);
+  assert.deepEqual(ufwMissingPorts(head + "22/tcp   ALLOW   Anywhere\n80/tcp   ALLOW   Anywhere\n"), [443]);
+  assert.deepEqual(ufwMissingPorts(head + "80,443/tcp   ALLOW   Anywhere\n"), []);
+  assert.deepEqual(ufwMissingPorts(head + "Nginx Full   ALLOW   Anywhere\n"), []);
+  assert.deepEqual(ufwMissingPorts(head + "80:443/tcp   ALLOW   Anywhere\n"), []);
+  assert.deepEqual(ufwMissingPorts(head + "443/tcp   DENY   Anywhere\n80   ALLOW   Anywhere\n"), [443]);
+});
+
+test("domain install waits for DNS: shows the records, re-checks, carries on when they resolve", async () => {
+  const { exec } = fakeExec(dockerOk);
+  const lines = [];
+  let resolved = false;
+  const asks = [];
+  await runSelfhost({ domain: "acme.test", openrouterKey: "sk-or-x", dir: mkdtempSync(join(tmpdir(), "ns-dns-")) }, deps(exec, {
+    log: (l) => lines.push(l),
+    localAddresses: ["2.31.92.184"],
+    lookup: async () => (resolved ? [{ address: "2.31.92.184" }] : [{ address: "9.9.9.9" }]),
+    ask: async (q) => { asks.push(q); if (/check again/.test(q)) resolved = true; return /Start it now/.test(q) ? "n" : ""; },
+    askSecret: async () => "",
+  }));
+  const out = lines.join("\n");
+  assert.match(out, /public IP: 2\.31\.92\.184/);
+  assert.match(out, /A   app\.acme\.test\s+2\.31\.92\.184/);
+  assert.equal(asks.filter((q) => /check again/.test(q)).length, 1);
+  assert.match(out, /All three point at this machine/);
+});
+
+test("domain install: q at the DNS prompt stops before anything is written", async () => {
+  const { exec } = fakeExec(dockerOk);
+  const dir = join(mkdtempSync(join(tmpdir(), "ns-dnsq-")), "root");
+  await assert.rejects(runSelfhost({ domain: "acme.test", openrouterKey: "sk-or-x", dir }, deps(exec, {
+    lookup: async () => [], ask: async (q) => (/check again/.test(q) ? "q" : ""), askSecret: async () => "",
+  })), (e) => e.code === 0 && /DNS records/.test(e.message));
+  assert.equal(existsSync(join(dir, "root.env")), false);
+});
+
+test("--yes never waits on DNS; it warns and goes on", async () => {
+  const { exec } = fakeExec(dockerOk);
+  const lines = [];
+  const r = await runSelfhost({ ...flags, dir: mkdtempSync(join(tmpdir(), "ns-dnsy-")) }, deps(exec, { lookup: async () => [], log: (l) => lines.push(l) }));
+  assert.equal(r.started, true);
+  assert.match(lines.join("\n"), /doesn't resolve yet/);
+});
+
+test("on Linux, a ufw that blocks 80/443 is offered open; no is answered with the command", async () => {
+  const ufw = { "ufw status": { status: 0, stdout: "Status: active\n\n22/tcp   ALLOW   Anywhere\n" } };
+  const opened = fakeExec({ ...dockerOk, ...ufw });
+  await runSelfhost({ domain: "acme.test", openrouterKey: "sk-or-x", dir: mkdtempSync(join(tmpdir(), "ns-ufw-")) }, deps(opened.exec, {
+    platform: "linux", ask: async (q) => (/Start it now/.test(q) ? "n" : ""), askSecret: async () => "",
+  }));
+  assert.ok(opened.calls.some((c) => c.line === "ufw allow 80/tcp"));
+  assert.ok(opened.calls.some((c) => c.line === "ufw allow 443/tcp"));
+
+  const declined = fakeExec({ ...dockerOk, ...ufw });
+  const lines = [];
+  await runSelfhost({ domain: "acme.test", openrouterKey: "sk-or-x", dir: mkdtempSync(join(tmpdir(), "ns-ufw2-")) }, deps(declined.exec, {
+    platform: "linux", log: (l) => lines.push(l), ask: async (q) => (/Open 80/.test(q) || /Start it now/.test(q) ? "n" : ""), askSecret: async () => "",
+  }));
+  assert.ok(!declined.calls.some((c) => c.line.startsWith("ufw allow")));
+  assert.match(lines.join("\n"), /sudo ufw allow 80\/tcp && sudo ufw allow 443\/tcp/);
+
+  // Not Linux, or a localhost install: ufw is never touched.
+  const mac = fakeExec({ ...dockerOk, ...ufw });
+  await runSelfhost({ ...flags, dir: mkdtempSync(join(tmpdir(), "ns-ufw3-")) }, deps(mac.exec, { platform: "darwin" }));
+  assert.ok(!mac.calls.some((c) => c.line.startsWith("ufw")));
+});
+
+test("closing notes on a domain explain a stale DNS answer; localhost does not", () => {
+  const notes = closingNotes("/srv/root", false, "mcp.acme.test", { appDomain: "app.acme.test", apiDomain: "api.acme.test" });
+  assert.match(notes, /dig \+short app\.acme\.test/);
+  assert.match(notes, /\/etc\/hosts:\s+<server IP>\s+app\.acme\.test api\.acme\.test mcp\.acme\.test/);
+  assert.doesNotMatch(closingNotes("/srv/root", true, "mcp.localhost", { appDomain: "app.localhost" }), /dig \+short/);
 });

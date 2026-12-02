@@ -197,7 +197,7 @@ export function agentHandoff(mcpDomain, local) {
 }
 
 /** What to run next, plus the certificate step a localhost install needs. */
-export function closingNotes(dir, local, mcpDomain = null) {
+export function closingNotes(dir, local, mcpDomain = null, { appDomain = null, apiDomain = null } = {}) {
   const inDir = `cd ${dir}`;
   const lines = [
     "", "Next:",
@@ -213,6 +213,14 @@ export function closingNotes(dir, local, mcpDomain = null) {
       `  ${inDir} && docker compose --env-file root.env cp caddy:/data/caddy/pki/authorities/local/root.crt caddy-root.crt`,
       `  export NODE_EXTRA_CA_CERTS="$PWD/caddy-root.crt"`,
       `  ${LAPTOP_DOCS}`);
+  }
+  if (!local && appDomain) {
+    lines.push("",
+      "A certificate or \"secure connection\" error in your browser right after install is",
+      "usually your computer still holding the old DNS answer. Check what it sees:",
+      `  dig +short ${appDomain}`,
+      "If that is not this server's IP, wait for it to expire, or point it here for now",
+      `in /etc/hosts:  <server IP>  ${appDomain} ${apiDomain} ${mcpDomain}`);
   }
   if (mcpDomain) lines.push(agentHandoff(mcpDomain, local));
   lines.push("", `If Root is useful to you, star it: ${GITHUB_URL}`);
@@ -259,6 +267,60 @@ export async function checkDns(domains, { lookup, localAddresses }) {
     else if (mine.size && !addrs.some((a) => mine.has(a))) warnings.push(`${d} points at ${addrs.join(", ")}, not this machine. Fine if a proxy or NAT sits in front.`);
   }
   return warnings;
+}
+
+/** A public IPv4 among this machine's addresses: what the A records should point at. */
+export function publicIpv4(addresses = []) {
+  return addresses.find((a) => {
+    const m = /^(\d+)\.(\d+)\.\d+\.\d+$/.exec(a);
+    if (!m) return false;
+    const [x, y] = [Number(m[1]), Number(m[2])];
+    return !(x === 10 || x === 127 || (x === 172 && y >= 16 && y <= 31) || (x === 192 && y === 168) || (x === 100 && y >= 64 && y <= 127) || (x === 169 && y === 254));
+  }) ?? null;
+}
+
+/** The three A records to create, before anything is installed (GET-1729). */
+export function dnsRecords(domains, ip) {
+  const target = ip || "<this server's public IP>";
+  const names = [domains.app, domains.api, domains.mcp].filter((d) => d && !isLocalDomain(d));
+  const w = Math.max(...names.map((d) => d.length));
+  return [
+    `Create these DNS records at your domain's provider${ip ? "" : " (use this server's public IP)"}:`,
+    ...names.map((d) => `     A   ${d.padEnd(w)}   ${target}`),
+  ];
+}
+
+/** Ports 80 and 443 that an active ufw does not allow. [] when ufw is off, missing or unreadable. */
+export function ufwMissingPorts(statusText) {
+  const text = String(statusText || "");
+  if (!/^Status:\s*active/m.test(text)) return [];
+  // "80/tcp   ALLOW   Anywhere", "80,443/tcp (v6)   ALLOW ...", "Nginx Full   ALLOW ..."
+  const rules = text.split("\n").filter((l) => /\sALLOW(\s|$)/.test(l)).map((l) => l.trim().split(/\s+/)[0]);
+  const ports = new Set(rules.flatMap((r) => (/^\d[\d,:]*(\/tcp)?$/.test(r) ? r.replace(/\/tcp$/, "").split(",") : [])));
+  const web = text.split("\n").some((l) => /^(Nginx|Apache|WWW|Caddy) Full\s.*\sALLOW/i.test(l.trim()));
+  const open = (port) => web || ports.has(String(port)) || [...ports].some((p) => /:/.test(p) && Number(p.split(":")[0]) <= port && port <= Number(p.split(":")[1]));
+  return [80, 443].filter((p) => !open(p));
+}
+
+/** Linux with ufw: offer to open 80/443 so Caddy can get its certificates (GET-1729). */
+async function checkFirewall({ exec, log, ask, interactive, dry }) {
+  const r = exec("ufw", ["status"]);
+  if (r.error || r.status !== 0) return; // no ufw, or not root: nothing we can tell
+  const missing = ufwMissingPorts(r.stdout);
+  if (!missing.length) return;
+  const cmds = missing.map((p) => ["allow", `${p}/tcp`]);
+  log(`   ! The firewall (ufw) blocks port${missing.length > 1 ? "s" : ""} ${missing.join(" and ")}. HTTPS needs both open.`);
+  if (dry) { for (const c of cmds) log(`   would run: ufw ${c.join(" ")}`); return; }
+  const yes = interactive && !["n", "no"].includes((await ask(`   Open ${missing.join(" and ")} now? [Y/n] `)).trim().toLowerCase());
+  if (yes) {
+    for (const c of cmds) {
+      const o = exec("ufw", c);
+      if (o.status !== 0) { log(`   Couldn't run ufw ${c.join(" ")}. Run it yourself as root.`); return; }
+    }
+    log(`   Opened ${missing.join(" and ")}.`);
+  } else {
+    log(`   Open them yourself: ${cmds.map((c) => `sudo ufw ${c.join(" ")}`).join(" && ")}`);
+  }
 }
 
 export const ACCESS_PROMPT = [
@@ -541,10 +603,26 @@ export async function runSelfhost(opts, deps) {
 
   if (!opts.skipDns) {
     step(3, "Checking DNS");
-    const warnings = await checkDns(domains, deps);
-    if (warnings.length) for (const w of warnings) log(`   ! ${w}`);
-    else log(Object.values(domains).every(isLocalDomain) ? "   localhost: nothing to check." : "   All three point at this machine.");
+    if (local) log("   localhost: nothing to check.");
+    else {
+      // DNS first: Caddy can only get certificates once all three names point here (GET-1729).
+      const ip = publicIpv4(deps.localAddresses);
+      if (ip) log(`   This server's public IP: ${ip}`);
+      for (;;) {
+        const warnings = await checkDns(domains, deps);
+        if (!warnings.length) { log("   All three point at this machine."); break; }
+        for (const w of warnings) log(`   ! ${w}`);
+        log("");
+        for (const l of dnsRecords(domains, ip)) log(`   ${l}`);
+        if (!interactive || dry) break;
+        log("   New records usually show up within a few minutes.");
+        const a = (await deps.ask("   Enter to check again, c to carry on anyway, q to stop: ")).trim().toLowerCase();
+        if (a === "q") throw new Stop("Stopped. Run this again once the DNS records are in.", 0);
+        if (a === "c") { log("   Carrying on. HTTPS starts working once the records point here."); break; }
+      }
+    }
   }
+  if (!local && deps.platform === "linux") await checkFirewall({ exec, log, ask: deps.ask, interactive, dry });
 
   step(4, mode === "source" ? "Getting the source" : "Writing the stack files");
   if (existsSync(dir) && !existingMode && readdirSync(dir).length) {
@@ -637,7 +715,7 @@ export async function runSelfhost(opts, deps) {
   if (dry) log(`Dry run done. Once started, the owner sign-up link would be:\n  ${link}`);
   else log(ownerBox(link));
   log(`\nLater: npx @useroothq/cli@latest selfhost status --dir ${dir}   ·   npx @useroothq/cli@latest update --dir ${dir}`);
-  if (!dry) log(closingNotes(dir, isLocalDomain(domains.app), domains.mcp));
+  if (!dry) log(closingNotes(dir, isLocalDomain(domains.app), domains.mcp, { appDomain: domains.app, apiDomain: domains.api }));
   say("selfhost_finished");
   return { dir, mode, link, envPath, started: !dry };
 }
