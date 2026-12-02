@@ -20,7 +20,7 @@ import { fileURLToPath } from 'node:url';
 //   · "Expansion" meant an open deal. A portal can hold a priced, named upgrade per account that
 //     nobody has discussed with the customer.
 //
-// None of that needed inventing. It needed reading. So Nous does not compute customer health; it
+// None of that needed inventing. It needed reading. So Root does not compute customer health; it
 // reports the health the customer's own team maintains, and adds the one thing the CRM cannot —
 // what was actually said, and when anyone last spoke to them.
 //
@@ -34,7 +34,7 @@ import { fileURLToPath } from 'node:url';
 // have (verified live, same as the deal `lost_reason` read).
 //
 // Nothing here is written back. Every one of these is the customer's field, in the customer's
-// system, and Nous holding a health fact the CRM does not is exactly the line CLAUDE.md draws.
+// system, and Root holding a health fact the CRM does not is exactly the line CLAUDE.md draws.
 
 /** The canonical, provider-neutral account-health vocabulary. Claims land under these names. */
 export const ACCOUNT_HEALTH_FACTS = [
@@ -84,7 +84,7 @@ export interface Mapping {
 // HubSpot. Custom properties are named by each portal's own ops team, so the names below are
 // generic defaults: a portal without them returns null for each and contributes nothing, which
 // is the intended behaviour and not a failure. A deployment maps its own portal's names with
-// registerAccountHealthMap. Nous Cloud's hosted portals keep their map in the Workspace layer
+// registerAccountHealthMap. Root Cloud's hosted portals keep their map in the Workspace layer
 // (src/cloud/accountHealthMap.ts, GET-761), loaded below when that folder exists.
 //
 // The CS owner is usually an OWNER-referenced picklist, so it resolves through the same owner

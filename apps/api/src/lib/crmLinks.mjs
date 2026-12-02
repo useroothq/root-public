@@ -2,7 +2,7 @@
 // sync (ensureHubspotPortal) and kept on crm_sync_configs; record ids come from the account row
 // (hubspot_company_id) and, for deals, the `deal_hubspot` identifier the sync writes. Everything
 // here degrades to null: a page without the link is fine, a page that fails over it is not.
-import { getHubspotPortal, hubspotRecordUrl } from '@nous/core';
+import { getHubspotPortal, hubspotRecordUrl } from '@useroothq/core';
 
 /** A linker for one workspace: `link('deal', '10000000001')` → URL or null. Null when no portal. */
 export async function hubspotLinker(supabase, workspaceId) {

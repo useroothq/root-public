@@ -102,8 +102,8 @@ test('a part of a long call tells the model which part it is and gives it the su
 
 // ── 2. naming our side ───────────────────────────────────────────────────────
 
-const theo = { ownerName: 'Theo Bramwell', teamNames: ['Theo Bramwell', 'Avery Castellan'], companyName: 'OpenNous' };
-const team = { ownerName: null, teamNames: ['Theo Bramwell', 'Avery Castellan'], companyName: 'OpenNous' };
+const theo = { ownerName: 'Theo Bramwell', teamNames: ['Theo Bramwell', 'Avery Castellan'], companyName: 'Root' };
+const team = { ownerName: null, teamNames: ['Theo Bramwell', 'Avery Castellan'], companyName: 'Root' };
 
 test('the prompt names the teammate instead of "the user"', () => {
   const { prompt } = buildActivitySignalsPrompt({ contactName: 'Sabeline Kroft', type: 'linkedin_message', summary: 'hi Avery', ourSide: theo });
@@ -113,9 +113,9 @@ test('the prompt names the teammate instead of "the user"', () => {
 });
 
 test('with no owner, the prompt lists the team and falls back to the company', () => {
-  assert.equal(ourSideLabel(team), 'the OpenNous team');
+  assert.equal(ourSideLabel(team), 'the Root team');
   assert.match(ourSideRule(team), /\(Theo Bramwell, Avery Castellan\)/);
-  assert.match(ourSideRule(team), /otherwise write "the OpenNous team"/);
+  assert.match(ourSideRule(team), /otherwise write "the Root team"/);
 });
 
 test('the multi-attendee meeting prompt carries the same two rules', () => {
@@ -137,7 +137,7 @@ test('"the user" in a fact becomes the teammate\'s name', () => {
     'Sabeline Kroft found Theo Bramwell through a post in the Lantern Makers forum.');
   assert.equal(
     tidyFactContent("Thaddeus Moorcroft's company previously utilized the user's Inventory Audit service.", team),
-    "Thaddeus Moorcroft's company previously utilized the OpenNous team's Inventory Audit service.");
+    "Thaddeus Moorcroft's company previously utilized the Root team's Inventory Audit service.");
 });
 
 // ── 3. no interpretation ─────────────────────────────────────────────────────

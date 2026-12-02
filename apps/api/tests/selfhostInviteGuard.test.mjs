@@ -1,6 +1,6 @@
 // Self-host (Supabase Auth) with autoconfirm: email_confirmed_at is stamped for any
 // address typed at sign-up, so it proves nothing. Nothing addressed to an email
-// (a team invitation, a pending seat, an imported users row) may be handed over on
+// (a team invitation, an imported users row) may be handed over on
 // the strength of the email alone. Cloud (Clerk) keeps its old behaviour.
 // No network and no database: env patches and a recording fake client.
 import { test } from 'node:test';
@@ -11,7 +11,6 @@ import {
   canBindEmailIdentity,
   canJoinByInvitedEmail,
 } from '../src/lib/authProvider/index.mjs';
-import { claimPendingSeat } from '../src/lib/pendingSeats.mjs';
 import { HAS_CLOUD } from '../src/lib/cloud.mjs';
 
 const USER_ID = '6f1c1d2e-3b4a-4c5d-8e9f-0a1b2c3d4e5f';
@@ -84,68 +83,13 @@ test('email bind onto an existing users row: refused under autoconfirm', async (
   });
 });
 
-// ── Pending seats ───────────────────────────────────────────────────────────
-
-function fakeSeatClient(seat) {
-  const writes = [];
-  const make = (table) => {
-    const b = {
-      select() { return b; },
-      ilike() { return b; },
-      is() { return b; },
-      eq() { return b; },
-      async maybeSingle() { return { data: table === 'pending_seats' ? seat : null, error: null }; },
-      update(patch) { writes.push(['update', table, patch]); return b; },
-      insert(row) { writes.push(['insert', table, row]); return b; },
-      then(resolve) { resolve({ data: null, error: null }); },
-    };
-    return b;
-  };
-  return { client: { from: make }, writes };
-}
-
-const SEAT = {
-  id: 'seat-1', plan_id: 'custom', member_role: 'admin', job_roles: ['ambassador'],
-  workspace_id: 'victim-ws', expires_at: null, person_name: null, company_name: null, company_site: null,
-};
-
-test('pending seat: refused when the email is not proven, nothing written', async () => {
-  const { client, writes } = fakeSeatClient(SEAT);
-  const applied = await claimPendingSeat(
-    client,
-    { email: 'x@y.example', userId: 'u1', teamId: 't1', workspaceId: 'ws1', authUserId: USER_ID },
-    { canClaim: async () => false },
-  );
-  assert.equal(applied, null);
-  assert.deepEqual(writes, []);
-});
-
-test('pending seat: supabase autoconfirm refuses by default', async () => {
-  await withEnv(SUPABASE_AUTOCONFIRM, async () => {
-    const { client, writes } = fakeSeatClient(SEAT);
-    const applied = await claimPendingSeat(client, { email: 'x@y.example', userId: 'u1', teamId: 't1', workspaceId: 'ws1', authUserId: USER_ID });
-    assert.equal(applied, null);
-    assert.deepEqual(writes, []);
-  });
-});
-
-test('pending seat: clerk still claims by email (Cloud unchanged)', async () => {
-  await withEnv({ AUTH_PROVIDER: 'clerk' }, async () => {
-    const { client, writes } = fakeSeatClient(SEAT);
-    const applied = await claimPendingSeat(client, { email: 'x@y.example', userId: 'u1', teamId: 't1', workspaceId: 'ws1' });
-    assert.equal(applied?.plan_id, 'custom');
-    assert.equal(applied?.workspace_id, 'victim-ws');
-    assert.ok(writes.some(([op, table]) => op === 'update' && table === 'pending_seats'));
-  });
-});
-
 // ── The join command shown in Settings → Team ───────────────────────────────
 
 test('join command: Cloud unchanged; self-host names its own API', async () => {
   const { joinCommand } = await import('../src/routes/api/teams.mjs');
-  assert.equal(joinCommand('tj_abc', { selfHosted: false }), 'npx @opennous/cli join tj_abc');
+  assert.equal(joinCommand('tj_abc', { selfHosted: false }), 'npx @useroothq/cli join tj_abc');
   assert.equal(
     joinCommand('tj_abc', { selfHosted: true, apiBase: () => 'https://api.example.org' }),
-    'npx @opennous/cli join tj_abc --url https://api.example.org',
+    'npx @useroothq/cli join tj_abc --url https://api.example.org',
   );
 });

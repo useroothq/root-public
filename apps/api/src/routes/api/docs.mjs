@@ -1,4 +1,4 @@
-// /api/docs — everything the agent has written down, as a wiki (GET-197).
+// /api/docs — everything the agent has written down (GET-197), read in Artifacts > Pages (GET-1379).
 //
 // Documents are their own objects now (packages/core/src/db/documents.ts): filed in a tree of
 // accounts and reports, carrying their evidence, their links and their versions. This router
@@ -10,9 +10,9 @@
 
 import { Router } from 'express';
 import {
-  getSupabaseClient, documentTree, listDocuments, getDocument, searchDocuments,
-  renameDocument, editDocumentSection, deleteDocument, labelEntities, DOCUMENT_KINDS,
-} from '@nous/core';
+  getSupabaseClient, listDocuments, getDocument,
+  renameDocument, editDocumentSection, reviseDocumentMarkdown, deleteDocument, labelEntities, DOCUMENT_KINDS,
+} from '@useroothq/core';
 import { verifySupabaseAuth } from '../../middleware/supabaseAuth.mjs';
 import { viewerVisibleAccountSet } from '../../lib/visibility.mjs';
 
@@ -46,29 +46,12 @@ function withWorkspace(handler) {
   };
 }
 
-// GET /api/docs/tree?workspaceId= — the sidebar: accounts (with their people) and reports.
-docsRouter.get('/tree', verifySupabaseAuth, withWorkspace(async (req, res, supabase) => {
-  const visible = await visibilityFor(supabase, req);
-  // Pages is the reports index; account- and person-scoped documents live on those records.
-  const tree = await documentTree(supabase, req.workspaceId, { visible, workspaceOnly: true });
-  return res.json({ tree });
-}));
-
-// GET /api/docs/search?workspaceId=&q= — passages, not titles.
-docsRouter.get('/search', verifySupabaseAuth, withWorkspace(async (req, res, supabase) => {
-  const q = String(req.query.q ?? '').trim();
-  if (!q) return res.json({ results: [] });
-  const visible = await visibilityFor(supabase, req);
-  const hits = await searchDocuments(supabase, req.workspaceId, q, { limit: 20 });
-  const results = hits.filter(h => !h.document.subject_entity_id || visible(h.document.subject_entity_id));
-  const labels = await labelEntities(supabase, req.workspaceId, results.map(h => h.document.subject_entity_id).filter(Boolean));
-  return res.json({
-    results: results.map(h => ({ ...h, subject: h.document.subject_entity_id ? labels.get(h.document.subject_entity_id) ?? null : null })),
-  });
-}));
+// The Pages view's own reads (GET /api/docs/tree, GET /api/docs/search) are gone with it (GET-1379):
+// pages live in Artifacts, which lists them with GET /api/docs and reads one with GET /api/docs/:id.
 
 // GET /api/docs?workspaceId=&subject=&kind=&series=&cadence=&since= — a flat, filtered list.
-// What an account page asks for ("the documents about this account").
+// What an account page asks for ("the documents about this account"), and Artifacts > Pages (every
+// page agents and workflows wrote, by kind).
 docsRouter.get('/', verifySupabaseAuth, withWorkspace(async (req, res, supabase) => {
   const visible = await visibilityFor(supabase, req);
   const subject = String(req.query.subject ?? '').trim();
@@ -84,10 +67,24 @@ docsRouter.get('/', verifySupabaseAuth, withWorkspace(async (req, res, supabase)
   });
   const shown = docs.filter(d => !d.subject_entity_id || visible(d.subject_entity_id));
   const labels = await labelEntities(supabase, req.workspaceId, shown.map(d => d.subject_entity_id).filter(Boolean));
+  const authors = await authorsOf(supabase, shown.map(d => d.author_user_id));
   return res.json({
-    docs: shown.map(d => ({ ...d, subject: d.subject_entity_id ? labels.get(d.subject_entity_id) ?? null : null })),
+    docs: shown.map(d => ({ ...d, subject: d.subject_entity_id ? labels.get(d.subject_entity_id) ?? null : null, author: authors.get(d.author_user_id) ?? null })),
   });
 }));
+
+/**
+ * Who wrote each page (GET-1386), for Created by in Artifacts: the person whose agent saved it or whose
+ * workflow wrote it, as { id, name, avatar }. No author on file: blank, never a guess.
+ */
+export async function authorsOf(supabase, ids) {
+  const want = [...new Set(ids.filter(Boolean))];
+  const out = new Map();
+  if (!want.length) return out;
+  const { data } = await supabase.from('users').select('id, name, email, profile_picture_url').in('id', want);
+  for (const u of data ?? []) out.set(u.id, { id: u.id, name: u.name || u.email || 'Someone', avatar: u.profile_picture_url ?? null });
+  return out;
+}
 
 // GET /api/docs/:id?workspaceId= — the document, its evidence, its links, its versions.
 docsRouter.get('/:id', verifySupabaseAuth, withWorkspace(async (req, res, supabase) => {
@@ -127,7 +124,7 @@ async function loadManaged(supabase, req, res) {
   return detail;
 }
 
-// PATCH /api/docs/:id { workspaceId, title } — the one edit a read-only document takes.
+// PATCH /api/docs/:id { workspaceId, title } | { section, body } | { body_md } — rename, fix a section, or edit the page.
 docsRouter.patch('/:id', verifySupabaseAuth, withWorkspace(async (req, res, supabase) => {
   if (!(await loadManaged(supabase, req, res))) return;
 
@@ -145,6 +142,21 @@ docsRouter.patch('/:id', verifySupabaseAuth, withWorkspace(async (req, res, supa
       // "This section is a chart" is a real answer, not a 500 — see editDocumentSection.
       if (m === 'section_has_blocks') return res.status(400).json({ error: 'section_has_blocks', message: 'That section is built from blocks and cannot be edited as text.' });
       if (m === 'section_not_found') return res.status(404).json({ error: 'section_not_found' });
+      throw err;
+    }
+  }
+
+  // THE WHOLE PAGE as Markdown (GET-1386): Edit in Artifacts > Pages' side panel. A new version, the
+  // old text kept; a report built from blocks refuses, as a section edit does.
+  if (typeof req.body?.body_md === 'string') {
+    try {
+      const doc = await reviseDocumentMarkdown(supabase, req.workspaceId, req.params.id, req.body.body_md);
+      if (!doc) return res.status(404).json({ error: 'not_found' });
+      return res.json({ doc });
+    } catch (err) {
+      const m = String(err?.message ?? err);
+      if (m === 'section_has_blocks') return res.status(400).json({ error: 'section_has_blocks', message: 'This is a report built from blocks and cannot be edited as text.' });
+      if (m === 'empty') return res.status(400).json({ error: 'body_required', message: 'Write something first.' });
       throw err;
     }
   }

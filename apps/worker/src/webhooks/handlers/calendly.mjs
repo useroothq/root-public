@@ -7,7 +7,7 @@
 // supplied to Calendly at subscription time. Replay window: 5 minutes.
 
 import crypto from 'crypto';
-import { getSupabaseClient } from '@nous/core';
+import { getSupabaseClient } from '@useroothq/core';
 import { decrypt } from '../../utils/encryption.mjs';
 import { logActivity } from '../../utils/activity.mjs';
 import { resolveContact } from '../../utils/resolveContact.mjs';

@@ -226,9 +226,9 @@ export function joinWeekDeals(
 /**
  * Open deals that need a nudge, Home's "deals at risk", by the SAME rule as the Pipeline page's At
  * risk view so the two numbers agree: the last activity is known and `quietDays` or more old, or
- * a Nous deal-health score below `healthBelow` where the row carries one. A deal with no activity
+ * a Root deal-health score below `healthBelow` where the row carries one. A deal with no activity
  * on record is NOT counted as quiet: that is "never worked", a different flag (dealSignals), and
- * counting it here would fill Home with every CRM deal Nous has no conversation for. Only the rows
+ * counting it here would fill Home with every CRM deal Root has no conversation for. Only the rows
  * passed in are read; the caller hands over the open deals already in the viewer's scope.
  */
 export function dealsAtRisk(

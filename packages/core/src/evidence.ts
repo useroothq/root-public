@@ -20,25 +20,25 @@
 /** The connected system a record came from, named the way a person would say it. */
 const SYSTEM_LABELS: Record<string, string> = {
   gmail: 'Gmail', google_calendar: 'Calendar', calendar: 'Calendar',
-  fireflies: 'Fireflies', fathom: 'Fathom', recall: 'OpenNous', granola: 'Granola', fellow: 'Fellow', ringcentral: 'RingCentral',
+  fireflies: 'Fireflies', fathom: 'Fathom', recall: 'Root', granola: 'Granola', wispr: 'Wispr Flow', fellow: 'Fellow', ringcentral: 'RingCentral',
   linkedin: 'LinkedIn', slack: 'Slack',
   hubspot: 'HubSpot', salesforce: 'Salesforce', apollo: 'Apollo', close: 'Close',
   instantly: 'Instantly', smartlead: 'Smartlead', heyreach: 'HeyReach', lemlist: 'Lemlist',
   attio: 'Attio', pipedrive: 'Pipedrive', calendly: 'Calendly', cal_com: 'Cal.com',
   notion: 'Notion', airtable: 'Airtable', rb2b: 'RB2B',
   agent: 'Agent', user: 'Manual', import: 'Import', csv: 'CSV', system: 'System',
-  // The unknown-provenance markers a CRM backfill leaves behind. They are Nous's
+  // The unknown-provenance markers a CRM backfill leaves behind. They are Root's
   // own derivation, not a system a person would recognise — never surface the
   // raw 'v1_compat' string to a reader. Keep in sync with UNKNOWN_PROVENANCE_SOURCES
   // in services/crmProvenance.ts.
-  v1_compat: 'Nous', v1_backfill: 'Nous',
-  // Our own re-extraction pass over material already ingested. It is Nous deriving, not a
+  v1_compat: 'Root', v1_backfill: 'Root',
+  // Our own re-extraction pass over material already ingested. It is Root deriving, not a
   // system a reader would recognise — "Reextract · Reextract · 6 facts" told them nothing.
-  reextract: 'Nous', re_extract: 'Nous', extraction: 'Nous',
+  reextract: 'Root', re_extract: 'Root', extraction: 'Root',
 };
 
 export function systemLabel(source?: string | null): string {
-  if (!source) return 'Nous';
+  if (!source) return 'Root';
   return SYSTEM_LABELS[source] ?? (source.charAt(0).toUpperCase() + source.slice(1).replace(/_/g, ' '));
 }
 
@@ -88,7 +88,7 @@ const PROPERTY_SCORES: [RegExp, number][] = [
 
 // Some systems carry more human signal than others, whatever the property says.
 export const SOURCE_BONUS: Record<string, number> = {
-  Fireflies: 12, Fathom: 12, Granola: 12, Fellow: 12, RingCentral: 12,   // call recorders — they carry the call
+  Fireflies: 12, Fathom: 12, Granola: 12, 'Wispr Flow': 12, Fellow: 12, RingCentral: 12,   // call recorders — they carry the call
   Gmail: 8, LinkedIn: 8, Slack: 6,
   HubSpot: 2, Salesforce: 2, Attio: 2, Pipedrive: 2, Close: 2,
   Agent: 2, Manual: 4,

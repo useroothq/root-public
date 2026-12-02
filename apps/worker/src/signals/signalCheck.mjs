@@ -9,7 +9,7 @@
 // call, on a stronger model, with the account brief and the text they came from: each is kept,
 // rewritten (sentence, chip or category) or dropped. Only deal signals are checked; a part with none
 // costs nothing. A failed check keeps every signal as the extractor wrote it.
-import { CLAIM_CATEGORY_KEYS, insightBoardModel } from '@nous/core';
+import { CLAIM_CATEGORY_KEYS, insightBoardModel } from '@useroothq/core';
 import { createMessage, parseJsonArray } from '../lib/llm.mjs';
 import { accountBriefBlock } from './accountBrief.mjs';
 

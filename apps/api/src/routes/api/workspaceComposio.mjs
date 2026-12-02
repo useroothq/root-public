@@ -14,7 +14,7 @@
  */
 
 import { Router } from 'express';
-import { getSupabaseClient } from '@nous/core';
+import { getSupabaseClient } from '@useroothq/core';
 import { getComposioClient } from '../../providers/composio.mjs';
 import { encryptValue } from '../../providers/crypto.mjs';
 import { workerBaseUrl } from '../../providers/webhooks.mjs';
@@ -98,7 +98,7 @@ workspaceComposioRouter.post('/', async (req, res) => {
       const found = existing.find((i) => (i.toolkit?.slug || i.toolkitSlug) === slug);
       if (found) { authIds[column] = found.id || found.nanoId; continue; }
       try {
-        const cfg = await composio.authConfigs.create(slug, { name: `nous-${slug}`, type: 'use_composio_managed_auth' });
+        const cfg = await composio.authConfigs.create(slug, { name: `root-${slug}`, type: 'use_composio_managed_auth' });
         authIds[column] = cfg?.id || cfg?.nanoId || cfg?.authConfigId || null;
       } catch (e) {
         console.error(`[composio config] create ${slug} failed:`, e.message);

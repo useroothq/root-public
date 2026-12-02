@@ -1,36 +1,25 @@
-// Accounts — the companies list, the same on every plan. On the workspace plans the deal views
-// moved to their own pages (Pipeline, Customers), so this page is the record list only; the API
-// plan used to render a list of its own (GET-634) and now gets this one too.
-import { Navigate, useNavigate, useSearchParams } from "react-router-dom";
+// Companies: the companies list, the same on every plan. It is the record list only; an old
+// ?view= (the deal and customer views) is ignored.
+import { useLocation, useNavigate } from "react-router-dom";
+import { COMPANY_PARAM, isPersonalList } from "@/components/shell/spaces";
 import AccountsList from "@/components/account/AccountsList";
-import { usePlan } from "@/hooks/usePlan";
-import { isApiTier } from "@/config/plans";
 import { recordNavState } from "@/components/record/listOrder";
-import { HAS_CLOUD } from "@/lib/cloud";
-
-// Where an old /accounts?view=… bookmark lives now. Those pages are the Workspace layer's.
-const MOVED: Record<string, string> = {
-  sales_pipeline: "/pipeline",
-  handoff: "/pipeline?view=handoff",
-  customer_success: "/customers",
-};
 
 export default function AccountsIndex() {
   const navigate = useNavigate();
-  const [params] = useSearchParams();
-  const { plan } = usePlan();
-  const api = isApiTier(plan);
-  const moved = !api && HAS_CLOUD ? MOVED[params.get("view") ?? ""] : undefined;
-  if (moved) return <Navigate to={moved} replace />;
+  const { search } = useLocation();
 
+  // A Company Brain record keeps its space (GET-1147): the personal page is shaped by who the
+  // account is to you, the Company Brain one stays as it is. Its prev/next order keeps it too.
+  const suffix = isPersonalList(search) ? "" : `?${COMPANY_PARAM}`;
   const openCompany = (id: string, name?: string, order?: string[]) => {
     if (!id) return;
-    const path = `/accounts/${id}`;
-    navigate(path, { state: { ...(name ? { accountName: name } : {}), ...recordNavState(order ?? [], path) } });
+    const path = `/companies/${id}${suffix}`;
+    navigate(path, { state: { ...(name ? { accountName: name } : {}), ...recordNavState((order ?? []).map((p) => `${p}${suffix}`), path) } });
   };
   return (
     <div className="h-full flex flex-col bg-background overflow-hidden">
-      <AccountsList onOpen={openCompany} only={["accounts"]} />
+      <AccountsList onOpen={openCompany} only={["accounts"]} personal={isPersonalList(search)} company={!isPersonalList(search)} />
     </div>
   );
 }

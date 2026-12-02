@@ -1,7 +1,7 @@
 -- Identity matching is exact-value, so an identifier stored in the wrong shape can
 -- never match the same identifier stored in the right shape.
 --
--- `normaliseIdentifier()` in @nous/core is correct and has been all along — it
+-- `normaliseIdentifier()` in @northstar/core is correct and has been all along — it
 -- lowercases emails and domains and canonicalises a LinkedIn URL to
 -- https://www.linkedin.com/in/<handle>. It just isn't the only way in. Five call
 -- sites insert into entity_identifiers directly and skip it, and the result is
@@ -51,7 +51,7 @@ END;
 $$;
 
 COMMENT ON FUNCTION normalise_identifier(text, text) IS
-  'Canonical form of an identifier value, by kind. Mirrors normaliseIdentifier() in @nous/core. Applied by a BEFORE INSERT OR UPDATE trigger so no write path can bypass it.';
+  'Canonical form of an identifier value, by kind. Mirrors normaliseIdentifier() in @northstar/core. Applied by a BEFORE INSERT OR UPDATE trigger so no write path can bypass it.';
 
 CREATE OR REPLACE FUNCTION entity_identifiers_normalise()
 RETURNS trigger

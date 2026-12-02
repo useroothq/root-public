@@ -3,7 +3,7 @@
 // reopened a cap we had already measured as spent.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { CREDIT_SCALE } from '@nous/core';
+import { CREDIT_SCALE } from '@useroothq/core';
 import { mayReadWorkspace, noteCreditsSpent, forgetCreditGate, HARD_CAP_NEAR_CREDITS } from '../src/lib/creditGate.mjs';
 import { readWorkspace, RECHECK_EVERY } from '../src/workers/emailThreadsDaily.mjs';
 

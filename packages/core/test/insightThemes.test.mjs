@@ -10,7 +10,7 @@
 //
 // These tests pin the invariants, not the wording of a prompt.
 //
-// Run: pnpm --filter @nous/core build && node --test packages/core/test/insightThemes.test.mjs
+// Run: pnpm --filter @useroothq/core build && node --test packages/core/test/insightThemes.test.mjs
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

@@ -4,7 +4,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { accountLine, anySyncing, progressTitle, shortAgo, sourceStatus, syncPercent, syncedLabel } from "../src/components/integrations/sourceCardModel.ts";
+import { accountLine, anySyncing, backfillLabel, backfillLeft, progressTitle, shortAgo, sourceStatus, syncPercent, syncedLabel } from "../src/components/integrations/sourceCardModel.ts";
 
 const NOW = Date.parse("2026-10-03T12:00:00Z");
 const before = (ms: number) => new Date(NOW - ms).toISOString();
@@ -46,7 +46,7 @@ test("the account line: the connection's name, who connected a shared one, else 
   assert.equal(accountLine({ name: "HubSpot", scope: "company", owner_name: "Theo", provider: { display_name: "HubSpot" } }), "connected by Theo");
   assert.equal(accountLine({ name: "HubSpot", scope: "company", is_mine: true, owner_name: "Theo", provider: { display_name: "HubSpot" } }), "connected by you");
   assert.equal(accountLine({ name: "Prod portal", scope: "company", owner_name: "Ana", provider: { display_name: "HubSpot" } }), "Prod portal · connected by Ana");
-  assert.equal(accountLine({ name: "Slack", scope: "company", provider: { display_name: "Slack" } }, "Opennous"), "Everyone in Opennous");
+  assert.equal(accountLine({ name: "Slack", scope: "company", provider: { display_name: "Slack" } }, "Root"), "Everyone in Root");
 });
 
 test("sync progress: the percent, the poll switch and the bar's tooltip", () => {
@@ -63,4 +63,18 @@ test("sync progress: the percent, the poll switch and the bar's tooltip", () => 
   assert.equal(anySyncing([{ is_verified: true }, { is_verified: true, sync_progress: null }]), false);
   assert.equal(anySyncing([{ is_verified: false, sync_progress: running }]), false);
   assert.equal(anySyncing([]), false);
+});
+
+test("the backfill line says the percent, or that nothing was filed, and nothing for other tools", () => {
+  assert.equal(backfillLabel({ percent: 100, read: 28, total: 28 }), "Backfill 100%");
+  assert.equal(backfillLabel({ percent: 0, read: 0, total: 9 }), "Backfill 0%");
+  assert.equal(backfillLabel({ percent: 0, read: 0, total: 0 }), "Nothing to read");
+  assert.equal(backfillLabel(null), null);
+});
+
+test("the command is offered only while something is left to read", () => {
+  assert.equal(backfillLeft({ percent: 99, read: 99, total: 100 }), true);
+  assert.equal(backfillLeft({ percent: 100, read: 28, total: 28 }), false);
+  assert.equal(backfillLeft({ percent: 0, read: 0, total: 0 }), false);
+  assert.equal(backfillLeft(null), false);
 });

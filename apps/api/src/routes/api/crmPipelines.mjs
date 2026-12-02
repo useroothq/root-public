@@ -16,7 +16,7 @@
 // "pipelines" in this codebase and a third would be one too many.
 
 import { Router } from 'express';
-import { getSupabaseClient } from '@nous/core';
+import { getSupabaseClient } from '@useroothq/core';
 import { verifySupabaseAuth } from '../../middleware/supabaseAuth.mjs';
 import { resolveViewerOwner } from '../../lib/ownerScope.mjs';
 import { listCrmPipelines } from '../../lib/crmPipelines.mjs';

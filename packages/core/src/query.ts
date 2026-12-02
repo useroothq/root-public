@@ -6,6 +6,7 @@ import { loadMessageViewer, redactObservationRowsForViewer, filterDerivedForView
 import { getInternalEntityIds } from './db/teamMembers.js';
 import { getPersonalEntityIds, getProductUserEntityIds } from './db/relationship.js';
 import { isOurSideClaim } from './db/claimCategories.js';
+import { inBook, readContextBook } from './policy/visibility.js';
 
 // runQuery() — the corpus-query engine behind POST /v2/query.
 //
@@ -204,6 +205,23 @@ async function resolveEntityNames(
   return nameByEntity;
 }
 
+/**
+ * A hit worth showing for a facts search (GET-1297). Found ONLY by same-account expansion means it
+ * did not match the question ("objection" returned "Started working on Root on 28 June"). A stored
+ * document (the ICP written at onboarding, a doc_type note) and the system's own identity notes are
+ * not facts. Pure.
+ */
+export function isSearchableFact(h: { arms?: Record<string, unknown>; value?: unknown }): boolean {
+  const arms = Object.keys(h.arms ?? {});
+  if (arms.length && arms.every(a => a === 'expansion')) return false;
+  const v = (h.value ?? {}) as { content?: string; source?: string; metadata?: Record<string, unknown> };
+  const m = v.metadata ?? {};
+  if (m.doc_type || m.flag || v.source === 'identity_resolution' || m.category_raw === 'Data Quality') return false;
+  const content = String(v.content ?? '').trim();
+  if (/^#{1,3} /.test(content) && content.length > 400) return false;   // a whole document, not one fact
+  return content !== '';
+}
+
 // Facts-corpus query — hybrid search over note.* claims (cross-account fact search, GET-1056):
 // keywords + names + the question's date window + same-account expansion, fused with the
 // semantic arm when embeddings are available (hybridSearch.ts). scope.facts routes here. Returns
@@ -230,7 +248,8 @@ async function runFactsQuery(
   const res = await hybridSearchClaims(supabase, workspaceId, question, {
     limit: FACTS_FETCH_CAP, armLimit: 200, readContext: ctx,
   });
-  const factHits = res.hits;
+  const book = await readContextBook(supabase, ctx);
+  const factHits = res.hits.filter(h => inBook(book, h.entity_id) && isSearchableFact(h));
   if (!factHits.length) return empty;
 
   const names = await resolveEntityNames(supabase, workspaceId, [...new Set(factHits.map(h => h.entity_id))]);
@@ -320,10 +339,11 @@ export async function runQuery(
     // The structured path filters at the DB (see fetchScopeObservations).
     if (ownerScoped(ctx)) {
       const ids = semantic.map(o => o.id);
-      const { data: owners } = await supabase
+      const { data: owners, error: ownersError } = await supabase
         .from('observations').select('id, owner_user_id').in('id', ids);
       const ownerById = new Map((owners ?? []).map(r => [r.id, r.owner_user_id]));
-      semantic = semantic.filter(o => rawVisible(ownerById.get(o.id), ctx));
+      // Fail closed (GET-1269): a lookup that errored, or a row it did not return, is unknown, not shared.
+      semantic = ownersError ? [] : semantic.filter(o => ownerById.has(o.id) && rawVisible(ownerById.get(o.id), ctx));
     }
     rows = semantic;
     matched = semantic.length;
@@ -332,6 +352,14 @@ export async function runQuery(
     rows = await fetchScopeObservations(supabase, workspaceId, scope, broadLimit, ctx);
     matched = rows.length;
     mode = 'structured';
+  }
+
+  // ── 1.4 The account dial (GET-1060) ──────────────────────────────────────
+  // The owner filter above leaves unowned rows in, and those can sit on any account.
+  const book = await readContextBook(supabase, ctx);
+  if (book) {
+    rows = rows.filter(r => inBook(book, r.entity_id));
+    matched = rows.length;
   }
 
   // ── 1.5 Message privacy (GET-244) ────────────────────────────────────────

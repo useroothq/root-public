@@ -5,32 +5,38 @@ import { freshAccessToken } from "@/lib/freshToken";
 import { PREVIEW } from "@/lib/preview";
 
 export type ContextKind = "reference" | "instructions" | "icp" | "about";
-export type ContextVisibility = "boxes" | "workspace" | "operators";
-export const VISIBILITY_LABEL: Record<ContextVisibility, string> = { boxes: "Only me", operators: "Operators", workspace: "Everyone" };
+export type ContextVisibility = "boxes" | "workspace" | "operators" | "people";
+export const VISIBILITY_LABEL: Record<ContextVisibility, string> = { boxes: "Only me", people: "Specific people", operators: "Operators", workspace: "Everyone" };
+/** The teams a document can be shared with: the GTM roles people hold. */
+export const TEAMS: { value: string; label: string }[] = [{ value: "sales", label: "Sales" }, { value: "account_executive", label: "Account executives" }, { value: "sdr", label: "SDRs" }, { value: "customer_success", label: "Customer success" }, { value: "revops", label: "RevOps" }, { value: "marketing", label: "Marketing" }];
+import { readersOf, type DocPerson } from "./docReaders.ts";
+import { isCompetitorPage } from "./brain.ts";
+/** A workflow that writes to a Wiki page (GET-1184): keeps it current (live) or adds to it. */
+export type PageWriter = { id: string; name: string; mode: "live" | "adds"; enabled: boolean; on: string[]; last_run_at: string | null };
+export { readersOf, type DocPerson };
 export type ContextBlock = { id: string; title: string; body: string };
 export type ContextFile = { id: string; title: string; body: string; document_id: string | null; kind?: ContextKind };
 // A file saved once for the workspace. `boxes` are the RevBox tags this viewer can see; `hidden_boxes`
 // counts tags on boxes they cannot open. Both are empty without RevBoxes.
 export type LibraryFile = ContextFile & {
-  kind: ContextKind; visibility: ContextVisibility; folder?: string | null; created_by: string; updated_at: string; icp_marked_at: string | null;
+  kind: ContextKind; visibility: ContextVisibility; created_at?: string; folder?: string | null; shared_user_ids?: string[]; shared_roles?: string[]; access_label?: string; readers?: string[]; writers?: PageWriter[]; created_by: string; updated_at: string; icp_marked_at: string | null;
   boxes: { id: string; name: string; shared: boolean }[]; hidden_boxes: number; can_edit: boolean;
 };
 export type ContextLibraryData = {
-  files: LibraryFile[]; icp_file_id: string | null; about_file_id?: string | null; is_admin: boolean;
+  files: LibraryFile[]; members?: DocPerson[]; icp_file_id: string | null; about_file_id?: string | null; is_admin: boolean;
   boxes: { id: string; name: string; shared: boolean; access: "owner" | "editor" | "viewer"; blocks: ContextBlock[] }[];
 };
 /** One version of a context file (GET-1038): its text then, who wrote it, and the change note. */
 export type ContextVersion = {
   id: string; file_id: string; title: string; kind: string; body: string;
-  author_kind: "person" | "opennous" | "repo"; author: string; changelog: string | null; git_sha: string | null; created_at: string;
+  author_kind: "person" | "root" | "repo"; author: string; changelog: string | null; git_sha: string | null; created_at: string;
 };
-/** A file as the sidebar's tree and the explorer list it (GET-1082). `living` is a file OpenNous keeps; `off`, one switched off. */
-export type KnowledgeRow = { key: string; title: string; href: string; type: string; updated?: string | null; off?: boolean; living?: boolean; error?: string | null };
+/** A file as the sidebar's tree and the explorer list it (GET-1082). `living` is a file Root keeps; `off`, one switched off. */
+export type KnowledgeRow = { key: string; title: string; href: string; type: string; updated?: string | null; created?: string | null; createdBy?: string | null; creator?: DocPerson | null; readers?: DocPerson[]; canEdit?: boolean; writers?: PageWriter[]; off?: boolean; living?: boolean; error?: string | null };
 type LivingRow = { key: string; title: string; enabled: boolean; file_id: string | null; last_run_at?: string | null; last_error?: string | null };
-export const KNOWLEDGE_PATH = "/knowledge";
-/** Documents is only what operators pushed; everything OpenNous and the library hold is Intelligence (GET-1119). */
-export const INTELLIGENCE_PATH = `${KNOWLEDGE_PATH}?view=intelligence`;
-/** The Playbooks folder: the ICP, then the files OpenNous keeps. `pages` are the ones that open as a page (Cloud). */
+/** The Wiki (GET-1183, "Documents" at /knowledge until then; old links redirect). */
+export const KNOWLEDGE_PATH = "/wiki";
+/** The Playbooks folder: the ICP, then the files Root keeps. `pages` are the ones that open as a page (Cloud). */
 export function playbookRows(files: LibraryFile[], living: LivingRow[], pages: readonly string[]): KnowledgeRow[] {
   const icp = files.find((f) => f.kind === "icp");
   const icpHref = pages.includes("icp") ? `${KNOWLEDGE_PATH}?page=icp` : icp ? `${KNOWLEDGE_PATH}?file=${icp.id}` : null;
@@ -43,15 +49,28 @@ export function playbookRows(files: LibraryFile[], living: LivingRow[], pages: r
     })),
   ];
 }
+/** Pages Root keeps about you and your company (GET-1174) live in Settings (About you, Company),
+ *  not among documents: the Profiles folder and the About us file. */
+export const SELF_PAGE_FOLDER = "Profiles";
+export const COMPETITOR_FOLDER = "Competitors";
+// A competitor page is shown only in the GTM Brain's Competitors (GET-1409), never in Artifacts > Pages.
+export { isCompetitorPage };
+// The pages Root keeps (About us, About you) live in Settings, competitors in the GTM Brain: not in Pages.
+export const isSelfPage = (f: Pick<LibraryFile, "kind" | "folder">) => f.kind === "about" || f.folder === SELF_PAGE_FOLDER || isCompetitorPage(f);
 /** The Library folder: every file that is not already in Playbooks. */
 export function libraryRows(files: LibraryFile[], living: LivingRow[]): KnowledgeRow[] {
   const kept = new Set(living.map((f) => f.file_id));
-  return files.filter((f) => f.kind !== "icp" && !kept.has(f.id) && !f.folder).map(row);
+  return files.filter((f) => f.kind !== "icp" && !kept.has(f.id) && !f.folder && !isSelfPage(f)).map(row);
 }
 /** The folders operators push documents into (GET-1117), as far as this viewer may see them. */
-export function pushedFolders(files: LibraryFile[]): { name: string; rows: KnowledgeRow[] }[] {
-  const names = [...new Set(files.flatMap((f) => (f.folder ? [f.folder] : [])))].sort();
-  return names.map((name) => ({ name, rows: files.filter((f) => f.folder === name).map(row) }));
+export function pushedFolders(files: LibraryFile[], people: DocPerson[] = []): { name: string; rows: KnowledgeRow[] }[] {
+  const byId = new Map(people.map((p) => [p.id, p]));
+  const names = [...new Set(files.flatMap((f) => (f.folder && !isSelfPage(f) ? [f.folder] : [])))].sort();
+  return names.map((name) => ({ name, rows: files.filter((f) => f.folder === name && !isSelfPage(f)).map((f) => ({
+    ...row(f), type: f.access_label ?? VISIBILITY_LABEL[f.visibility], created: f.created_at ?? null,
+    createdBy: byId.get(f.created_by)?.name ?? null, creator: byId.get(f.created_by) ?? null, canEdit: f.can_edit, writers: f.writers ?? [],
+    readers: f.readers ? f.readers.flatMap((id) => byId.get(id) ?? []) : readersOf(f, people),
+  })) }));
 }
 const row = (f: LibraryFile): KnowledgeRow => ({
   key: f.id, title: f.title, href: `${KNOWLEDGE_PATH}?file=${f.id}`, updated: f.updated_at,
@@ -78,7 +97,7 @@ export async function knowledgeRequest<T>(workspaceId: string, token: string, pa
     ...init, headers: {
       "Content-Type": "application/json", Authorization: `Bearer ${(await freshAccessToken()) ?? token}`,
       // The preview's mock API plays two people (the visual tests' member view).
-      ...(PREVIEW ? { "X-Preview-User": localStorage.getItem("nous.preview.role") === "member" ? "u2" : "u1" } : {}), ...init.headers,
+      ...(PREVIEW ? { "X-Preview-User": localStorage.getItem("root.preview.role") === "member" ? "u2" : "u1" } : {}), ...init.headers,
     },
   });
   const body = await res.json().catch(() => ({}));

@@ -1,7 +1,7 @@
 // Closed-deal import — normalising what the caller gave us.
 //
 // This is the one path a workspace WITHOUT a CRM has for getting real closed deals into
-// Nous, so it is also the only way such a workspace ever gets an amount or a win date. It
+// Root, so it is also the only way such a workspace ever gets an amount or a win date. It
 // used to accept a bare domain and throw everything else away, stamping every imported deal
 // with `now()` — so a year of history landed on today, every win read as closing this
 // morning, and no money entered the system at all.

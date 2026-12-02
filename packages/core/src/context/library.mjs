@@ -5,13 +5,14 @@
 // Who sees a file:
 //   - visibility 'workspace': every workspace member;
 //   - visibility 'operators': workspace owners and admins only (GET-1117);
+//   - visibility 'people': the people and teams (GTM roles) it names, its creator, and admins (GET-1125);
 // `folder` is where a pushed document shows in Documents: Initiatives, Strategy, Objections, whatever the
-// operator names. A pushed document is OpenNous's copy to read: its source stays in the company's repo,
+// operator names. A pushed document is Root's copy to read: its source stays in the company's repo,
 // and pushing again makes a new version. It never syncs back.
 //   - visibility 'boxes' (the default): its creator, and on Cloud the people who can open a RevBox
 //     it is tagged to. Without RevBoxes (the open-source build) nothing is tagged, so it is the
 //     creator's alone: "Private" in the app.
-// RevBox tags are Cloud's (revbox_context_links, @nous/core/cloud revboxes/contextLibrary.mjs): it
+// RevBox tags are Cloud's (revbox_context_links, @useroothq/core/cloud revboxes/contextLibrary.mjs): it
 // registers them with registerContextBoxes, and every read and write here asks them through it.
 // A file that is a linked document is also subject to the document's own visibility, which the API
 // checks on read.
@@ -20,16 +21,18 @@
 // GET-1036) follows the same rules: who we are and what we have, read wherever the system needs to
 // know what we sell (the API mirrors it into the workspace's positioning foundation).
 
+import { retiredContextFileIds } from '../services/objections.mjs';
+
 export const CONTEXT_KINDS = ['reference', 'instructions', 'icp', 'about'];
 // The designated files: one each per workspace, shared with the workspace, admins only. The
 // visibility_before_icp and icp_marked_at columns serve both.
 export const MARKED_KINDS = ['icp', 'about'];
 const MARK_NAME = { icp: 'ICP', about: 'About us' };
 const marked = (kind) => MARKED_KINDS.includes(kind);
-export const CONTEXT_VISIBILITY = ['boxes', 'workspace', 'operators'];
+export const CONTEXT_VISIBILITY = ['boxes', 'workspace', 'operators', 'people'];
 
 const MAX_BODY = 262144;
-const FILE_COLS = 'id, workspace_id, title, kind, body, document_id, visibility, visibility_before_icp, created_by, updated_by, icp_marked_at, created_at, updated_at, folder';
+const FILE_COLS = 'id, workspace_id, title, kind, body, document_id, visibility, visibility_before_icp, created_by, updated_by, icp_marked_at, created_at, updated_at, folder, shared_user_ids, shared_roles';
 const VERSION_COLS = 'id, file_id, title, kind, body, author_kind, author_user_id, author_name, changelog, git_sha, created_at';
 const CHANGELOG_MAX = 200;
 
@@ -41,6 +44,66 @@ const clean = (s, n) => typeof s === 'string' ? s.trim().slice(0, n) : '';
 /** The library tables are not there yet (migration not applied): callers fall back to revbox_context. */
 export const missingLibrary = (e) => ['42P01', 'PGRST205'].includes(e?.code) || /workspace_context_files|revbox_context_links/.test(e?.message ?? '') && /schema cache|does not exist/.test(e?.message ?? '');
 const uniqueViolation = (e) => e?.code === '23505';
+
+/** Is this person named on the file, or on a team it names? 'ambassador' is on every team. Pure. */
+export function sharedWith(file, uid, teams = []) {
+  const roles = file.shared_roles ?? [];
+  return (file.shared_user_ids ?? []).includes(uid) || roles.some(r => teams.includes(r)) || (roles.length > 0 && teams.includes('ambassador'));
+}
+
+const TEAM_LABEL = { account_executive: 'Account executives', sdr: 'SDRs', sales: 'Sales', revops: 'RevOps', marketing: 'Marketing', customer_success: 'Customer success', founder: 'Founders', engineer: 'Engineers', agency: 'Agencies' };
+/** Who has access, in words, for the table. `names`: { userId: name }. Pure. */
+export function accessLabel(f, names = {}) {
+  if (f.visibility === 'workspace') return 'Everyone';
+  if (f.visibility === 'operators') return 'Operators';
+  if (f.visibility !== 'people') return 'Only me';
+  const who = [...(f.shared_roles ?? []).map(r => TEAM_LABEL[r] ?? r), ...(f.shared_user_ids ?? []).map(id => names[id] ?? 'Someone')];
+  return who.length > 2 ? `${who.slice(0, 2).join(', ')} +${who.length - 2}` : who.join(', ');
+}
+
+async function teamsOf(sb, ws, uid) {
+  const m = await one(sb.from('workspace_members').select('job_roles, job_role').eq('workspace_id', ws).eq('user_id', uid).maybeSingle());
+  return Array.isArray(m?.job_roles) && m.job_roles.length ? m.job_roles : m?.job_role ? [m.job_role] : [];
+}
+
+/** The workspace's people, for the picker and the table: name, photo, role and teams (GET-1182). */
+async function peopleOf(sb, ws) {
+  const seats = await rows(sb.from('workspace_members').select('user_id, role, job_roles, job_role').eq('workspace_id', ws));
+  const ids = seats.map(s => s.user_id).filter(Boolean);
+  if (!ids.length) return [];
+  const users = await rows(sb.from('users').select('id, name, email, profile_picture_url').in('id', ids));
+  const seatOf = new Map(seats.map(s => [s.user_id, s]));
+  return users.map(u => {
+    const s = seatOf.get(u.id) ?? {};
+    const teams = Array.isArray(s.job_roles) && s.job_roles.length ? s.job_roles : s.job_role ? [s.job_role] : [];
+    return { id: u.id, name: u.name || u.email || 'Someone', email: u.email ?? null, avatar: u.profile_picture_url ?? null, role: s.role ?? 'member', teams };
+  });
+}
+
+/**
+ * Everyone in the workspace who can open this file (GET-1182), as user ids, creator first. RevBox
+ * tags (Cloud) add their box members on top; without RevBoxes a private file is its creator's. Pure.
+ */
+export function contextFileReaders(file, members) {
+  const can = (m) => file.visibility === 'workspace' ? true
+    : file.visibility === 'operators' ? isAdmin(m.role)
+    : file.visibility === 'people' ? isAdmin(m.role) || m.id === file.created_by || sharedWith(file, m.id, m.teams ?? [])
+    : m.id === file.created_by;
+  const ids = members.filter(can).map(m => m.id);
+  return [...ids.filter(id => id === file.created_by), ...ids.filter(id => id !== file.created_by)];
+}
+
+/** Who a share names must exist, and naming nobody isn't a share. */
+async function checkShare(sb, ws, body, visibility) {
+  if (visibility !== 'people') return { shared_user_ids: [], shared_roles: [] };
+  const ids = [...new Set(body.shared_user_ids ?? [])], roles = [...new Set(body.shared_roles ?? [])];
+  if (!ids.length && !roles.length) fail(400, 'Choose who to share it with.');
+  if (ids.length) {
+    const seats = await rows(sb.from('workspace_members').select('user_id').eq('workspace_id', ws).in('user_id', ids));
+    if (seats.length !== ids.length) fail(400, 'Everyone you share with must be in this workspace.');
+  }
+  return { shared_user_ids: ids, shared_roles: roles };
+}
 
 async function isLivingFile(sb, ws, fileId) {
   const { data } = await sb.from('workspace_living_files').select('key').eq('workspace_id', ws).eq('file_id', fileId).limit(1);
@@ -58,9 +121,10 @@ const isAdmin = (role) => role === 'owner' || role === 'admin';
  * Can this viewer see the file? `visibleBoxIds`: the boxes the viewer can open; `links`: the file's
  * revbox ids. Pure.
  */
-export function contextFileVisible(file, uid, visibleBoxIds, links, role = null) {
+export function contextFileVisible(file, uid, visibleBoxIds, links, role = null, teams = []) {
   if (!file || !uid) return false;
   if (file.visibility === 'operators') return isAdmin(role);
+  if (file.visibility === 'people') return isAdmin(role) || sharedWith(file, uid, teams) || file.created_by === uid;
   if (file.visibility === 'workspace' || file.created_by === uid) return true;
   return links.some(id => visibleBoxIds.has(id));
 }
@@ -84,7 +148,7 @@ export function contextFileEditable(file, uid, role, boxAccess, links) {
 /** A library request body, validated. -> error message or null. Pure. */
 export function validateContextFile(body, { partial = false } = {}) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) return 'Invalid context file.';
-  const keys = ['title', 'body', 'kind', 'visibility', 'document_id', 'revbox_ids', 'changelog', 'folder'];
+  const keys = ['title', 'body', 'kind', 'visibility', 'document_id', 'revbox_ids', 'changelog', 'folder', 'shared_user_ids', 'shared_roles'];
   if (Object.keys(body).some(k => !keys.includes(k))) return 'Unsupported context file field.';
   if ((!partial || 'title' in body) && (typeof body.title !== 'string' || !body.title.trim() || body.title.length > 200)) return 'Give the file a title of up to 200 characters.';
   if ('body' in body && (typeof body.body !== 'string' || Buffer.byteLength(body.body) > MAX_BODY)) return 'Write or upload text up to 256 KB.';
@@ -92,6 +156,7 @@ export function validateContextFile(body, { partial = false } = {}) {
   if ('visibility' in body && !CONTEXT_VISIBILITY.includes(body.visibility)) return 'Choose who can see this file.';
   if ('document_id' in body && body.document_id != null && typeof body.document_id !== 'string') return 'Choose a valid document.';
   if ('revbox_ids' in body && (!Array.isArray(body.revbox_ids) || body.revbox_ids.length > 100 || body.revbox_ids.some(id => typeof id !== 'string'))) return 'Choose valid RevBoxes.';
+  for (const k of ['shared_user_ids', 'shared_roles']) if (k in body && (!Array.isArray(body[k]) || body[k].length > 200 || body[k].some(v => typeof v !== 'string'))) return 'Choose who to share it with.';
   if ('folder' in body && body.folder != null && (typeof body.folder !== 'string' || !body.folder.trim() || body.folder.length > 60 || body.folder.includes('/'))) return 'Name the folder in up to 60 characters, with no slashes.';
   if ('changelog' in body && body.changelog != null && (typeof body.changelog !== 'string' || body.changelog.length > CHANGELOG_MAX)) return `Keep the change note to ${CHANGELOG_MAX} characters.`;
   return null;
@@ -127,7 +192,7 @@ export function contextFileOut(f, boxIds, access, boxes, uid, role) {
   const names = new Map(boxes.map(b => [b.id, b]));
   const seen = boxIds.filter(id => access.has(id));
   return {
-    id: f.id, title: f.title, kind: f.kind, body: f.body ?? '', document_id: f.document_id ?? null, visibility: f.visibility, folder: f.folder ?? null,
+    id: f.id, title: f.title, kind: f.kind, body: f.body ?? '', document_id: f.document_id ?? null, visibility: f.visibility, folder: f.folder ?? null, shared_user_ids: f.shared_user_ids ?? [], shared_roles: f.shared_roles ?? [],
     created_by: f.created_by, created_at: f.created_at, updated_at: f.updated_at, icp_marked_at: f.icp_marked_at ?? null,
     boxes: seen.map(id => ({ id, name: names.get(id)?.name ?? 'RevBox', shared: !!names.get(id)?.shared })),
     hidden_boxes: boxIds.length - seen.length,
@@ -143,15 +208,20 @@ export function contextFileOut(f, boxIds, access, boxes, uid, role) {
 export async function listContextLibrary(sb, ws, uid) {
   const role = await workspaceRole(sb, ws, uid);
   const { boxes, access } = await viewerBoxes(sb, ws, uid);
-  const files = await rows(sb.from('workspace_context_files').select(FILE_COLS).eq('workspace_id', ws).order('updated_at', { ascending: false }).limit(1000));
+  const teams = await teamsOf(sb, ws, uid);
+  const members = await peopleOf(sb, ws);
+  const names = Object.fromEntries(members.map(m => [m.id, m.name]));
+  // The old Intelligence objection file is retired (GET-1384): the Objection playbook page is the handbook.
+  const retired = await retiredContextFileIds(sb, ws);
+  const files = (await rows(sb.from('workspace_context_files').select(FILE_COLS).eq('workspace_id', ws).order('updated_at', { ascending: false }).limit(1000))).filter(f => !retired.has(f.id));
   // The tags of the listed files only, in pages (a workspace-wide read could hit the row cap).
   const links = [];
   for (let i = 0; i < files.length; i += 200) links.push(...await linksOf(sb, ws, files.slice(i, i + 200).map(f => f.id)));
   const byFile = linkMap(links);
   const visibleIds = new Set(access.keys());
-  const out = files.filter(f => contextFileVisible(f, uid, visibleIds, byFile.get(f.id) ?? [], role))
-    .map(f => contextFileOut(f, byFile.get(f.id) ?? [], access, boxes, uid, role));
-  return { files: out, boxes: boxes.map(b => ({ id: b.id, name: b.name, shared: !!b.shared, access: b.access, blocks: Array.isArray(b.blocks) ? b.blocks : [] })), is_admin: isAdmin(role) };
+  const out = files.filter(f => contextFileVisible(f, uid, visibleIds, byFile.get(f.id) ?? [], role, teams))
+    .map(f => ({ ...contextFileOut(f, byFile.get(f.id) ?? [], access, boxes, uid, role), access_label: accessLabel(f, names), readers: contextFileReaders(f, members) }));
+  return { files: out, members: members.map(({ id, name, avatar, role: r, teams: t }) => ({ id, name, avatar, admin: isAdmin(r), teams: t })), boxes: boxes.map(b => ({ id: b.id, name: b.name, shared: !!b.shared, access: b.access, blocks: Array.isArray(b.blocks) ? b.blocks : [] })), is_admin: isAdmin(role) };
 }
 
 /** The file as this viewer may see it, with its links and the viewer's role/box access. 404 otherwise. */
@@ -160,7 +230,8 @@ export async function loadContextFile(sb, ws, uid, fileId) {
   const file = await one(sb.from('workspace_context_files').select(FILE_COLS).eq('workspace_id', ws).eq('id', fileId).maybeSingle());
   const { boxes, access } = await viewerBoxes(sb, ws, uid);
   const links = file ? (await linksOf(sb, ws, [file.id])).map(l => l.revbox_id) : [];
-  if (!file || !contextFileVisible(file, uid, new Set(access.keys()), links, role)) fail(404, 'Context file not found.');
+  const teams = file?.visibility === 'people' ? await teamsOf(sb, ws, uid) : [];
+  if (!file || !contextFileVisible(file, uid, new Set(access.keys()), links, role, teams)) fail(404, 'Context file not found.');
   return { file, links, role, access, boxes };
 }
 
@@ -169,10 +240,12 @@ export async function loadContextFile(sb, ws, uid, fileId) {
  * no person behind it, which reads only what everyone may read. No document links, whose own
  * visibility the API would have to check.
  */
-export async function readableContextFiles(sb, ws, { userId = null, admin = false } = {}) {
-  const files = await rows(sb.from('workspace_context_files').select('id, title, kind, body, visibility, created_by, folder, document_id, updated_at').eq('workspace_id', ws).order('updated_at', { ascending: false }).limit(1000));
-  return files.filter(f => !f.document_id && (f.visibility === 'workspace'
+export async function readableContextFiles(sb, ws, { userId = null, admin = false, roles = [] } = {}) {
+  const files = await rows(sb.from('workspace_context_files').select('id, title, kind, body, visibility, created_by, folder, document_id, updated_at, shared_user_ids, shared_roles').eq('workspace_id', ws).order('updated_at', { ascending: false }).limit(1000));
+  const retired = await retiredContextFileIds(sb, ws);   // the old objection file (GET-1384)
+  return files.filter(f => !f.document_id && !retired.has(f.id) && (f.visibility === 'workspace'
     || (f.visibility === 'operators' && admin && !!userId)
+    || (f.visibility === 'people' && !!userId && (admin || f.created_by === userId || sharedWith(f, userId, roles)))
     || (f.visibility === 'boxes' && !!userId && f.created_by === userId)));
 }
 
@@ -181,21 +254,87 @@ export async function readableContextFiles(sb, ws, { userId = null, admin = fals
  * same document, so pushing again makes its next version. A new one is for operators until they say
  * otherwise; an update keeps who it's shared with unless `visibility` is passed. -> { file, created }
  */
-export async function pushDocument(sb, ws, uid, { title, folder, body, visibility, changelog } = {}) {
+export async function pushDocument(sb, ws, uid, { title, folder, body, visibility, shared_user_ids, shared_roles, changelog, updates_folded = false } = {}) {
   const role = await workspaceRole(sb, ws, uid);
   if (!isAdmin(role)) fail(403, 'Only a workspace owner or admin can push a document.');
   if (!String(folder ?? '').trim()) fail(400, 'Choose a folder, like Initiatives or Strategy.');
   if (typeof body !== 'string' || !body.trim()) fail(400, 'A document needs text.');
   const name = clean(title, 200), place = clean(folder, 60);
   // Someone else's private file is not this document: it can't be seen, confirmed or overwritten.
-  const named = await rows(sb.from('workspace_context_files').select('id, visibility, created_by').eq('workspace_id', ws).eq('folder', place).eq('title', name));
+  const named = await rows(sb.from('workspace_context_files').select('id, visibility, created_by, body').eq('workspace_id', ws).eq('folder', place).eq('title', name));
   const found = named.find(f => f.visibility !== 'boxes' || f.created_by === uid);
-  const fields = { body, ...(visibility ? { visibility } : {}), ...(changelog ? { changelog } : {}) };
+  const fields = { body, ...(visibility ? { visibility } : {}), ...(shared_user_ids ? { shared_user_ids } : {}), ...(shared_roles ? { shared_roles } : {}), ...(changelog ? { changelog } : {}) };
   if (found) {
     if (visibility === 'boxes' && found.created_by !== uid) fail(400, 'Only the person who pushed this document can make it private.');
+    // What workflows added stays until the operator says it's in the repo's copy.
+    if (!updates_folded) fields.body = withUpdatesKept(body, found.body);
     return { file: await updateContextFile(sb, ws, uid, found.id, fields), created: false };
   }
   return { file: await createContextFile(sb, ws, uid, { title: name, folder: place, visibility: 'operators', ...fields }), created: true };
+}
+
+/**
+ * A member's agent writes a page only they can open (GET-1252): their own private page in a folder, new
+ * or its next version. It looks only at this person's own private pages, so a shared page or a
+ * colleague's with the same name is never touched.
+ */
+export async function pushOwnPage(sb, ws, uid, { title, folder, body } = {}) {
+  if (!String(folder ?? '').trim()) fail(400, 'Choose a folder, like Notes or Playbooks.');
+  if (typeof body !== 'string' || !body.trim()) fail(400, 'A page needs text.');
+  await workspaceRole(sb, ws, uid);
+  const name = clean(title, 200), place = clean(folder, 60);
+  const mine = (await rows(sb.from('workspace_context_files').select('id, visibility, created_by').eq('workspace_id', ws).eq('folder', place).eq('title', name)))
+    .find(f => f.visibility === 'boxes' && f.created_by === uid);
+  if (mine) return { file: await updateContextFile(sb, ws, uid, mine.id, { body }), created: false };
+  return { file: await createContextFile(sb, ws, uid, { title: name, folder: place, body, visibility: 'boxes' }), created: true };
+}
+
+// ── What a workflow adds to a document (GET-1132) ─────────────────────────────────────────────────
+// The repo stays the source, so a workflow adds a dated entry under one heading at the end and never
+// rewrites what's there. A push keeps that section until the operator has folded it into the repo.
+export const UPDATES_HEADING = '## New from Workflows';
+// The heading's name while workflows were called RevPlays (until GET-1203). Documents written then
+// still carry it, so it counts as the section: entries keep landing under it, and a push keeps it.
+export const LEGACY_UPDATES_HEADINGS = ['## New from RevPlays'];
+const UPDATES_HEADINGS = [UPDATES_HEADING, ...LEGACY_UPDATES_HEADINGS];
+const hasUpdates = (text) => UPDATES_HEADINGS.some(h => String(text ?? '').includes(h));
+
+/** `body` with an entry added under the updates heading. Pure. */
+export function withUpdate(body, { date, source, text }) {
+  const entry = `### ${date} · ${String(source ?? 'Workflow').replace(/\s+/g, ' ').trim()}\n\n${String(text).trim()}\n`;
+  const base = String(body ?? '').trimEnd();
+  return hasUpdates(base) ? `${base}\n\n${entry}` : `${base}\n\n${UPDATES_HEADING}\n\n${entry}`;
+}
+
+/** A pushed `body`, with the section `current` holds if the push doesn't carry one. Pure. */
+export function withUpdatesKept(body, current) {
+  const cur = String(current ?? '');
+  const ats = UPDATES_HEADINGS.map(h => cur.indexOf(h)).filter(i => i >= 0);
+  if (!ats.length || hasUpdates(body)) return body;
+  return `${String(body).trimEnd()}\n\n${cur.slice(Math.min(...ats))}`;
+}
+
+/** One document for a workflow: it has to be shared with someone besides its author. */
+export async function documentForRevPlay(sb, ws, fileId) {
+  const file = await one(sb.from('workspace_context_files').select('id, title, body, visibility, document_id, updated_at').eq('workspace_id', ws).eq('id', fileId).maybeSingle());
+  if (!file) fail(404, 'That document is gone.');
+  if (file.document_id) fail(400, 'A linked document cannot be updated here.');
+  if (file.visibility === 'boxes') fail(400, 'Share this document before a workflow updates it.');
+  return file;
+}
+
+/** Add a workflow's entry to a document, as a new version. Two runs at once can't lose one another's. */
+export async function addToDocument(sb, ws, { fileId, text, source, date = now().slice(0, 10) }) {
+  for (let tries = 0; tries < 4; tries++) {
+    const file = await documentForRevPlay(sb, ws, fileId);
+    const body = withUpdate(file.body, { date, source, text });
+    if (Buffer.byteLength(body) > MAX_BODY) fail(400, 'This document is full. Fold its updates into the repo and push it again.');
+    const [saved] = await rows(sb.from('workspace_context_files').update({ body, updated_at: now() }).eq('workspace_id', ws).eq('id', fileId).eq('updated_at', file.updated_at).select(FILE_COLS));
+    if (!saved) continue;
+    await recordContextVersion(sb, ws, saved, { kind: 'root', name: source, changelog: `Added by ${source}` });
+    return saved;
+  }
+  fail(409, 'This document kept changing. Try again.');
 }
 
 /** Make `fileId` the workspace's ICP or About us file (`kind`), or a plain reference again (null).
@@ -232,10 +371,11 @@ export async function createContextFile(sb, ws, uid, body) {
   if (marked(kind) && !isAdmin(role)) fail(403, `Only a workspace owner or admin can choose the ${MARK_NAME[kind]} file.`);
   const visibility = body.visibility ?? 'boxes';
   if (visibility === 'operators' && !isAdmin(role)) fail(403, 'Only a workspace owner or admin can share a file with operators.');
+  const share = await checkShare(sb, ws, body, marked(kind) ? 'workspace' : visibility);
   // An ICP file is inserted as the ICP: the one-per-workspace index refuses a second one before
   // anything is written (no orphan row, no tags).
   const row = {
-    workspace_id: ws, created_by: uid, updated_by: uid, title: clean(body.title, 200), kind, folder: clean(body.folder, 60) || null,
+    workspace_id: ws, created_by: uid, updated_by: uid, title: clean(body.title, 200), kind, folder: clean(body.folder, 60) || null, ...share,
     body: body.document_id ? '' : (body.body ?? ''), document_id: body.document_id ?? null,
     ...(marked(kind) ? { visibility: 'workspace', visibility_before_icp: visibility, icp_marked_at: now() } : { visibility }),
   };
@@ -260,7 +400,8 @@ export async function updateContextFile(sb, ws, uid, fileId, body) {
   // A pushed document stays in its folder: push it again to change what it says, not where it lives.
   if ('folder' in body && (body.folder ?? null) !== (file.folder ?? null)) fail(400, 'A document stays in its folder.');
   // Every agent reads the Intelligence files, so they can't be closed to operators.
-  if (body.visibility === 'operators' && await isLivingFile(sb, ws, file.id)) fail(400, 'OpenNous keeps this file for every agent, so it stays shared.');
+  if (['operators', 'people'].includes(body.visibility) && await isLivingFile(sb, ws, file.id)) fail(400, 'Root keeps this file for every agent, so it stays shared.');
+  if (('shared_user_ids' in body || 'shared_roles' in body) && !content && !contextFileEditable(file, uid, role, access, links)) fail(403, 'You cannot change this file.');
   if (body.visibility === 'operators' && !isAdmin(role)) fail(403, 'Only a workspace owner or admin can share a file with operators.');
   const kindBefore = file.kind;
   if ('kind' in body && body.kind !== file.kind && (marked(body.kind) || marked(file.kind))) file = await setMark(sb, ws, uid, role, file, marked(body.kind) ? body.kind : null);
@@ -268,6 +409,7 @@ export async function updateContextFile(sb, ws, uid, fileId, body) {
   if ('title' in body) patch.title = clean(body.title, 200);
   if ('body' in body) patch.body = body.body;
   if ('visibility' in body) patch.visibility = body.visibility;
+  if ('visibility' in body || 'shared_user_ids' in body || 'shared_roles' in body) Object.assign(patch, await checkShare(sb, ws, body, body.visibility ?? file.visibility));
   if ('kind' in body && !marked(body.kind)) patch.kind = body.kind;
   const before = { title: file.title, body: file.body };
   if (Object.keys(patch).length) file = await one(sb.from('workspace_context_files').update({ ...patch, updated_by: uid, updated_at: now() }).eq('workspace_id', ws).eq('id', file.id).select(FILE_COLS).single());
@@ -294,12 +436,12 @@ export async function deleteContextFile(sb, ws, uid, fileId) {
 
 // ── Versions (GET-1038) ──────────────────────────────────────────────────────
 //
-// Every change to a file's title or text keeps the text it now has, with who wrote it — a person, OpenNous
+// Every change to a file's title or text keeps the text it now has, with who wrote it — a person, Root
 // (a living file it keeps current), or an edit pulled from the company repo (GET-1037) — and a one-line
 // changelog. Restoring a version is itself a new version, so nothing is ever lost.
 
 /** Keep `file` as it now is as a version. Best-effort: a missing table or a failed write never fails the
- *  save it records. author: { kind: 'person'|'opennous'|'repo', userId?, name?, changelog?, gitSha?, basedOn? }. */
+ *  save it records. author: { kind: 'person'|'root'|'repo', userId?, name?, changelog?, gitSha?, basedOn? }. */
 export async function recordContextVersion(sb, ws, file, author = {}) {
   const row = {
     workspace_id: ws, file_id: file.id, title: file.title, kind: file.kind, body: file.body ?? '',
@@ -327,7 +469,7 @@ export async function listContextVersions(sb, ws, uid, fileId) {
   const nameOf = new Map(users.map(u => [u.id, u.name || u.email || null]));
   return versions.map(v => ({
     ...v,
-    author: v.author_kind === 'opennous' ? 'OpenNous' : (v.author_user_id && nameOf.get(v.author_user_id)) || v.author_name || (v.author_kind === 'repo' ? 'Repo' : 'Someone'),
+    author: v.author_kind === 'root' ? 'Root' : (v.author_user_id && nameOf.get(v.author_user_id)) || v.author_name || (v.author_kind === 'repo' ? 'Repo' : 'Someone'),
   }));
 }
 
@@ -349,17 +491,17 @@ export async function restoreContextVersion(sb, ws, uid, fileId, versionId) {
 export async function workspaceIcpContext(sb, ws) {
   const icp = await markedFileText(sb, ws, 'icp');
   if (!icp) return null;
-  // What OpenNous learned (GET-1044) is not the ICP's own words: scoring and the mirror read the prose.
+  // What Root learned (GET-1044) is not the ICP's own words: scoring and the mirror read the prose.
   const text = withoutLearnedBlock(icp.text);
   return text.trim() ? { ...icp, text } : null;
 }
 
-// The ICP file's learned block (GET-1044): which signals predict a win, from closed deals. OpenNous
+// The ICP file's learned block (GET-1044): which signals predict a win, from closed deals. Root
 // writes it between these markers, the same block the plugin writes into a repo's own ICP file
 // (api cloud icpModel.mjs renderIcpBlock); everything outside it is the workspace's own words.
-export const ICP_LEARNED_START = '<!-- nous:icp start -->';
-export const ICP_LEARNED_END = '<!-- nous:icp end -->';
-const LEARNED_RE = /\n*<!-- nous:icp start -->[\s\S]*?<!-- nous:icp end -->\n*/;
+export const ICP_LEARNED_START = '<!-- root:icp start -->';
+export const ICP_LEARNED_END = '<!-- root:icp end -->';
+const LEARNED_RE = /\n*<!-- root:icp start -->[\s\S]*?<!-- root:icp end -->\n*/;
 
 /** The text without its learned block. Pure. */
 export function withoutLearnedBlock(text) {
@@ -368,7 +510,7 @@ export function withoutLearnedBlock(text) {
 
 /** The learned block in the text, or null. Pure. */
 export function learnedBlockOf(text) {
-  return String(text ?? '').match(/<!-- nous:icp start -->[\s\S]*?<!-- nous:icp end -->/)?.[0] ?? null;
+  return String(text ?? '').match(/<!-- root:icp start -->[\s\S]*?<!-- root:icp end -->/)?.[0] ?? null;
 }
 
 /** The text with `block` as its learned block: in place of the old one, else at the end. Pure. */
@@ -393,6 +535,9 @@ async function markedFileText(sb, ws, kind) {
     if (!doc || doc.status === 'deleted') return null;
     text = doc.body_md ?? '';
   }
+  // A file that is also a GTM Brain file (the About us file is brain/COMPANY.md, GET-1410, GET-1416)
+  // carries YAML front matter: the brain's metadata, not the text.
+  text = String(text ?? '').replace(/^\uFEFF?---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/, '');
   if (!String(text).trim()) return null;
   return { id: file.id, title: file.title, text: String(text), updated_at: file.icp_marked_at && file.icp_marked_at > file.updated_at ? file.icp_marked_at : file.updated_at };
 }

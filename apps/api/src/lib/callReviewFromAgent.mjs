@@ -23,9 +23,9 @@ import {
   sidesOfCall,
   resolveCallTarget,
   storeCallReview,
-} from '@nous/core';
+} from '@useroothq/core';
+import { appUrl } from './oauth.mjs';
 
-const appUrl = () => (process.env.APP_URL || 'https://app.opennous.cloud').replace(/\/$/, '');
 
 /** The attendee emails a review names, lowercased and de-duplicated. */
 export function reviewAttendeeEmails(value) {
@@ -109,6 +109,7 @@ export async function recordCallReviewFromAgent(supabase, workspaceId, { value, 
     next_step_secured: scored.next_step_secured,
     merged_into_existing_call: !!target.existing,
     team_user_ids: target.teamUserIds,
-    page_url: stored.documentId ? `${appUrl()}/pages/${stored.documentId}` : null,
+    // A call review is a page: it opens in Artifacts > Pages' side panel (GET-1386).
+    page_url: stored.documentId ? `${appUrl()}/artifacts?tab=pages&page=${encodeURIComponent(stored.documentId)}` : null,
   };
 }

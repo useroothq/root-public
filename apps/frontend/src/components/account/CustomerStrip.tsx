@@ -11,14 +11,15 @@ import { Trend } from "@/components/customers/CrmHealth";
 import { Tile, TileStrip } from "@/components/record/OverviewParts";
 import { crmName } from "@/lib/crm";
 import { num, type CsBag } from "@/components/account/parts";
+import { appLocale } from "@/i18n/languages";
 
-const usd = (n: number) => `$${Math.round(n).toLocaleString("en-US")}`;
+const usd = (n: number) => `$${Math.round(n).toLocaleString(appLocale("en-US"))}`;
 const longDate = (iso: string | null | undefined) => {
   if (!iso) return null;
   const civil = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
   // A civil date is a calendar day; parsed as UTC it renders a day early west of Greenwich.
   const d = civil ? new Date(+civil[1], +civil[2] - 1, +civil[3]) : new Date(iso);
-  return Number.isNaN(d.getTime()) ? null : d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+  return Number.isNaN(d.getTime()) ? null : d.toLocaleDateString(appLocale("en-US"), { month: "short", day: "numeric", year: "numeric" });
 };
 
 export function CustomerStrip({ cs, customerSince, ae }: {
@@ -41,8 +42,8 @@ export function CustomerStrip({ cs, customerSince, ae }: {
       label: "Active users (30d)",
       value: users != null ? (
         <>
-          {users.toLocaleString("en-US")}
-          {total != null && total > 0 && <span className="text-[12px] text-muted-foreground/70"> of {total.toLocaleString("en-US")}</span>}
+          {users.toLocaleString(appLocale("en-US"))}
+          {total != null && total > 0 && <span className="text-[12px] text-muted-foreground/70"> of {total.toLocaleString(appLocale("en-US"))}</span>}
           {trend != null && <span className="ml-1.5 text-[11.5px] font-medium" title="Change against about 30 days ago"><Trend v={trend} /></span>}
         </>
       ) : "—",

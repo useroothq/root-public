@@ -27,7 +27,7 @@
 // COST: Apollo's organization enrichment is domain-based and does NOT consume email
 // credits — it is the same data their people-search already returns nested under
 // `organization`. We are re-reading something we already paid for.
-import { getSupabaseClient, getOrCreateEntity, assertClaims } from '@nous/core';
+import { getSupabaseClient, getOrCreateEntity, assertClaims } from '@useroothq/core';
 import { getApolloKey } from './enrichment.mjs';
 
 const APOLLO_ORG = 'https://api.apollo.io/api/v1/organizations/enrich';

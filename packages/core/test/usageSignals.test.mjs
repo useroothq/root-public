@@ -1,7 +1,7 @@
 // Product usage as account signals (GET-751): what a day's PostHog read turns into, and the keys
 // that make each fire once per spell.
 //
-// Run: pnpm --filter @nous/core build && node --test packages/core/test/usageSignals.test.mjs
+// Run: pnpm --filter @useroothq/core build && node --test packages/core/test/usageSignals.test.mjs
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

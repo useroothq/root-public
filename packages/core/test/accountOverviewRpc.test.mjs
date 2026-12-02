@@ -102,3 +102,26 @@ test('the whole workspace: marked accounts and accounts whose people are all mar
   });
   assert.deepEqual([...await personalAccountIds(sb, 'ws')].sort(), ['a1', 'a2']);
 });
+
+test('an account whose newest call reads its people as Network shows no deal signal (GET-1174)', async () => {
+  const { notSelling } = await import('../src/db/accountOverview.mjs');
+  const selling = (k) => ['prospect', 'customer'].includes(k);
+  const peopleOf = new Map([['acc-peer', ['p1']], ['acc-buyer', ['p2']], ['acc-turned', ['p3']], ['acc-unread', ['p4']]]);
+  const verdicts = [
+    { group_key: 'network', people: ['network'], contact_ids: ['p1'] },
+    { group_key: 'prospect', people: ['prospect', 'network'], contact_ids: ['p2', 'p3'] },
+    { group_key: 'prospect', people: ['prospect'], contact_ids: ['p1'] },
+  ];
+  const out = notSelling(peopleOf, verdicts, new Map(), selling);
+  assert.deepEqual([...out].sort(), ['acc-peer', 'acc-turned']);
+  // Set by hand wins over the calls.
+  const set = notSelling(peopleOf, verdicts, new Map([['p1', { group: 'prospect', set_at: '2026-11-01' }]]), selling);
+  assert.equal(set.has('acc-peer'), false);
+});
+
+test('an open deal keeps the signal whatever the newest call read (GET-1174)', async () => {
+  const { hasOpenDeal } = await import('../src/db/accountOverview.mjs');
+  assert.equal(hasOpenDeal({ deal_count: 2, won_deals: 1, lost_deals: 0 }), true);
+  assert.equal(hasOpenDeal({ deal_count: 1, won_deals: 1, lost_deals: 0 }), false);
+  assert.equal(hasOpenDeal({}), false);
+});

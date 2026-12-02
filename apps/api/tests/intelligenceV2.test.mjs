@@ -12,8 +12,8 @@ process.env.ENCRYPTION_KEY = 'a'.repeat(64);
 
 const { default: express } = await import('express');
 const { intelligenceV2Router } = await import('../src/routes/v2/intelligence.mjs');
-const { registerIntelligenceSource } = await import('@nous/core');
-const { readIntelligence } = await import('@nous/core');
+const { registerIntelligenceSource } = await import('@useroothq/core');
+const { readIntelligence } = await import('@useroothq/core');
 
 const WS = '11111111-1111-4111-8111-111111111111';
 const app = express();

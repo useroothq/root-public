@@ -60,8 +60,8 @@ test("isEmptyDoc", () => {
 });
 
 test("withoutFrontmatter: drops a leading YAML block, keeps everything else", () => {
-  const fm = '---\ntitle: "ICP Scoring File"\nkind: playbook\n---\n\n# OpenNous ICP\n\nBody';
-  assert.equal(withoutFrontmatter(fm), "# OpenNous ICP\n\nBody");
+  const fm = '---\ntitle: "ICP Scoring File"\nkind: playbook\n---\n\n# Root ICP\n\nBody';
+  assert.equal(withoutFrontmatter(fm), "# Root ICP\n\nBody");
   assert.equal(withoutFrontmatter("---\r\nkind: x\r\n---\r\nBody"), "Body");
   assert.equal(withoutFrontmatter("# Title\n\n---\n\nAfter a rule"), "# Title\n\n---\n\nAfter a rule");
   assert.equal(withoutFrontmatter("Plain text"), "Plain text");
@@ -69,7 +69,7 @@ test("withoutFrontmatter: drops a leading YAML block, keeps everything else", ()
 });
 
 test("docHeading: a first heading that names the file more fully becomes the title", () => {
-  assert.deepEqual(docHeading("## OpenNous ICP\n\nWho we sell to.", "ICP"), { title: "OpenNous ICP", body: "Who we sell to." });
+  assert.deepEqual(docHeading("## Root ICP\n\nWho we sell to.", "ICP"), { title: "Root ICP", body: "Who we sell to." });
   assert.deepEqual(docHeading("# **Acme** pricing\nBody", "Pricing"), { title: "Acme pricing", body: "Body" });
 });
 
@@ -81,6 +81,6 @@ test("docHeading: a repeated title is dropped and the file's own title kept", ()
 test("docHeading: an unrelated or partial-word heading stays in the body", () => {
   assert.deepEqual(docHeading("# Something else\n\nBody", "ICP"), { title: "ICP", body: "# Something else\n\nBody" });
   assert.deepEqual(docHeading("# Topics to avoid\nBody", "Top"), { title: "Top", body: "# Topics to avoid\nBody" });
-  assert.deepEqual(docHeading("### OpenNous ICP\nBody", "ICP"), { title: "ICP", body: "### OpenNous ICP\nBody" });
-  assert.deepEqual(docHeading("Intro\n# OpenNous ICP", "ICP"), { title: "ICP", body: "Intro\n# OpenNous ICP" });
+  assert.deepEqual(docHeading("### Root ICP\nBody", "ICP"), { title: "ICP", body: "### Root ICP\nBody" });
+  assert.deepEqual(docHeading("Intro\n# Root ICP", "ICP"), { title: "ICP", body: "Intro\n# Root ICP" });
 });

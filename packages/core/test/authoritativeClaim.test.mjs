@@ -1,7 +1,7 @@
 // Unit tests for auto-reconcile P1: canonical mapping + authority-aware derivation.
 // Pure functions, no DB.
 //
-// Run: pnpm --filter @nous/core build && node --test packages/core/test/authoritativeClaim.test.mjs
+// Run: pnpm --filter @useroothq/core build && node --test packages/core/test/authoritativeClaim.test.mjs
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

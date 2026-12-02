@@ -84,16 +84,6 @@ test('no deal signals: no call, the facts come back as they were', async () => {
   assert.equal(await checkSignals(facts, { text: 't' }), facts);
 });
 
-test('a note reads as a fact with its tags, and only a real change is a rewrite', async () => {
-  const { noteAsFact, rewriteOf } = await import('../src/signals/recheckSignals.mjs');
-  const n = { id: 'c1', category: 'competitor', label: 'Tallyhook', content: 'Iva Brindle is evaluating Tallyhook.', metadata: { entity: 'Tallyhook', stance: 'evaluating', quote: 'q', speaker: 'Iva' } };
-  const f = noteAsFact(n);
-  assert.deepEqual(f, { id: 'c1', category: 'competitor', label: 'Tallyhook', content: 'Iva Brindle is evaluating Tallyhook.', quote: 'q', entity: 'Tallyhook', stance: 'evaluating' });
-  assert.equal(rewriteOf(n, f), null);
-  assert.equal(rewriteOf(n, { ...f, category: 'tech_stack', entity: undefined, stance: undefined, tool: 'Tallyhook' }).category, 'tech_stack');
-  assert.equal(rewriteOf(n, null), null);
-});
-
 test('a long text is cut to windows around each quote, never just its start', async () => {
   const { excerptFor } = await import('../src/signals/signalCheck.mjs');
   const text = `${'a'.repeat(20_000)} the CRO has to sign off ${'b'.repeat(20_000)}`;
@@ -118,17 +108,11 @@ test('a move needs its new category\'s tags, carries only those, and never a cod
   assert.equal(c.category, 'expansion_signal', '"asked" is not a competitor stance');
 });
 
-test('a code-built chip is not a rewrite on its own; a checked note is skipped', async () => {
-  const { rewriteOf } = await import('../src/signals/recheckSignals.mjs');
-  const n = { category: 'competitor', label: 'Brightlist', content: 'x', metadata: { entity: 'Brightlist', stance: 'evaluating' } };
-  assert.equal(rewriteOf(n, { category: 'competitor', label: 'Evaluating Brightlist', content: 'x', entity: 'Brightlist', stance: 'evaluating' }), null);
-});
-
 test('a chip that would be cut, or reads "X vs Y", is refused and the old chip kept', async () => {
   const { goodChip } = await import('../src/signals/signalCheck.mjs');
   assert.equal(goodChip('Ready to present to leadership'), true);
   assert.equal(goodChip('Conditional pricing acceptance pending product fit'), false);
-  assert.equal(goodChip('Testing Nous MCP vs. HubSpot'), false);
+  assert.equal(goodChip('Testing Root MCP vs. HubSpot'), false);
   const [a] = applyVerdicts([{ category: 'objection', label: 'Old chip', content: 'x' }],
     [{ n: 1, verdict: 'rewrite', label: 'Adoption friction: trust as people problem' }]);
   assert.equal(a.label, 'Old chip');

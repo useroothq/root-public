@@ -3,6 +3,7 @@
 // source and fetch as arguments), so tests/apiActivity.test.ts pins it. A missing number is a
 // dash, never a zero we did not count.
 
+import { appLocale } from "../i18n/languages.ts";
 export type ActivityWindow = "24h" | "7d" | "30d" | "90d";
 export const ACTIVITY_WINDOWS: { value: ActivityWindow; label: string }[] = [
   { value: "24h", label: "24h" },
@@ -79,7 +80,7 @@ export const surfaceLabel = (s: Surface) => (s === "mcp" ? "MCP" : "REST");
 /** Where an "about" goes: a company to its account, a person to their page. A deal has no page of its own here. */
 export function aboutHref(a: About): string | null {
   if (!a) return null;
-  if (a.type === "company") return `/accounts/${a.id}`;
+  if (a.type === "company") return `/companies/${a.id}`;
   if (a.type === "person") return `/contacts/${a.id}`;
   return null;
 }
@@ -117,7 +118,7 @@ export function latencyNote(t: Activity["totals"] | null | undefined): string {
 /** The MCP · REST split under the total. */
 export function splitNote(t: Activity["totals"] | null | undefined): string {
   if (!t) return "";
-  return `${t.mcp.toLocaleString("en-US")} MCP · ${t.rest.toLocaleString("en-US")} REST`;
+  return `${t.mcp.toLocaleString(appLocale("en-US"))} MCP · ${t.rest.toLocaleString(appLocale("en-US"))} REST`;
 }
 
 // ── Fetching ─────────────────────────────────────────────────────────────────

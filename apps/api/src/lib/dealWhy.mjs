@@ -11,7 +11,7 @@
 // Runs in the hourly Intelligence pass for workspaces with win/loss on, a few deals a pass: first the
 // closes the file is about to read (so it reads them analysed), then the newest without one, back
 // 180 days. A deal nothing explains gets an empty list, so it is not asked about again.
-import { CLOSE_RECORD_PROPERTY, CLOSE_WHY_PROPERTY, assertClaims, writingModel, occurredLabel } from '@nous/core';
+import { CLOSE_RECORD_PROPERTY, CLOSE_WHY_PROPERTY, assertClaims, writingModel, occurredLabel } from '@useroothq/core';
 import { createMessage, messageText } from './llm.mjs';
 import { trackLlmUsage } from './llmUsage.mjs';
 import { ourSideOn, saidLines } from './livingOurSide.mjs';

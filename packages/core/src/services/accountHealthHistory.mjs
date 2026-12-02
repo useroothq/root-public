@@ -22,7 +22,7 @@ import { readTitle } from './titleRead.js';
 
 const DAY = 86_400_000;
 export const SNAPSHOT_PROPERTY = 'account_health_score';
-export const SNAPSHOT_SOURCE = 'nous';
+export const SNAPSHOT_SOURCE = 'root';
 
 const ms = (iso) => { const t = iso ? Date.parse(iso) : NaN; return Number.isFinite(t) ? t : null; };
 /** The UTC day an instant falls on, the series' dedupe key. */

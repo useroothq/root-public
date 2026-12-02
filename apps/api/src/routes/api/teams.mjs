@@ -1,9 +1,10 @@
 import { Router } from 'express';
 import crypto from 'crypto';
 import { captureProductEvent } from '../../lib/productEvents.mjs';
-import { getSupabaseClient } from '@nous/core';
+import { getSupabaseClient } from '@useroothq/core';
 import { verifySupabaseAuth } from '../../middleware/supabaseAuth.mjs';
-import { ensureUserAndTeam } from '../../lib/auth.mjs';
+import { ensureUserAndTeam, invalidateAuthCache } from '../../lib/auth.mjs';
+import { renameTeamHandler } from '../../lib/teamRename.mjs';
 import { auditFromReq } from '../../lib/audit.mjs';
 import { checkTeamMembership, createTeamInvitation, removeTeamMember } from '../../lib/teamMembership.mjs';
 import { JOB_ROLES } from './me.mjs';
@@ -11,34 +12,24 @@ import { emailConfirmedWithoutRoundTrip } from '../../lib/authProvider/index.mjs
 import { isSelfHosted } from '../../lib/plans.mjs';
 import { publicApiBase } from '../../lib/publicApiBase.mjs';
 
-// The command a teammate runs. The CLI talks to Nous Cloud unless told otherwise, so a
+// The command a teammate runs. The CLI talks to Root Cloud unless told otherwise, so a
 // self-hosted instance names its own API. Cloud's command is unchanged.
 export function joinCommand(token, { selfHosted = isSelfHosted(), apiBase = publicApiBase } = {}) {
-  return selfHosted ? `npx @opennous/cli join ${token} --url ${apiBase()}` : `npx @opennous/cli join ${token}`;
+  return selfHosted ? `npx @useroothq/cli join ${token} --url ${apiBase()}` : `npx @useroothq/cli join ${token}`;
 }
 
 export const teamsRouter = Router();
 
-// PATCH /api/teams/:teamId
-teamsRouter.patch('/:teamId', verifySupabaseAuth, async (req, res) => {
-  try {
-    const supabase = getSupabaseClient();
-    const { teamId } = req.params;
-    const { name } = req.body;
+// PATCH /api/teams/:teamId — rename the workspace (GET-1235). Your home team, a team you
+// administer (GET-241), or a team that owns a workspace you are an owner/admin of. See teamRename.mjs.
+teamsRouter.patch('/:teamId', verifySupabaseAuth, renameTeamHandler({
+  resolveCaller: async (req) => {
     const { user, team } = await ensureUserAndTeam(req.user);
-    if (!name?.trim()) return res.status(400).json({ error: 'name is required' });
-    // Your home team, as before — or a team you administer, which is how an operator renames a
-    // client's team from inside the client's workspace (GET-241).
-    if (team.id !== teamId && !(await checkTeamMembership(user.id, teamId, ['founder', 'owner', 'admin']))) {
-      return res.status(403).json({ error: 'team_not_found_or_unauthorized' });
-    }
-    const { data: updatedTeam, error } = await supabase.from('teams').update({ name: name.trim() }).eq('id', teamId).select().single();
-    if (error) throw error;
-    return res.json({ team: updatedTeam });
-  } catch (err) {
-    return res.status(500).json({ error: 'internal_error', ...(process.env.NODE_ENV !== 'production' && { detail: String(err.message) }) });
-  }
-});
+    return { userId: user.id, homeTeamId: team?.id ?? null };
+  },
+  // The cached identity carries the old team name; /me would serve it for 30s after the save.
+  onRenamed: (req) => invalidateAuthCache(req.user?.id),
+}));
 
 // GET /api/teams/:teamId/members
 teamsRouter.get('/:teamId/members', verifySupabaseAuth, async (req, res) => {
@@ -74,7 +65,7 @@ teamsRouter.delete('/:teamId/members/:userId', verifySupabaseAuth, async (req, r
     if (target?.role === 'founder') return res.status(400).json({ error: 'cannot_remove_founder' });
     if (userId === user.id) return res.status(400).json({ error: 'cannot_remove_self' });
 
-    await removeTeamMember(supabase, teamId, userId);
+    await removeTeamMember(supabase, teamId, userId, { actor: { user_id: user.id, email: req.user?.email ?? null, ip: req.ip ?? null } });
     return res.json({ success: true });
   } catch (err) {
     return res.status(500).json({ error: 'internal_error', ...(process.env.NODE_ENV !== 'production' && { detail: String(err.message) }) });
@@ -232,7 +223,7 @@ teamsRouter.delete('/:teamId/invitations/:invitationId', verifySupabaseAuth, asy
 });
 
 // ── Join tokens ──────────────────────────────────────────────────────────────
-// Reusable, owner-issued tokens a teammate redeems over the CLI (`nous join <token>`)
+// Reusable, owner-issued tokens a teammate redeems over the CLI (`root join <token>`)
 // to self-provision a member-scoped identity — no per-email invite. See
 // docs/api-plan-cli-join.md. Owner/admin only, same guard as invitations.
 

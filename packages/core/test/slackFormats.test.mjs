@@ -2,7 +2,7 @@
 // writes that layout's JSON; the Slack step hands { format, content } to the poster; JSON that does
 // not fit posts as plain words; a step without a layout posts exactly as before.
 //
-// Run: pnpm --filter @nous/core build && node --test packages/core/test/slackFormats.test.mjs
+// Run: pnpm --filter @useroothq/core build && node --test packages/core/test/slackFormats.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { SLACK_FORMATS, slackFormatOf, slackFormatInstruction, parseSlackContent, slackContentText, extractJsonObject } from '../dist/services/slackFormats.mjs';

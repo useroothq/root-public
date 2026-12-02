@@ -4,7 +4,7 @@
 // A `const` schema was declared below its own first use inside createServer(). Nothing catches
 // that statically — the file parses, imports fine, and every tool description reads correctly.
 // It throws only when the function actually runs, which on the hosted server is once per
-// request, so mcp.opennous.cloud returned 502 on every call and the published npm package
+// request, so mcp.useroothq.com returned 502 on every call and the published npm package
 // crashed on start for every plugin user.
 //
 // Run: node --test apps/mcp/tests/createServer.test.mjs

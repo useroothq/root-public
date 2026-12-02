@@ -1,8 +1,8 @@
 // Bring-your-own ICP scorer (GET-586): a score the workspace computed itself lands as the account's
 // icp_fit prediction, keeps the trail like ours does, never touches a resolved bet, and is never
-// overwritten by Nous's own scorer.
+// overwritten by Root's own scorer.
 //
-// Run: pnpm --filter @nous/core build && node --test packages/core/test/externalScores.test.mjs
+// Run: pnpm --filter @useroothq/core build && node --test packages/core/test/externalScores.test.mjs
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -10,7 +10,7 @@ import {
   writeExternalScore, isExternalModelVersion, normalizeScorerName, getIcpScorer, getIcpScorerSetting,
   externalScorerWorkspaces, planDefaultScorer, normalizeTierThresholds,
 } from '../dist/db/externalScores.js';
-// The learned scorer's entry points as public code calls them: Nous's scorecard when the build
+// The learned scorer's entry points as public code calls them: Root's scorecard when the build
 // carries src/cloud/, nothing without it (GET-754 slice 8). Either way an external score stands.
 import {
   scoreAndStake, rescoreEntityFromClaims, rescoreOpenPredictions, hasLearnedIcpScorer,
@@ -68,29 +68,30 @@ test('scorer names and the ext: marker', () => {
   assert.equal(isExternalModelVersion(null), false);
 });
 
-test('unset, the plan decides: Custom is scored by Nous, self-serve brings its own', async () => {
-  assert.equal(planDefaultScorer({ plan_id: 'custom', status: 'active' }), 'nous');
-  assert.equal(planDefaultScorer({ plan_id: 'growth', status: 'active' }), 'nous', 'legacy operated plans resolve to Custom');
-  assert.equal(planDefaultScorer({ plan_id: 'api', status: 'active' }), 'external');
-  assert.equal(planDefaultScorer({ plan_id: 'pro', status: 'active' }), 'external');
-  assert.equal(planDefaultScorer({ plan_id: 'custom', status: 'canceled' }), 'external', 'a dead subscription falls to the API plan');
+test('unset, the plan decides: every plan is scored by Root, no plan brings its own (GET-1445)', async () => {
+  assert.equal(planDefaultScorer({ plan_id: 'level_1', status: 'active' }), 'root');
+  assert.equal(planDefaultScorer({ plan_id: 'custom', status: 'active' }), 'root', 'old custom plans are level 5');
+  assert.equal(planDefaultScorer({ plan_id: 'api', status: 'active' }), 'root', 'every level has the whole product');
+  assert.equal(planDefaultScorer({ plan_id: 'trial', status: 'trialing' }), 'root');
+  assert.equal(planDefaultScorer({ plan_id: 'free', status: 'active' }), 'external', 'Free is no plan');
+  assert.equal(planDefaultScorer({ plan_id: 'custom', status: 'canceled' }), 'external', 'a dead subscription has no plan');
   assert.equal(planDefaultScorer(null), 'external');
 
   const sb = fakeSupabase({
     workspaces: [
       { id: 'w-api', team_id: 't-api' },
       { id: 'w-custom', team_id: 't-custom' },
-      { id: 'w-chose', team_id: 't-api', icp_scorer: 'nous' },
+      { id: 'w-chose', team_id: 't-api', icp_scorer: 'root' },
     ],
     subscriptions: [
-      { team_id: 't-api', plan_id: 'api', status: 'active' },
+      { team_id: 't-api', plan_id: 'free', status: 'active' },   // no plan (GET-1445): brings its own scorer
       { team_id: 't-custom', plan_id: 'custom', status: 'active' },
     ],
   });
   if (hasLearnedIcpScorer()) {
     assert.deepEqual(await getIcpScorerSetting(sb, 'w-api'), { scorer: 'external', source: 'plan' });
-    assert.deepEqual(await getIcpScorerSetting(sb, 'w-custom'), { scorer: 'nous', source: 'plan' });
-    assert.deepEqual(await getIcpScorerSetting(sb, 'w-chose'), { scorer: 'nous', source: 'workspace' });
+    assert.deepEqual(await getIcpScorerSetting(sb, 'w-custom'), { scorer: 'root', source: 'plan' });
+    assert.deepEqual(await getIcpScorerSetting(sb, 'w-chose'), { scorer: 'root', source: 'workspace' });
     assert.equal(await getIcpScorer(sb, 'w-api'), 'external');
     assert.deepEqual([...await externalScorerWorkspaces(sb)], ['w-api']);
   } else {
@@ -165,7 +166,7 @@ test('a resolved bet is never touched; a new score stakes a fresh one', async ()
   assert.equal(sb.tables.predictions.find(p => p.id === 'old').predicted_value.score, 40);
 });
 
-test('Nous never stakes beside an external scorer', async () => {
+test('Root never stakes beside an external scorer', async () => {
   const sb = fakeSupabase({ workspaces: [{ id: WS, icp_scorer: 'external' }] });
   const signals = [{ key: 's', weight: 8, active: true, rule: { feature: 'seniority', op: 'exists' } }];
   assert.equal(await scoreAndStake(sb, WS, P, signals), null);

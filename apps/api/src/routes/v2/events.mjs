@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { getSupabaseClient, listEvents, getLoggedEvent, getPersonalEntityIds, TRIGGER_EVENTS, EVENTS_PAGE_MAX, EVENT_API_VERSION } from '@nous/core';
+import { getSupabaseClient, listEvents, getLoggedEvent, getPersonalEntityIds, TRIGGER_EVENTS, EVENTS_PAGE_MAX, EVENT_API_VERSION } from '@useroothq/core';
 import { requestBook } from '../../lib/visibility.mjs';
 
 export const eventsV2Router = Router();

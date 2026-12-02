@@ -14,7 +14,7 @@ const SENT = {
   threadId: '19a2b3c4d5e6f700',
   sender: 'Avery Castellan <test.user.0001@gmail.com>',
   to: 'corwin@harborline.example',
-  subject: 'Re: OpenNous pilot',
+  subject: 'Re: Root pilot',
   labelIds: ['SENT'],
   messageText: 'Following up on our call...',
   messageTimestamp: '2026-09-12T15:04:00Z',

@@ -1,16 +1,15 @@
 // One canonical name per competitor / tool (GET-1049): the matcher ported from Hindsight's
 // entity_resolver.py, the resolve-on-write path against an in-memory store, its fail-safe when the
-// migration is not applied, and the insight engine counting by entity.
+// migration is not applied, and the key a competitor claim groups on.
 //
-// Run: pnpm --filter @nous/core build && node --test packages/core/test/marketEntities.test.mjs
+// Run: pnpm --filter @useroothq/core build && node --test packages/core/test/marketEntities.test.mjs
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   normalizeEntityName, trigrams, trigramSimilarity, sequenceRatio, wordGate, numbersCompatible,
-  comparePair, decideEntity, resolveMarketEntity, resolveClaimMarketEntity, canonicalEntityNames,
+  comparePair, decideEntity, resolveMarketEntity, resolveClaimMarketEntity, canonicalEntityNames, competitorKey,
 } from '../dist/db/marketEntities.js';
-import { competitorKey, groupMembers } from '../dist/db/insightEngine.js';
 
 // The naming cases, Hindsight-style: [a, b, expected verdict]. Public products where the case is
 // about a well-known name; the invented world (Lumen, Fernpoint, Harborline, Pearl Lantern) otherwise.
@@ -224,7 +223,7 @@ test('saveNote with resolveMarketEntity stamps market_entity_id; without the tab
 
 // ── Counting by entity ───────────────────────────────────────────────────────
 
-test('insight engine: competitor variants with one entity id count as one group', () => {
+test('competitor variants with one entity id share one key', () => {
   const canonical = new Map([['me-1', 'HubSpot']]);
   const vals = [
     { metadata: { entity: 'Hubspot', market_entity_id: 'me-1' } },
@@ -237,10 +236,4 @@ test('insight engine: competitor variants with one entity id count as one group'
   // No entity yet (before the backfill): the possessive still does not make a second competitor.
   assert.equal(competitorKey({ metadata: { entity: "Pearl Lantern's" } }, new Map()), 'Pearl Lantern');
   assert.equal(competitorKey({}, new Map()), null);
-  const members = vals.map((v, i) => ({ table: 'claims', id: `c${i}`, type: 'partners', key: competitorKey(v, canonical), content: 'x', quote: null,
-    companyId: `co${i}`, contactId: null, speaker: null, sourceRef: null, sourceSystem: null, at: `2026-10-0${i + 1}`, vec: null }));
-  const groups = groupMembers(members);
-  assert.equal(groups.length, 3);
-  const hub = groups.find(g => g.label === 'HubSpot');
-  assert.equal(hub?.members.length, 3);
 });

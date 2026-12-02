@@ -1,7 +1,7 @@
 // ICP is fit only (GET-689): who they are moves the ICP score; timing (hiring, funding,
 // intent) and engagement (pipe.*) do not. Exclusions always count, whatever they read.
 //
-// Run: pnpm --filter @nous/core build && node --test packages/core/test/icpFitOnly.test.mjs
+// Run: pnpm --filter @useroothq/core build && node --test packages/core/test/icpFitOnly.test.mjs
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

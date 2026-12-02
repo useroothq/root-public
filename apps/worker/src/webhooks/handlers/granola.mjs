@@ -16,15 +16,9 @@
 // plans nothing is registered and the poller (pollers/granola.mjs) is the ingest path,
 // re-using reprocessGranola below.
 
-import { getSupabaseClient, saveDocument, resolveCallHost, attributeRelationship, isEntityInternal } from '@nous/core';
-import { logActivity, filedUnreadMeeting } from '../../utils/activity.mjs';
-import { extractMeetingSignals } from '../../signals/index.mjs';
-import { summarizeInternalMeeting } from '../../signals/meetingSummary.mjs';
-import { scoreCall, recordSecondRecording } from '../../signals/callScore.mjs';
-import { resolveMeetingContacts, sameMeetingAlreadyLogged } from '../../utils/resolveMeeting.mjs';
-import { writeEvidenceFile, normalizeMeeting } from '../../lib/evidence/index.mjs';
+import { getSupabaseClient } from '@useroothq/core';
+import { ingestRecordedMeeting } from '../recordedMeeting.mjs';
 import { enqueueForRetry } from '../../utils/webhookInbox.mjs';
-import { recordUnresolved, markUnresolvedResolved } from '../../utils/unresolvedIngest.mjs';
 import { logSysEvent } from '../../utils/systemLog.mjs';
 import { decrypt } from '../../utils/encryption.mjs';
 import { verifyStandardWebhook, UNREADABLE_KEY } from '../standardWebhook.mjs';
@@ -36,7 +30,7 @@ const GRANOLA_BASE = 'https://public-api.granola.ai/v1';
 // several Granola connections. We load them all: any one whose key can see the note
 // is the one we fetch with, and any one whose signing secret validates the delivery
 // is the one that signed it. Returns { apiKey, signingKey, ownerUserId }[].
-async function getGranolaConnections(supabase, workspaceId, { withoutApiKey = false } = {}) {
+export async function getGranolaConnections(supabase, workspaceId, { withoutApiKey = false } = {}) {
   const { data: provider } = await supabase
     .from('workflow_providers').select('id').eq('name', 'granola').maybeSingle();
   if (!provider?.id) return [];
@@ -56,7 +50,7 @@ async function getGranolaConnections(supabase, workspaceId, { withoutApiKey = fa
 // Fetch a single note (with transcript inline). Returns the note object, null when the
 // key can't see it (404/403 — try the next connection), throws on other errors so it
 // goes to retry rather than silently dropping.
-async function fetchGranolaNote(noteId, apiKey) {
+export async function fetchGranolaNote(noteId, apiKey) {
   const res = await fetch(`${GRANOLA_BASE}/notes/${encodeURIComponent(noteId)}?include=transcript`, {
     headers: { Authorization: `Bearer ${apiKey}` },
   });
@@ -67,7 +61,7 @@ async function fetchGranolaNote(noteId, apiKey) {
 
 // Oversized transcripts come back as "TRANSCRIPT_TOO_LARGE" inline — pull them from the
 // dedicated paginated endpoint. Bounded so a marathon call can't loop forever.
-async function fetchGranolaTranscript(noteId, apiKey) {
+export async function fetchGranolaTranscript(noteId, apiKey) {
   const items = [];
   let cursor = null;
   for (let page = 0; page < 50; page++) {
@@ -223,235 +217,12 @@ export async function reprocessGranola(supabase, workspaceId, body, { onceOnly =
     note.calendar_event?.organizer?.email,
   );
 
-  // What the fact extractor reads — the verbatim transcript is the richest intent
-  // signal; the AI summary is the display fallback. Mirrors Fireflies exactly.
-  const extractionText = (transcriptText && transcriptText.length >= 40)
-    ? transcriptText.slice(0, 200_000)
-    : summary;
-  const meetingSummary = summary
-    || (transcriptText ? transcriptText.slice(0, 12_000) : `Meeting: ${title}`);
-  const notesContent = [
-    summary,
-    transcriptText ? `———— Transcript ————\n\n${transcriptText}` : null,
-  ].filter(Boolean).join('\n\n') || null;
-
-  // Resolve who this meeting belongs to: attendee identity match + co-attendance +
-  // transcript speaker-name match. Owner (the rep) is the host to exclude.
-  const contacts = await resolveMeetingContacts(supabase, workspaceId, {
-    startTime:      occurredAt,
-    title,
-    attendees,
-    organizerEmail: ownerEmail,
-    source:         'granola',
-    speakerNames,
-    createMissing:  true,
-  });
-
-  if (resolveToEntityId && !contacts.some(c => c.id === resolveToEntityId)) {
-    const { data: forced } = await supabase.from('contacts')
-      .select('id, company_id, company, email, first_name, last_name, channels')
-      .eq('workspace_id', workspaceId).eq('id', resolveToEntityId).maybeSingle();
-    if (forced) contacts.push(forced);
-    else console.warn(`[GRANOLA_WEBHOOK] resolveToEntityId ${resolveToEntityId} not found in ws ${workspaceId}`);
-  }
-
-  // Who owns the call (GET-246): the calendar organizer when they are on the team, whoever
-  // recorded it; otherwise the teammate whose Granola recorded it. Relationships, the evidence
-  // file and the scorecard all attribute to them.
-  const meetingOwnerUserId = await resolveCallHost(supabase, workspaceId, {
+  return ingestRecordedMeeting(supabase, workspaceId, {
+    source: 'granola', label: 'Granola', meetingId: noteId, title, summary, webUrl, occurredAt,
+    transcriptText, speakerNames, repTalkShare, attendees, ownerEmail,
     organizerEmail: note.calendar_event?.organizer?.email || null,
-    recorderEmail:  ownerEmail,
-    recorderUserId,
-  });
-  const recorder = { name: note.owner?.name || null, email: ownerEmail, userId: recorderUserId };
-
-  // Same-meeting guard: if another note-taker (Fireflies/Fathom) already logged this
-  // exact call, don't double-log or re-extract. Different external_id prefix, same room.
-  const dupMeeting = await sameMeetingAlreadyLogged(supabase, workspaceId, {
-    contactIds: contacts.map(c => c.id),
-    occurredAt,
-    externalIdPrefix: `granola_${noteId}_`,
-  }).catch(() => false);
-  if (dupMeeting) {
-    // Another teammate's note-taker already put this call on the timeline. Don't log or extract it
-    // twice, but don't drop it either: keep its transcript and add it to the call (GET-246).
-    console.log(`[GRANOLA_WEBHOOK] workspace=${workspaceId} note ${noteId}: another recording of a call already ingested — adding it to that call`);
-    await recordSecondRecording(supabase, workspaceId, {
-      source: 'granola', meetingId: noteId, title, url: webUrl, contacts, occurredAt, notesContent,
-      transcript: extractionText, hostUserId: meetingOwnerUserId, recorder,
-      namedSpeakers: speakerNames.length > 0, repTalkShare,
-    });
-    return { logged: 0, deduped: true };
-  }
-
-  let logged = 0;
-  const externals = [];
-  const internals = [];
-
-  for (const contact of contacts) {
-    const result = await logActivity(supabase, {
-      workspaceId,
-      contactId:   contact.id,
-      companyId:   contact.company_id || null,
-      type:        'meeting_held',
-      source:      'granola',
-      externalId:  `granola_${noteId}_${contact.id}`,
-      occurredAt,
-      description: `Meeting: ${title}`,
-      summary:     meetingSummary,
-      rawData:     { title, note_id: noteId, url: webUrl },
-      ownerUserId: meetingOwnerUserId,
-      // Timeline for every attendee; extraction runs ONCE for the room, below.
-      suppressExtraction: true,
-    });
-    if (!result) {
-      // Filed by a sync-only run and never read (GET-1087): a backfill's replay reads it now.
-      const filed = await filedUnreadMeeting(supabase, { workspaceId, source: 'granola', externalId: `granola_${noteId}_${contact.id}`, sourceRef: `source://granola/${noteId}`, replay: onceOnly });
-      if (filed) {
-        const internal = await isEntityInternal(supabase, workspaceId, contact.id).catch(() => false);
-        if (internal) internals.push(contact.id);
-        else externals.push({
-          contactId: contact.id, activityId: filed.id,
-          name: [contact.first_name, contact.last_name].filter(Boolean).join(' ') || contact.email,
-          company: contact.company || null, companyId: contact.company_id || null,
-        });
-      }
-      continue;
-    }
-    logged++;
-
-    let internal = false;
-    try { internal = await isEntityInternal(supabase, workspaceId, contact.id); }
-    catch { /* on failure treat as external — losing signal is worse */ }
-
-    if (!internal) {
-      externals.push({
-        contactId:  contact.id,
-        activityId: result.id,
-        name:       [contact.first_name, contact.last_name].filter(Boolean).join(' ') || contact.email,
-        company:    contact.company || null,
-        companyId:  contact.company_id || null,
-      });
-    } else {
-      internals.push(contact.id);
-    }
-
-    if (meetingOwnerUserId && !internal) {
-      try { await attributeRelationship(supabase, workspaceId, contact.id, meetingOwnerUserId, { at: occurredAt }); }
-      catch (e) { console.warn('[granola] attribute failed', e.message); }
-    }
-
-    // ONE meeting-notes document per call (summary on top, transcript below), plus an
-    // evidence file in the hosting rep's vault. Gated on `result` so retries don't dup.
-    if (notesContent) {
-      await saveDocument(supabase, workspaceId, {
-        entityId: contact.id,
-        type:     'meeting_notes',
-        title:    `Meeting notes — ${title}`,
-        content:  notesContent,
-        date:     occurredAt,
-        source:   'granola',
-        // source_ref — the one join key across every note-taker. See fireflies.mjs.
-        meta:     { source_ref: `source://granola/${noteId}`, note_id: noteId, url: webUrl || null, owner_user_id: meetingOwnerUserId ?? null,
-          // Everyone on the invite by address (GET-459): what decides whether it was internal.
-          attendee_emails: attendees.map(a => a.email).filter(Boolean) },
-      }).catch(() => {});
-      if (!internal && meetingOwnerUserId) {
-        const ev = normalizeMeeting({ title, recap: summary, transcript: transcriptText, url: webUrl });
-        await writeEvidenceFile(supabase, {
-          workspaceId, ownerUserId: meetingOwnerUserId, entityId: contact.id, companyId: contact.company_id || null,
-          type: 'meeting', source: 'granola', dedupKey: `granola:${noteId}`, sourceRef: `source://granola/${noteId}`,
-          occurredAt, title: ev.title, markdown: ev.markdown,
-        });
-      }
-    }
-  }
-
-  // One extraction pass over the whole room (external calls → CRM facts/intent;
-  // internal-only calls → team insights).
-  if (externals.length && extractionText) {
-    extractMeetingSignals({ onceOnly, supabase, workspaceId, participants: externals, summary: extractionText,
-      source: 'granola', occurredAt, sourceRef: `source://granola/${noteId}`,
-      // Our side by name, so a fact quoting the rep is dropped rather than filed on the customer (GET-417).
-      ourNames: [...contacts.filter(c => internals.includes(c.id)).map(c => [c.first_name, c.last_name].filter(Boolean).join(' ')), recorder?.name].filter(Boolean) })
-      .catch(err => console.warn('[granola] meeting extraction failed', err.message));
-  } else if (internals.length && extractionText) {
-    // sourceRef is what lets a quoted insight reach this call later. Same pointer shape
-    // the observations carry, so it resolves through the one citation path.
-    // The team-insight extractor no longer runs here (GET-467): the meeting summary below is the
-    // internal record, and its insights feed Internal Insights.
-    // The meeting's one consistent record (GET-445): summary, insights by scope, decisions, next steps.
-    summarizeInternalMeeting({ supabase, workspaceId, transcript: extractionText, title: title, occurredAt,
-      sourceRef: `source://granola/${noteId}`, sourceSystem: 'granola', subjectEntityId: internals[0],
-      participants: contacts.filter(c => internals.includes(c.id)).map(c => [c.first_name, c.last_name].filter(Boolean).join(' ')) });
-  }
-
-  // Coaching v2 (GET-83): score the customer call, then fire the after-call dispatch (inside scoreCall).
-  if (externals.length && transcriptText && transcriptText.length >= 200) {
-    scoreCall({
-      supabase, workspaceId,
-      transcript:  extractionText,
-      repUserId:   meetingOwnerUserId ?? null,
-      entityId:    externals[0]?.contactId ?? null,
-      meetingId:   noteId,
-      source:      'granola',
-      occurredAt,
-      // The call page (GET-236): filed on the account, linked back to Granola.
-      title,
-      sourceUrl:        webUrl,
-      accountEntityId:  externals[0]?.companyId || externals[0]?.contactId || null,
-      mentionEntityIds: externals.map(e => e.contactId),
-      sourceRef:        `source://granola/${noteId}`,
-      contacts,
-      recorder,
-      namedSpeakers:    speakerNames.length > 0,
-      repTalkShare,
-      dispatch:         !onceOnly,
-    }).catch(err => console.warn('[granola] call scoring failed', err.message));
-  }
-
-  // Unresolved queue: a call that clearly had an external party we couldn't identify →
-  // capture it so an agent can resolve it (which re-fires this handler with an entity).
-  const ownerLc = (ownerEmail || '').toLowerCase();
-  const nonHostEmails = [...new Set(attendees.map(p => (p.email || '').toLowerCase()).filter(e => e && e !== ownerLc))];
-  const nonHostNames  = [...new Set([
-    ...attendees.filter(p => (p.email || '').toLowerCase() !== ownerLc).map(p => p.name).filter(Boolean),
-    ...speakerNames,
-  ])];
-  const externalExpected = nonHostEmails.length > 0 || nonHostNames.length > 0;
-
-  // Same gate as fireflies.mjs, same reason: `logged` counts only NEW rows, so a
-  // re-delivered note that is already linked to the right people reads as zero and
-  // gets filed as unresolved. Gate on who it linked to.
-  //
-  // A call with nobody but the host on the invite (GET-444) — an ad-hoc sync, a co-founder call
-  // started from Granola — resolves to no one, because the host is "us". It used to be dropped
-  // without a trace: no meeting, no notes, no team insights. It is not auto-filed as internal
-  // either, because a recorder's Granola also holds calls for other companies and a quick call
-  // with a buyer looks the same. So it goes to the unresolved queue, where saying who was on it
-  // (a teammate → an internal meeting; a buyer → their account) re-runs this handler.
-  const hostOnly = !externalExpected && !!transcriptText;
-  if (contacts.length === 0 && !resolveToEntityId && (externalExpected || hostOnly)) {
-    await recordUnresolved(supabase, {
-      workspaceId, source: 'granola', kind: 'meeting', externalId: noteId,
-      title, occurredAt, detectedNames: nonHostNames, detectedEmails: nonHostEmails,
-      summary: summary || null, raw: { note_id: noteId },
-    });
-  } else if (contacts.length > 0 && resolveToEntityId) {
-    await markUnresolvedResolved(supabase, { workspaceId, source: 'granola', externalId: noteId, entityId: resolveToEntityId });
-  }
-
-  const linked = contacts.length;
-  const sysSummary = linked === 0
-    ? `Granola note received: ${title} — no contacts resolved (no matchable email or speaker name)`
-    : `Granola note received: ${title} — ${linked} contact${linked === 1 ? '' : 's'} linked${logged < linked ? ` (${logged} new, ${linked - logged} already recorded)` : ''}`;
-  await logSysEvent(supabase, {
-    workspaceId, source: 'granola', eventType: 'webhook_received',
-    summary: sysSummary,
-    metadata: { note_id: noteId, title, attendees: attendees.length, linked, logged, owner_user_id: meetingOwnerUserId ?? null },
-  });
-
-  return { logged };
+    ownerName: note.owner?.name || null, recorderUserId, resolveToEntityId,
+  }, { onceOnly });
 }
 
 export async function handleGranola(req, res, workspaceId) {

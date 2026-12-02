@@ -3,7 +3,7 @@
 -- net-new records, and back-fill milestone history. v1 is PROPOSE-ONLY — it
 -- writes proposals here, never to the CRM, until a human approves.
 --
--- Source-of-truth rule encoded by the engine (not the schema): Nous proposes a
+-- Source-of-truth rule encoded by the engine (not the schema): Northstar proposes a
 -- change only when it holds an evidence-backed claim for that field; if we don't
 -- know it, we never touch it. Every proposal carries its evidence.
 

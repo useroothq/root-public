@@ -12,11 +12,35 @@
 // Storage: state observations `deal_overview` and `deal_overview_at` on the deal entity, or on
 // the company for the account's own deal (no CRM deal, id "account"), projected to claims.
 
-import { teamReadContext, listAccountNotes, listActivities, recordObservation, activityDirection, normalizeStage, stageRank } from '@nous/core';
+import { teamReadContext, listAccountNotes, listActivities, recordObservation, activityDirection, normalizeStage, stageRank } from '@useroothq/core';
 import { read, parseProse, acceptsProse } from '../noema/read.mjs';
 import { loadOurSide, ourSideLabel } from './extractionText.mjs';
 
 export const ACCOUNT_DEAL_ID = 'account';
+
+const CLOSED = /closed|won|lost/i;
+const MAX_DEALS = 3;
+
+/**
+ * The deals to rewrite when the account learns something (GET-1170): its open CRM deals, newest
+ * first, at most three; with none, the account's own deal. Written ahead, so opening a deal never waits.
+ */
+export async function openDealsOf(supabase, workspaceId, companyId) {
+  const { data, error } = await supabase.from('relationships').select('from_entity_id, computed_at')
+    .eq('workspace_id', workspaceId).eq('type', 'belongs_to').eq('to_entity_id', companyId).is('valid_to', null)
+    .order('computed_at', { ascending: false }).limit(20);
+  if (error) throw error;
+  const ids = [...new Set((data ?? []).map(r => r.from_entity_id))];
+  if (!ids.length) return [ACCOUNT_DEAL_ID];
+  const { data: ents } = await supabase.from('entities').select('id').eq('workspace_id', workspaceId).eq('type', 'deal').in('id', ids);
+  const deals = (ents ?? []).map(e => e.id);
+  if (!deals.length) return [ACCOUNT_DEAL_ID];
+  const { data: claims } = await supabase.from('claims').select('entity_id, property, value')
+    .eq('workspace_id', workspaceId).in('entity_id', deals).in('property', ['status', 'stage']).is('invalid_at', null);
+  const shut = new Set((claims ?? []).filter(c => CLOSED.test(String(plain(c.value) ?? ''))).map(c => c.entity_id));
+  const open = ids.filter(id => deals.includes(id) && !shut.has(id)).slice(0, MAX_DEALS);
+  return open.length ? open : [];
+}
 
 const personName = (c) => [c.first_name, c.last_name].filter(Boolean).join(' ') || c.email || 'a contact';
 const plain = (v) => (v && typeof v === 'object' && 'value' in v ? v.value : v);

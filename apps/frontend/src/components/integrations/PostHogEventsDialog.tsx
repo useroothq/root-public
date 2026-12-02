@@ -11,6 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { appLocale } from "@/i18n/languages";
 
 const apiUrl = import.meta.env.VITE_API_URL ?? "";
 const MAX_KEY_EVENTS = 10;
@@ -18,7 +19,7 @@ const MAX_KEY_EVENTS = 10;
 type Available = { name: string; count: number; people: number };
 type Events = { signup_event: string; key_events: string[]; destination: boolean; available?: Available[] };
 
-const fmt = (n: number) => n.toLocaleString("en-US");
+const fmt = (n: number) => n.toLocaleString(appLocale("en-US"));
 
 export function PostHogEventsDialog({ connectionId, token, open, onOpenChange }: {
   connectionId: string; token: string | null; open: boolean; onOpenChange: (open: boolean) => void;

@@ -17,6 +17,7 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { writeDocument, sectionText, type DocumentRow, type DocumentSection } from './documents.js';
+import { STANDINGS, type SpokenMention, type Standing } from '../memory/types.js';
 
 export type SummaryScope = string;   // "company" | "account:<Name>"
 
@@ -27,6 +28,9 @@ export interface InternalMeetingSummary {
   decisions: { scope: SummaryScope; from?: string | null; topic: string; decision: string; owner: string | null; status: 'decided' | 'deferred'; quote: string | null }[];
   next_steps: { scope: SummaryScope; owner: string | null; action: string; due: string | null }[];
   open_issues: { scope: SummaryScope; issue: string }[];
+  /** Every outside person and company named, asides included, with the words and why (GET-1152).
+   *  Not shown on the summary page: the memory layer grounds and resolves them. */
+  mentions: SpokenMention[];
 }
 
 export const INTERNAL_INSIGHT_GROUPS = [
@@ -90,7 +94,9 @@ export function buildInternalMeetingSummaryPrompt(input: {
     '  "decisions": [{ "scope": string, "from": string|null, "topic": string, "decision": string,',
     '                  "owner": string|null, "status": "decided"|"deferred", "quote": string }],',
     '  "next_steps": [{ "scope": string, "owner": string|null, "action": string, "due": string|null }],',
-    '  "open_issues": [{ "scope": string, "issue": string }]',
+    '  "open_issues": [{ "scope": string, "issue": string }],',
+    '  "mentions": [{ "name": string, "kind": "person"|"company", "quote": string, "why": string,',
+    '                 "share": "main"|"aside", "speaker": string|null, "standing": string, "sensitive": boolean }]',
     '}',
     '',
     'SECTION RULES',
@@ -117,6 +123,18 @@ export function buildInternalMeetingSummaryPrompt(input: {
     '   away" or "today" is the meeting\'s own date.',
     '   A next step is new work. Do not restate a decision as a next step.',
     '5. open_issues: one sentence each, framed as the question or risk that remains.',
+    '6. mentions: every outside person and company that was named or clearly described, INCLUDING ones that',
+    '   came up only in passing. Customers, prospects, partners, investors, advisors, friends and the people',
+    '   at them. Not our own company, not anyone on our team, not software tools. One item per name per',
+    '   reason it came up. A person and their company are two items.',
+    '   "name": as said in the transcript ("the London team" when no name was said). "quote": the shortest',
+    '   verbatim line where it comes up, max 25 words, copied exactly. "why": one sentence on why it came up.',
+    '   "share": "main" when the meeting was about it, "aside" when it came up in passing. "speaker": the',
+    '   label of who said the quote. "standing": first_hand (the speaker knows it directly), hearsay',
+    '   (someone told them), relayed (reading out someone else\'s words), guess, plan (something intended),',
+    '   hypothetical (an example, "let\'s say ..."), joke, agenda (only in typed notes, never discussed).',
+    '   When a name is corrected ("not X, it was Y"), list only Y. "sensitive": true for health, family,',
+    '   someone\'s money, or anything said to be kept quiet.',
     '',
     'STANDARDS',
     '- Business executive register: declarative, specific, quantified. Conclusion first.',
@@ -162,7 +180,63 @@ export function parseInternalMeetingSummary(text: string): InternalMeetingSummar
     })).filter(x => x.decision),
     next_steps: list('next_steps').map(x => ({ scope: scopeOf(x.scope), owner: str(x.owner) || null, action: str(x.action), due: str(x.due) || null })).filter(x => x.action),
     open_issues: list('open_issues').map(x => ({ scope: scopeOf(x.scope), issue: str(x.issue) })).filter(x => x.issue),
+    mentions: parseSummaryMentions(o.mentions),
   };
+}
+
+const MAX_MENTIONS = 40;
+
+/**
+ * Words a model uses for a standing, mapped onto ours. An example or a joke said another way must
+ * still never link, so every synonym of those lands on hypothetical or joke.
+ */
+const STANDING_SYNONYMS: Record<string, Standing> = {
+  firsthand: 'first_hand', direct: 'first_hand', fact: 'first_hand', stated: 'first_hand', said: 'first_hand',
+  example: 'hypothetical', examples: 'hypothetical', hypothetical_example: 'hypothetical', what_if: 'hypothetical', whatif: 'hypothetical',
+  imagine: 'hypothetical', imagined: 'hypothetical', illustration: 'hypothetical', illustrative: 'hypothetical', scenario: 'hypothetical',
+  made_up: 'hypothetical', suppose: 'hypothetical', supposition: 'hypothetical', lets_say: 'hypothetical', let_s_say: 'hypothetical',
+  counterfactual: 'hypothetical', thought_experiment: 'hypothetical',
+  sarcasm: 'joke', sarcastic: 'joke', joking: 'joke', jokes: 'joke', kidding: 'joke', humor: 'joke', humour: 'joke', banter: 'joke',
+  irony: 'joke', ironic: 'joke', jest: 'joke', teasing: 'joke',
+  rumor: 'hearsay', rumour: 'hearsay', secondhand: 'hearsay', second_hand: 'hearsay', heard: 'hearsay', reported: 'hearsay',
+  quoted: 'relayed', forwarded: 'relayed', read_out: 'relayed', relay: 'relayed',
+  speculation: 'guess', assumption: 'guess', inference: 'guess', estimate: 'guess', opinion: 'guess', belief: 'guess', unsure: 'guess',
+  intention: 'plan', intent: 'plan', intended: 'plan', proposal: 'plan', future: 'plan', planned: 'plan',
+  notes: 'agenda', typed_note: 'agenda', typed_notes: 'agenda',
+};
+
+/** A standing as the model wrote it → ours. Empty is first_hand (the default the prompt allows);
+ *  anything else we don't know is first_hand with `unknown`, which caps it at Probably. */
+export function parseStanding(raw: unknown): { standing: Standing; unknown: boolean } {
+  const s = str(raw).toLowerCase().replace(/[^a-z]+/g, '_').replace(/^_+|_+$/g, '');
+  if (!s) return { standing: 'first_hand', unknown: false };
+  if ((STANDINGS as readonly string[]).includes(s)) return { standing: s as Standing, unknown: false };
+  const syn = STANDING_SYNONYMS[s];
+  if (syn) return { standing: syn, unknown: false };
+  return { standing: 'first_hand', unknown: true };
+}
+
+/** The summary's `mentions[]` → clean SpokenMentions. A summary written before mentions existed has none. */
+export function parseSummaryMentions(v: unknown): SpokenMention[] {
+  const out: SpokenMention[] = [];
+  for (const x of (Array.isArray(v) ? v : []).map(rec)) {
+    const name = str(x.name);
+    const kind = str(x.kind).toLowerCase();
+    if (!name || (kind !== 'person' && kind !== 'company')) continue;
+    const { standing, unknown } = parseStanding(x.standing);
+    out.push({
+      name, kind,
+      quote: cleanQuote(str(x.quote)) || null,
+      why: str(x.why) || null,
+      share: str(x.share).toLowerCase() === 'aside' ? 'aside' : 'main',
+      speaker: str(x.speaker) || null,
+      standing,
+      ...(unknown ? { standingUnknown: true } : {}),
+      sensitive: x.sensitive === true,
+    });
+    if (out.length >= MAX_MENTIONS) break;
+  }
+  return out;
 }
 
 // ── The fixed markdown shape ────────────────────────────────────────────────

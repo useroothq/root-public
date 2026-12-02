@@ -3,23 +3,27 @@
 // Claude Haiku extracts structured CRM facts → `note.*` claims on the contact entity.
 // Graph edges (REPORTS_TO, BUDGET_HOLDER_AT, etc.) extracted from each fact → workspace_graph_edges.
 
+import { fillAiFields } from './aiFields.mjs';
 import { createHash } from 'node:crypto';
-import { isSyncOnly, teamReadContext, writesTasks, isTimeBound, retireNote, claimAboutFor } from '@nous/core';
+import { isSyncOnly, readDoneId, teamReadContext, writesTasks, isTimeBound, retireNote, claimAboutFor } from '@useroothq/core';
 import { extractionCriteria } from '../lib/extractionCriteria.mjs';
 import { mayReadWorkspace } from '../lib/creditGate.mjs';
 import { setUser } from 'useleak';
 import { createMessage, pipelineModel, parseJsonArray, ModelUnavailableError } from '../lib/llm.mjs';
-import { loadDerivedSources, derivedAudienceKey, saveAboutUsClaims, isPrivateMessageType } from '@nous/core';
+import { loadDerivedSources, derivedAudienceKey, saveAboutUsClaims, isPrivateMessageType } from '@useroothq/core';
+import { factsForGroup, factsForPeople, groupCriteria, readsFacts, roomCriteria, roomPlan, teamSideFacts, getWorkspaceEntityId, loadRelationship, isSalesGroup, loadSetRelationships, TEAM_GROUP } from '@useroothq/core';
 import { listNotes, saveNote, corroborateNote, searchClaims, listActivities, recordObservation,
   isEntityInternal, isContactPersonal, linkPersonMention, resolvePersonMention, tagClaimMentions,
   normalizeClaimCategory, normalizeClaimAbout, claimCategoryPromptBlock, CLAIM_CATEGORY_KEYS, ACCOUNT_ROLLUP_CATEGORIES,
   resolveDuePhrase, dueDateAgreeingWith, getWorkspaceTimezone, activityDirection, claimSubtagsFor, claimFreeTextFor,
   violatesPronounRule, isTitleOnlyFact, TITLE_ONLY_REASON, emptyTaskProvenance, provenanceFromModel, dealForTask, companyOfContact, isIntelClaim,
-  isoDateIn, resolveSaidAt, isOurSideCategory } from '@nous/core';
+  isoDateIn, resolveSaidAt, isOurSideCategory } from '@useroothq/core';
 import { extractCallInsights } from './insights.mjs';
+import { classifyCall } from './relationship.mjs';
 import { screenFeatureRequests } from './alreadyHave.mjs';
 import { recomputeEntityStage } from '../workers/stageDerivation.mjs';
 import { scheduleCompanySummary } from './companySummary.mjs';
+import { contactSummaryPrompt, summaryFacts, pulseFor, spellings } from './summaryInputs.mjs';
 import { runIntentScoring } from '../intentScore.mjs';
 import { meterLLM } from '../utils/meterLLM.mjs';
 import { recordPipelineEvent } from '../lib/pipelineEvents.mjs';
@@ -33,6 +37,8 @@ import { CAUSE_RULES, CAUSED_BY_FIELD, stampCauses, CauseLedger, saveCauseLinks 
 import { checkSignals, READ_IN_CONTEXT } from './signalCheck.mjs';
 import { OCCURRED_RULES, OCCURRED_FIELDS, anchorLine, normalizeOccurred, occurredMetaFor } from './occurredDates.mjs';
 import { readWithRepair, readReply, usableFacts, unusable, splitOnOverflow } from './extractionReply.mjs';
+import { MENTIONS_PROMPT, writeSourceMentions, ownerOf as sourceOwner } from '../memory/sourceMentions.mjs';   // memory (GET-1152)
+import { summarizeInternalMeeting, closeTasksFromMeeting } from './meetingSummary.mjs';   // memory (GET-1152)
 
 
 // Activity types that warrant signal extraction — private, content-rich interactions only.
@@ -562,30 +568,85 @@ export async function loadSubject(supabase, contactId, select = '', opts = {}) {
 // ── Memory summary refresh ────────────────────────────────────────────────────
 // Regenerates contacts.memory_summary after new signals land — fire-and-forget.
 
+// A refresh asked for inside the debounce used to be dropped, so the facts that arrived later in a
+// burst never reached the summary (GET-1255). It is now deferred to the end of the window, once.
+const CONTACT_SUMMARY_DEBOUNCE_MS = 30 * 60 * 1000;
+const deferredContactSummaries = new Map();   // contactId → timer
+
+function deferContactBlock(supabase, contactId, workspaceId, delayMs) {
+  if (deferredContactSummaries.has(contactId)) return;
+  const timer = setTimeout(() => {
+    deferredContactSummaries.delete(contactId);
+    refreshContactBlock(supabase, contactId, workspaceId).catch(() => {});
+  }, delayMs);
+  timer.unref?.();
+  deferredContactSummaries.set(contactId, { timer, workspaceId });
+}
+
 async function refreshContactBlock(supabase, contactId, workspaceId) {
+  await refreshContactSummary(supabase, contactId, workspaceId);
+}
+
+/**
+ * Write every person summary deferred by the 30-minute spacing, now (GET-1273). Its timers are
+ * unref'd and die with the process, so a backfill about to end calls this, on its own plan.
+ */
+export async function flushDeferredContactSummaries(supabase) {
+  const waiting = [...deferredContactSummaries];
+  deferredContactSummaries.clear();
+  for (const [contactId, { timer, workspaceId }] of waiting) {
+    clearTimeout(timer);
+    await refreshContactSummary(supabase, contactId, workspaceId, { force: true, defer: false }).catch(() => {});
+  }
+  return waiting.length;
+}
+
+/**
+ * Write (or rewrite) one person's summary (GET-1273: engine v2, the Gmail reader and the catch-up
+ * call it too). `force` skips the 30-minute spacing: a process about to end, or a person asking.
+ * Returns { summary } when written, { deferMs } when too soon, { skipped } otherwise. Never throws
+ * except on an outage, so a catch-up knows to try again.
+ */
+/** The spellings a summary keeps: `extra`, our members, and the people at the same company. */
+async function summaryNames(supabase, workspaceId, contactId, extra = []) {
+  const [{ data: self }, { data: members }] = await Promise.all([
+    supabase.from('contacts').select('company_id').eq('workspace_id', workspaceId).eq('id', contactId).maybeSingle(),
+    supabase.from('workspace_members').select('users(name)').eq('workspace_id', workspaceId).limit(50),
+  ]);
+  const { data: colleagues } = self?.company_id
+    ? await supabase.from('contacts').select('first_name, last_name').eq('workspace_id', workspaceId).eq('company_id', self.company_id).limit(20)
+    : { data: [] };
+  return spellings([...extra, ...(members ?? []).map(m => m.users?.name),
+    ...(colleagues ?? []).map(c => [c.first_name, c.last_name].filter(Boolean).join(' '))]);
+}
+
+export async function refreshContactSummary(supabase, contactId, workspaceId, { force = false, defer = true } = {}) {
   try {
-    const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
+    // 90 days, not 30: a person we last spoke to six weeks ago still has a story (GET-1255).
+    const activitySince = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000).toISOString();
     // Resolve the subject FIRST and bail if there isn't one. `name` used to be
     // `first + last || email`, every part of it read from the claims projection —
     // so on a new contact it evaluated to null and was interpolated raw into
     // "Write a 2-sentence memory summary of null", which invited the model to pick
     // a subject out of the message body.
-    const contact = await loadSubject(supabase, contactId, 'pipeline_stage, summary_generated_at');
-    if (!contact) return;
+    const contact = await loadSubject(supabase, contactId, 'pipeline_stage, summary_generated_at, job_title');
+    if (!contact) return { skipped: 'no subject' };
     const [recentActs, factList] = await Promise.all([
       // The summary is shown to the whole team, so it is written from what the whole team may
       // read — never from a teammate's private email or the facts pulled out of it (GET-253).
-      listActivities(supabase, { contactId, since: thirtyDaysAgo, limit: 15 }, teamReadContext(workspaceId)),
-      listNotes(supabase, workspaceId, { entityId: contactId, limit: 15 }, teamReadContext(workspaceId)),
+      listActivities(supabase, { contactId, since: activitySince, limit: 15 }, teamReadContext(workspaceId)),
+      listNotes(supabase, workspaceId, { entityId: contactId, limit: 40 }, teamReadContext(workspaceId)),
     ]);
-    if (!recentActs.length && !factList.length) return;
+    if (!recentActs.length && !factList.length) return { skipped: 'nothing to summarize' };
 
-    // Debounce: skip if summary was regenerated in the last 30 minutes (burst protection)
-    if (contact.summary_generated_at) {
+    // Debounce: within 30 minutes of the last summary, write it once more at the end of the window.
+    if (contact.summary_generated_at && !force) {
       const age = Date.now() - new Date(contact.summary_generated_at).getTime();
-      if (age < 30 * 60 * 1000) {
-        console.log(`[CONTACT_BLOCK] skipped — regenerated ${Math.floor(age / 60000)}m ago — contact ${contactId}`);
-        return;
+      if (age < CONTACT_SUMMARY_DEBOUNCE_MS) {
+        const deferMs = CONTACT_SUMMARY_DEBOUNCE_MS - age + 1000;
+        if (defer) deferContactBlock(supabase, contactId, workspaceId, deferMs);
+        console.log(`[CONTACT_BLOCK] deferred — regenerated ${Math.floor(age / 60000)}m ago — contact ${contactId}`);
+        return { deferMs };
       }
     }
 
@@ -598,12 +659,27 @@ async function refreshContactBlock(supabase, contactId, workspaceId) {
     const actLines  = recentActs.slice(0, 8).map(a =>
       `- ${activityDirection(a) === 'sent' ? `we sent — ` : `${name} sent — `}${a.activity_type}${a.description ? `: ${a.description}` : ''} (${new Date(a.occurred_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })})`
     ).join('\n');
-    const factLines = factList.map(f => `- ${f.content}`).join('\n');
-
-    const prompt = `Write a 2-sentence memory summary of ${name} for an AI sales agent. Plain prose only — no markdown, no bullets.
-The summary is about ${name} and nobody else. Other names may appear inside the messages below — a greeting, a colleague, our own rep — and none of them is the subject. Never describe ${name} using something we said or something said to someone else.
-First sentence: who they are and where they stand in the pipeline.
-Second sentence: the single most important thing to know right now — the blocker, the opportunity, or the next move.${actLines ? `\n\nRecent activity (last 30 days), each line marked with who sent it:\n${actLines}` : ''}${factLines ? `\n\nStored facts:\n${factLines}` : ''}\n\nSummary:`;
+    // Who they are to us (GET-1147): a peer, an investor or a partner is no prospect, and the summary
+    // must not call them one because an old call was read as a sale (GET-1174).
+    const rel = await loadRelationship(supabase, workspaceId, [contactId]).catch(() => null);
+    // A teammate (a co-founder on a personal address) is set, but loadRelationship skips the team
+    // group, so the summary read Rhea as a buyer who "wants to join" (GET-1282).
+    const setRel = await loadSetRelationships(supabase, workspaceId, [contactId]).catch(() => new Map());
+    const offSale = setRel.get(String(contactId))?.group === TEAM_GROUP ? { label: 'Teammate', team: true }
+      : rel && !isSalesGroup(rel.group) ? { label: rel.label } : null;
+    // The stage, title and company go in as given (GET-1255): without them the model guessed how far
+    // along a person was from the last few emails.
+    const [pulse, us] = await Promise.all([
+      pulseFor(supabase, workspaceId, contactId).catch(() => []),
+      supabase.from('workspaces').select('name').eq('id', workspaceId).maybeSingle().then(r => r.data?.name || 'our company', () => 'our company'),
+    ]);
+    // The names as we keep them (GET-1316): their company, ours, our people, their colleagues. A
+    // transcript that heard "YHA" for Fernpointcap is then read as Fernpointcap.
+    const names = await summaryNames(supabase, workspaceId, contactId, [contact.company, us]).catch(() => []);
+    const prompt = contactSummaryPrompt({
+      name, title: contact.job_title ?? null, company: contact.company ?? null,
+      stage: contact.pipeline_stage ?? null, offSale, actLines, facts: summaryFacts(factList, 25), pulse, us, names,
+    });
 
     // A summary has no shape to check, so the only unusable answer is no answer — and that used to
     // be silent: the contact simply kept its old summary (or none), with nothing anywhere saying a
@@ -614,18 +690,19 @@ Second sentence: the single most important thing to know right now — the block
       meterAs: 'signal-extraction',
       accept: acceptsProse,
       parse: parseProse,
-      maxTokens: 120,
+      maxTokens: 320,
       prompt,
     });
-    if (result.ok) {
-      await supabase.from('contacts').update({
-        memory_summary: result.value,
-        summary_generated_at: new Date().toISOString(),
-      }).eq('id', contactId);
-      console.log(`[CONTACT_BLOCK] summary refreshed — contact ${contactId}`);
-    }
+    if (!result.ok && result.reason === 'unavailable') throw new Error(`contact summary unavailable (${contactId})`);
+    if (!result.ok) return { skipped: 'empty answer' };
+    const now = new Date().toISOString();
+    await supabase.from('contacts').update({ memory_summary: result.value, summary_generated_at: now }).eq('id', contactId);
+    console.log(`[CONTACT_BLOCK] summary refreshed — contact ${contactId}`);
+    return { summary: result.value, generated_at: now };
   } catch (err) {
     console.warn('[CONTACT_BLOCK_ERROR]', err.message);
+    if (/unavailable/.test(err.message)) throw err;
+    return { skipped: 'error' };
   }
 }
 
@@ -904,6 +981,7 @@ const SELECTIVITY_RULES = `SELECTIVITY — before recording any fact, ask: would
 EXAMPLES ARE NOT INPUT — every name, company, tool, number and date in the examples in these instructions is invented to show the shape of a fact. Never emit an example's facts, names or dates unless the conversation itself has them.`;
 
 let systemPrompt = null;
+// memory (GET-1152): MENTIONS_PROMPT, last below, asks for the one extra `mentions` element.
 /** The extraction system prompt: the same text for every workspace and every conversation. Pure. */
 export function extractionSystemPrompt() {
   systemPrompt ??= `You extract durable CRM intelligence from a sales team's conversations. The conversation, who it is with, who we are and what we sell come in the user message; these rules apply to every one.
@@ -921,7 +999,9 @@ ${OUR_SIDE_RULES}
 
 ${OCCURRED_RULES}
 
-${CAUSE_RULES}`;
+${CAUSE_RULES}
+
+${MENTIONS_PROMPT}`;
   return systemPrompt;
 }
 
@@ -1095,6 +1175,8 @@ export async function extractFactsFromText({
   contactName, company = null, type, text, maxFactsOverride = null, ourSide = null,
   model = null, fallback = undefined, strict = false, onPart = null, onCall = null,
   groundAgainst = null, criteria = '',   // what the workspace adds to the prompt (lib/extractionCriteria.mjs)
+  // Who the call is with (GET-1147): the facts are held to its group. Null: everything, as before.
+  group = null, decisions = false,
   // GET-1052: the text OUR side's quotes must rest on, when the source marks it (an email thread's
   // "us" blocks: sideBlocks). Default: what was shown, with each quote's speaker checked.
   oursFrom = null,
@@ -1151,7 +1233,9 @@ export async function extractFactsFromText({
       onCall: async (m) => { out.calls.push(m); await onCall?.(m); },
     });
     if ((reply.status === 'facts' && !unusable(reply)) || reply.status === 'empty') {
-      const { claims, aboutUs, ours, routed } = routeFacts(resolveReplaces(usableFacts(stampCauses(reply.facts), { label }), positionsOnFile));
+      const routedFacts = routeFacts(resolveReplaces(usableFacts(stampCauses(reply.facts), { label }), positionsOnFile));
+      const { routed } = routedFacts;
+      const { claims, aboutUs, ours } = factsForGroup(routedFacts, group, { decisions });
       out.routed.our_product += routed.our_product; out.routed.market += routed.market; out.routed.our_side += routed.our_side; out.routed.low_importance += routed.low_importance;
       if (routed.our_product || routed.market || routed.low_importance) console.log(`[ROUTER] ${type}: ${routed.our_product} product feedback, ${routed.market} market view(s) kept as claims about us, ${routed.low_importance} low-importance dropped`);
       return [{ raw: [...claims, ...aboutUs.map(markAboutUs), ...ours.map(markOurs)], shown: piece, maxFacts }];
@@ -1223,7 +1307,8 @@ export async function extractFactsFromText({
 // thread rollup), so a re-read files nothing twice. `quotePrivate`: the conversation is a private
 // message whatever its type says.
 // `onOurs(facts)` (GET-1052): handed our side's checked facts, dry run or not, so the eval can see them.
-export async function extractActivitySignals({ supabase, activityId, sourceActivityIds, contactId, workspaceId, type, source, summary, maxFactsOverride, dryRun = false, strict = false, sourceRef = null, occurredAt = null, ourNames = [], evidenceMessages = null, aboutUs = true, aboutUsRef = null, quotePrivate = false, sourceHash = null, onOurs = null }) {
+// `group` (GET-1147): who the call is with, from classifyCall; the read is held to it. Null reads everything.
+export async function extractActivitySignals({ supabase, activityId, sourceActivityIds, contactId, workspaceId, type, source, summary, maxFactsOverride, dryRun = false, strict = false, sourceRef = null, occurredAt = null, ourNames = [], evidenceMessages = null, aboutUs = true, aboutUsRef = null, quotePrivate = false, sourceHash = null, onOurs = null, group = null, decisions = false, ownerUserId = undefined /* memory (GET-1152) */ }) {
   try {
     // THE CREDIT GATE (GET-531). Reading is what spends credits, so this is where the band
     // has to bite — one question per workspace per five minutes, in front of every caller:
@@ -1242,6 +1327,7 @@ export async function extractActivitySignals({ supabase, activityId, sourceActiv
     // Personal (GET-1014): someone we know, not a deal. Every reader of one person's words comes
     // through here (live, rollups, backfill, re-extraction), so this is where it is held back.
     if (await isContactPersonal(supabase, workspaceId, contactId).catch(() => false)) return [];
+    if (group && !readsFacts(group)) return [];
     const ourSide = await loadOurSide(supabase, workspaceId, { activityId, text: summary });
     // What is on file about them and their account that this conversation may move (GET-770).
     const positionsOnFile = await loadPositionsOnFile(supabase, workspaceId, [contactId, contact.company_id], { excludeSourceRef: sourceRef });
@@ -1257,7 +1343,7 @@ export async function extractActivitySignals({ supabase, activityId, sourceActiv
       contactName: contact.name, company: contact.company, type, text: summary, maxFactsOverride, ourSide, strict, positionsOnFile, ourNames, accountBrief,
       evidenceMessages, evidenceContactId: contactId,
       anchor: occurredAt, timeZone: await getWorkspaceTimezone(supabase, workspaceId).catch(() => undefined),   // GET-1051
-      criteria: await extractionCriteria(supabase, workspaceId),
+      criteria: (await extractionCriteria(supabase, workspaceId)) + groupCriteria(group, { decisions }), group, decisions,
       onCall: (msg) => meterLLM(supabase, workspaceId, 'signal-extraction', msg),
       onPart: async (facts, { index, total, model }) => {
         if (facts === null) {
@@ -1271,13 +1357,16 @@ export async function extractActivitySignals({ supabase, activityId, sourceActiv
         saved.push(...await persistFacts(supabase, workspaceId, kept, { type, source, dryRun, sourceRef, sourceHash, occurredAt, strict, links: causes }));
       },
     });
-    if (!dryRun && aboutUs && read.aboutUs.length) {
+    writeSourceMentions({ supabase, workspaceId, answers: read.calls, text: summary, type, source, sourceRef, aboutUsRef, activityId, activityIds: sourceActivityIds ?? [], participants: [{ contactId }], ourNames, occurredAt, dryRun, ownerUserId }).catch(err => console.warn('[MEMORY_MENTIONS_ERROR]', err?.message ?? err));   // memory (GET-1152)
+    // What they said about us went to the Insights board, now retired (GET-1302): Pulse holds it.
+    if (!dryRun && aboutUs && read.aboutUs.length && process.env.CALL_INSIGHTS === 'on') {
       await saveAboutUsClaims(supabase, workspaceId, (await screenFeatureRequests(supabase, workspaceId, read.aboutUs)).map(f => ({ ...f, contactId, companyId: contact?.company_id ?? null })),
         { sourceRef: sourceRef ?? aboutUsRef, sourceSystem: source ?? null, occurredAt, quotePrivate: quotePrivate || isPrivateMessageType(type) || type === 'email_thread' });
     }
     // What our side said (GET-1052): on the account, flagged side = 'ours', read only by the
     // Intelligence files. Best-effort; never costs the buyer facts above.
-    const ours = (read.ours ?? []).map(f => ({ ...f, contactId, activityId: activityId ?? null, companyId: contact?.company_id ?? null }));
+    const ours = teamSideFacts((read.ours ?? []).map(f => ({ ...f, contactId, activityId: activityId ?? null, companyId: contact?.company_id ?? null })),
+      { decisions, teamEntityId: decisions ? await getWorkspaceEntityId(supabase, workspaceId).catch(() => null) : null });
     if (ours.length) await onOurs?.(ours);
     if (!dryRun && ours.length) await saveOurSideFacts(supabase, workspaceId, ours, { type, source, sourceRef: sourceRef ?? aboutUsRef, sourceHash, occurredAt, links: causes });
     await saveCauseLinks(supabase, workspaceId, causes, { dryRun });
@@ -1310,7 +1399,7 @@ export async function extractActivitySignals({ supabase, activityId, sourceActiv
 // person ("<owner> found you… after viewing your profile") or the model speaking AS the
 // contact ("my CEO will decide"), both of which render as garbage on the card.
 //
-// The rule itself lives in @nous/core (violatesPronounRule) because the API's `record`
+// The rule itself lives in @useroothq/core (violatesPronounRule) because the API's `record`
 // applies the same one, and a copy here is how GET-368 stayed invisible: the old
 // lookbehind excluded only [-\w], so a standalone `I` after an ampersand (as in "X&I") read as a first-person pronoun
 // and every fact naming such an abbreviation was dropped on BOTH write paths, silently, for months.
@@ -1728,13 +1817,22 @@ export async function persistFacts(supabase, workspaceId, kept, { type, source, 
  */
 export async function meetingAlreadyRead(supabase, workspaceId, sourceRef) {
   try {
+    // A finished read stamps the meeting (GET-1174): read, whatever it found.
+    const { data: done } = await supabase.from('observations').select('id')
+      .eq('workspace_id', workspaceId).eq('external_id', readDoneId(sourceRef)).limit(1);
+    if (done?.length) return true;
     const { data: cited } = await supabase.from('claims').select('id')
       .eq('workspace_id', workspaceId).eq('value->metadata->>source_ref', sourceRef)
       .is('value->metadata->>filed_unread', null).limit(1);
     if (cited?.length) return true;
     const { data: stamped } = await supabase.from('observations').select('id')
       .eq('workspace_id', workspaceId).eq('external_id', `read_${sourceRef}`).limit(1);
-    return !!stamped?.length;
+    if (!stamped?.length) return false;
+    // Stamped from nothing but a filed document: the old sweep's mistake, not a read (readRefsFrom).
+    const { data: filed } = await supabase.from('claims').select('id')
+      .eq('workspace_id', workspaceId).eq('value->metadata->>source_ref', sourceRef)
+      .not('value->metadata->>filed_unread', 'is', null).limit(1);
+    return !filed?.length;
   } catch {
     return false;   // unknown: read it rather than drop it
   }
@@ -1758,6 +1856,15 @@ export function sourceTextHash(text) {
 }
 
 /** Whether a claim already on file was read from exactly this text of this source. Unknown → false. */
+/** Whether a re-read of this call is waiting (GET-1157). Unknown is no: the skip stands. */
+async function rereadAsked(supabase, workspaceId, sourceRef) {
+  try {
+    const { data } = await supabase.from('call_relationships').select('reread_requested_at')
+      .eq('workspace_id', workspaceId).eq('source_ref', sourceRef).maybeSingle();
+    return !!data?.reread_requested_at;
+  } catch { return false; }
+}
+
 export async function alreadyReadSameText(supabase, workspaceId, sourceRef, sourceHash) {
   if (!sourceRef || !sourceHash) return false;
   try {
@@ -1765,6 +1872,9 @@ export async function alreadyReadSameText(supabase, workspaceId, sourceRef, sour
       .eq('workspace_id', workspaceId).eq('value->metadata->>source_ref', sourceRef)
       .eq('value->metadata->>source_hash', sourceHash).limit(1);
     if (!data?.length) return false;
+    // A re-read someone asked for (GET-1157: a person's relationship was set, or a failed read is
+    // retried) reads the same text again, under the relationship as it stands now.
+    if (await rereadAsked(supabase, workspaceId, sourceRef)) return false;
     // An earlier read of this source that lost a part (unparseable, or the model down) is read
     // again: skipping it would make the recorded failure permanent.
     const { data: failed } = await supabase.from('pipeline_events').select('id')
@@ -1805,6 +1915,14 @@ export async function extractMeetingSignals({
   onceOnly = false,
   // Handed our side's checked facts, dry run or not (GET-1052): the eval reads them through this.
   onOurs = null,
+  // Who the call is with (GET-1147). `title` helps the read; `group` skips it when the caller has one
+  // already (a correction, the eval). Without either, classifyCall reads the call before anything else.
+  title = null,
+  group = null,
+  // memory (GET-1152): whose memory the call's mentions are (a backfill knows; live finds it on the
+  // activities), and our own people on it, by record.
+  ownerUserId = undefined,
+  internalIds = [],
 }) {
   // Filed now, read later (GET-1087): a backfill replays this meeting with onceOnly.
   if (isSyncOnly()) return [];
@@ -1829,11 +1947,40 @@ export async function extractMeetingSignals({
     if (!participants?.length) return [];
     setUser({ id: String(workspaceId) });
 
+    // WHO IS THIS CALL WITH (GET-1147), read from the call itself before anything is extracted, one
+    // group per person: a friend yields nothing, a prospect everything, a co-founder on a personal
+    // address joins our side. Never fails the read. A given `group` reads the whole room as it.
+    const plan = group
+      ? roomPlan({ participants, verdict: { group: group.key, people: participants.map(() => group.key) }, groups: [group], ourNames })
+      : await classifyCall({ supabase, workspaceId, participants, ourNames, transcript: summary, title, occurredAt, sourceRef, dryRun, ownerUserId })
+        .then(({ groups, verdict }) => roomPlan({ participants, verdict, groups, ourNames }));
+    ourNames = plan.ourNames;
+
+    // memory (GET-1152): everyone from outside reads as one of us, so nothing below reads it. It is
+    // our own call, so it gets the internal summary, and with it the mentions (quote, why, main or
+    // aside), personal to whoever's call it is.
+    if (plan.teamOnly) {
+      if (dryRun) return [];
+      const owner = ownerUserId ?? await sourceOwner(supabase, workspaceId, participants.map(p => p.activityId)).catch(() => null);
+      await summarizeInternalMeeting({ supabase, workspaceId, transcript: summary, title: title || 'Meeting', occurredAt, sourceRef, sourceSystem: source,
+        subjectEntityId: internalIds[0] ?? participants[0]?.contactId ?? null, participants: ourNames,
+        ownerUserId: owner, participantIds: [...new Set([...internalIds, ...participants.map(p => p.contactId)].filter(Boolean))] });
+      return [];
+    }
+
+    // A call with someone outside the team closes the team's open tasks it shows done, the same way
+    // a team call does (GET-1317): "Send Ziggy the docs" is usually reported on the call WITH Ziggy,
+    // and only team-only calls read the open tasks before. Never blocks the read.
+    if (!dryRun && sourceRef) {
+      setImmediate(() => closeTasksFromMeeting(supabase, workspaceId, { transcript: summary, title: title || 'Meeting', occurredAt, sourceRef })
+        .catch(err => console.warn('[MEETING_TASK_CLOSE_ERROR]', err?.message ?? err)));
+    }
+
     // Insights about US, mined from this call, in parallel with the facts about
     // THEM. Runs once per call regardless of attendee count (so it sits above the
     // 1:1 branch below), never blocks the fact extraction, and lands in the
-    // workspace Insights docs, not on any contact. Skipped on dry runs.
-    if (!dryRun && insights) {
+    // workspace Insights docs, not on any contact. Skipped on dry runs, and when no one on it gets them.
+    if (!dryRun && insights && plan.insights) {
       const sourceLabel = [...new Set(
         participants.map(p => p.company || p.name).filter(Boolean),
       )].join(', ') || null;
@@ -1849,8 +1996,19 @@ export async function extractMeetingSignals({
     // Someone marked personal (or at a personal company) is someone we know, not a deal (GET-1014).
     // The call still taught us something, so the insights pass above read it; what it never yields
     // is a buying signal, an objection or a stakeholder about them. A call with only them stops here.
-    participants = await withoutPersonal(supabase, workspaceId, participants);
+    // Only the people whose group is read (GET-1147), each carrying it: a teammate is ours now, and a
+    // friend or a candidate is not read at all.
+    participants = await withoutPersonal(supabase, workspaceId, plan.readers);
     if (!participants.length) return [];
+    const { decisions } = plan;
+
+    // The workspace's own fields marked "filled by AI" (GET-1113), asked of this call once, beside
+    // the facts. Never blocks the read; no AI fields, no model call.
+    if (!dryRun) {
+      const readers = participants;
+      setImmediate(() => fillAiFields({ supabase, workspaceId, participants: readers, transcript: summary, title, occurredAt, sourceRef, source })
+        .catch(err => console.warn('[AI_FIELDS_HOOK_ERROR]', err.message)));
+    }
 
     // A 1:1 call is the common case, and the single-person prompt is sharper for
     // it (it can say "these are Sarah's own words" rather than hedging across a
@@ -1862,7 +2020,7 @@ export async function extractMeetingSignals({
         type: 'meeting_held', source, summary, maxFactsOverride, dryRun, occurredAt, ourNames,
         // The meeting path already holds the ref; dropping it here is what made a
         // 1:1 call indistinguishable from an unread one (GET-375).
-        sourceRef, sourceHash, onOurs,
+        sourceRef, sourceHash, onOurs, group: p.group, decisions, ownerUserId,   // memory (GET-1152)
       });
     }
 
@@ -1889,9 +2047,10 @@ export async function extractMeetingSignals({
     const heardAboutUs = [];   // claims about us (GET-969), filed once the whole call is read
     const saidByUs = [];       // our side's words (GET-1052), filed once the whole call is read
     const causes = new CauseLedger();   // cause links (GET-1053), written once the whole call is filed
+    const heardMentions = [];   // memory (GET-1152): every part's answer, for the one mentions write below
     // One part, read once — or, when the model returns nothing for it, read again as two halves
     // (GET-415). Returns the facts found and the transcript text they must be grounded against.
-    const criteria = await extractionCriteria(supabase, workspaceId);
+    const criteria = (await extractionCriteria(supabase, workspaceId)) + roomCriteria(participants, { decisions });
     // The call's date, as the calendar date relative dates resolve against (GET-1051).
     const anchor = isoDateIn(resolveSaidAt(occurredAt), await getWorkspaceTimezone(supabase, workspaceId).catch(() => undefined));
     // GET-1050: one repair turn, categories held to the list, a split on overflow (see readPiece in
@@ -1915,8 +2074,11 @@ export async function extractMeetingSignals({
         system, user: user + criteria, label: tag,
         onCall: (m) => meterLLM(supabase, workspaceId, 'signal-extraction', m),
       });
+      heardMentions.push(reply);   // memory (GET-1152)
       if ((reply.status === 'facts' && !unusable(reply)) || reply.status === 'empty') {
-        const { claims, aboutUs, ours, routed } = routeFacts(resolveReplaces(usableFacts(stampCauses(reply.facts), { label: tag }), positionsOnFile));
+        const routedFacts = routeFacts(resolveReplaces(usableFacts(stampCauses(reply.facts), { label: tag }), positionsOnFile));
+        const { routed } = routedFacts;
+        const { claims, aboutUs, ours } = factsForPeople(routedFacts, participants, { decisions });
         if (routed.our_product || routed.market || routed.low_importance) console.log(`[ROUTER] meeting: ${routed.our_product} product feedback, ${routed.market} market view(s) kept as claims about us, ${routed.low_importance} low-importance dropped`);
         return [{ facts: [...claims.slice(0, budget), ...aboutUs.map(markAboutUs), ...ours.map(markOurs)], text }];
       }
@@ -1975,10 +2137,15 @@ export async function extractMeetingSignals({
       saved.push(...await persistFacts(supabase, workspaceId, forThem, { type: 'meeting_held', source, dryRun, sourceRef, sourceHash, occurredAt, links: causes }));
       }
     }
-    if (!dryRun && heardAboutUs.length) await saveAboutUsClaims(supabase, workspaceId, await screenFeatureRequests(supabase, workspaceId, heardAboutUs), { sourceRef, sourceSystem: source ?? null, occurredAt });
-    if (saidByUs.length) await onOurs?.(saidByUs);
-    if (!dryRun && saidByUs.length) await saveOurSideFacts(supabase, workspaceId, saidByUs, { type: 'meeting_held', source, sourceRef, sourceHash, occurredAt, links: causes });
+    if (!dryRun && heardAboutUs.length && process.env.CALL_INSIGHTS === 'on') await saveAboutUsClaims(supabase, workspaceId, await screenFeatureRequests(supabase, workspaceId, heardAboutUs), { sourceRef, sourceSystem: source ?? null, occurredAt });
+    // Between ourselves (GET-1147): our decisions, and promises to each other, go on the team's record.
+    const ours = decisions && saidByUs.length
+      ? teamSideFacts(saidByUs, { decisions, teamEntityId: await getWorkspaceEntityId(supabase, workspaceId).catch(() => null) })
+      : saidByUs;
+    if (ours.length) await onOurs?.(ours);
+    if (!dryRun && ours.length) await saveOurSideFacts(supabase, workspaceId, ours, { type: 'meeting_held', source, sourceRef, sourceHash, occurredAt, links: causes });
     await saveCauseLinks(supabase, workspaceId, causes, { dryRun });
+    writeSourceMentions({ supabase, workspaceId, answers: heardMentions, text: summary, type: 'meeting_held', source, sourceRef, activityIds: participants.map(p => p.activityId), participants, ourNames, occurredAt, dryRun, ownerUserId }).catch(err => console.warn('[MEMORY_MENTIONS_ERROR]', err?.message ?? err));   // memory (GET-1152)
     return saved;
   } catch (err) {
     console.warn('[MEETING_EXTRACTOR_ERROR]', err.message);
@@ -2262,7 +2429,7 @@ async function rollupOneThread({ supabase, workspaceId, contactId, source, maxFa
 
 // ── Message action items ─────────────────────────────────────────────────────
 // Mine commitments/asks out of a message and record them as action_item.* state
-// observations (Phase 1's store; see reference-nous-action-items). Runs on BOTH
+// observations (Phase 1's store; see reference-root-action-items). Runs on BOTH
 // directions — an outbound "I'll send the deck" is the user's own commitment, so
 // this can't sit behind the inbound-only guard that the facts extractor uses.
 // owner is decided from the message's direction + who is committing/being asked.
@@ -2354,7 +2521,7 @@ Output ONLY valid JSON, max 4 items:
   let n = 0;
   // The workspace's own timezone (cached ~5 min in core) — "by Friday" said in
   // Mumbai must resolve against Mumbai's calendar, not the server's. Falls back
-  // to NOUS_DEFAULT_TIMEZONE / UTC inside resolveDuePhrase when unset.
+  // to ROOT_DEFAULT_TIMEZONE / UTC inside resolveDuePhrase when unset.
   const timeZone = await getWorkspaceTimezone(supabase, workspaceId).catch(() => undefined);
   // Provenance, stamped once here (GET-400): the message's own time, and the account's one open
   // deal when it has exactly one. A message has no title of its own; the source is named by kind.

@@ -10,7 +10,7 @@
 // One did worse — it concluded the missing categories were being "silently rejected"
 // and refiled a fact under a different category, creating a duplicate.
 //
-// apps/mcp is published to npm as @opennous/mcp and deliberately has no @nous/core
+// apps/mcp is published to npm as @useroothq/mcp and deliberately has no @useroothq/core
 // dependency, so the list cannot be generated from CLAIM_CATEGORY_KEYS at runtime. This
 // test is the substitute: the second copy may exist, but it may not drift.
 //

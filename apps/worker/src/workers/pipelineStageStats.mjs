@@ -3,7 +3,7 @@
 // Nightly, per workspace: read every deal's stage history, turn it into occupancies (days per
 // stage, with a deal still sitting there flagged as a lower bound), group by the deal's OWN
 // pipeline, and store a Kaplan-Meier median per (pipeline, stage) wherever the sample is big
-// enough to mean something. The maths and the honesty rules live in @nous/core
+// enough to mean something. The maths and the honesty rules live in @useroothq/core
 // (db/pipelineStageStats.ts); this file is the read-and-store loop around them.
 //
 // Nothing here filters on the workspace's primary pipeline: every pipeline gets its own rows
@@ -14,7 +14,7 @@
 import {
   getSupabaseClient, dealStageOccupanciesForStats, computePipelineStageStats,
   pipelineStageSampleSizes, replacePipelineStageStats, PIPELINE_STATS_MIN_SAMPLE,
-} from '@nous/core';
+} from '@useroothq/core';
 
 const PAGE = 1000;         // PostgREST stops at 1000 rows without saying so
 const DEAL_BATCH = 100;    // deals per observation query; each batch is paged on its own

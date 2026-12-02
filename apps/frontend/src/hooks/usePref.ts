@@ -1,7 +1,7 @@
 // Remember each person's choices (standard 3, GET-595).
 //
 // Board vs list, filters, sort, folded groups: set once, still there next time. One key
-// scheme for all of them — `nous.pref.{workspace}.{key}` in localStorage — so a choice made in
+// scheme for all of them — `root.pref.{workspace}.{key}` in localStorage — so a choice made in
 // one workspace never leaks into another, and pages stop inventing their own keys. Other tabs
 // and other mounts of the same key follow along. A value that can't be read (private window,
 // old shape) falls back to the default instead of breaking the page.
@@ -11,8 +11,8 @@
 import { useCallback, useContext, useEffect, useState } from "react";
 import { AuthContext } from "@/contexts/AuthContext";
 
-const EVENT = "nous-pref";
-export const prefKey = (ws: string, key: string) => `nous.pref.${ws || "_"}.${key}`;
+const EVENT = "root-pref";
+export const prefKey = (ws: string, key: string) => `root.pref.${ws || "_"}.${key}`;
 
 function read<T>(storageKey: string, fallback: T, valid?: (v: unknown) => v is T): T {
   try {

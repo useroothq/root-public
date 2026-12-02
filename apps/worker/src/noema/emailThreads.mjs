@@ -11,9 +11,9 @@
 // Everything here except loadEmailThreads is PURE, so the rule that decides what thousands of paid model
 // calls will read can be tested without a database, the way selectBackfillUnits already is.
 
-import { loadOwnDomains, groupIntoThreads, selectEmailThreads, lastAt, MIN_THREAD_CHARS, normalizeSubject, threadKeyOf, sideOf } from '@nous/core';
+import { loadOwnDomains, groupIntoThreads, selectEmailThreads, lastAt, MIN_THREAD_CHARS, normalizeSubject, threadKeyOf, sideOf } from '@useroothq/core';
 
-// The rules that decide what gets read live in @nous/core (GET-1087): the api's plan-fit has to
+// The rules that decide what gets read live in @useroothq/core (GET-1087): the api's plan-fit has to
 // count exactly what the reader would read, and it cannot import the worker.
 export { groupIntoThreads, selectEmailThreads, lastAt, MIN_THREAD_CHARS, normalizeSubject, threadKeyOf, sideOf };
 
@@ -160,7 +160,7 @@ export async function loadEmailThreads(supabase, workspaceId, { since = null, ma
   // sample this is the right trade against not being able to read at all.
   const perProperty = await Promise.all(properties.map(prop => keysetAll((cursor, want, strict) => {
     let q = supabase.from('observations')
-      .select('id, entity_id, property, observed_at, owner_user_id, threadId:raw->>thread_id, from:raw->>from, to:raw->>to, subject:value->>description, dedupKey:raw->>hubspot_id, isOutbound:raw->>is_outbound')
+      .select('id, entity_id, property, observed_at, owner_user_id, threadId:raw->>thread_id, from:raw->>from, to:raw->>to, cc:raw->>cc, mailboxOwners:raw->mailbox_owner_ids, subject:value->>description, dedupKey:raw->>hubspot_id, isOutbound:raw->>is_outbound')
       .eq('workspace_id', workspaceId).eq('property', prop);
     if (since) q = q.gte('observed_at', since);
     // Inclusive, so no row at the boundary instant is skipped; the duplicates that causes are
@@ -174,7 +174,8 @@ export async function loadEmailThreads(supabase, workspaceId, { since = null, ma
 
   const messages = light.map(r => ({
     id: r.id, entityId: r.entity_id, property: r.property, observedAt: r.observed_at, owner_user_id: r.owner_user_id ?? null,
-    threadId: r.threadId, from: r.from, to: r.to, subject: r.subject, dedupKey: r.dedupKey,
+    threadId: r.threadId, from: r.from, to: r.to, cc: r.cc ?? null, mailboxOwners: Array.isArray(r.mailboxOwners) ? r.mailboxOwners : [],
+    subject: r.subject, dedupKey: r.dedupKey,
     raw: { is_outbound: r.isOutbound === 'true' },
   }));
 

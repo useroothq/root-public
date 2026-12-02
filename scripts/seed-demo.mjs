@@ -31,7 +31,7 @@ const int = (lo, hi) => lo + Math.floor(rnd() * (hi - lo + 1));
 const chance = (p) => rnd() < p;
 const shuffle = (a) => { const b = [...a]; for (let i = b.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [b[i], b[j]] = [b[j], b[i]]; } return b; };
 const uid = (...parts) => {
-  const h = createHash('md5').update('nous-demo:' + parts.join(':')).digest('hex');
+  const h = createHash('md5').update('root-demo:' + parts.join(':')).digest('hex');
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`;
 };
 const q = (s) => s == null ? 'NULL' : `'${String(s).replace(/'/g, "''")}'`;
@@ -250,12 +250,12 @@ SET client_min_messages = warning;
 
 -- Never on a real install: it adds every user as admin of an invented workspace. Refuse when the
 -- database has more than 5 users or 3 workspaces, unless the operator says so in the same session:
---   PGOPTIONS='-c nous.demo_seed_ok=on' psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -1 -f supabase/seed/demo.sql
+--   PGOPTIONS='-c root.demo_seed_ok=on' psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -1 -f supabase/seed/demo.sql
 DO $$
 BEGIN
-  IF coalesce(current_setting('nous.demo_seed_ok', true), '') <> 'on'
+  IF coalesce(current_setting('root.demo_seed_ok', true), '') <> 'on'
      AND ((SELECT count(*) FROM public.users) > 5 OR (SELECT count(*) FROM public.workspaces) > 3) THEN
-    RAISE EXCEPTION 'demo.sql refused on database %: % users, % workspaces. This looks like a real install; set nous.demo_seed_ok=on to override.',
+    RAISE EXCEPTION 'demo.sql refused on database %: % users, % workspaces. This looks like a real install; set root.demo_seed_ok=on to override.',
       current_database(), (SELECT count(*) FROM public.users), (SELECT count(*) FROM public.workspaces);
   END IF;
 END $$;
@@ -569,7 +569,7 @@ DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'observations_immutable' AND tgenabled <> 'D') THEN
     EXECUTE 'ALTER TABLE public.observations DISABLE TRIGGER observations_immutable';
-    PERFORM set_config('nous.demo_reenable_trigger', 'on', true);
+    PERFORM set_config('root.demo_reenable_trigger', 'on', true);
   END IF;
 END $$;
 
@@ -582,7 +582,7 @@ DELETE FROM auth.users WHERE id IN (${REPS.map(r => q(r.authId)).join(', ')});
 
 DO $$
 BEGIN
-  IF current_setting('nous.demo_reenable_trigger', true) = 'on' THEN
+  IF current_setting('root.demo_reenable_trigger', true) = 'on' THEN
     EXECUTE 'ALTER TABLE public.observations ENABLE TRIGGER observations_immutable';
   END IF;
 END $$;

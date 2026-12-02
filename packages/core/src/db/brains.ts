@@ -20,10 +20,10 @@ import { writeDocument, sectionText, labelEntities, type DocumentRow, type Docum
 import { listNotes, getWorkspaceEntityId } from './notes.js';
 import { getInternalEntityIds, getInternalEmails } from './teamMembers.js';
 import { sameTask } from './meetingTaskClosure.js';
-import { rawVisible, type ReadContext } from './readContext.js';
+import { rawVisible, teamReadContext, type ReadContext } from './readContext.js';
 import { internalMeetingSummaries, parseMeetingSummarySections, OUR_BUSINESS } from './meetingSummaries.js';
 import { resolveClientCompany } from './meetingTasks.js';
-import { proposalPath, proposalParts, PROPOSAL_PREFIX, PLAYBOOK_TOPICS } from './playbookProposals.js';
+import { proposalPath, proposalParts, PROPOSAL_PREFIX } from './playbookProposals.js';
 
 export type BrainTemplate = 'gtm' | 'blank';
 
@@ -301,7 +301,7 @@ async function playbookFacts(supabase: SupabaseClient, workspaceId: string): Pro
   const entityId = await getWorkspaceEntityId(supabase, workspaceId);
   if (!entityId) return out;
   const sections = [...PLAYBOOK_SECTIONS.map(p => p.section), 'Competitors'];
-  const notes = await listNotes(supabase, workspaceId, { entityId, categories: sections, limit: 200 });
+  const notes = await listNotes(supabase, workspaceId, { entityId, categories: sections, limit: 200 }, teamReadContext(workspaceId));
   // Newest first; the first live fact per section is the section.
   for (const n of notes) {
     if (out.has(n.category)) continue;
@@ -757,8 +757,9 @@ const TRANSCRIPT_SPLIT = /\n*[—-]{3,}\s*Transcript\s*[—-]{3,}\n*/;
 const RECORDERS: Record<string, { name: string; logo: string }> = {
   fireflies: { name: 'Fireflies', logo: 'fireflies.svg' },
   granola: { name: 'Granola', logo: 'granola.svg' },
+  wispr: { name: 'Wispr Flow', logo: 'wispr.png' },
   fathom: { name: 'Fathom', logo: 'fathom.svg' },
-  recall: { name: 'OpenNous', logo: 'nous.svg' },
+  recall: { name: 'Root', logo: 'root.svg' },
   fellow: { name: 'Fellow', logo: 'fellow.png' },
   ringcentral: { name: 'RingCentral', logo: 'ringcentral.svg' },
 };
@@ -956,38 +957,6 @@ function decisionsPage(s: BrainSnapshot): string {
   return out.join('\n');
 }
 
-
-/**
- * What a playbook proposal is drafted from (GET-470), and whether one is due: the playbook, what the
- * team believes on its topics, the decisions since it last changed, and the competitor pages.
- * `due` when it is unwritten or 45 days old with no proposal waiting, or when its evidence moved
- * since the playbook changed and since the last proposal.
- */
-export async function playbookEvidence(supabase: SupabaseClient, workspaceId: string, brain: Brain) {
-  const s = await snapshot(supabase, workspaceId, brain);
-  const clean = (v: string) => v.replace(/[\/\\]/g, '-').trim();
-  const decisions = decisionEntries(s);
-  const competitors = s.written.filter(d => inFolder(pathOf(d), 'Playbooks/Competitors'))
-    .map(d => `### ${lastSegment(pathOf(d))}\n${textOf(d).slice(0, 2500)}`).join('\n\n');
-  return s.playbooks.map(p => {
-    const since = p.updated_at ?? '1970-01-01';
-    const beliefDocs = (PLAYBOOK_TOPICS[p.name] ?? []).map(t => s.written.find(d => pathOf(d) === `${SYNTHESIS}Our business/${clean(t)}`)).filter((d): d is DocumentRow => !!d);
-    const newDecisions = decisions.filter(e => e.date > since.slice(0, 10));
-    const draft = s.written.find(d => pathOf(d) === proposalPath(p.name));
-    const evidenceAt = [...beliefDocs.map(d => d.updated_at), ...newDecisions.map(e => e.date)].sort().pop() ?? null;
-    const stale = !p.updated_at || Date.now() - Date.parse(p.updated_at) > 45 * DAY;
-    const moved = !!evidenceAt && evidenceAt > since && (!draft || evidenceAt > draft.created_at);
-    return {
-      name: p.name,
-      current: p.content,
-      due: (!draft && stale) || moved,
-      reason: !p.content ? 'not written yet' : moved ? 'new evidence since it last changed' : stale ? `unchanged for ${ago(p.updated_at)}` : null,
-      beliefs: beliefDocs.map(d => `### ${String(d.title ?? '').replace(/^Our business · /, '')}\n${textOf(d)}`).join('\n\n'),
-      decisions: newDecisions.slice(0, 60).map(e => `- ${e.date} · ${e.heading}: ${e.description}${e.meeting ? ` ([[${e.meeting.path}|${e.meeting.title}]])` : ''}`).join('\n'),
-      competitors,
-    };
-  });
-}
 
 export interface BrainSearchHit { path: string; title: string; kind: string; snippet: string; score: number }
 

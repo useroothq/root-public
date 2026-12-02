@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { getSupabaseClient, listNotes, saveNote, supersedeNote, deleteNote, getWorkspaceEntityId, readContextFromReq } from '@nous/core';
+import { getSupabaseClient, listNotes, saveNote, supersedeNote, deleteNote, getWorkspaceEntityId, readContextFromReq, systemReadContext } from '@useroothq/core';
 
 export const workspaceFactsV2Router = Router();
 
@@ -61,7 +61,7 @@ export async function writeWorkspaceFact(supabase, workspaceId, opts = {}) {
   let extraVictims = [];
   let target = null;
   if (!append) {
-    const active = await listNotes(supabase, workspaceId, { entityId, limit: 200 });
+    const active = await listNotes(supabase, workspaceId, { entityId, limit: 200 }, systemReadContext(workspaceId));
     const ownedBySection = active.filter(n =>
       n.id !== targetId && (
         (slug && (

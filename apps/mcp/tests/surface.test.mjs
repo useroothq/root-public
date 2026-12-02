@@ -15,27 +15,21 @@ const here = dirname(fileURLToPath(import.meta.url));
 // Update this list ONLY alongside a deliberate decision to widen the surface, and say why in the
 // commit. The bar: a capability that cannot fold into an existing primitive.
 // The documented core (2026-09-30): one tool per door of the public API, listed FIRST in
-// PLUGIN_TOOLS so tools/list leads with them. Cloud adds read_intelligence from its own
+// PLUGIN_TOOLS so tools/list leads with them. Cloud could add tools from its own
 // module (src/cloud/index.js, GET-839), so they are not in this literal set.
-const DOCUMENTED = [
-  'whoami', 'start', 'my_desk', 'find', 'get_context', 'query', 'attention', 'tasks', 'rules', 'get_insights', 'documents',
-  'assign', 'changes',
-  'add_note', 'enrich', 'score', 'set_icp',
-  'webhooks', 'rev_plays',
-];
-// Legacy: still registered because plugin skills call them. Remove with the skills' migration
-// (GET-536), not before.
-const LEGACY = [
-  'get_account', 'deals', 'pages', 'read_page', 'save_page',
-  'record', 'record_insight', 'record_closed_deals',
-];
-const EXPECTED = [...DOCUMENTED, ...LEGACY];
+// The everyday set (GET-1712), listed by default and in this order. The tool list was about 22k tokens
+// of the user's agent's context; this set is about half that. Cloud adds metrics and audit_answers from
+// its own module (src/cloud/index.js), so they are not in this literal set.
+const DOCUMENTED = ['whoami', 'brain', 'context', 'search', 'find', 'conversations', 'score', 'record', 'sql', 'my_desk'];
+// Off the default list since GET-1712, listed and served with toolset=all. Their routes are untouched.
+const UNLISTED = ['activity', 'inbox', 'tasks', 'assign', 'records', 'webhooks', 'plays'];
+const EXPECTED = [...DOCUMENTED, ...UNLISTED];
 
 async function pluginTools() {
   const src = await readFile(join(here, '..', 'src', 'server.js'), 'utf8');
   const block = src.match(/PLUGIN_TOOLS = new Set\(\[([\s\S]*?)\]\)/);
   assert.ok(block, 'PLUGIN_TOOLS must stay a literal set — it is the only statement of the surface');
-  return [...block[1].matchAll(/"([a-z_]+)"/g)].map((m) => m[1]);
+  return [...block[1].replace(/\/\/.*$/gm, '').matchAll(/"([a-z_]+)"/g)].map((m) => m[1]);
 }
 
 test('the surface is exactly the agreed set', async () => {
@@ -45,13 +39,6 @@ test('the surface is exactly the agreed set', async () => {
 test('the documented core comes first', async () => {
   const tools = await pluginTools();
   assert.deepEqual(tools.slice(0, DOCUMENTED.length).sort(), [...DOCUMENTED].sort());
-});
-
-test('the README does not restate the count in prose', async () => {
-  // Prose counts are what drifted. The doc describes the set; the set is the count.
-  const readme = await readFile(join(here, '..', '..', '..', 'docs', 'revenue-plugin', 'README.md'), 'utf8');
-  const stale = readme.match(/\b(six|seven|eight|nine|ten|eleven|twelve)[ -]primitives?\b/gi);
-  assert.equal(stale, null, `README states a primitive count in prose: ${stale?.join(', ')}`);
 });
 
 test('package.json and SERVER_VERSION agree', async () => {
@@ -66,30 +53,105 @@ test('package.json and SERVER_VERSION agree', async () => {
 });
 
 test('every tool in the set is actually registered', async () => {
-  const src = await readFile(join(here, '..', 'src', 'server.js'), 'utf8');
-  for (const name of await pluginTools()) {
-    assert.ok(new RegExp(`tool\\(\\s*\\n?\\s*"${name}"`).test(src), `${name} is allowlisted but never registered`);
-  }
+  const { createServer } = await import('../src/server.js');
+  const names = Object.keys(createServer({ toolset: 'all' })._registeredTools);
+  for (const name of await pluginTools()) assert.ok(names.includes(name), `${name} is allowlisted but never registered`);
 });
 
-test('start is a tool and a prompt, and carries the guide', async () => {
-  const { createServer } = await import('../src/server.js');
+test('there is no start tool: a new workspace begins with the GTM Brain setup (GET-1421)', async () => {
+  const { createServer, SERVER_INSTRUCTIONS } = await import('../src/server.js');
   const server = createServer();
-  const tool = server._registeredTools.start;
-  assert.ok(tool, 'start tool is registered');
-  const out = await (tool.handler ?? tool.callback)({}, {});
-  assert.match(out.content[0].text, /See what's set up/);
-  assert.ok(server._registeredPrompts.start, 'start prompt is registered');
+  assert.equal(server._registeredTools.start, undefined);
+  assert.equal(server._registeredPrompts.start, undefined);
+  assert.match(SERVER_INSTRUCTIONS, /brain \{ action: "setup" \}/);
 });
 
 test('a member is offered no operator tools, and an admin all of them (GET-1121)', async () => {
-  process.env.NOUS_API_KEY ??= 'k';
+  process.env.ROOT_API_KEY ??= 'k';
   const { createServer } = await import('../src/server.js');
-  const names = (opts) => Object.keys(createServer(opts)._registeredTools);
-  const admin = names({}), member = names({ hideOperator: true });
-  for (const t of ['set_icp', 'record_closed_deals', 'webhooks']) {
+  const names = (opts) => Object.keys(createServer({ toolset: 'all', ...opts })._registeredTools);
+  const admin = names({}), all = new Set(admin);
+  for (const t of ['assign', 'plays', 'webhooks']) all.delete(t);
+  const member = names({ tools: all });
+  for (const t of ['assign', 'plays', 'webhooks']) {
     assert.ok(admin.includes(t), t);
     assert.ok(!member.includes(t), t);
   }
-  assert.ok(member.includes('documents') && member.includes('get_context'));
+  assert.ok(member.includes('my_desk') && member.includes('context'));
+});
+
+test('a person\'s skills are listed as prompts, and nobody else gets them (GET-1131)', async () => {
+  const { createServer } = await import('../src/server.js');
+  const names = (opts) => Object.keys(createServer(opts)._registeredPrompts);
+  assert.deepEqual(names({}), []);
+  assert.deepEqual(names({ skills: [{ id: 's', title: 'Call prep' }] }), ['call-prep']);
+});
+
+// GET-1287, GET-1712: the everyday set by default, listed AND served; the rest only with toolset=all.
+test('the default toolset lists and serves the everyday set; all adds the rest', async () => {
+  process.env.ROOT_API_KEY ??= 'k';
+  const { createServer, CORE_TOOLS } = await import('../src/server.js');
+  const every = new Set(Object.keys(createServer({ toolset: 'all' })._registeredTools));
+  const listed = Object.keys(createServer({ tools: every })._registeredTools);
+  assert.deepEqual(listed.sort(), [...CORE_TOOLS].filter((t) => every.has(t)).sort());
+  // A call by name (tools is null) reaches the same set, not more.
+  assert.deepEqual(Object.keys(createServer()._registeredTools).sort(), listed.sort());
+  for (const t of UNLISTED) {
+    assert.ok(!listed.includes(t), `${t} is off the default list`);
+    assert.ok(every.has(t), `${t} is served with toolset=all`);
+  }
+  // Folded names are never registered under their own name, with any toolset.
+  for (const t of ['get_account', 'deals', 'pulse', 'set_icp', 'rules', 'reports', 'workflows']) assert.ok(!every.has(t), t);
+});
+
+test('the default list is about half the tokens it was (GET-1712)', async () => {
+  process.env.ROOT_API_KEY ??= 'k';
+  const { createServer } = await import('../src/server.js');
+  const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
+  const { InMemoryTransport } = await import('@modelcontextprotocol/sdk/inMemory.js');
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  await createServer({ tools: new Set(Object.keys(createServer({ toolset: 'all' })._registeredTools)) }).connect(a);
+  const c = new Client({ name: 'measure', version: '0' });
+  await c.connect(b);
+  const { tools } = await c.listTools();
+  await c.close();
+  const tokens = Math.round(JSON.stringify(tools.map(({ name, description, inputSchema }) => ({ name, description, inputSchema }))).length / 4);
+  // Was about 22,900 with 26 tools. Raise this only with a deliberate decision to widen the list.
+  assert.ok(tokens < 13000, `tools/list is ~${tokens} tokens`);
+});
+
+// GET-1386: a fresh Claude Code agent told to open my_desk { skill } found no my_desk. Claude Code calls
+// only tools it is shown, so every tool the instructions, the server description or a System skill tells
+// the agent to call must be in the default list.
+test('a default tools/list includes my_desk, described as where the skills are, found by topic', async () => {
+  process.env.ROOT_API_KEY ??= 'k';
+  const { createServer } = await import('../src/server.js');
+  const every = new Set(Object.keys(createServer({ toolset: 'all' })._registeredTools));
+  const listed = createServer({ tools: every })._registeredTools;
+  assert.ok(listed.my_desk, 'my_desk is listed by default');
+  assert.match(listed.my_desk.description, /skills/i);
+  assert.match(listed.my_desk.description, /GTM JOB SKILLS/);
+  assert.match(listed.my_desk.description, /topic/);
+});
+
+test('every tool the instructions, the description and the System skills name is listed by default', async () => {
+  process.env.ROOT_API_KEY ??= 'k';
+  const { readdirSync, statSync, readFileSync } = await import('node:fs');
+  const { createServer, SERVER_INSTRUCTIONS, SERVER_DESCRIPTION } = await import('../src/server.js');
+  const every = new Set(Object.keys(createServer({ toolset: 'all' })._registeredTools));
+  const listed = new Set(Object.keys(createServer({ tools: every })._registeredTools));
+  const texts = [['server instructions', SERVER_INSTRUCTIONS], ['server description', SERVER_DESCRIPTION]];
+  // Hidden skills are not served, so what they name is not part of the surface (GET-1489).
+  const { HIDDEN_SYSTEM_SKILLS } = await import('../../api/src/lib/systemSkills.mjs');
+  const walk = (dir) => { for (const f of readdirSync(dir)) { if (HIDDEN_SYSTEM_SKILLS.has(f)) continue; const p = join(dir, f); if (statSync(p).isDirectory()) walk(p); else if (f.endsWith('.md')) texts.push([p, readFileSync(p, 'utf8')]); } };
+  walk(join(here, '..', '..', 'api', 'src', 'systemSkills'));
+  assert.ok(texts.length > 20, 'the System skills were read');
+  const missing = [];
+  // An old name still answers, but an agent that is never shown it may never call it (GET-1712).
+  const { OLD_TOOL_NAMES } = await import('../src/toolHints.js');
+  for (const [src, text] of texts) for (const name of [...every, ...Object.keys(OLD_TOOL_NAMES)]) {
+    // A call: `name { ... }`, "call name", or the name in backticks.
+    if (new RegExp(`(\\b${name}\\s*\\{|\\bcall ${name}\\b|\`${name}\`)`).test(text) && !listed.has(name)) missing.push(`${name} (${src.split('/').slice(-2).join('/')})`);
+  }
+  assert.deepEqual(missing, []);
 });

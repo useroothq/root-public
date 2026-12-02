@@ -2,7 +2,7 @@
 // HeyReach posts JSON like: { eventType, timestamp, leadProfile: { firstName, lastName, emailAddress, linkedInUrl, ... }, message, campaign: { id, name }, ... }
 // Each subscription is single-event, so we route off the top-level eventType field.
 
-import { getSupabaseClient } from '@nous/core';
+import { getSupabaseClient } from '@useroothq/core';
 import { logActivity } from '../../utils/activity.mjs';
 import { resolveContact } from '../../utils/resolveContact.mjs';
 import { enqueueForRetry } from '../../utils/webhookInbox.mjs';

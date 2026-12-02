@@ -17,7 +17,7 @@ export function useWorkspaceAuth() {
 // The market the Accounts list remembers per workspace. The pipeline reads the same key so the two
 // pages never show different markets for one workspace; undefined means "not chosen", and the
 // server then applies the workspace's own focus.
-export const countryKey = (workspaceId: string) => `nous.accounts.country.${workspaceId}`;
+export const countryKey = (workspaceId: string) => `root.accounts.country.${workspaceId}`;
 export function readRememberedCountry(workspaceId: string): string | undefined {
   try { return localStorage.getItem(countryKey(workspaceId)) ?? undefined; } catch { return undefined; }
 }
@@ -29,7 +29,7 @@ export const pipelineDealsKey = (workspaceId: string, scope: DealScope, country:
   ["pipeline-deals", workspaceId, scope, country ?? "__ws_default__"] as const;
 
 export async function fetchPipelineDeals(token: string, workspaceId: string, scope: DealScope, country: string | undefined): Promise<DealsPayload> {
-  const r = await fetch(`${apiUrl}/api/companies/deals?workspaceId=${workspaceId}&status=all&scope=${scope}`
+  const r = await fetch(`${apiUrl}/api/companies/deals?workspaceId=${workspaceId}&status=all&scope=${scope}&space=company`
     + (country ? `&country=${encodeURIComponent(country)}` : ""), { headers: { Authorization: `Bearer ${token}` } });
   if (!r.ok) throw new Error(`deals_${r.status}`);
   const d = await r.json();

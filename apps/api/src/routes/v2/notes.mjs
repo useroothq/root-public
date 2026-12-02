@@ -1,3 +1,4 @@
+import { resolveFocusFor, requestBook, inBook } from '../../lib/visibility.mjs';
 import { Router } from 'express';
 import {
   getSupabaseClient,
@@ -5,11 +6,10 @@ import {
   detectIdentifier,
   saveDocument,
   searchClaims,
-  resolveFocus,
   rawVisible,
   readContextFromReq,
   listNotes,
-} from '@nous/core';
+} from '@useroothq/core';
 
 export const notesV2Router = Router();
 
@@ -87,7 +87,7 @@ notesV2Router.post('/search', async (req, res) => {
     // any candidate is still found. An unresolvable name falls back to workspace-wide.
     let scopeIds = null;
     if (focus) {
-      const r = await resolveFocus(supabase, workspaceId, String(focus)).catch(() => null);
+      const r = await resolveFocusFor(req, supabase, workspaceId, String(focus)).catch(() => null);
       if (r?.entity_id) scopeIds = new Set([r.entity_id]);
       else if (r?.status === 'ambiguous' && Array.isArray(r.candidates)) {
         const ids = r.candidates.map(c => c.entity_id).filter(Boolean);
@@ -97,10 +97,13 @@ notesV2Router.post('/search', async (req, res) => {
 
     const max = Math.min(Math.max(Number(limit) || 8, 1), 20);
     const ctx = readContextFromReq(req);
+    // On a closed workspace a member's documents are the ones on their own book (GET-1060).
+    const book = await requestBook(supabase, workspaceId, req);
     const hits = await searchClaims(supabase, workspaceId, String(question), { limit: 40, threshold: 0.2 }, ctx);
     const documents = hits
       .filter(h => typeof h.property === 'string' && h.property.startsWith('note.') && h.value?.metadata?.doc_type)
       .filter(h => !scopeIds || scopeIds.has(h.entity_id))
+      .filter(h => inBook(book, h.entity_id))
       // Per-member privacy: a raw document is visible only to its owning rep +
       // admins (owner is stamped in metadata.owner_user_id). See PRIVACY_MODEL.md.
       .filter(h => rawVisible(h.value?.metadata?.owner_user_id, ctx))
@@ -126,6 +129,7 @@ notesV2Router.post('/search', async (req, res) => {
     if (scopeIds) {
       const seen = new Set(documents.map(d => `${d.entity_id}|${d.title}|${d.date}`));
       for (const eid of scopeIds) {
+        if (!inBook(book, eid)) continue;
         const recent = (await listNotes(supabase, workspaceId, { entityId: eid, limit: max }, ctx))
           .filter(n => n.metadata?.doc_type && String(n.content ?? '').trim())
           .map(n => {
@@ -169,15 +173,17 @@ notesV2Router.get('/', async (req, res) => {
 
     let entityId;
     if (focus) {
-      const r = await resolveFocus(supabase, workspaceId, String(focus)).catch(() => null);
+      const r = await resolveFocusFor(req, supabase, workspaceId, String(focus)).catch(() => null);
       if (r?.entity_id) entityId = r.entity_id;
       else if (r?.status === 'ambiguous') return res.json({ status: 'ambiguous', candidates: r.candidates });
       else return res.status(404).json({ error: 'entity_not_found', value: focus });
     }
 
+    const book = await requestBook(supabase, workspaceId, req);
     const notes = await listNotes(supabase, workspaceId, { entityId, limit, offset }, ctx);
     const out = (notes || [])
       .filter(n => n.metadata?.doc_type)
+      .filter(n => inBook(book, n.entity_id))
       .map(n => {
         const text = String(n.content ?? '').replace(/\s+/g, ' ').trim();
         return {

@@ -13,6 +13,7 @@ import { SourceDock, type SourceRef } from "@/components/SourceDock";
 import { day } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { Note } from "./RecordParts";
+import { useT, t as tr } from "@/i18n";
 
 type Open = (source: SourceRef, quote?: string | null) => void;
 const DockContext = createContext<Open | null>(null);
@@ -41,8 +42,8 @@ export function SourceDockHost({ children }: { children: ReactNode }) {
 export const useOpenSource = () => useContext(DockContext);
 
 const SYSTEM: Record<string, string> = {
-  fireflies: "Fireflies", fellow: "Fellow", fathom: "Fathom", recall: "OpenNous", granola: "Granola", gong: "Gong", zoom: "Zoom",
-  gmail: "Gmail", outlook: "Outlook", hubspot: "HubSpot", linkedin: "LinkedIn", slack: "Slack", agent: "Nous",
+  fireflies: "Fireflies", fellow: "Fellow", fathom: "Fathom", recall: "Root", granola: "Granola", wispr: "Wispr Flow", gong: "Gong", zoom: "Zoom",
+  gmail: "Gmail", outlook: "Outlook", hubspot: "HubSpot", linkedin: "LinkedIn", slack: "Slack", whatsapp: "WhatsApp", agent: "Root",
 };
 
 /** Which tool a source ref points into: "source://fireflies/…" → Fireflies, a URL → its host. */
@@ -50,7 +51,18 @@ export function systemOf(ref: string): string {
   const m = /^source:\/\/([^/]+)\//.exec(ref);
   if (m) return SYSTEM[m[1]] ?? m[1].charAt(0).toUpperCase() + m[1].slice(1);
   const host = /^https?:\/\/(?:www\.)?([^/]+)/.exec(ref)?.[1];
-  return host ?? "Source";
+  return host ?? tr("recordPage.tasks.sourceCol");
+}
+
+/** What kind of source a fact came from, in the reader's language ("Call", "Email"). */
+type SourceKind = "call" | "email" | "linkedin";
+function rawKind(n: Note): SourceKind | null {
+  const t = String(((n.metadata ?? {}) as Record<string, unknown>).signal_type ?? "");
+  return /meeting|call/.test(t) ? "call" : /email/.test(t) ? "email" : /linkedin/.test(t) ? "linkedin" : null;
+}
+function kindOf(n: Note): string | null {
+  const k = rawKind(n);
+  return k === "call" ? tr("recordPage.activity.call") : k === "email" ? tr("recordPage.tasks.email") : k === "linkedin" ? tr("recordPage.source.linkedInMessage") : null;
 }
 
 /** A fact as a citation source: its source ref, the line it rests on, who said it, when. */
@@ -58,8 +70,7 @@ export function factSource(n: Note): CitationSource | null {
   const m = (n.metadata ?? {}) as Record<string, unknown>;
   const ref = typeof m.source_ref === "string" ? m.source_ref : typeof m.source_url === "string" ? m.source_url : null;
   if (!ref) return null;
-  const t = String(m.signal_type ?? "");
-  const kind = /meeting|call/.test(t) ? "Call" : /email/.test(t) ? "Email" : /linkedin/.test(t) ? "LinkedIn message" : null;
+  const kind = kindOf(n);
   return {
     system: systemOf(ref),
     detail: (typeof m.title === "string" && m.title) || [kind, n.created_at ? day(n.created_at) : null].filter(Boolean).join(" · ") || undefined,
@@ -85,11 +96,12 @@ export function useFactCitations(notes: Note[]) {
  */
 export function CitationChip({ row, quote, index, num, className }: { row: CitationRow; quote?: string | null; index?: number; num?: number; className?: string }) {
   const open = useOpenSource();
+  const t = useT();
   const label = row.title ? `${row.system} · ${row.title}` : row.system;
   const can = !!open && !!row.ref;
   return (
-    <button type="button" disabled={!can} title={can ? `Open ${label}` : label}
-      aria-label={index != null ? `Source ${index}: ${label}` : `Open ${label}`}
+    <button type="button" disabled={!can} title={can ? t("recordPage.source.open", { label }) : label}
+      aria-label={index != null ? t("recordPage.source.numbered", { index, label }) : t("recordPage.source.open", { label })}
       onClick={e => { e.stopPropagation(); if (can) open!({ ref: row.ref!, title: row.title ?? row.system, system: row.system }, quote ?? null); }}
       className={cn("inline-flex h-[18px] max-w-full flex-shrink-0 items-center rounded-[5px] px-1.5 align-[1px] text-[11px] tabular-nums text-muted-foreground/80 shadow-[inset_0_0_0_1px_hsl(var(--border)/0.7)] transition-colors duration-fast",
         can && "hover:bg-hover hover:text-foreground", index != null && "min-w-[18px] justify-center px-1", className)}>
@@ -100,14 +112,15 @@ export function CitationChip({ row, quote, index, num, className }: { row: Citat
 }
 
 /** "Sources" and a chip per source document behind `notes`; nothing when none is known. */
-export function SourceLine({ notes, max = 3, label = "Sources", numbered = false, className }: { notes: Note[]; max?: number; label?: string; numbered?: boolean; className?: string }) {
+export function SourceLine({ notes, max = 3, label, numbered = false, className }: { notes: Note[]; max?: number; label?: string; numbered?: boolean; className?: string }) {
   const { rows, quoteOf } = useFactCitations(notes);
   const [all, setAll] = useState(false);
+  const t = useT();
   if (!rows.length) return null;
   const shown = all ? rows : rows.slice(0, max);
   return (
     <div className={cn("flex min-w-0 flex-wrap items-center gap-1.5 text-[11.5px] text-muted-foreground/60", className)}>
-      <span>{label}</span>
+      <span>{label ?? t("recordPage.profile.sources")}</span>
       {shown.map(r => <CitationChip key={r.key} row={r} quote={quoteOf(r.ref)} num={numbered ? r.index + 1 : undefined} />)}
       {rows.length > shown.length && (
         <button type="button" onClick={() => setAll(true)} className="tabular-nums transition-colors duration-fast hover:text-foreground">+{rows.length - shown.length}</button>
@@ -128,9 +141,13 @@ export function FactCite({ note, rows }: { note: Note; rows: CitationRow[] }) {
 /** One fact's source as a "Open the call" style link, for the Intel tab's "What was said". */
 export function FactSourceLink({ note }: { note: Note }) {
   const open = useOpenSource();
+  const t = useT();
   const s = factSource(note);
   if (!s || !open) return null;
-  const what = /^Call/.test(s.detail ?? "") ? "Open the call" : /^Email/.test(s.detail ?? "") ? "Open the email" : `Open in ${s.system}`;
+  // A fact with its own title says "Open in Fireflies"; one without says what it was.
+  const titled = typeof (note.metadata as Record<string, unknown> | undefined)?.title === "string" && !!(note.metadata as Record<string, unknown>).title;
+  const k = titled ? null : rawKind(note);
+  const what = k === "call" ? t("recordPage.source.openCall") : k === "email" ? t("recordPage.source.openEmail") : t("recordPage.source.openIn", { system: s.system });
   return (
     <button type="button" onClick={e => { e.stopPropagation(); open({ ref: s.ref!, title: s.detail ?? s.system, system: s.system }, s.quote ?? null); }}
       className="text-muted-foreground/80 underline decoration-border underline-offset-2 transition-colors duration-fast hover:text-foreground">

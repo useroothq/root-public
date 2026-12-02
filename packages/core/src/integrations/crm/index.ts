@@ -10,7 +10,7 @@ import { echoFieldsToSkip } from '../../db/crmWriteState.js';
 import { accountHealthProperties, readAccountHealth, accountHealthFacts, renewalFromSubscriptions, renewalChanges, SUBSCRIPTION_TERM_PROPERTIES, customerStatusValues } from './accountHealth.js';
 import type { SubscriptionTerm } from './accountHealth.js';
 // Re-exported so callers outside core (the health backfill script, and any future provider) reach
-// the vocabulary through @nous/core like everything else in the CRM surface.
+// the vocabulary through @useroothq/core like everything else in the CRM surface.
 export {
   ACCOUNT_HEALTH_FACTS, accountHealthProperties, readAccountHealth, accountHealthFacts,
   registerAccountHealthMap, accountHealthMapFor, DEFAULT_HUBSPOT_HEALTH_MAP,
@@ -24,11 +24,11 @@ import { resolveEntityPredictions } from '../../services/outcomes.js';
 import { getWorkspaceStages, saveWorkspaceStages, mapToCanonical, CANONICAL_ACTIVE as CANONICAL_ACTIVE_ORDER } from '../../db/workspaceStages.js';
 import type { WorkspaceStage } from '../../db/workspaceStages.js';
 import { recordObservations } from '../../db/observations.js';
+import { keepRaw, rawOf, rawRecordRows, rawHistoryRows, rawObjectType, rawWriter, syncRunSummary } from './rawStore.js';
 import type { ObservationInput } from '../../db/observations.js';
 import { logActivity } from '../../db/activities.js';
-import { saveDocument } from '../../db/notes.js';
 import { connectedAccountOwnerByEmail } from '../../db/teamMembers.js';
-import { messageBodyText } from '../../text/htmlToText.mjs';
+import { detectCrmProfile, saveDetectedProfile, confirmedCrmProfile, stageOutcomes, profileDealProperties, profileDealFacts } from '../../services/crmProfile.mjs';
 
 // ─── shared types ────────────────────────────────────────────────────────────
 
@@ -41,7 +41,7 @@ export interface CrmContact {
   company: string | null;
   /** Provider record id of the related company, when the CRM models it as a relationship (Attio). Resolved to a company entity during sync. */
   company_external_id?: string | null;
-  /** Nous company entity UUID, resolved during sync so the contact links to its account (works_at). */
+  /** Root company entity UUID, resolved during sync so the contact links to its account (works_at). */
   company_id?: string | null;
   domain?: string | null;
   phone?: string | null;
@@ -88,7 +88,7 @@ export interface CrmDeal {
   owner_name?: string | null;
   contact_ids?: string[];   // CRM-side contact ids associated with the deal
   /** Provider record id of the related company. Named to match CrmContact: `*_external_id`
-   *  is the CRM's id, `company_id` is the resolved Nous entity UUID. The Pipedrive fetcher
+   *  is the CRM's id, `company_id` is the resolved Root entity UUID. The Pipedrive fetcher
    *  used to put the CRM id straight into `company_id`, which read as if it were already
    *  resolved. */
   company_external_id?: string | null;
@@ -100,7 +100,13 @@ export interface CrmDeal {
   lost_reason_stated?: string | null;
   lost_reason_note?: string | null;
   won_reason_stated?: string | null;
-  /** Nous company entity UUID, resolved during sync so the deal links to its account. */
+  /** The competitor and the churn reason as the rep logged them, from the properties the team's
+   *  confirmed CRM profile names (GET-1381). Testimony, like the reasons above. */
+  competitor_stated?: string | null;
+  churn_reason_stated?: string | null;
+  /** The raw properties of the extra ones the read asked for (FetchOpts.extraProperties). */
+  extra_props?: Record<string, unknown> | null;
+  /** Root company entity UUID, resolved during sync so the deal links to its account. */
   company_id?: string | null;
   /**
    * The CRM's stage id when `stage` has been translated to a label. HubSpot deals carry a
@@ -140,6 +146,15 @@ export interface FetchOpts {
    * company scope). The modified-date window is added to every group, so it still pages.
    */
   filterGroups?: HubspotFilter[][] | null;
+  /** HubSpot only: more properties to read on top of the fixed list (the CRM profile's, GET-1381). */
+  extraProperties?: string[] | null;
+  /**
+   * HubSpot search only: read the records modified at EXACTLY this instant, by object id, after
+   * `afterObjectId`. How the pager gets past more than 10,000 records stamped with the same second
+   * by one bulk update, which froze the cursor for good on a customer portal (2026-10).
+   */
+  tieAt?: string | null;
+  afterObjectId?: string | null;
 }
 
 export interface HubspotFilter { propertyName: string; operator: string; value?: string | number; values?: string[] }
@@ -212,6 +227,9 @@ const HUBSPOT_PROPS = {
             ...accountHealthProperties('hubspot')];
   },
   deals:     ['dealname', 'amount', 'deal_currency_code', 'dealstage', 'closedate', 'pipeline',
+              // The amount in the portal's company currency: the one figure a workspace that sells in
+              // several currencies can add up (amount is in each deal's own currency). GET-1650.
+              'amount_in_home_currency',
               // WHEN THE DEAL OPENED. Without it, the only date we hold for a deal is the
               // moment our own sync first saw it, so every cycle length came out as the gap
               // between two sync artefacts — reported as "0 days" in the revenue report,
@@ -260,20 +278,35 @@ async function hubspotSearch<T>(
   opts: FetchOpts,
   mapper: (r: any) => T,
 ): Promise<FetchResult<T>> {
+  // The fixed list, plus what the team's CRM profile asks for (GET-1381).
+  const properties = opts.extraProperties?.length ? [...new Set([...HUBSPOT_PROPS[object], ...opts.extraProperties])] : HUBSPOT_PROPS[object];
+  const keepExtra = (r: any) => {
+    const m: any = mapper(r);
+    if (opts.extraProperties?.length && m && typeof m === 'object') {
+      m.extra_props = Object.fromEntries(opts.extraProperties.map(k => [k, r?.properties?.[k] ?? null]));
+    }
+    // The warehouse's raw layer (GET-1615) stores the object as HubSpot sent it.
+    return keepRaw(m as T, r);
+  };
   if (opts.ids) {
-    const { results, cursor } = await hubspotReadIds(token, object, HUBSPOT_PROPS[object], opts);
-    return { records: results.map(mapper), cursor };
+    const { results, cursor } = await hubspotReadIds(token, object, properties, opts);
+    return { records: results.map(keepExtra), cursor };
   }
   const propName = object === 'companies' || object === 'deals'
     ? 'hs_lastmodifieddate' : 'lastmodifieddate';
   const body: any = {
-    properties: HUBSPOT_PROPS[object],
+    properties,
     limit: Math.min(opts.limit ?? 100, 200),
-    sorts: [{ propertyName: propName, direction: 'ASCENDING' }],
+    sorts: [{ propertyName: opts.tieAt ? 'hs_object_id' : propName, direction: 'ASCENDING' }],
   };
-  const window: HubspotFilter[] = opts.since
-    ? [{ propertyName: propName, operator: 'GTE', value: new Date(opts.since).getTime() }]
-    : [];
+  const window: HubspotFilter[] = opts.tieAt
+    ? [
+        { propertyName: propName, operator: 'EQ', value: new Date(opts.tieAt).getTime() },
+        ...(opts.afterObjectId ? [{ propertyName: 'hs_object_id', operator: 'GT', value: opts.afterObjectId }] : []),
+      ]
+    : opts.since
+      ? [{ propertyName: propName, operator: 'GTE', value: new Date(opts.since).getTime() }]
+      : [];
   if (opts.filterGroups?.length) {
     body.filterGroups = opts.filterGroups.map(g => ({ filters: [...g, ...window] }));
   } else if (window.length) {
@@ -289,7 +322,7 @@ async function hubspotSearch<T>(
   if (!res.ok) throw new Error(`HubSpot ${object} ${res.status} — ${await res.text().catch(() => '')}`);
   const d = await res.json();
   return {
-    records: (d.results ?? []).map(mapper),
+    records: (d.results ?? []).map(keepExtra),
     cursor: d.paging?.next?.after ?? null,
   };
 }
@@ -356,7 +389,7 @@ export const hubspot = {
 // A company group is not one account. A customer's graph can hold several "Kestrel Bay" branches,
 // a few "Millbrook" and more "Thornfield", each a company of its own, and HubSpot already records
 // which group each belongs to — a group like Quarry Ridge Holdings carries a dozen child companies.
-// Nous never read it, so the branches of one customer sat as unrelated rows and nothing could
+// Root never read it, so the branches of one customer sat as unrelated rows and nothing could
 // answer "how much do we do with Quarry Ridge".
 //
 // VERIFIED against a customer's live portal on 2026-09-17:
@@ -605,7 +638,7 @@ export const attio = {
       ?? null,
     // Attio's own creation timestamp: the honest start of a cycle length.
     opened_date: r.created_at ?? null,
-    // A record reference, resolved to a Nous company entity in syncCrmProvider — the same
+    // A record reference, resolved to a Root company entity in syncCrmProvider — the same
     // `target_record_id` shape the contacts fetcher already uses.
     company_external_id: r.values?.associated_company?.[0]?.target_record_id
       ?? r.values?.company?.[0]?.target_record_id ?? null,
@@ -877,6 +910,20 @@ export function buildStageIndex(pipelines: CrmPipeline[]): Map<string, StageInde
   return out;
 }
 
+/**
+ * The confirmed CRM profile's stages over HubSpot's own flags (GET-1381): a stage the team marked won
+ * or lost is that outcome, one marked open is neither. Changes the index in place. Pure on the index.
+ */
+export function applyProfileStages(index: Map<string, StageIndexEntry>, profile: any): Map<string, StageIndexEntry> {
+  for (const [id, s] of stageOutcomes(profile) as Map<string, { outcome: string }>) {
+    const e = index.get(id);
+    if (!e) continue;
+    e.isWon = s.outcome === 'won';
+    e.isLost = s.outcome === 'lost';
+  }
+  return index;
+}
+
 /** The provider's explicit outcome for a stage id, or null when the id is not in the index. */
 export function dealStatusFromStage(
   stageRef: string | null | undefined,
@@ -1107,29 +1154,58 @@ export function contactHistoryFacts(
 export const HUBSPOT_ENGAGEMENT_OBJECTS = ['calls', 'emails', 'meetings', 'notes'] as const;
 export type HubspotEngagementObject = typeof HUBSPOT_ENGAGEMENT_OBJECTS[number];
 
-// hs_ai_summary / hs_call_summary / hs_meeting_summary are HubSpot's own Conversation
-// Intelligence output, and they are plain properties: no extra scope, no extensions API.
-// They are the guaranteed floor for call content (see docs on transcripts).
+// GET-1705 (decided 2026-12-01): a CRM sync never imports content. These lists hold metadata only:
+// when, which way, how it ended, how long, whose, and the thread and addresses an email needs to be
+// matched with the same message from the mailbox. HubSpot returns ONLY the properties named, so the
+// rule lives here. Bodies, subjects, titles, summaries, recordings and transcripts come from Gmail,
+// calendar and the note-takers instead, where they are complete. HUBSPOT_CONTENT_PROPS is the list a
+// test holds these against.
 export const HUBSPOT_ENGAGEMENT_PROPS: Record<HubspotEngagementObject, string[]> = {
-  calls: ['hs_call_title', 'hs_call_body', 'hs_call_duration', 'hs_call_direction', 'hs_call_status',
-    'hs_call_disposition', 'hs_call_source', 'hs_call_app_id', 'hs_call_recording_url',
-    'hs_call_video_recording_url', 'hs_call_has_transcript', 'hs_call_transcription_id',
-    'hs_ai_summary', 'hs_call_summary', 'hs_timestamp', 'hubspot_owner_id', 'hs_lastmodifieddate'],
-  // hs_email_html as well as hs_email_text: HubSpot leaves the TEXT field empty for an HTML-only
-  // message, which is what a real person's mail client sends. Asking for text alone cost one customer
-  // the body of about a third of its received email — and a few percent of its sent, because our own sends go out
-  // through HubSpot and do populate text. The asymmetry is the tell (GET-396).
-  emails: ['hs_email_subject', 'hs_email_text', 'hs_email_html', 'hs_email_direction', 'hs_email_status',
-    // Which conversation it belongs to, and who was on it: kept so a row can be placed in its
-    // thread without storing the thread's text on every message (GET-277).
-    'hs_email_thread_id', 'hs_email_from_email', 'hs_email_to_email',
+  calls: ['hs_call_duration', 'hs_call_direction', 'hs_call_status', 'hs_call_disposition', 'hs_call_source',
     'hs_timestamp', 'hubspot_owner_id', 'hs_lastmodifieddate'],
-  meetings: ['hs_meeting_title', 'hs_meeting_body', 'hs_internal_meeting_notes', 'hs_meeting_start_time',
-    'hs_meeting_end_time', 'hs_meeting_outcome', 'hs_meeting_source', 'hs_meeting_recording_url',
-    'hs_has_meeting_transcript', 'hs_meeting_transcription_id', 'hs_has_call_with_transcript',
-    'hs_ai_summary', 'hs_meeting_summary', 'hs_timestamp', 'hubspot_owner_id', 'hs_lastmodifieddate'],
-  notes: ['hs_note_body', 'hs_timestamp', 'hubspot_owner_id', 'hs_lastmodifieddate'],
+  emails: ['hs_email_direction', 'hs_email_status', 'hs_email_thread_id', 'hs_email_from_email', 'hs_email_to_email',
+    'hs_timestamp', 'hubspot_owner_id', 'hs_lastmodifieddate'],
+  meetings: ['hs_meeting_start_time', 'hs_meeting_end_time', 'hs_meeting_outcome', 'hs_meeting_source',
+    'hs_timestamp', 'hubspot_owner_id', 'hs_lastmodifieddate'],
+  notes: ['hs_timestamp', 'hubspot_owner_id', 'hs_lastmodifieddate'],
 };
+
+/** Content HubSpot keeps on engagements. Never requested, never stored (GET-1705). */
+export const HUBSPOT_CONTENT_PROPS: ReadonlySet<string> = new Set([
+  'hs_call_title', 'hs_call_body', 'hs_call_summary', 'hs_ai_summary', 'hs_call_recording_url', 'hs_call_video_recording_url',
+  'hs_call_has_transcript', 'hs_call_transcription_id',
+  'hs_email_subject', 'hs_email_text', 'hs_email_html', 'hs_body_preview',
+  'hs_meeting_title', 'hs_meeting_body', 'hs_internal_meeting_notes', 'hs_meeting_summary', 'hs_meeting_recording_url',
+  'hs_has_meeting_transcript', 'hs_meeting_transcription_id', 'hs_has_call_with_transcript',
+  'hs_note_body',
+]);
+
+/** Where an email's full copy comes from (GET-1705). A CRM-logged email that matches one of these is the same message. */
+export const MAILBOX_SOURCES = ['gmail', 'smtp', 'outlook', 'google'] as const;
+/** How close in time a CRM-logged email and the mailbox's copy must be to count as one message. */
+export const MAILBOX_MATCH_WINDOW_MS = 5 * 60 * 1000;
+
+/**
+ * The mailbox's copy of a CRM-logged email on the same person, if Root already holds it: same
+ * direction, within five minutes. Returns its observation id, or null. A failed read is null: the CRM
+ * row is then filed, a duplicate at worst, never a lost activity.
+ */
+export async function mailboxTwin(
+  supabase: SupabaseClient, workspaceId: string, entityId: string, type: string, occurredAt: string,
+): Promise<string | null> {
+  const t = Date.parse(occurredAt);
+  if (!Number.isFinite(t) || (type !== 'email_sent' && type !== 'email_received')) return null;
+  try {
+    const { data, error } = await supabase.from('observations').select('id')
+      .eq('workspace_id', workspaceId).eq('entity_id', entityId).eq('property', `interaction.${type}`)
+      .in('source', [...MAILBOX_SOURCES])
+      .gte('observed_at', new Date(t - MAILBOX_MATCH_WINDOW_MS).toISOString())
+      .lte('observed_at', new Date(t + MAILBOX_MATCH_WINDOW_MS).toISOString())
+      .limit(1);
+    if (error) return null;
+    return (data as { id: string }[] | null)?.[0]?.id ?? null;
+  } catch { return null; }
+}
 
 export interface HubspotEngagementRaw {
   id: string;
@@ -1148,7 +1224,7 @@ export async function hubspotSearchObject(
   if (opts.ids) {
     const { results, cursor } = await hubspotReadIds(token, object, properties, opts);
     return {
-      records: results.map((r: any) => ({ id: String(r.id), properties: r.properties ?? {}, updated_at: r.properties?.hs_lastmodifieddate ?? null })),
+      records: results.map((r: any) => keepRaw({ id: String(r.id), properties: r.properties ?? {}, updated_at: r.properties?.hs_lastmodifieddate ?? null }, r)),
       cursor,
     };
   }
@@ -1172,9 +1248,9 @@ export async function hubspotSearchObject(
   if (!res.ok) throw new Error(`HubSpot ${object} ${res.status} — ${await res.text().catch(() => '')}`);
   const d: any = await res.json();
   return {
-    records: (d.results ?? []).map((r: any) => ({
+    records: (d.results ?? []).map((r: any) => keepRaw({
       id: String(r.id), properties: r.properties ?? {}, updated_at: r.properties?.hs_lastmodifieddate ?? null,
-    })),
+    }, r)),
     cursor: d.paging?.next?.after ?? null,
   };
 }
@@ -1207,40 +1283,36 @@ export async function hubspotAssociations(
   return out;
 }
 
-const stripHtml = (s: unknown): string => String(s ?? '')
-  .replace(/<br\s*\/?>/gi, '\n').replace(/<\/p>/gi, '\n').replace(/<[^>]+>/g, '')
-  .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"')
-  .replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
-
 export interface MappedEngagement {
-  /** Nous activity type. Deterministic from the engagement's own direction / outcome. */
+  /** Root activity type. Deterministic from the engagement's own direction / outcome. */
   type: string;
   occurredAt: string;
+  /** A plain label for the kind of activity ("Call", "Email received"). Never the CRM's title or subject. */
   description: string;
-  summary: string | null;
-  /** Long-form content worth keeping as a document (HubSpot's AI summary, notes, body). */
-  text: string | null;
-  docType: 'meeting_notes' | 'note' | null;
+  /** Always null since GET-1705: the CRM's content is never imported. Kept for the activity shape. */
+  summary: null;
+  text: null;
+  docType: null;
   ownerExternalId: string | null;
   meta: Record<string, unknown>;
 }
 
 /**
- * One HubSpot engagement → one Nous activity (plus an optional document). Pure and
- * exported for tests. Returns null for records that carry nothing usable (no timestamp).
+ * One HubSpot engagement → one Root activity, metadata only (GET-1705). Pure and exported for
+ * tests. Returns null for records that carry nothing usable (no timestamp).
  *
- * Type vocabulary matches what the webhook handlers already write, so the intelligence
- * jobs (cadence, days-since-touch, follow-up persistence) see HubSpot history exactly like
- * live email/meeting webhooks: email_sent / email_received / meeting_held /
- * meeting_scheduled / meeting_cancelled. Calls and notes are new: call_made /
- * call_received / call_missed / note_added.
+ * Type vocabulary matches what the webhook handlers already write, so the intelligence jobs
+ * (cadence, days-since-touch, follow-up persistence) see HubSpot history exactly like live
+ * email/meeting webhooks: email_sent / email_received / meeting_held / meeting_scheduled /
+ * meeting_cancelled / meeting_no_show, plus call_made / call_received / call_missed / note_added.
+ * Content is dropped here too, so a portal or proxy that sends it anyway still stores none.
  */
 export function hubspotEngagementToActivity(object: HubspotEngagementObject, raw: HubspotEngagementRaw): MappedEngagement | null {
   const p = raw.properties ?? {};
   const occurredAt: string | null = (object === 'meetings' ? (p.hs_meeting_start_time || p.hs_timestamp) : p.hs_timestamp) || null;
   if (!occurredAt) return null;
   const owner = p.hubspot_owner_id ? String(p.hubspot_owner_id) : null;
-  const aiSummary: string | null = stripHtml(p.hs_ai_summary) || null;
+  const base = { occurredAt, summary: null, text: null, docType: null, ownerExternalId: owner } as const;
 
   if (object === 'calls') {
     const dir = String(p.hs_call_direction ?? '').toUpperCase();
@@ -1248,26 +1320,13 @@ export function hubspotEngagementToActivity(object: HubspotEngagementObject, raw
     const type = status && status !== 'COMPLETED' && status !== 'IN_PROGRESS'
       ? 'call_missed'                                  // BUSY, NO_ANSWER, FAILED, CANCELED, MISSED, QUEUED…
       : dir === 'INBOUND' ? 'call_received' : 'call_made';
-    const body = stripHtml(p.hs_call_body);
-    const summary = aiSummary ?? (stripHtml(p.hs_call_summary) || null);
-    const text = [summary ? `Summary\n${summary}` : null, body ? `Notes\n${body}` : null].filter(Boolean).join('\n\n') || null;
     return {
-      type, occurredAt,
-      description: stripHtml(p.hs_call_title) || (type === 'call_received' ? 'Inbound call' : 'Call'),
-      summary: summary ?? (body ? body.slice(0, 300) : null),
-      // The body rides on rawData, never as a DOCUMENT (GET-282). A CRM's call and meeting notes
-      // are a copy of what the note-taker already wrote, and the note-taker is the source we pull
-      // from properly: two copies of one conversation is a Meetings tab nobody can read and an
-      // extractor paying twice. Everything that reads content reads the activity.
-      text: null, docType: null, ownerExternalId: owner,
+      ...base, type,
+      description: type === 'call_missed' ? 'Missed call' : type === 'call_received' ? 'Inbound call' : 'Call',
       meta: {
-        body: text ? text.slice(0, 20_000) : null,
-        duration_ms: p.hs_call_duration != null ? Number(p.hs_call_duration) : null,
+        duration_ms: p.hs_call_duration != null && p.hs_call_duration !== '' ? Number(p.hs_call_duration) : null,
         direction: dir || null, status: status || null, disposition: p.hs_call_disposition ?? null,
-        call_source: p.hs_call_source ?? null, app_id: p.hs_call_app_id ?? null,
-        recording_url: p.hs_call_recording_url ?? p.hs_call_video_recording_url ?? null,
-        has_transcript: p.hs_call_has_transcript === true || p.hs_call_has_transcript === 'true',
-        transcription_id: p.hs_call_transcription_id ?? null,
+        call_source: p.hs_call_source ?? null,
       },
     };
   }
@@ -1275,24 +1334,15 @@ export function hubspotEngagementToActivity(object: HubspotEngagementObject, raw
   if (object === 'emails') {
     const dir = String(p.hs_email_direction ?? '').toUpperCase();
     const type = dir === 'INCOMING_EMAIL' ? 'email_received' : 'email_sent';
-    // This email only: HubSpot stores the whole thread in the body, and keeping it would file the
-    // same conversation again on every reply (GET-277). The other messages are their own rows.
-    // Text when HubSpot has it, the HTML body when it does not — through messageBodyText, which
-    // drops <script>/<style>/<head>, turns block tags into line breaks and decodes numeric
-    // entities. The local stripHtml does none of that: run real HTML mail through it and the
-    // stylesheet becomes the body text (GET-249 named that trap; GET-396 walked into it).
-    const body = messageBodyText(p.hs_email_text || p.hs_email_html, { preview: true });
     return {
-      type, occurredAt,
-      description: stripHtml(p.hs_email_subject) || '(no subject)',
-      summary: body ? body.slice(0, 300) : null,
-      text: null, docType: null, ownerExternalId: owner,   // the body rides on rawData; not a document
+      ...base, type,
+      description: type === 'email_received' ? 'Email received' : 'Email sent',
+      // The thread and the addresses, so the same message read from the mailbox can be matched.
       meta: {
         direction: dir || null, status: p.hs_email_status ?? null,
         thread_id: p.hs_email_thread_id ?? null,
         from: p.hs_email_from_email ?? null,
         to: p.hs_email_to_email ?? null,
-        body: body ? body.slice(0, 20_000) : null,
       },
     };
   }
@@ -1305,141 +1355,14 @@ export function hubspotEngagementToActivity(object: HubspotEngagementObject, raw
       : outcome === 'COMPLETED' ? 'meeting_held'
       : outcome === 'RESCHEDULED' || outcome === 'SCHEDULED' || inFuture ? 'meeting_scheduled'
       : 'meeting_held';                                  // past, no outcome recorded: it happened
-    const summary = aiSummary ?? (stripHtml(p.hs_meeting_summary) || null);
-    const body = stripHtml(p.hs_meeting_body);
-    const internal = stripHtml(p.hs_internal_meeting_notes);
-    const text = [summary ? `Summary\n${summary}` : null, body ? `Description\n${body}` : null, internal ? `Internal notes\n${internal}` : null]
-      .filter(Boolean).join('\n\n') || null;
     return {
-      type, occurredAt,
-      description: stripHtml(p.hs_meeting_title) || 'Meeting',
-      summary: summary ?? (body ? body.slice(0, 300) : null),
-      text: null, docType: null, ownerExternalId: owner,   // body on rawData, not a document (GET-282)
-      meta: {
-        body: text ? text.slice(0, 20_000) : null,
-        outcome: outcome || null, end_time: p.hs_meeting_end_time ?? null, meeting_source: p.hs_meeting_source ?? null,
-        recording_url: p.hs_meeting_recording_url ?? null,
-        has_transcript: p.hs_has_meeting_transcript === true || p.hs_has_meeting_transcript === 'true',
-        transcription_id: p.hs_meeting_transcription_id ?? null,
-        call_with_transcript: p.hs_has_call_with_transcript ?? null,
-      },
+      ...base, type, description: 'Meeting',
+      meta: { outcome: outcome || null, end_time: p.hs_meeting_end_time ?? null, meeting_source: p.hs_meeting_source ?? null },
     };
   }
 
-  // notes
-  const body = stripHtml(p.hs_note_body);
-  if (!body) return null;
-  return {
-    type: 'note_added', occurredAt,
-    description: body.slice(0, 120),
-    summary: body.slice(0, 300),
-    text: null, docType: null, ownerExternalId: owner,   // body on rawData, not a document (GET-282)
-    meta: { body: body.slice(0, 20_000) },
-  };
-}
-
-// ─── HubSpot call intelligence: transcripts + Notetaker recap ────────────────
-//
-// Three tiers, established live on 2026-09-09 (see scripts/hubspot-profile.mjs):
-//   1. hs_ai_summary / hs_call_summary / hs_meeting_summary — plain properties, always
-//      readable. Already captured by hubspotEngagementToActivity. The guaranteed floor.
-//   2. The Notetaker recap: GET /notetaker/2026-09/conversation/recap/{0-47|0-48}/{id}.
-//      Real endpoint, our key auths, GATED on the portal's tier. Returns summary, ACTION
-//      ITEMS, QUESTIONS ASKED, participants, recording URL — two audit findings, pre-extracted.
-//   3. Raw transcript: GET /crm/v3/extensions/calling/transcripts/{transcriptionId}. A read
-//      path (TranscriptGetError on a bad id), but whether it serves HubSpot-generated
-//      transcripts to a non-owning app is unconfirmed. Tried, never relied on.
-// Everything here fails soft and counts what it saw, so the sync result says exactly which
-// tier a portal actually delivered.
-
-/** Pull plain text out of whatever shape the transcript endpoint returns. Exported for tests. */
-export function normalizeHubspotTranscript(body: any): string | null {
-  if (body == null) return null;
-  if (typeof body === 'string') return body.trim() || null;
-  const direct = body.transcript ?? body.text ?? body.content ?? body.fullTranscript ?? body.full_transcript ?? null;
-  if (typeof direct === 'string' && direct.trim()) return direct.trim();
-  const segs = body.segments ?? body.utterances ?? body.sentences ?? body.lines
-    ?? (typeof body.transcript === 'object' ? (body.transcript?.segments ?? body.transcript?.utterances) : null)
-    ?? body.results ?? null;
-  if (Array.isArray(segs) && segs.length) {
-    const lines = segs.map((s: any) => {
-      const text = s?.text ?? s?.content ?? s?.transcript ?? s?.sentence ?? '';
-      if (!text) return null;
-      const who = s?.speaker ?? s?.speakerName ?? s?.speaker_name ?? s?.participant ?? s?.speakerLabel ?? null;
-      return who ? `${who}: ${text}` : String(text);
-    }).filter((l: string | null): l is string => !!l);
-    if (lines.length) return lines.join('\n');
-  }
-  return null;
-}
-
-export async function fetchHubspotTranscript(
-  token: string,
-  transcriptionId: string | number,
-): Promise<{ text: string | null; status: number; raw: unknown }> {
-  const res = await hubspotFetch(
-    `https://api.hubapi.com/crm/v3/extensions/calling/transcripts/${encodeURIComponent(String(transcriptionId))}`, {}, token,
-  );
-  const txt = await res.text().catch(() => '');
-  let raw: any = null;
-  try { raw = JSON.parse(txt); } catch { raw = txt; }
-  if (!res.ok) return { text: null, status: res.status, raw };
-  return { text: normalizeHubspotTranscript(raw), status: res.status, raw };
-}
-
-export interface HubspotRecap {
-  summary: string | null;
-  actionItems: string[];
-  questions: string[];
-  participants: string[];
-  recordingUrl: string | null;
-  raw: unknown;
-}
-
-/** Normalise the recap payload. Field names are from the docs; the shape is defended, not assumed. */
-export function normalizeHubspotRecap(body: any): HubspotRecap | null {
-  if (!body || typeof body !== 'object') return null;
-  const str = (v: any): string | null => {
-    if (v == null) return null;
-    if (typeof v === 'string') return v.trim() || null;
-    const s = v.text ?? v.content ?? v.title ?? v.description ?? v.name ?? v.email ?? null;
-    return typeof s === 'string' && s.trim() ? s.trim() : null;
-  };
-  const list = (v: any): string[] => Array.isArray(v) ? v.map(str).filter((x): x is string => !!x) : (str(v) ? [str(v) as string] : []);
-  const root = body.recap && typeof body.recap === 'object' ? { ...body, ...body.recap } : body;
-  const summary = str(root.summary) ?? str(root.overview) ?? null;
-  const actionItems = list(root.actionItems ?? root.action_items ?? root.nextSteps ?? root.next_steps);
-  const questions = list(root.questionsAsked ?? root.questions_asked ?? root.questions);
-  const participants = list(root.participants ?? root.attendees);
-  const recordingUrl = root.recordingUrl ?? root.recording_url ?? root.recording?.url ?? null;
-  if (!summary && !actionItems.length && !questions.length) return null;
-  return { summary, actionItems, questions, participants, recordingUrl: typeof recordingUrl === 'string' ? recordingUrl : null, raw: body };
-}
-
-export async function fetchHubspotRecap(
-  token: string,
-  objectTypeId: '0-47' | '0-48',
-  objectId: string,
-): Promise<{ recap: HubspotRecap | null; status: number; gated: boolean }> {
-  const res = await hubspotFetch(
-    `https://api.hubapi.com/notetaker/2026-09/conversation/recap/${objectTypeId}/${encodeURIComponent(objectId)}`, {}, token,
-  );
-  const txt = await res.text().catch(() => '');
-  let raw: any = null;
-  try { raw = JSON.parse(txt); } catch { raw = null; }
-  const gated = res.status === 403 && raw?.category === 'GATED';
-  if (!res.ok) return { recap: null, status: res.status, gated };
-  return { recap: normalizeHubspotRecap(raw), status: res.status, gated: false };
-}
-
-/** The recap as a readable document body: what was said, what was promised, what was asked. */
-export function recapToDocument(recap: HubspotRecap): string {
-  const parts: string[] = [];
-  if (recap.summary) parts.push(`Summary\n${recap.summary}`);
-  if (recap.actionItems.length) parts.push(`Action items\n${recap.actionItems.map(a => `- ${a}`).join('\n')}`);
-  if (recap.questions.length) parts.push(`Questions asked\n${recap.questions.map(q => `- ${q}`).join('\n')}`);
-  if (recap.participants.length) parts.push(`Participants\n${recap.participants.join(', ')}`);
-  return parts.join('\n\n');
+  // notes: that a note was logged, and when. Never the note.
+  return { ...base, type: 'note_added', description: 'Note', meta: {} };
 }
 
 // ─── Deal stage timeline (from the history observations) ─────────────────────
@@ -1863,17 +1786,17 @@ export async function writeCrmRecordFields(
   return { ok: false, error: `unknown provider ${provider}` };
 }
 
-// ─── ICP write-back (Phase 2): provision nous_icp_* fields, then write ───────
-// Nous OWNS a namespaced field set rather than overwriting a team's own ICP
+// ─── ICP write-back (Phase 2): provision root_icp_* fields, then write ───────
+// Root OWNS a namespaced field set rather than overwriting a team's own ICP
 // field. Provisioning is idempotent (create; ignore "already exists"). HubSpot +
 // Attio only for now — Pipedrive needs custom-field key handling. Payloads per
 // API docs, NOT runtime-verified.
 
 const ICP_FIELDS = [
-  { key: 'nous_icp_score',     label: 'Nous ICP Score',     hsType: 'number',   hsField: 'number', attioType: 'number' },
-  { key: 'nous_icp_fit',       label: 'Nous ICP Fit',       hsType: 'string',   hsField: 'text',   attioType: 'checkbox' },
-  { key: 'nous_icp_scored_at', label: 'Nous ICP Scored At', hsType: 'datetime', hsField: 'date',   attioType: 'timestamp' },
-  { key: 'nous_icp_reason',    label: 'Nous ICP Reason',    hsType: 'string',   hsField: 'text',   attioType: 'text' },
+  { key: 'root_icp_score',     label: 'Root ICP Score',     hsType: 'number',   hsField: 'number', attioType: 'number' },
+  { key: 'root_icp_fit',       label: 'Root ICP Fit',       hsType: 'string',   hsField: 'text',   attioType: 'checkbox' },
+  { key: 'root_icp_scored_at', label: 'Root ICP Scored At', hsType: 'datetime', hsField: 'date',   attioType: 'timestamp' },
+  { key: 'root_icp_reason',    label: 'Root ICP Reason',    hsType: 'string',   hsField: 'text',   attioType: 'text' },
 ];
 
 // "already exists" is the only error we ignore on provisioning — everything else
@@ -1924,17 +1847,17 @@ export async function writeCrmIcpFields(
   provider: CrmProvider,
   token: string,
   recordId: string,
-  icp: { nous_icp_score?: unknown; nous_icp_fit?: unknown; nous_icp_reason?: unknown },
+  icp: { root_icp_score?: unknown; root_icp_fit?: unknown; root_icp_reason?: unknown },
 ): Promise<{ ok: boolean; error?: string }> {
-  const score = icp.nous_icp_score ?? null;
-  const fit = icp.nous_icp_fit ?? null;
+  const score = icp.root_icp_score ?? null;
+  const fit = icp.root_icp_fit ?? null;
   const scoredAt = new Date().toISOString();
-  const reason = icp.nous_icp_reason ?? null;
+  const reason = icp.root_icp_reason ?? null;
 
   if (provider === 'hubspot') {
     const provErrors = await ensureHubspotIcpProps(token);
-    const properties: Record<string, unknown> = { nous_icp_score: score, nous_icp_fit: fit == null ? '' : String(fit), nous_icp_scored_at: scoredAt };
-    if (reason) properties.nous_icp_reason = reason;
+    const properties: Record<string, unknown> = { root_icp_score: score, root_icp_fit: fit == null ? '' : String(fit), root_icp_scored_at: scoredAt };
+    if (reason) properties.root_icp_reason = reason;
     const res = await fetch(`https://api.hubapi.com/crm/v3/objects/contacts/${encodeURIComponent(recordId)}`, {
       method: 'PATCH', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ properties }),
@@ -1942,18 +1865,18 @@ export async function writeCrmIcpFields(
     if (res.ok) return { ok: true };
     const body = (await res.text().catch(() => '')).slice(0, 300);
     if (/PROPERTY_DOESNT_EXIST|does not exist|Cannot find/i.test(body)) {
-      return { ok: false, error: `HubSpot is missing the nous_icp_* properties. Create them on Contacts — nous_icp_score (Number), nous_icp_fit (Text), nous_icp_scored_at (Date), nous_icp_reason (Text) — or grant the token crm.schemas.contacts.write. See docs/crm-setup.md.${provErrors.length ? ` [auto-create error: ${provErrors[0]}]` : ''}` };
+      return { ok: false, error: `HubSpot is missing the root_icp_* properties. Create them on Contacts — root_icp_score (Number), root_icp_fit (Text), root_icp_scored_at (Date), root_icp_reason (Text) — or grant the token crm.schemas.contacts.write. See docs/crm-setup.md.${provErrors.length ? ` [auto-create error: ${provErrors[0]}]` : ''}` };
     }
     return { ok: false, error: `HubSpot ICP PATCH ${res.status}: ${body}` };
   }
   if (provider === 'attio') {
     const provErrors = await ensureAttioIcpAttrs(token);
     const values: Record<string, unknown> = {
-      nous_icp_score: [{ value: score }],
-      nous_icp_fit: [{ value: !!fit }],
-      nous_icp_scored_at: [{ value: scoredAt }],
+      root_icp_score: [{ value: score }],
+      root_icp_fit: [{ value: !!fit }],
+      root_icp_scored_at: [{ value: scoredAt }],
     };
-    if (reason) values.nous_icp_reason = [{ value: reason }];
+    if (reason) values.root_icp_reason = [{ value: reason }];
     const res = await fetch(`https://api.attio.com/v2/objects/people/records/${encodeURIComponent(recordId)}`, {
       method: 'PATCH', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ data: { values } }),
@@ -1962,7 +1885,7 @@ export async function writeCrmIcpFields(
     const body = (await res.text().catch(() => '')).slice(0, 300);
     // Fields don't exist and we couldn't auto-create them → actionable setup message.
     if (/value_not_found|Cannot find attribute/i.test(body)) {
-      return { ok: false, error: `Attio is missing the nous_icp_* attributes. Create them on the People object — nous_icp_score (Number), nous_icp_fit (Checkbox), nous_icp_scored_at (Timestamp), nous_icp_reason (Text) — then retry. See docs/crm-setup.md.${provErrors.length ? ` [auto-create error: ${provErrors[0]}]` : ''}` };
+      return { ok: false, error: `Attio is missing the root_icp_* attributes. Create them on the People object — root_icp_score (Number), root_icp_fit (Checkbox), root_icp_scored_at (Timestamp), root_icp_reason (Text) — then retry. See docs/crm-setup.md.${provErrors.length ? ` [auto-create error: ${provErrors[0]}]` : ''}` };
     }
     return { ok: false, error: `Attio ICP PATCH ${res.status}: ${body}` };
   }
@@ -1983,20 +1906,19 @@ async function writeStateFacts(
   provider: CrmProvider,
   facts: Array<[string, unknown]>,
   observedAt?: string | null,
+  ref?: { object: string; crmId: string | null | undefined },
 ): Promise<void> {
-  const rows = facts
-    .filter(([, v]) => v != null && v !== '')
-    .map(([property, value]) => ({
-      workspace_id: workspaceId,
-      entity_id: entityId,
-      kind: 'state',
-      property,
-      value,
-      source: provider,
-      method: 'crm_sync',
-      observed_at: observedAt ?? new Date().toISOString(),
-    }));
-  if (rows.length) await supabase.from('observations').insert(rows).then(() => {}, () => {});
+  const present = facts.filter(([, v]) => v != null && v !== '');
+  if (!present.length) return;
+  const at = observedAt ?? new Date().toISOString();
+  // Keyed on the record VERSION (its modified date) and the value, so the same version read twice
+  // (a held cursor, the overlap, the hourly and the twice-daily run) writes nothing the second time.
+  // Without a key the old insert stands: a held cursor once wrote millions of copies (2026-11).
+  const inputs: ObservationInput[] = present.map(([property, value]) => ({
+    workspaceId, entityId, kind: 'state' as const, property, value, source: provider, method: 'crm_sync', observedAt: at,
+    externalId: (ref ? crmFactExternalId(provider, ref.object, ref.crmId, property, observedAt, value) : null) ?? undefined,
+  }));
+  await recordObservations(supabase, inputs).then(() => {}, () => {});
 }
 
 const contactFacts = (c: CrmContact): Array<[string, unknown]> => [
@@ -2111,7 +2033,7 @@ async function upsertContact(
   if (c.company_id) payload.company_id = c.company_id;
 
   if (existing) {
-    // Echo suppression: if company/phone match a value Nous just wrote to this
+    // Echo suppression: if company/phone match a value Root just wrote to this
     // record, drop them from the update so we don't re-ingest our own write.
     const skip = await echoFieldsToSkip(supabase, workspaceId, provider, c.id, { company: c.company, phone: c.phone });
     if (skip.has('company')) delete payload.company;
@@ -2121,7 +2043,7 @@ async function upsertContact(
     // nothing. See findByIdentifier.
     const { data: updated } = await supabase.from('contacts').update(payload).eq('id', existing.id).select('id');
     if (updated?.length) {
-      await writeStateFacts(supabase, workspaceId, existing.id, provider, contactFacts(c), c.updated_at);
+      await writeStateFacts(supabase, workspaceId, existing.id, provider, contactFacts(c), c.updated_at, { object: 'contacts', crmId: c.id });
       return { outcome: 'updated', entityId: existing.id };
     }
   }
@@ -2136,7 +2058,7 @@ async function upsertContact(
   if (!newId && c.id) {
     newId = (await findByIdentifier(supabase, workspaceId, CONTACT_ID_KIND[provider], String(c.id)))?.id ?? null;
   }
-  if (newId) await writeStateFacts(supabase, workspaceId, newId, provider, contactFacts(c), c.updated_at);
+  if (newId) await writeStateFacts(supabase, workspaceId, newId, provider, contactFacts(c), c.updated_at, { object: 'contacts', crmId: c.id });
   return { outcome: 'inserted', entityId: newId };
 }
 
@@ -2183,7 +2105,7 @@ async function upsertCompany(
     const { data: updated } = await supabase.from('companies').update(payload).eq('id', existing.id).select('id');
     if (updated?.length) {
       await keepId(existing.id);
-      await writeStateFacts(supabase, workspaceId, existing.id, provider, companyFacts(co), co.updated_at);
+      await writeStateFacts(supabase, workspaceId, existing.id, provider, companyFacts(co), co.updated_at, { object: 'companies', crmId: co.id });
       return { outcome: 'updated', entityId: existing.id };
     }
   }
@@ -2193,13 +2115,13 @@ async function upsertCompany(
     newId = (await findByIdentifier(supabase, workspaceId, COMPANY_ID_KIND[provider], String(co.id)))?.id ?? null;
   }
   await keepId(newId);
-  if (newId) await writeStateFacts(supabase, workspaceId, newId, provider, companyFacts(co), co.updated_at);
+  if (newId) await writeStateFacts(supabase, workspaceId, newId, provider, companyFacts(co), co.updated_at, { object: 'companies', crmId: co.id });
   return { outcome: 'inserted', entityId: newId };
 }
 
 // Deals → entities of type='deal' with claims, LINKED to their company.
 //
-// `companyEntityId` is the resolved Nous company entity (see syncCrmProvider, which looks
+// `companyEntityId` is the resolved Root company entity (see syncCrmProvider, which looks
 // it up in the same map the contacts pass uses). Before this existed, a synced deal carried
 // its amount and close date but hung off nothing: there was no path from an account to its
 // own deal value, so the money sat in the database unreachable. The `belongs_to` edge is
@@ -2243,6 +2165,20 @@ async function personEntitiesByCrmId(
       .in('value', wanted.slice(i, i + 200));
     if (error) throw new Error(`contact ids → entities: ${error.message}`);
     for (const row of (data ?? []) as Array<{ entity_id: string; value: string }>) out.set(String(row.value), row.entity_id);
+  }
+  return out;
+}
+
+/** Which of these email addresses Root already holds as a person's identifier. */
+async function existingEmails(supabase: SupabaseClient, workspaceId: string, emails: string[]): Promise<Set<string>> {
+  const out = new Set<string>();
+  const wanted = [...new Set(emails.filter(Boolean))];
+  for (let i = 0; i < wanted.length; i += 200) {
+    const { data, error } = await supabase.from('entity_identifiers').select('value')
+      .eq('workspace_id', workspaceId).eq('kind', 'email').eq('status', 'active')
+      .in('value', wanted.slice(i, i + 200));
+    if (error) throw new Error(`emails → people: ${error.message}`);
+    for (const row of (data ?? []) as Array<{ value: string }>) out.add(String(row.value).toLowerCase());
   }
   return out;
 }
@@ -2329,26 +2265,34 @@ async function upsertDeal(
     ['lost_reason_stated', d.lost_reason_stated],
     ['lost_reason_note',   d.lost_reason_note],
     ['won_reason_stated',  d.won_reason_stated],
+    // From the properties the team's confirmed CRM profile names (GET-1381).
+    ['competitor_stated',  d.competitor_stated],
+    ['churn_reason_stated', d.churn_reason_stated],
+    // When the CRM last changed this deal: the freshness the record shows ("CRM updated N days ago")
+    // and what "the CRM is behind the conversations" is measured against.
+    ['crm_updated_at', d.updated_at],
   ];
-  const REP_STATED = new Set(['lost_reason_stated', 'lost_reason_note', 'won_reason_stated']);
-  const rows = facts
+  const REP_STATED = new Set(['lost_reason_stated', 'lost_reason_note', 'won_reason_stated', 'competitor_stated', 'churn_reason_stated']);
+  const inputs: ObservationInput[] = facts
     .filter(([, v]) => v != null && v !== '')
     .map(([property, value]) => ({
-      workspace_id: workspaceId,
-      entity_id: entityId,
-      kind: 'state',
+      workspaceId,
+      entityId: entityId as string,
+      kind: 'state' as const,
       property,
       value,
       source: provider,
       // A reason the rep typed is testimony, not an observation of what happened: marked so every
       // reader can keep it apart from the evidence.
       method: REP_STATED.has(property) ? 'rep_stated' : 'crm_sync',
-      observed_at: d.updated_at ?? new Date().toISOString(),
+      observedAt: d.updated_at ?? new Date().toISOString(),
+      // One row per deal version and value: re-reading the same version writes nothing.
+      externalId: crmFactExternalId(provider, 'deals', d.id, property, d.updated_at, value) ?? undefined,
       // Same raw shape as the history rows (dealHistoryFacts), so the current-state stage and
       // the historical stages read as one timeline with a won/lost verdict on every hop.
       raw: property === 'stage' ? { stage_id: d.stage_external_ref ?? null, status: d.status ?? null } : null,
     }));
-  if (rows.length) await supabase.from('observations').insert(rows).then(() => {}, () => {});
+  if (inputs.length) await recordObservations(supabase, inputs).then(() => {}, () => {});
 
   // The link that was missing. Idempotent on (workspace, from, to, type), so a re-sync
   // refreshes rather than duplicating. Best-effort: a failed edge must never fail the
@@ -2416,17 +2360,7 @@ export interface SyncRunResult {
   // `deal_links`: activity → deal attributions mirrored from the CRM's own engagement
   // associations (observation_deals rows, source 'crm'), counted across new AND
   // already-synced engagements so a re-sync backfills the table for older workspaces.
-  engagements: Record<string, { fetched: number; logged: number; documents: number; unattached: number; deal_links: number }>;
-  /**
-   * HubSpot only. Which call-content tier the portal actually delivered. `recapGated` means
-   * the Notetaker recap API answered GATED (tier), `transcriptBlocked` that the transcript
-   * read refused us (auth/ownership) — each is a fact about their portal, reported not hidden.
-   */
-  callIntelligence: {
-    transcriptsAttempted: number; transcriptsFetched: number; transcriptBlocked: boolean; transcriptStatus: number | null;
-    recapsAttempted: number; recapsFetched: number; recapGated: boolean;
-    actionItems: number; questions: number;
-  };
+  engagements: Record<string, { fetched: number; logged: number; documents: number; unattached: number; deal_links: number; mailbox_twins: number }>;
   /** HubSpot only: line items / subscriptions / invoices, each recorded on its deal or account. */
   commerce: Record<string, { fetched: number; recorded: number; unattached: number }>;
   /**
@@ -2662,7 +2596,9 @@ export async function hubspotImportScope(
 }
 
 /**
- * Which companies the sync reads (crm_sync_configs.company_scope, 2026-10-06).
+ * Which companies the sync reads (crm_sync_configs.company_scope, 2026-10-06). Since 2026-11-17 a
+ * HubSpot sync no longer reads the column: it always takes the verdict scope (customers_and_deals,
+ * kept to customers and linked companies, see HUBSPOT_CLOSED_DEAL_MONTHS below).
  *
  *   all                   every company the portal holds (the default, and what a workspace that
  *                         prospects from its CRM needs)
@@ -2699,19 +2635,171 @@ export function hubspotCompanyScopeGroups(
   return groups;
 }
 
-/** The workspace's company scope. Tolerates the column not existing yet (migration by hand). */
-async function readCompanyScope(supabase: SupabaseClient, workspaceId: string, provider: CrmProvider): Promise<CompanyScope> {
+// ─── HubSpot: the CRM's verdicts, not its log (2026-11-17) ──────────────────
+//
+// What a HubSpot sync reads, the SAME on connect and on every later run:
+//
+//   deals      in the pipelines that count (the confirmed CRM profile; every pipeline until it is
+//              confirmed): every open deal, plus every deal closed in the last 24 months
+//   companies  the ones those deals sit on, plus customers (lifecycle customer, or the portal's own
+//              customer/churned status field). Not the portal's prospect lists.
+//   contacts   identity links only: the people on an in-scope deal, and people with a deal who
+//              already exist in Root (by HubSpot id or email). No bulk import.
+//   owners     every run, to map the HubSpot owner to a member by email (a filter, not a permission)
+//
+// HubSpot's own calls, emails, meetings and notes are read only when the workspace turns
+// crm_sync_configs.sync_engagements on (default off), and then as dated activities with no content
+// (GET-1705): never a body, subject, title, AI summary, recap or transcript. Before this the
+// connect step was scoped and the twice-daily sync was not: it read every changed contact and
+// conversation in the portal, and every company unless company_scope was set, so a workspace drifted
+// toward the whole portal. At one customer that was 49k companies, 59k contacts and 221k
+// conversations a year, most of them copies of Gmail and the note-taker.
+
+/** How far back a closed deal is read. Open deals are read whatever their age. */
+export const HUBSPOT_CLOSED_DEAL_MONTHS = 24;
+
+/**
+ * The HubSpot filter groups for the deals in scope. OR-ed: open (stage is not a won or lost stage),
+ * or closed on/after the cutoff. Each group carries the pipelines that count when the confirmed
+ * profile leaves some out. Pure, so the rule is tested without a portal.
+ *
+ * `closedStageIds`: the won and lost stage ids from the pipelines (after the profile's own outcomes).
+ * Without any (the pipeline read failed), HubSpot's own `hs_is_closed` flag stands in.
+ */
+export function hubspotDealScopeGroups({
+  closedStageIds = [], countingPipelineIds = null, now = Date.now(), months = HUBSPOT_CLOSED_DEAL_MONTHS,
+}: {
+  closedStageIds?: string[];
+  countingPipelineIds?: string[] | null;
+  now?: number;
+  months?: number;
+} = {}): HubspotFilter[][] {
+  const cutoff = new Date(now);
+  cutoff.setUTCMonth(cutoff.getUTCMonth() - months);
+  const pipelines: HubspotFilter[] = countingPipelineIds?.length
+    ? [{ propertyName: 'pipeline', operator: 'IN', values: [...new Set(countingPipelineIds.map(String))] }]
+    : [];
+  const open: HubspotFilter = closedStageIds.length
+    ? { propertyName: 'dealstage', operator: 'NOT_IN', values: [...new Set(closedStageIds.map(String))] }
+    : { propertyName: 'hs_is_closed', operator: 'EQ', value: 'false' };
+  return [
+    [open, ...pipelines],
+    [{ propertyName: 'closedate', operator: 'GTE', value: cutoff.getTime() }, ...pipelines],
+  ];
+}
+
+/** The won/lost stage ids of a stage index (the profile's outcomes already applied). Pure. */
+export function closedStageIdsOf(index: Map<string, StageIndexEntry> | null): string[] {
+  if (!index) return [];
+  return [...index.entries()].filter(([, e]) => e.isWon || e.isLost).map(([id]) => id);
+}
+
+/**
+ * The pipelines that count, from a CONFIRMED profile, or null for "every pipeline" (no profile,
+ * an unconfirmed one, or one where every pipeline counts). Pure.
+ */
+export function countingPipelineIds(profile: any): string[] | null {
+  const pipelines: any[] = Array.isArray(profile?.pipelines) ? profile.pipelines : [];
+  if (!pipelines.length || pipelines.every(p => p?.counts !== false)) return null;
+  return pipelines.filter(p => p?.counts !== false).map(p => String(p.id));
+}
+
+/**
+ * Is this HubSpot company a customer (or churned customer) in its own right? Lifecycle stage
+ * customer, or the account-health read found a customer status or customer evidence (readAccountHealth
+ * returns an empty bag for everyone else). Pure.
+ */
+export function isHubspotCustomerCompany(co: Pick<CrmCompany, 'lifecycle_stage' | 'health'>): boolean {
+  if (String(co.lifecycle_stage ?? '').toLowerCase() === 'customer') return true;
+  return !!co.health && Object.keys(co.health).length > 0;
+}
+
+/** Contacts with at least one deal: the only ones a HubSpot sync reads by search. */
+export const HUBSPOT_CONTACTS_WITH_DEALS: HubspotFilter[][] = [[{ propertyName: 'num_associated_deals', operator: 'GT', value: 0 }]];
+
+/**
+ * How far behind "now" the next run starts. HubSpot's search index trails a write by seconds to
+ * minutes, so a record modified just before a run began can be missing from that run's search and,
+ * with the cursor set to the start time, from every run after it. Re-reading ten minutes costs
+ * nothing: every write the sync makes is deduplicated.
+ */
+export const CRM_CURSOR_OVERLAP_MS = 10 * 60_000;
+
+/**
+ * Where the next incremental run starts, or null to hold the cursor (retry the same window).
+ *   errors          → hold (nothing is skipped; the next run repeats this window)
+ *   truncated       → the newest record actually seen, or hold when the provider cannot say
+ *   clean           → the run's start time minus the index overlap, never before `since`
+ * Pure. One rule for the worker, the manual sync and the connect import.
+ */
+export function crmCursorAfterRun(
+  result: Pick<SyncRunResult, 'errors' | 'truncated' | 'resumeFrom'>,
+  startedAt: string,
+  { since = null, requireClean = true }: { since?: string | null; requireClean?: boolean } = {},
+): string | null {
+  if (requireClean && result.errors?.length) return null;
+  if (result.truncated?.length) return result.resumeFrom ?? null;
+  const start = new Date(startedAt).getTime();
+  if (!Number.isFinite(start)) return null;
+  let next = start - CRM_CURSOR_OVERLAP_MS;
+  if (since) {
+    const prev = new Date(since).getTime();
+    if (Number.isFinite(prev) && next < prev) next = prev;
+  }
+  return new Date(next).toISOString();
+}
+
+/** A short stable hash of a JSON value, for observation external ids. Pure. */
+export function stableHash(value: unknown): string {
+  const s = JSON.stringify(value ?? null);
+  let h = 5381;
+  for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
+  return (h >>> 0).toString(36);
+}
+
+/**
+ * The external id a CRM state fact is deduplicated on: one record version, one property, one
+ * value. A re-read of the same version (a held cursor, an overlap, an hourly and a twice-daily run
+ * seeing the same deal) writes nothing; a new value or a new version writes one row. Null when the
+ * record carries no id or no modified date, which keeps the old always-insert behaviour.
+ */
+export function crmFactExternalId(
+  provider: string, object: string, crmId: string | null | undefined, property: string,
+  version: string | null | undefined, value: unknown,
+): string | null {
+  if (!crmId || !version) return null;
+  return `${provider}:${object}:${crmId}:${property}:${version}:${stableHash(value)}`;
+}
+
+/** Does this workspace read HubSpot's conversations (crm_sync_configs.sync_engagements)? Off by default,
+ *  and off when the column is not there yet. */
+async function readSyncEngagements(supabase: SupabaseClient, workspaceId: string, provider: CrmProvider): Promise<boolean> {
   try {
-    const { data, error } = await supabase.from('crm_sync_configs').select('company_scope')
+    const { data, error } = await supabase.from('crm_sync_configs').select('*')
       .eq('workspace_id', workspaceId).eq('provider', provider).maybeSingle();
-    if (error) return 'all';
-    return (data as any)?.company_scope === 'customers_and_deals' ? 'customers_and_deals' : 'all';
-  } catch { return 'all'; }
+    if (error) return false;
+    return (data as any)?.sync_engagements === true;
+  } catch { return false; }
 }
 
 export interface SyncCrmOptions {
-  /** Override the workspace's crm_sync_configs.company_scope for this run. */
+  /**
+   * Override the workspace's crm_sync_configs.company_scope for this run. Not read for HubSpot any
+   * more: HubSpot always syncs the verdict scope above (unless `scope` names companies explicitly).
+   */
   companyScope?: CompanyScope | null;
+  /**
+   * HubSpot only. 'deals': the frequent run, companies and deals (with the people on them) only.
+   * 'full' (default): everything in scope, including the contact refresh, company hierarchy and
+   * commerce. Both read the same scope.
+   */
+  tier?: 'deals' | 'full';
+  /** HubSpot only: read calls, emails, meetings and notes. Defaults to crm_sync_configs.sync_engagements (off). */
+  engagements?: boolean | null;
+  /** For tests: "now" for the closed-deal cutoff. */
+  now?: number;
+  /** What started the run (connect, auto, auto_deals, manual, agent), recorded on its crm_sync_runs row (GET-1615). */
+  trigger?: string | null;
   /** HubSpot only: import these companies and what belongs to them, instead of the whole portal. */
   scope?: {
     hubspotCompanyIds: string[];
@@ -2773,6 +2861,15 @@ export async function syncCrmProvider(
   if (!fetcher) throw new Error(`Unsupported CRM provider: ${provider}`);
   // Which passes to run. Everything, unless a caller is finishing one that failed.
   const runs = (kind: string) => !options.only?.length || options.only.includes(kind);
+  // HubSpot's verdict scope (see HUBSPOT_CLOSED_DEAL_MONTHS above): every HubSpot run, connect and
+  // incremental alike, unless an operator names the companies to import (`scope`).
+  const verdict = provider === 'hubspot' && !options.scope?.hubspotCompanyIds?.length;
+  const tier = options.tier ?? 'full';
+  // Passes that only the twice-daily run makes: the contact refresh, the hierarchy, commerce.
+  const fullOnly = (kind: string) => runs(kind) && (!verdict || tier === 'full');
+  // HubSpot's own conversations: only when the workspace turned them on (default off).
+  const readEngagements = provider === 'hubspot'
+    && (options.engagements ?? await readSyncEngagements(supabase, workspaceId, provider));
   const scopeStarted = Date.now();
   const scopeIds: HubspotScopeIds | null = provider === 'hubspot' && options.scope?.hubspotCompanyIds?.length
     ? await resolveHubspotScope(token, options.scope.hubspotCompanyIds)
@@ -2817,14 +2914,24 @@ export async function syncCrmProvider(
     truncated: [],
     resumeFrom: null,
     engagements: {},
-    callIntelligence: {
-      transcriptsAttempted: 0, transcriptsFetched: 0, transcriptBlocked: false, transcriptStatus: null,
-      recapsAttempted: 0, recapsFetched: 0, recapGated: false, actionItems: 0, questions: 0,
-    },
     commerce: {},
     closedDeals: [],
     primaryPipelineRef: null,
     companyHierarchy: 0,
+  };
+
+  // The warehouse's raw layer (GET-1615): HubSpot only for now. Every record a page reads is kept as
+  // HubSpot sent it, and the run gets its own crm_sync_runs row. All of it fails soft into warnings.
+  const warehouse = provider === 'hubspot' ? rawWriter(supabase, (m) => result.warnings.push(m)) : null;
+  const runId = warehouse ? await warehouse.start({
+    workspace_id: workspaceId, provider, trigger: options.trigger ?? null, tier: options.tier ?? 'full',
+    since, started_at: new Date().toISOString(),
+  }) : null;
+  let rawWritten = 0;
+  const keepPage = async (kind: string, records: unknown[]) => {
+    if (!warehouse || !records.length) return;
+    const raws = records.map(rawOf).filter(Boolean);
+    rawWritten += await warehouse.records(rawRecordRows(workspaceId, provider, rawObjectType(kind), raws, new Date().toISOString()));
   };
 
   // Newest `updated_at` seen per kind — the resume point if that kind gets truncated.
@@ -2841,9 +2948,15 @@ export async function syncCrmProvider(
   let stageIndex: Map<string, StageIndexEntry> | null = null;
   let owners: Map<string, CrmOwner> | null = null;
   let companySchema: CrmPropertyDef[] = [];
+  // The team's CRM profile (GET-1381): what this sync found, kept for the agent to confirm, and the
+  // confirmed one, which this sync follows. Unconfirmed, nothing changes.
+  let hubspotPipelines: CrmPipeline[] | null = null;
+  let dealSchema: CrmPropertyDef[] | null = null;
+  let crmProfile: any = null;
   if (provider === 'hubspot') {
     try {
       const pipelines = await fetchHubspotPipelineStages(token);
+      hubspotPipelines = pipelines;
       stageIndex = buildStageIndex(pipelines);
       result.primaryPipelineRef = primaryPipelineRef(provider, pipelines);
     }
@@ -2854,15 +2967,29 @@ export async function syncCrmProvider(
       try {
         const defs = await fetchHubspotProperties(token, obj);
         if (obj === 'companies') companySchema = defs;
+        if (obj === 'deals') dealSchema = defs;
         await storeCrmPropertySchema(supabase, workspaceId, provider, obj, defs);
       }
       catch (e: any) { result.warnings.push(`schema ${obj}: ${e?.message ?? e}`); }
     }
+    if (hubspotPipelines && dealSchema) {
+      try { await saveDetectedProfile(supabase, workspaceId, detectCrmProfile({ provider, pipelines: hubspotPipelines, dealProperties: dealSchema })); }
+      catch (e: any) { result.warnings.push(`crm profile: ${e?.message ?? e}`); }
+    }
+    crmProfile = await confirmedCrmProfile(supabase, workspaceId, provider).catch(() => null);
+    if (crmProfile && stageIndex) applyProfileStages(stageIndex, crmProfile);
   }
   // Which companies to read. A scoped import (scopeIds) already names its companies and wins.
-  const companyScope: CompanyScope = options.companyScope ?? await readCompanyScope(supabase, workspaceId, provider);
-  const companyGroups = provider === 'hubspot' && !scopeIds ? hubspotCompanyScopeGroups(companyScope, companySchema) : null;
-  if (companyGroups) console.log(`[CRM_SYNC] company scope: ${companyScope} (${companyGroups.length} filter groups)`);
+  // Otherwise HubSpot reads the customers and the companies with a deal, and keeps the customers and
+  // the companies it already holds (below); a deal's company is read by id in the deals pass. The
+  // workspace's company_scope no longer widens this: 'all' was how the sync drifted to the portal.
+  const companyGroups = verdict ? hubspotCompanyScopeGroups('customers_and_deals', companySchema) : null;
+  if (companyGroups) console.log(`[CRM_SYNC] company scope: customers + deal companies (${companyGroups.length} filter groups)`);
+  // Which deals: open, or closed in the last 24 months, in the pipelines that count.
+  const dealGroups = verdict
+    ? hubspotDealScopeGroups({ closedStageIds: closedStageIdsOf(stageIndex), countingPipelineIds: countingPipelineIds(crmProfile), now: options.now ?? Date.now() })
+    : null;
+  if (dealGroups) console.log(`[CRM_SYNC] deal scope: open + closed in ${HUBSPOT_CLOSED_DEAL_MONTHS} months${countingPipelineIds(crmProfile) ? `, pipelines ${countingPipelineIds(crmProfile)!.join(',')}` : ', every pipeline'}`);
   const resolveOwner = (r: { owner_external_id?: string | null; owner_name?: string | null; owner_email?: string | null; health?: Record<string, unknown> | null }) => {
     if (!owners) return;
     if (r.owner_external_id) {
@@ -2893,11 +3020,14 @@ export async function syncCrmProvider(
   // is skipped, and the overlap at the boundary dedups on upsert. Providers that cannot
   // promise that order get one window; hitting the cap there is reported via `truncated`.
   const MAX_WINDOWS = 10;   // 100k records per kind per run; beyond that, resumeFrom carries on
-  const pageKind = async <T extends { updated_at?: string | null }>(
+  // Kinds read through hubspotSearch, which can sweep one instant by object id (FetchOpts.tieAt).
+  const TIEABLE = new Set(['companies', 'contacts', 'deals']);
+  const pageKind = async <T extends { updated_at?: string | null; id?: string | null }>(
     kind: string,
     counter: { fetched: number },
     fetchPage: (opts: FetchOpts) => Promise<FetchResult<T>>,
     handlePage: (records: T[]) => Promise<void>,
+    { idList = null }: { idList?: string[] | null } = {},
   ): Promise<void> => {
     let windowSince: string | null = since;
     let cursor: string | number | null = null;
@@ -2905,7 +3035,7 @@ export async function syncCrmProvider(
     // stop the list halfway, and the next window restarts the list at zero — which is how an
     // import of tens of thousands of people "fetched" most of them and stored the same 10,000
     // several times over (GET-287). An id list is finite, so page it to the end, once.
-    const idCount = scopeIds?.[kind]?.length ?? 0;
+    const idCount = idList?.length ?? scopeIds?.[kind]?.length ?? 0;
     const pageCap = idCount ? Math.ceil(idCount / PAGE_LIMIT) + 1 : MAX_PAGES_PER_RUN;
     const windowCap = idCount ? 1 : MAX_WINDOWS;
     for (let w = 0; w < windowCap; w++) {
@@ -2919,6 +3049,7 @@ export async function syncCrmProvider(
         counter.fetched += records.length;
         bump(kind, records);
         const pageStarted = Date.now();
+        await keepPage(kind, records);
         await handlePage(records);
         // A client import runs for hours; without a line per page nobody can tell a slow phase
         // from a hung one, which is exactly the hour we lost on the first connect of that customer.
@@ -2928,7 +3059,39 @@ export async function syncCrmProvider(
       }
       if (cursor == null) return;                                // window exhausted: done
       if (provider !== 'hubspot' || !seenMax[kind]) break;        // cannot window: truncated
-      if (seenMax[kind] === windowSince) break;                   // no progress: never spin
+      if (seenMax[kind] === windowSince) {
+        // No progress: a full window of records all modified at the same instant (one bulk update
+        // stamped 10,503 companies with one second on a customer portal, and the cursor froze there
+        // for good). Sweep that instant by object id, then step past it by a millisecond.
+        if (!TIEABLE.has(kind) || !windowSince) break;            // cannot sweep: truncated
+        const at: string = windowSince;
+        const swept = new Set<string>();
+        let after: string | null = null;
+        let done = false;
+        for (let sweep = 0; sweep < MAX_WINDOWS && !done; sweep++) {
+          const before = swept.size;
+          let tieCursor: string | number | null = null;
+          let lastId: string | null = null;
+          for (let page = 0; page < MAX_PAGES_PER_RUN; page++) {
+            const { records, cursor: next } = await fetchPage({ tieAt: at, afterObjectId: after, cursor: tieCursor ?? undefined, limit: PAGE_LIMIT });
+            counter.fetched += records.length;
+            for (const r of records) if (r.id != null) { swept.add(String(r.id)); lastId = String(r.id); }
+            await keepPage(kind, records);
+            await handlePage(records);
+            if (!next) { tieCursor = null; break; }
+            tieCursor = next;
+          }
+          if (tieCursor == null) { done = true; break; }
+          // `hs_object_id GT` compares as text on HubSpot's side; a sweep that adds nothing new ends it.
+          if (!lastId || swept.size === before) break;
+          after = lastId;
+        }
+        if (!done) break;                                          // still stuck: truncated, held
+        windowSince = new Date(new Date(at).getTime() + 1).toISOString();
+        seenMax[kind] = windowSince;
+        console.log(`[CRM_SYNC] ${provider} ${kind}: swept ${swept.size} records stamped ${at}`);
+        continue;
+      }
       windowSince = seenMax[kind];
     }
     if (cursor != null) result.truncated.push(kind);
@@ -2936,7 +3099,7 @@ export async function syncCrmProvider(
 
   // Historical observations for a page of records, via the batch-read + history path.
   // Fails soft into warnings: history is enrichment on top of the sync, never a reason to
-  // stop it. `entityIds` maps CRM id → Nous entity id for the page just upserted.
+  // stop it. `entityIds` maps CRM id → Root entity id for the page just upserted.
   const writeHistory = async (
     object: 'contacts' | 'deals',
     entityIds: Map<string, string>,
@@ -2946,6 +3109,10 @@ export async function syncCrmProvider(
     if (provider !== 'hubspot' || !entityIds.size) return;
     try {
       const rows = await hubspotBatchRead(token, object, [...entityIds.keys()], [historyProps[0]], historyProps);
+      if (warehouse) {
+        const at = new Date().toISOString();
+        await warehouse.history(rows.flatMap(row => rawHistoryRows(workspaceId, provider, object, row.id, row.propertiesWithHistory, at)));
+      }
       const inputs: ObservationInput[] = [];
       for (const row of rows) {
         const entityId = entityIds.get(row.id);
@@ -2965,7 +3132,16 @@ export async function syncCrmProvider(
 
   // ── companies ── (must run BEFORE contacts so contact→account links can resolve)
   try {
-    if (runs('companies')) await pageKind('companies', result.companies, opts => fetcher.fetchCompanies(token, { ...scoped('companies', opts), filterGroups: companyGroups }), async (records) => {
+    if (runs('companies')) await pageKind('companies', result.companies, opts => fetcher.fetchCompanies(token, { ...scoped('companies', opts), filterGroups: companyGroups }), async (page) => {
+      // The verdict scope keeps customers and the companies already linked (a deal of theirs brought
+      // them in). A company whose only deals are old or in a pipeline that does not count is not read
+      // into the workspace; one that gets an in-scope deal arrives through the deals pass.
+      let records = page;
+      if (verdict && page.length) {
+        const known = await companyEntitiesByHubspotIds(supabase, workspaceId, page.map(r => String(r.id)));
+        records = page.filter(r => isHubspotCustomerCompany(r) || known.has(String(r.id)));
+        result.companies.skipped += page.length - records.length;
+      }
       await inBatches(records, RECORD_CONCURRENCY, async (r) => {
         resolveOwner(r);
         const u = await upsertCompany(supabase, workspaceId, provider, r);
@@ -3029,7 +3205,7 @@ export async function syncCrmProvider(
   // it: they all filter on an exact type. Direction is child → parent, the way the CRM states it.
   // Best-effort in full: a workspace whose CRM models no hierarchy, or a portal that refuses the
   // read, simply has no edges, and everything behaves as it did before.
-  if (provider === 'hubspot' && runs('companies') && entityByExternalId.size) {
+  if (provider === 'hubspot' && fullOnly('companies') && entityByExternalId.size) {
     try {
       const parents = await hubspotCompanyParents(token, [...entityByExternalId.keys()]);
       const edges: Array<Record<string, unknown>> = [];
@@ -3061,8 +3237,10 @@ export async function syncCrmProvider(
   }
 
   // ── contacts ──
-  try {
-    if (runs('contacts')) await pageKind('contacts', result.contacts, opts => fetcher.fetchContacts(token, scoped('contacts', opts)), async (records) => {
+  // One page of contacts → people, linked to their account. Shared by the plain pass (other CRMs,
+  // an operator's scoped import) and the verdict scope's two reads (the deal roster, by id, and the
+  // people with a deal who are already in Root).
+  const fileContacts = async (records: CrmContact[]) => {
       // HubSpot links a contact to its company by ASSOCIATION, not by the `company` text
       // property (which is a free-text field, usually empty). Without this read every
       // contact landed unlinked, and everything that walks contact → account → deals (the
@@ -3092,17 +3270,24 @@ export async function syncCrmProvider(
       });
       // The AE → CS handoff, dated: every lifecycle transition this contact ever made.
       await writeHistory('contacts', entityIds, ['lifecyclestage', 'hs_lead_status'], contactHistoryFacts);
-    });
-  } catch (e: any) {
-    result.errors.push(`contacts: ${e?.message ?? e}`);
+  };
+  if (!verdict) {
+    try {
+      if (runs('contacts')) await pageKind('contacts', result.contacts, opts => fetcher.fetchContacts(token, scoped('contacts', opts)), fileContacts);
+    } catch (e: any) {
+      result.errors.push(`contacts: ${e?.message ?? e}`);
+    }
   }
 
   // ── deals ──
   // Collected per account so the rollup below sees ALL of a company's deals at once —
   // summing two open deals needs both in hand, so it cannot be done inside the loop.
   const dealsByCompany = new Map<string, CrmDeal[]>();
+  // Deal entity → its HubSpot roster, for the verdict scope's people read after this pass.
+  const dealRoster = new Map<string, string[]>();
   try {
-    if (runs('deals')) await pageKind('deals', result.deals, opts => fetcher.fetchDeals(token, scoped('deals', opts)), async (records) => {
+    const profileProps = crmProfile ? profileDealProperties(crmProfile) : [];
+    if (runs('deals')) await pageKind('deals', result.deals, opts => fetcher.fetchDeals(token, { ...scoped('deals', opts), ...(dealGroups ? { filterGroups: dealGroups } : {}), ...(profileProps.length ? { extraProperties: profileProps } : {}) }), async (records) => {
       // HubSpot carries no association on the deal record itself — fill it in for the page
       // before resolving. Other providers already supply it on the record.
       if (provider === 'hubspot') {
@@ -3165,6 +3350,15 @@ export async function syncCrmProvider(
             r.status = dealStatusFromStage(r.stage_external_ref, stageIndex);
           }
         }
+        // The reason, competitor and churn reason from the team's own properties (GET-1381). The
+        // standard fields stay when the profile's say nothing.
+        if (crmProfile && r.extra_props) {
+          const f = profileDealFacts(crmProfile, r.extra_props);
+          if (f.lost_reason_stated) r.lost_reason_stated = f.lost_reason_stated;
+          if (f.won_reason_stated) r.won_reason_stated = f.won_reason_stated;
+          if (f.competitor_stated) r.competitor_stated = f.competitor_stated;
+          if (f.churn_reason_stated) r.churn_reason_stated = f.churn_reason_stated;
+        }
         // Resolve the deal's account the SAME way the contacts pass does, off the same
         // map. This loop used to skip the lookup entirely, which is why every synced deal
         // ended up orphaned.
@@ -3178,6 +3372,7 @@ export async function syncCrmProvider(
         result.deals[u.outcome]++;
         if (u.entityId) entityIds.set(String(r.id), u.entityId);
         result.deals.stakeholders += contactEntityIds.length;
+        if (verdict && u.entityId && r.contact_ids?.length) dealRoster.set(u.entityId, r.contact_ids.map(String));
         // A decided deal with a known account domain is a training example for the ICP model.
         if ((r.status === 'won' || r.status === 'lost') && companyEntityId && domainByEntityId.get(companyEntityId)) {
           result.closedDeals.push({
@@ -3200,6 +3395,59 @@ export async function syncCrmProvider(
     });
   } catch (e: any) {
     result.errors.push(`deals: ${e?.message ?? e}`);
+  }
+
+  // ── people, as identity links (HubSpot verdict scope) ──
+  // After the deals, because the deals say who matters: the people on an in-scope deal are read by
+  // id; on the twice-daily run, contacts with a deal that changed are read too, and kept only when
+  // Root already holds them (by HubSpot id or email: someone a mailbox or a meeting already
+  // brought in). No other contact is imported. Matching is upsertContact's: HubSpot id, then email,
+  // so a person who came from Gmail gains the HubSpot fields and is never created twice.
+  if (verdict && runs('contacts')) {
+    const rosterIds = [...new Set([...dealRoster.values()].flat())];
+    try {
+      if (rosterIds.length) {
+        await pageKind('contact_roster', result.contacts,
+          opts => fetcher.fetchContacts(token, { ...opts, since: undefined, ids: rosterIds }), fileContacts, { idList: rosterIds });
+      }
+    } catch (e: any) {
+      result.errors.push(`contacts: ${e?.message ?? e}`);
+    }
+    if (tier === 'full') {
+      const roster = new Set(rosterIds);
+      try {
+        await pageKind('contacts', result.contacts,
+          opts => fetcher.fetchContacts(token, { ...opts, filterGroups: HUBSPOT_CONTACTS_WITH_DEALS }),
+          async (page) => {
+            const fresh = page.filter(r => !roster.has(String(r.id)));
+            if (!fresh.length) return;
+            const byId = await personEntitiesByCrmId(supabase, workspaceId, provider, fresh.map(r => String(r.id)));
+            const emails = await existingEmails(supabase, workspaceId,
+              fresh.filter(r => !byId.has(String(r.id)) && r.email).map(r => String(r.email).toLowerCase().trim()));
+            const keep = fresh.filter(r => byId.has(String(r.id)) || (r.email && emails.has(String(r.email).toLowerCase().trim())));
+            result.contacts.skipped += fresh.length - keep.length;
+            if (keep.length) await fileContacts(keep);
+          });
+      } catch (e: any) {
+        result.errors.push(`contacts: ${e?.message ?? e}`);
+      }
+    }
+    // The roster edges for people who did not exist when their deal was filed a moment ago.
+    if (dealRoster.size) {
+      try {
+        const people = await personEntitiesByCrmId(supabase, workspaceId, provider, rosterIds);
+        const edges = [...dealRoster].flatMap(([dealId, crmIds]) =>
+          stakeholderEdges(workspaceId, dealId, crmIds.map(id => people.get(id))));
+        for (let i = 0; i < edges.length; i += 500) {
+          const { error } = await supabase.from('relationships').upsert(edges.slice(i, i + 500),
+            { onConflict: 'workspace_id,from_entity_id,to_entity_id,type', ignoreDuplicates: true });
+          if (error) throw error;
+        }
+        result.deals.stakeholders = Math.max(result.deals.stakeholders, edges.length);
+      } catch (e: any) {
+        result.warnings.push(`deal roster: ${e?.message ?? e}`);
+      }
+    }
   }
 
   // ── engagements (HubSpot) ──
@@ -3229,7 +3477,7 @@ export async function syncCrmProvider(
     return (data as { id: string } | null)?.id ?? null;
   };
 
-  if (provider === 'hubspot') {
+  if (provider === 'hubspot' && readEngagements) {
     const contactEntityByHubspotId = new Map<string, string>();
     const ownerUserByEmail = new Map<string, string | null>();
 
@@ -3244,7 +3492,7 @@ export async function syncCrmProvider(
         if (!result.warnings.some(w => w.startsWith('engagement contacts:'))) result.warnings.push(`engagement contacts: ${e?.message ?? e}`);
       }
     };
-    // The rep who owns the engagement in HubSpot → the Nous member with that email (a
+    // The rep who owns the engagement in HubSpot → the Root member with that email (a
     // member login or a connected mailbox). Null means shared, not private to anyone.
     const ownerUserIdFor = async (email: string | null | undefined): Promise<string | null> => {
       const key = (email ?? '').trim().toLowerCase();
@@ -3255,103 +3503,9 @@ export async function syncCrmProvider(
       return ownerUserByEmail.get(key) ?? null;
     };
 
-    // Tiers 2 and 3 of call content, for a call or meeting we are seeing for the first time.
-    // Both stop asking once the portal has said no: GATED on the recap, or three auth
-    // refusals on the transcript read. Everything they find lands on the FIRST attached
-    // contact only, like the summary document, so a three-attendee call is stored once.
-    const intel = result.callIntelligence;
-    let transcriptAuthFailures = 0;
-    // A portal that has never produced a recap answers every probe with an empty 200, and the
-    // probe is one HTTP call per call and meeting: hundreds of them on one customer, all empty,
-    // for nothing. After this many in a row we take the portal at its word (GET-281).
-    const RECAP_EMPTY_LIMIT = 25;
-    let recapEmptyStreak = 0;
-    const captureCallIntelligence = async (
-      entityId: string, object: HubspotEngagementObject, hubspotId: string, m: MappedEngagement, ownerUser: string | null,
-    ): Promise<void> => {
-      const transcriptionId = m.meta.transcription_id as string | number | null | undefined;
-      if (m.meta.has_transcript === true && transcriptionId && !intel.transcriptBlocked) {
-        intel.transcriptsAttempted++;
-        try {
-          const t = await fetchHubspotTranscript(token, transcriptionId);
-          if (t.text) {
-            intel.transcriptsFetched++;
-            transcriptAuthFailures = 0;
-            await saveDocument(supabase, workspaceId, {
-              entityId, type: 'transcript', title: `Transcript — ${m.description}`, content: t.text,
-              date: m.occurredAt, source: provider,
-              meta: {
-                external_id: `hubspot_transcript_${transcriptionId}`, hubspot_object: object, hubspot_id: hubspotId,
-                owner_user_id: ownerUser, transcription_id: transcriptionId, recording_url: m.meta.recording_url ?? null,
-              },
-            }).catch(() => {});
-          } else {
-            intel.transcriptStatus ??= t.status;
-            if (t.status === 401 || t.status === 403) {
-              if (++transcriptAuthFailures >= 3) intel.transcriptBlocked = true;
-            }
-          }
-        } catch (e: any) {
-          if (!result.warnings.some(w => w.startsWith('transcript:'))) result.warnings.push(`transcript: ${e?.message ?? e}`);
-        }
-      }
-
-      if (intel.recapGated) return;
-      intel.recapsAttempted++;
-      try {
-        const r = await fetchHubspotRecap(token, object === 'calls' ? '0-48' : '0-47', hubspotId);
-        if (r.gated) { intel.recapGated = true; return; }
-        if (!r.recap) {
-          if (++recapEmptyStreak >= RECAP_EMPTY_LIMIT) {
-            intel.recapGated = true;
-            result.warnings.push(`recap: ${RECAP_EMPTY_LIMIT} calls in a row had none — stopped asking`);
-          }
-          return;
-        }
-        recapEmptyStreak = 0;
-        intel.recapsFetched++;
-        // The recap itself is not filed as a document (GET-282): it is the CRM's copy of the
-        // note-taker's summary, and the note-taker is where we read meeting notes from. Its
-        // action items and questions are still recorded below — those are commitments, not prose.
-        // Pre-extracted, dated, idempotent: an unanswered question and an open commitment
-        // are each an audit finding on their own, straight from HubSpot's own notetaker.
-        //
-        // Action items use the SAME shape the worker's extractor writes
-        // (apps/worker/src/utils/actionItems.mjs → property `action_item.<source>_<id>_<i>`),
-        // so they appear on the Tasks page and are closed by the deterministic closer when
-        // the follow-up actually happens. Owner is 'user': the notetaker recaps what OUR
-        // side committed to; the prospect's commitments read as questions/asks instead.
-        const sourceId = `${object}_${hubspotId}`;
-        const inputs: ObservationInput[] = [
-          ...r.recap.questions.map((text, i) => ({
-            workspaceId, entityId, kind: 'event' as const, property: 'question.asked', value: { text },
-            source: provider, method: 'notetaker', observedAt: m.occurredAt,
-            externalId: `hubspot_recap_${sourceId}_q${i}`,
-          })),
-          ...r.recap.actionItems.map((title, i) => ({
-            workspaceId, entityId, kind: 'state' as const,
-            property: `action_item.${provider}_${sourceId}_${i}`,
-            value: {
-              title, owner_kind: 'user', owner_name: null, status: 'open',
-              due_phrase: null, due_at: null, source_type: provider, source_id: sourceId,
-            },
-            source: provider, method: 'extraction', observedAt: m.occurredAt,
-            externalId: `action_item_${provider}_${sourceId}_${i}`,
-          })),
-        ];
-        if (inputs.length) {
-          await recordObservations(supabase, inputs).catch(() => {});
-          intel.questions += r.recap.questions.length;
-          intel.actionItems += r.recap.actionItems.length;
-        }
-      } catch (e: any) {
-        if (!result.warnings.some(w => w.startsWith('recap:'))) result.warnings.push(`recap: ${e?.message ?? e}`);
-      }
-    };
-
     for (const object of HUBSPOT_ENGAGEMENT_OBJECTS) {
       if (!runs(object)) continue;
-      const counter = { fetched: 0, logged: 0, documents: 0, unattached: 0, deal_links: 0 };
+      const counter = { fetched: 0, logged: 0, documents: 0, unattached: 0, deal_links: 0, mailbox_twins: 0 };
       result.engagements[object] = counter;
       try {
         await pageKind(object, counter,
@@ -3388,14 +3542,26 @@ export async function syncCrmProvider(
 
               const owner = (m.ownerExternalId && owners?.get(m.ownerExternalId)) || null;
               const ownerUser = await ownerUserIdFor(owner?.email);
-              // The deals this engagement was logged against in HubSpot, as Nous deal
+              // The deals this engagement was logged against in HubSpot, as Root deal
               // entities. The rep chose these when they logged it; mirror, never ask.
               const dealHubspotIds = toDeals.get(raw.id) ?? [];
               if (dealHubspotIds.length) await resolveDeals(dealHubspotIds);
               const dealEntityIds = dealHubspotIds.map(id => dealEntityByHubspotId.get(id)).filter((v): v is string => !!v);
-              let firstSeen = true;
               for (const entityId of targets) {
                 const externalId = `hubspot_${object}_${raw.id}_${entityId}`;
+                // The same email read from the mailbox is the copy we keep (GET-1705): file nothing new,
+                // and put the deals the rep logged it against onto the mailbox's copy instead.
+                if (object === 'emails') {
+                  const twin = await mailboxTwin(supabase, workspaceId, entityId, m.type, m.occurredAt);
+                  if (twin) {
+                    counter.mailbox_twins++;
+                    if (dealEntityIds.length) {
+                      const ok = await linkObservationToDeals(supabase, workspaceId, twin, dealEntityIds, 'crm').catch(() => false);
+                      if (ok) counter.deal_links += dealEntityIds.length;
+                    }
+                    continue;
+                  }
+                }
                 const logged = await logActivity(supabase, {
                   workspaceId, contactId: entityId, entityId,
                   companyId: companyEntityIds[0] ?? null,
@@ -3404,11 +3570,8 @@ export async function syncCrmProvider(
                   occurredAt: m.occurredAt, description: m.description, summary: m.summary,
                   rawData: {
                     ...m.meta,
-                    // What everything that reads content reads (activityText → raw.text): the call's
-                    // notes, the meeting's description, the note, the email's own message. It used to
-                    // live in a document for calls and meetings, and extraction of a HubSpot email saw
-                    // only its 300-character summary (GET-282).
-                    text: m.meta.body ?? null,
+                    // No text: a CRM activity is a dated fact, never content (GET-1705). Extraction
+                    // reads conversations from the mailbox and the note-taker instead.
                     hubspot_object: object, hubspot_id: raw.id,
                     deal_ids: dealHubspotIds,
                     owner_name: owner?.name ?? null, owner_email: owner?.email ?? null,
@@ -3425,23 +3588,8 @@ export async function syncCrmProvider(
                     if (ok) counter.deal_links += dealEntityIds.length;
                   }
                 }
-                if (!logged) { firstSeen = false; continue; }   // dedup: seen before, no document either
+                if (!logged) continue;   // dedup: seen before
                 counter.logged++;
-                if (firstSeen && m.text && m.docType) {
-                  await saveDocument(supabase, workspaceId, {
-                    entityId, type: m.docType, title: m.description, content: m.text,
-                    date: m.occurredAt, source: provider,
-                    meta: {
-                      external_id: `hubspot_${object}_${raw.id}`, hubspot_object: object, owner_user_id: ownerUser,
-                      recording_url: m.meta.recording_url ?? null, has_transcript: m.meta.has_transcript ?? null,
-                      transcription_id: m.meta.transcription_id ?? null,
-                    },
-                  }).then(() => { counter.documents++; }, () => {});
-                }
-                if (firstSeen && (object === 'calls' || object === 'meetings')) {
-                  await captureCallIntelligence(entityId, object, raw.id, m, ownerUser);
-                }
-                firstSeen = false;
               }
             };
             for (let i = 0; i < records.length; i += ENGAGEMENT_CONCURRENCY) {
@@ -3460,7 +3608,7 @@ export async function syncCrmProvider(
   // Line items onto their deal, subscriptions and invoices onto their account. One state
   // observation per record, idempotent on the record id, so the audit can ask "what has
   // this account bought" from the graph alone. A missing scope fails soft into warnings.
-  if (provider === 'hubspot') {
+  if (provider === 'hubspot' && (!verdict || tier === 'full')) {
     // dealEntityByHubspotId / resolveDeals are declared above the engagement pass and
     // shared with it.
     // One read of the product catalog per sync (a few dozen records on a typical portal), so every
@@ -3565,14 +3713,28 @@ export async function syncCrmProvider(
 
   // ── roll the deals up onto their accounts ──
   //
-  // A CRM hangs many deals off one company; Nous treats an account AS the deal. rollupDeals
+  // A CRM hangs many deals off one company; Root treats an account AS the deal. rollupDeals
   // reduces them to one set of numbers (open pipeline, nearest close date, historical won
   // value) and we write those onto the company entity, where the forecast reads them.
   //
   // Written as observations, not direct claim writes, so the claim engine derives them the
   // same way it derives everything else and the provenance stays intact.
-  for (const [companyEntityId, deals] of dealsByCompany) {
+  // An incremental or hourly run reads only the deals that changed, so a company's bucket holds a
+  // subset of its deals. Summing the subset under-reported open pipeline. Each company's other deals
+  // already stored in Root are added first (this run's copy wins), so the rollup always sees the
+  // whole account. Fails soft: on a read error the run's own deals are used and a warning is kept.
+  let stored = new Map<string, CrmDeal[]>();
+  try {
+    stored = await storedCompanyDeals(supabase, workspaceId, provider, [...dealsByCompany.keys()]);
+  } catch (e: any) {
+    result.warnings.push(`deal-rollup: stored deals not read (${e?.message ?? e}); totals use this run's deals`);
+  }
+  for (const [companyEntityId, runDeals] of dealsByCompany) {
     try {
+      const byId = new Map<string, CrmDeal>();
+      for (const d of stored.get(companyEntityId) ?? []) byId.set(String(d.id), d);
+      for (const d of runDeals) byId.set(String(d.id), d);
+      const deals = [...byId.values()];
       const roll = rollupDeals(deals);
       const facts: Array<[string, unknown]> = [
         // Only write an amount we can trust. Mixed currencies are NOT summed — we have no
@@ -3583,21 +3745,27 @@ export async function syncCrmProvider(
         ['open_deal_count',     roll.openDeals],
         ['won_deal_value',      roll.mixedCurrency ? null : roll.wonAmount],
       ];
-      const rows = facts
+      // Keyed on the newest deal version behind the number and the number itself, so the same
+      // deals read twice (a held cursor, the overlap, the hourly run) write nothing new.
+      const version = deals.map(d => d.updated_at ?? '').sort().pop() || null;
+      const inputs: ObservationInput[] = facts
         .filter(([, v]) => v != null)
         .map(([property, value]) => ({
-          workspace_id: workspaceId,
-          entity_id: companyEntityId,
-          kind: 'state',
+          workspaceId,
+          entityId: companyEntityId,
+          kind: 'state' as const,
           property,
           value,
           source: provider,
           method: 'crm_sync',
-          observed_at: new Date().toISOString(),
+          observedAt: new Date().toISOString(),
+          externalId: crmFactExternalId(provider, 'deal_rollup', companyEntityId, property, version, value) ?? undefined,
         }));
-      if (rows.length) await supabase.from('observations').insert(rows).then(() => {}, () => {});
-      if (roll.mixedCurrency) {
-        result.errors.push(`deal-rollup: mixed currencies on one account — amount left unset`);
+      if (inputs.length) await recordObservations(supabase, inputs).then(() => {}, () => {});
+      // A WARNING, not an error. As an error it held the sync cursor for good: every run re-pulled the
+      // same ~18k records twice a day and pinned a production database for two weeks (Root #1012).
+      if (roll.mixedCurrency && !result.warnings.includes('deal-rollup: mixed currencies on one account — amount left unset')) {
+        result.warnings.push('deal-rollup: mixed currencies on one account — amount left unset');
       }
       await bridgeOutcomeToPipeline(supabase, workspaceId, companyEntityId, deals, roll);
     } catch (e: any) {
@@ -3605,6 +3773,7 @@ export async function syncCrmProvider(
     }
   }
 
+  if (warehouse) await warehouse.finish(runId, syncRunSummary(result), rawWritten, new Date().toISOString());
   return result;
 }
 
@@ -3667,4 +3836,59 @@ async function bridgeOutcomeToPipeline(
   } catch {
     /* best-effort: the rollup numbers are still worth having if this fails */
   }
+}
+
+/**
+ * A company's deals as Root holds them: deal entities linked to it (relationships belongs_to),
+ * their CRM id (entity_identifiers deal_<provider>) and their newest synced state (observations).
+ * Used so the account rollup sums every deal, not only the ones a run happened to read. Pure reads,
+ * batched at 200 ids.
+ */
+export async function storedCompanyDeals(supabase: SupabaseClient, workspaceId: string, provider: string, companyIds: string[]): Promise<Map<string, CrmDeal[]>> {
+  const out = new Map<string, CrmDeal[]>();
+  const batch = <T,>(xs: T[], n = 200) => Array.from({ length: Math.ceil(xs.length / n) }, (_, i) => xs.slice(i * n, i * n + n));
+  const dealCompany = new Map<string, string>();
+  for (const ids of batch(companyIds)) {
+    const { data, error } = await supabase.from('relationships').select('from_entity_id, to_entity_id')
+      .eq('workspace_id', workspaceId).eq('type', 'belongs_to').in('to_entity_id', ids);
+    if (error) throw error;
+    for (const r of data ?? []) dealCompany.set(String((r as any).from_entity_id), String((r as any).to_entity_id));
+  }
+  if (!dealCompany.size) return out;
+  const crmId = new Map<string, string>();
+  for (const ids of batch([...dealCompany.keys()])) {
+    const { data, error } = await supabase.from('entity_identifiers').select('entity_id, value')
+      .eq('workspace_id', workspaceId).eq('kind', `deal_${provider}`).eq('status', 'active').in('entity_id', ids);
+    if (error) throw error;
+    for (const r of data ?? []) crmId.set(String((r as any).entity_id), String((r as any).value));
+  }
+  const PROPS = ['value', 'currency', 'stage', 'status', 'close_date', 'opened_date', 'crm_updated_at'];
+  const state = new Map<string, Record<string, unknown>>();
+  for (const ids of batch([...crmId.keys()], 100)) {
+    const { data, error } = await supabase.from('observations').select('entity_id, property, value, observed_at')
+      .eq('workspace_id', workspaceId).eq('source', provider).in('entity_id', ids).in('property', PROPS)
+      .order('observed_at', { ascending: false }).limit(5000);
+    if (error) throw error;
+    for (const r of data ?? []) {
+      const id = String((r as any).entity_id);
+      const st = state.get(id) ?? {};
+      if (!(String((r as any).property) in st)) st[String((r as any).property)] = (r as any).value;
+      state.set(id, st);
+    }
+  }
+  const str = (v: unknown) => (v == null || v === '' ? null : String(v));
+  const num = (v: unknown) => (v == null || v === '' || Number.isNaN(Number(v)) ? null : Number(v));
+  for (const [entityId, id] of crmId) {
+    const st = state.get(entityId);
+    if (!st) continue;
+    const company = dealCompany.get(entityId)!;
+    const deal: CrmDeal = {
+      id, name: null, value: num(st.value), currency: str(st.currency), stage: str(st.stage), status: str(st.status),
+      close_date: str(st.close_date), opened_date: str(st.opened_date), updated_at: str(st.crm_updated_at),
+    } as CrmDeal;
+    const list = out.get(company) ?? [];
+    list.push(deal);
+    out.set(company, list);
+  }
+  return out;
 }

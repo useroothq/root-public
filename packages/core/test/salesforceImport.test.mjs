@@ -2,7 +2,7 @@
 // follow nextRecordsUrl, opportunities carry Salesforce's own won/lost flags, and a refresh token
 // is traded for a fresh access token before every run.
 //
-// Run: pnpm --filter @nous/core build && node --test packages/core/test/salesforceImport.test.mjs
+// Run: pnpm --filter @useroothq/core build && node --test packages/core/test/salesforceImport.test.mjs
 
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';

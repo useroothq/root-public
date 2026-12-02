@@ -1,8 +1,9 @@
 import { Router } from 'express';
-import { listRevPlayTemplates, getSupabaseClient, syncAfterCallWebhook, runAutomationsForWorkspace, previewAutomationVars, hubspotFieldList, automationContextPreview, searchAutomationAccounts, automationEmailPreview, listAutomationApprovals, decideAutomationRun, getAutomationRun, startTestRun, sendRunEmail, saveApprovalChoices, testTriggers, hubspotObjects, hubspotObjectFields, readHubspotRecords } from '@nous/core';
+import { loadPlaybooks, playbookCard } from '../../lib/workflowPlaybooks.mjs';
+import { ensureMonitorTable, listRevPlayTemplates, getSupabaseClient, syncAfterCallWebhook, runAutomationsForWorkspace, previewAutomationVars, hubspotFieldList, automationContextPreview, searchAutomationAccounts, automationEmailPreview, listAutomationApprovals, decideAutomationRun, getAutomationRun, startTestRun, sendRunEmail, saveApprovalChoices, testTriggers, hubspotObjects, hubspotObjectFields, readHubspotRecords } from '@useroothq/core';
 import { buildOutcomeLedger } from '../../lib/outcomeLedger.mjs';
 import { automationLimit, canMakeArtifact, planName } from '../../lib/plans.mjs';
-import { creditsForRuns, creditsByAutomation } from '../../lib/automationCredits.mjs';
+import { creditsForRuns, dataCreditsForRuns, creditsByAutomation, workflowCostOut, parseRunCap } from '../../lib/automationCredits.mjs';
 import { isOwnedRoutine, ownsRoutine, routineAccess, canSeeRoutineRuns, hiddenRoutines, routineRunGuard, foldHiddenRoutines } from '../../lib/routineAccess.mjs';
 
 /** Every From a review picked is one of the reviewer's own mailboxes (GET-745). */
@@ -19,8 +20,12 @@ import { PERSONAL, SHARED, canEditRoutine, canSeeRoutine, createVisibility, isPe
 import { loadModelKey, listModels, callOwnModel, OWN_MODEL_PROVIDERS } from '../../lib/ownModel.mjs';
 import { FLOW_TRIGGERS, FLOW_TRIGGER_KEYS, checkFlow, scheduleColumns, destinationColumns, isMissingFlowColumn } from '../../lib/flows.mjs';
 import { decidedBy, refuseApproval } from '../../lib/approvalGuard.mjs';
+import { routineListensTo, nextRunAt } from '@useroothq/core';
+import { recordLeadVerdict, clearLeadVerdict, leadVerdictsFor, playLeadStats, learnNow, gtmBrain } from '@useroothq/core';
+import { workflowWebhookUrl, deliveryOut, processDelivery, DELIVERIES_TABLE } from '../../lib/workflowWebhook.mjs';
+import { recordWriter } from '../../lib/recordWrites.mjs';
 
-// The built-in automations (GET-80) — the OpenNous-shipped side of the automation layer (GET-73),
+// The built-in automations (GET-80) — the Root-shipped side of the automation layer (GET-73),
 // as opposed to the user's own custom Sequences (routines). Per SEAT: each member's calls fire into
 // their own connected repo, so the config lives on personal_workspaces (automation_enabled +
 // automation_events, from the GET-74 migration). The `after_call` automation toggles the
@@ -191,7 +196,14 @@ export const ARTIFACT_RECIPES = [
 // PostHog event arrives (GET-751). The
 // rest are not wired, so the API says so rather than letting a workspace build an automation that
 // silently never runs.
-export const LIVE_TRIGGERS = new Set(['clock', 'before_meeting', 'deal_closed_won', 'deal_closed_lost', 'deal_stage_changed', 'icp_tier_changed', 'account_signal', 'call_ended', 'hubspot_field_changed', 'posthog_event']);
+// A webhook arriving at the workflow's own address (GET-1212) and the workspace's own records changing
+// (GET-1213) fire from the API itself: routes/workflowHooks.mjs and the record write paths.
+/** Can this server read a monitor source (GET-1261)? Reddit: the app's keys are set. */
+export const monitorSourceReady = (source, env = process.env) => source === 'reddit' && !!(env.REDDIT_CLIENT_ID && env.REDDIT_CLIENT_SECRET);
+
+export const LIVE_TRIGGERS = new Set(['clock', 'before_meeting', 'deal_closed_won', 'deal_closed_lost', 'deal_stage_changed', 'icp_tier_changed', 'account_signal', 'call_ended', 'hubspot_field_changed', 'posthog_event', 'webhook_in', 'record_created', 'record_field_changed', 'monitor',
+  // "When I run it" (GET-1375): Run now on its page is its run, e.g. a win/loss read of the last 12 months.
+  'manual']);
 
 const DESTINATIONS = [
   { key: 'none',    label: 'Home only' },
@@ -245,6 +257,8 @@ export const rowOut = (r) => ({
   // [agent, send] from the columns above.
   steps: Array.isArray(r.steps) ? r.steps : null,
   trigger_config: r.trigger_config ?? {},
+  // A monitor's last pass (GET-1261): when, what it found, and why it could not read, if it could not.
+  monitor_state: r.trigger_kind === 'monitor' ? (r.monitor_state ?? {}) : undefined,
   // Versions (GET-584): the live version's number, and the unpublished draft when there is one.
   version: r.version ?? 1,
   draft: r.draft ?? null,
@@ -305,7 +319,7 @@ export function flowColumns(body, plan) {
 /**
  * The plan's automation ladder: the limit when one more automation would pass it, else null.
  * Counted at the moment of writing, over every automation the workspace has, on or off (GET-528);
- * the defaults OpenNous runs are not rows, so they never count. `excludeId` leaves out the row
+ * the defaults Root runs are not rows, so they never count. `excludeId` leaves out the row
  * being switched on, so it is not counted twice. Shared with /v2/workflows.
  */
 export async function automationLimitHit(supabase, workspaceId, planId, { excludeId = null, personalOf = null } = {}) {
@@ -362,6 +376,7 @@ automationsRouter.get('/', async (req, res) => {
     const rows = data ?? [];
     const viewer = viewerOf(req);
     const limit = workspaceAutomationLimit(req.workspaceId, plan.id);
+    const recent = await recentRunsByRoutine(supabase, req.workspaceId, rows.map(r => r.id));
     return res.json({
       plan: planName(plan.id),
       limit,                                   // null = unlimited, a pool each: see routinesInPool
@@ -369,7 +384,7 @@ automationsRouter.get('/', async (req, res) => {
       used_shared: rows.filter(r => !isPersonal(r)).length,   // on or off, owned ones too
       is_admin: viewer.admin,
       automations: rows.filter(r => !isOwnedRoutine(r) && canSeeRoutine(r, viewer))   // an owned routine is its surface's, not listed here
-        .map(r => ({ ...rowOut(r), ...visibilityFields(r, viewer) })),
+        .map(r => ({ ...rowOut(r), ...visibilityFields(r, viewer), ...runFields(r, recent) })),
       // The catalogue is returned whole, with each entry saying whether THIS plan may pick it.
       // A locked card that names the plan it needs sells better than a card that is missing.
       catalogue: ARTIFACT_RECIPES.map(r => ({
@@ -382,7 +397,8 @@ automationsRouter.get('/', async (req, res) => {
       // Your own prompt, on every plan. This is what keeps a slot from being empty.
       custom: { available: true, name: 'Custom', blurb: 'Your own instruction, on your own trigger.' },
       destinations: DESTINATIONS,
-      triggers: FLOW_TRIGGERS.map(t => ({ ...t, live: LIVE_TRIGGERS.has(t.key) })),
+      // A monitor (GET-1261) is live once its source can be read here: Reddit needs the app's keys.
+      triggers: FLOW_TRIGGERS.map(t => ({ ...t, live: t.key === 'monitor' ? monitorSourceReady('reddit') : LIVE_TRIGGERS.has(t.key) })),
       // The one list of templates (GET-1087): agents read the same one at /v2/rev-plays/templates.
       templates: listRevPlayTemplates(),
     });
@@ -392,10 +408,49 @@ automationsRouter.get('/', async (req, res) => {
   }
 });
 
+/**
+ * The list's read-only extras (GET-1371): when a clock workflow runs next, and its last three runs,
+ * newest first, for the health column. Nothing here is written.
+ */
+function runFields(r, recent) {
+  const next = r.trigger_kind === 'clock' ? nextRunAt(r) : (r.trigger_kind === 'monitor' ? (r.next_run_at ? new Date(r.next_run_at) : null) : null);
+  return { next_run_at: next ? next.toISOString() : null, recent_runs: recent.get(r.id) ?? [] };
+}
+
+/** What a waiting run waits for (GET-1374): 'runner' when an AI step waits on the owner's Claude or Codex. Pure. */
+export const waitingFor = (run) => (run?.status === 'waiting' && run.own_call ? 'runner' : null);
+
+/** The last three runs of each routine, in one query. Best effort: a failed read is no runs. */
+async function recentRunsByRoutine(supabase, workspaceId, ids) {
+  const out = new Map();
+  if (!ids.length) return out;
+  const { data, error } = await supabase.from('agent_routine_runs')
+    .select('id, routine_id, status, started_at, finished_at, error, own_call:state->own_call')
+    .eq('workspace_id', workspaceId).in('routine_id', ids)
+    .order('started_at', { ascending: false }).limit(Math.min(2000, ids.length * 25));
+  if (error) return out;
+  for (const run of data ?? []) {
+    const list = out.get(run.routine_id) ?? [];
+    if (list.length < 3) list.push({ id: run.id, status: run.status, started_at: run.started_at, finished_at: run.finished_at ?? null, error: run.error ?? null, waiting_for: waitingFor(run) });
+    out.set(run.routine_id, list);
+  }
+  return out;
+}
+
+/**
+ * A workflow with "Pick and save posts" (GET-1261) files into the monitor's table: made when the
+ * workflow is saved, so the table is there before the first pass. Best effort, never blocks a save.
+ */
+export function ensureStepTables(supabase, workspaceId, steps) {
+  if (!(Array.isArray(steps) && steps.some(s => s?.type === 'pick_posts'))) return;
+  Promise.resolve(ensureMonitorTable(supabase, workspaceId)).catch(err => console.warn('[automations] monitor table:', err?.message ?? err));
+}
+
 /** POST with steps — a flow (GET-523). The same ladder as a single-step automation. */
 async function createFlow(req, res, supabase, plan) {
   const built = flowColumns(req.body, plan);
   if (built.fail) return res.status(built.fail.status).json(built.fail.body);
+  ensureStepTables(supabase, req.workspaceId, built.cols.steps);
   const viewer = viewerOf(req);
   const placed = createVisibility(req.body?.visibility, viewer);
   if (placed.fail) return res.status(placed.fail.status).json(placed.fail.body);
@@ -447,7 +502,7 @@ automationsRouter.post('/', async (req, res) => {
 
     // The ladder. Counted at the moment of writing rather than trusted from the client, and
     // counted over every automation the workspace HAS, on or off (GET-528): self-serve gets five,
-    // and a sixth kept switched off is still a sixth. The defaults OpenNous runs are not rows here,
+    // and a sixth kept switched off is still a sixth. The defaults Root runs are not rows here,
     // so they never count.
     const viewer = viewerOf(req);
     const placed = createVisibility(req.body?.visibility, viewer);
@@ -567,6 +622,7 @@ automationsRouter.patch('/:id', canEdit, async (req, res) => {
       if (req.body.draft) {
         const built = buildPatch(req.body.draft, plan);
         if (built.fail) return res.status(built.fail.status).json(built.fail.body);
+        ensureStepTables(supabase, req.workspaceId, req.body.draft?.steps);
         draft = { ...req.body.draft, saved_at: new Date().toISOString() };
       }
       const { data, error } = await supabase.from('agent_routines')
@@ -580,6 +636,7 @@ automationsRouter.patch('/:id', canEdit, async (req, res) => {
 
     const built = buildPatch(req.body ?? {}, plan);
     if (built.fail) return res.status(built.fail.status).json(built.fail.body);
+    ensureStepTables(supabase, req.workspaceId, req.body?.steps);
     const patch = built.patch;
     const viewer = viewerOf(req);
     if (req.body?.visibility !== undefined && req.routine) {
@@ -629,6 +686,63 @@ async function ownRoutine(supabase, req) {
 }
 
 // POST /api/automations/:id/publish — the draft goes live as the next version.
+// ── Thumbs on a Play's leads (GET-1524) ─────────────────────────────────────
+// Feedback on what a Play found, not an edit to the Play, so anyone who can see the Play may judge
+// its leads (the :id guard above already checks that); only a read-only viewer may not. Each verdict
+// is the same ri_decisions row the agent writes over /v2/decisions/leads, so the Brain learns from it.
+
+// GET /api/workflows/:id/feedback?ids=a,b,c — the thumbs on these rows, and how the Play's leads
+// were received so far (kept, dropped, and how many more before the Brain suggests anything).
+automationsRouter.get('/:id/feedback', async (req, res) => {
+  try {
+    if (!req.routine) return res.status(404).json({ error: 'not_found' });
+    const supabase = getSupabaseClient();
+    const ids = String(req.query.ids ?? '').split(',').map((x) => x.trim()).filter(Boolean).slice(0, 200);
+    const [verdicts, stats] = await Promise.all([
+      leadVerdictsFor(supabase, req.workspaceId, req.routine.id, ids),
+      playLeadStats(supabase, req.workspaceId, req.routine.id),
+    ]);
+    return res.json({ verdicts: Object.fromEntries(verdicts), kept: stats.kept, dropped: stats.dropped, total: stats.total, floor: stats.floor, enough: stats.enough });
+  } catch (err) {
+    console.error('[GET /api/workflows/:id/feedback]', err);
+    return res.status(500).json({ error: 'internal_error' });
+  }
+});
+
+// PUT /api/workflows/:id/feedback — { entity_id, verdict: 'up' | 'down' | null, note?, row?, run_id? }.
+// null takes the thumb back.
+automationsRouter.put('/:id/feedback', async (req, res) => {
+  try {
+    if (!req.routine) return res.status(404).json({ error: 'not_found' });
+    if (req.workspaceRole === 'viewer') return res.status(403).json({ error: 'read_only' });
+    const b = req.body ?? {};
+    const entityId = String(b.entity_id ?? '').trim();
+    if (!entityId) return res.status(400).json({ error: 'entity_id_required' });
+    if (![null, 'up', 'down'].includes(b.verdict ?? null)) return res.status(400).json({ error: 'invalid_verdict' });
+    const supabase = getSupabaseClient();
+    const ws = req.workspaceId, playId = req.routine.id;
+    if (b.verdict == null) {
+      await clearLeadVerdict(supabase, ws, playId, entityId);
+    } else {
+      const row = b.row && typeof b.row === 'object' ? b.row : null;
+      await recordLeadVerdict(supabase, ws, {
+        entityId, playId, runId: b.run_id ?? null, verdict: b.verdict === 'up' ? 'accepted' : 'rejected',
+        note: b.verdict === 'down' ? b.note ?? null : null, name: row?.name ?? null, row,
+        reason: row?.why_it_fits ?? null, surface: 'app', agent: null,
+      });
+    }
+    const stats = await playLeadStats(supabase, ws, playId);
+    // Learn at 10 judged, then every 5 more: often enough that a person sees the Brain react while
+    // they are still judging, without a model call on every click. The 04:40 pass catches the rest.
+    if (b.verdict != null && learnNow(stats)) gtmBrain.learnFromLeads(supabase, ws).catch(() => {});
+    return res.json({ verdict: b.verdict ?? null, kept: stats.kept, dropped: stats.dropped, total: stats.total, floor: stats.floor, enough: stats.enough });
+  } catch (err) {
+    if (err?.message === 'entity_id_required') return res.status(400).json({ error: err.message });
+    console.error('[PUT /api/workflows/:id/feedback]', err);
+    return res.status(500).json({ error: 'internal_error' });
+  }
+});
+
 automationsRouter.post('/:id/publish', canEdit, async (req, res) => {
   try {
     const supabase = getSupabaseClient();
@@ -707,9 +821,16 @@ automationsRouter.post('/:id/versions/:version/restore', canEdit, async (req, re
 // GET /api/automations/tools — the tools this workspace has actually connected, split by what
 // an automation can do with them. A picker that offers Fireflies to a workspace with no
 // Fireflies is a picker that produces automations which never fire.
-const MEETING_TOOLS = ['fireflies', 'granola', 'fathom', 'fellow', 'ringcentral', 'otter', 'zoom'];
+const MEETING_TOOLS = ['fireflies', 'granola', 'wispr', 'fathom', 'fellow', 'ringcentral', 'otter', 'zoom'];
 const CRM_TOOLS = ['hubspot', 'salesforce', 'attio', 'pipedrive'];
 const MODEL_TOOLS = ['openai', 'anthropic'];
+
+// The gallery on the Workflows page (GET-1376): each playbook's card, the short prompt to copy. The
+// in-depth spec under it is for the user's agent (/v2/rev-plays/playbooks), not shown here.
+automationsRouter.get('/playbooks', async (_req, res) => {
+  try { return res.json({ playbooks: loadPlaybooks().map(playbookCard) }); }
+  catch (err) { console.error('[GET /playbooks]', err); return res.status(500).json({ error: 'internal_error' }); }
+});
 
 automationsRouter.get('/tools', async (req, res) => {
   try {
@@ -807,7 +928,7 @@ export async function listAutomationRuns(supabase, workspaceId, { days = null, r
     if (excludeRoutines.length) q = q.or(`routine_id.is.null,routine_id.not.in.(${excludeRoutines.join(',')})`);
     return q;
   };
-  let listQ = scoped(supabase.from('agent_routine_runs').select('id, routine_id, status, started_at, error, document_id, version'));
+  let listQ = scoped(supabase.from('agent_routine_runs').select('id, routine_id, status, started_at, finished_at, error, document_id, version, own_call:state->own_call, last_detail:step_log->-1->>detail, test:state->test'));
   if (statuses.length) listQ = listQ.in('status', statuses);
   const { data, error } = await listQ.order('started_at', { ascending: false }).range(offset, offset + limit - 1);
   if (error) throw error;
@@ -841,19 +962,29 @@ export async function listAutomationRuns(supabase, workspaceId, { days = null, r
 
   // What each run cost (GET-714): its credits, and each step's share.
   const credits = await creditsForRuns(supabase, workspaceId, runs).catch(() => new Map());
+  // ...and its data credits (GET-1544): searches, people, emails. A test run charges none.
+  const dataCredits = await dataCreditsForRuns(supabase, workspaceId, runs).catch(() => new Map());
 
   return {
     stats: { days: since ? days : null, runs: total, failed, reports },
     runs: runs.map(r => ({
       credits: credits.get(r.id)?.credits ?? 0,
       credit_steps: credits.get(r.id)?.steps ?? [],
+      data_credits: dataCredits.get(r.id) ?? 0,
+      // A test (the agent's, before the Play is turned on): every send held, no data credits charged.
+      test: r.test === true,
+      // What the last step did (GET-1544), for a run that wrote no page: "Saved 4 rows to ICP buyers".
+      summary: r.last_detail ?? null,
       id: r.id,
       routine_id: r.routine_id ?? null,
       when: names.get(r.routine_id)?.when ?? null,
       automation: names.get(r.routine_id)?.name ?? 'Deleted workflow',
       artifact: names.get(r.routine_id)?.artifact ?? null,
       status: r.status,
+      // 'runner': an AI step waits on the owner's Claude or Codex (GET-1374).
+      waiting_for: waitingFor(r),
       started_at: r.started_at,
+      finished_at: r.finished_at ?? null,
       error: r.error ?? null,
       // WHAT IT PRODUCED. A history that says "ok" and nothing else asks you to take its
       // word for it; the document is the evidence, and it is one click away.
@@ -971,12 +1102,31 @@ automationsRouter.get('/hubspot-fields', async (req, res) => {
   }
 });
 
+/**
+ * Who a builder preview reads as (GET-1392): the flow's real run. A saved flow (`automation_id`) reads
+ * with its owner's access when personal, as the team when shared. An unsaved one by the visibility the
+ * editor holds, else as a new flow would be placed: the person's own, or the team for a workspace key.
+ */
+export async function previewReader(supabase, req) {
+  const viewer = viewerOf(req);
+  const id = typeof req.body?.automation_id === 'string' ? req.body.automation_id : null;
+  if (id) {
+    const { data: row } = await supabase.from('agent_routines').select('id, visibility, user_id')
+      .eq('workspace_id', req.workspaceId).eq('id', id).maybeSingle();
+    if (row && canSeeRoutine(row, viewer)) return { visibility: isPersonal(row) ? PERSONAL : SHARED, user_id: row.user_id ?? null };
+  }
+  const asked = req.body?.visibility;
+  if (asked === SHARED || !viewer.userId) return { visibility: SHARED, user_id: null };
+  return { visibility: PERSONAL, user_id: viewer.userId };
+}
+
 // POST /api/automations/context — exactly what the flow's AI step would read for one real
 // sample, with its account and parts applied (GET-568). Reads only: no model call, nothing written.
 automationsRouter.post('/context', async (req, res) => {
   try {
     const { when = null, steps = [], entity_id: entityId = null } = req.body ?? {};
     return res.json(await automationContextPreview(getSupabaseClient(), req.workspaceId, {
+      as: await previewReader(getSupabaseClient(), req),
       when: typeof when === 'string' ? when : null,
       steps: Array.isArray(steps) ? steps.slice(0, 20) : [],
       entityId: typeof entityId === 'string' ? entityId : null,
@@ -1003,6 +1153,7 @@ automationsRouter.post('/email-preview', async (req, res) => {
   try {
     const { when = null, steps = [], entity_id: entityId = null } = req.body ?? {};
     return res.json(await automationEmailPreview(getSupabaseClient(), req.workspaceId, {
+      as: await previewReader(getSupabaseClient(), req),
       when: typeof when === 'string' ? when : null,
       steps: Array.isArray(steps) ? steps.slice(0, 20) : [],
       entityId: typeof entityId === 'string' ? entityId : null,
@@ -1020,6 +1171,7 @@ automationsRouter.post('/preview', async (req, res) => {
   try {
     const { when = null, steps = [], entity_id: entityId = null } = req.body ?? {};
     const out = await previewAutomationVars(getSupabaseClient(), req.workspaceId, {
+      as: await previewReader(getSupabaseClient(), req),
       when: typeof when === 'string' ? when : null,
       steps: Array.isArray(steps) ? steps.slice(0, 20) : [],
       entityId: typeof entityId === 'string' ? entityId : null,
@@ -1076,6 +1228,37 @@ automationsRouter.get('/hubspot/objects/:object/fields', async (req, res) => {
 });
 
 // GET /api/automations/:id/test-triggers — the last 10 calls or signals a test can run on (GET-735).
+// GET /api/automations/:id/cost → { estimate_usd, cap_usd, cap_set, basis, runs } (GET-1446)
+// What one run is estimated to cost at list price, shown before the workflow goes live, and the cap
+// on each run. PATCH { cap_usd } sets the cap (null = the default, three times the estimate).
+automationsRouter.get('/:id/cost', async (req, res) => {
+  try {
+    const supabase = getSupabaseClient();
+    const { data: row } = await supabase.from('agent_routines').select('*').eq('id', req.params.id).eq('workspace_id', req.workspaceId).maybeSingle();
+    if (!row) return res.status(404).json({ error: 'not_found' });
+    return res.json(await workflowCostOut(supabase, req.workspaceId, row));
+  } catch (err) {
+    console.error('[GET /api/automations/:id/cost]', err);
+    return res.status(500).json({ error: 'internal_error' });
+  }
+});
+
+automationsRouter.patch('/:id/cost', canEdit, async (req, res) => {
+  const cap = parseRunCap(req.body?.cap_usd);
+  if (cap === undefined) return res.status(400).json({ error: 'invalid_run_cap', message: 'cap_usd is dollars per run, above 0 and at most 1000, or null for the default.' });
+  try {
+    const supabase = getSupabaseClient();
+    const { data: row, error } = await supabase.from('agent_routines').update({ run_cap_usd: cap })
+      .eq('id', req.params.id).eq('workspace_id', req.workspaceId).select('*').maybeSingle();
+    if (error) throw error;
+    if (!row) return res.status(404).json({ error: 'not_found' });
+    return res.json(await workflowCostOut(supabase, req.workspaceId, row));
+  } catch (err) {
+    console.error('[PATCH /api/automations/:id/cost]', err);
+    return res.status(500).json({ error: 'internal_error' });
+  }
+});
+
 automationsRouter.get('/:id/test-triggers', async (req, res) => {
   try {
     const supabase = getSupabaseClient();
@@ -1130,13 +1313,73 @@ automationsRouter.post('/:id/test', canEdit, async (req, res) => {
     const out = await runAutomationsForWorkspace(supabase, req.workspaceId, since, {
       onlyAutomation: req.params.id, max: 1, startedByKey: req.apiKeyId ?? null,
     });
-    if (!out?.document) {
+    if (!out?.document && !out?.run_id) {
       return res.json({ ran: false, reason: 'nothing_to_run_on', message: 'No account has hit this trigger in the last 90 days, so there is nothing to write about yet.' });
     }
+    // Waiting on the owner's Claude or Codex (GET-1374): the run is there, its write-up not yet.
+    if (!out.document) return res.json({ ran: true, run_id: out.run_id, status: out.status ?? 'waiting', document_id: null, title: null });
     return res.json({ ran: true, document_id: out.document.id, title: out.document.title });
   } catch (err) {
     console.error('[POST /api/automations/:id/test]', err);
     return res.status(500).json({ error: 'internal_error', message: String(err?.message ?? err).slice(0, 200) });
+  }
+});
+
+// ── A workflow's own webhook address and its deliveries (GET-1212) ──────────
+
+const notSetUp = (error) => error?.code === '42P01' || error?.code === 'PGRST205';
+
+// GET /api/automations/:id/webhook — the address (to those who may edit the workflow) and the last
+// deliveries. A workflow that does not take webhooks has no address.
+automationsRouter.get('/:id/webhook', async (req, res) => {
+  try {
+    const a = req.routine;
+    if (!a) return res.status(404).json({ error: 'not_found' });
+    if (!routineListensTo(a, 'webhook_in')) return res.json({ url: null, deliveries: [] });
+    const mayEdit = canEditRoutine(a, viewerOf(req));
+    const { data, error } = await getSupabaseClient().from(DELIVERIES_TABLE).select('*')
+      .eq('workspace_id', req.workspaceId).eq('routine_id', a.id).order('received_at', { ascending: false }).limit(50);
+    if (error && !notSetUp(error)) throw error;
+    return res.json({ url: mayEdit ? workflowWebhookUrl(a) : null, can_edit: mayEdit, deliveries: (data ?? []).map(deliveryOut), logged: !notSetUp(error) });
+  } catch (err) {
+    console.error('[GET /api/automations/:id/webhook]', err);
+    return res.status(500).json({ error: 'internal_error' });
+  }
+});
+
+// POST /api/automations/:id/webhook/rotate — a new address; the old one stops working at once.
+automationsRouter.post('/:id/webhook/rotate', canEdit, async (req, res) => {
+  try {
+    const a = req.routine;
+    if (!a || !routineListensTo(a, 'webhook_in')) return res.status(404).json({ error: 'not_found' });
+    const version = (Number(a.webhook_token_version) || 1) + 1;
+    const { error } = await getSupabaseClient().from('agent_routines').update({ webhook_token_version: version })
+      .eq('id', a.id).eq('workspace_id', req.workspaceId);
+    if (error && /webhook_token_version|column|schema cache/i.test(error.message ?? '')) return res.status(409).json(NEEDS_MIGRATION);
+    if (error) throw error;
+    return res.json({ url: workflowWebhookUrl({ ...a, webhook_token_version: version }) });
+  } catch (err) {
+    console.error('[POST /api/automations/:id/webhook/rotate]', err);
+    return res.status(500).json({ error: 'internal_error' });
+  }
+});
+
+// POST /api/automations/:id/deliveries/:deliveryId/retry — run a logged delivery again, as received.
+automationsRouter.post('/:id/deliveries/:deliveryId/retry', canEdit, async (req, res) => {
+  try {
+    const a = req.routine;
+    if (!a || !routineListensTo(a, 'webhook_in')) return res.status(404).json({ error: 'not_found' });
+    const supabase = getSupabaseClient();
+    const { data: d, error } = await supabase.from(DELIVERIES_TABLE).select('*')
+      .eq('id', req.params.deliveryId).eq('workspace_id', req.workspaceId).eq('routine_id', a.id).maybeSingle();
+    if (error && !notSetUp(error)) throw error;
+    if (!d) return res.status(404).json({ error: 'not_found' });
+    const attempt = (Number(d.attempts) || 1) + 1;
+    const out = await processDelivery({ db: getSupabaseClient, writer: recordWriter(), routine: a, delivery: d, payload: d.payload, attempt });
+    return res.status(out.ok ? 200 : out.status).json(out.body);
+  } catch (err) {
+    console.error('[POST /api/automations/:id/deliveries/:deliveryId/retry]', err);
+    return res.status(500).json({ error: 'internal_error' });
   }
 });
 

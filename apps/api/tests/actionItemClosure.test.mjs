@@ -12,7 +12,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { personNamedIn, autoCloseActionItems, promisedAtOf } from '@nous/core';
+import { personNamedIn, autoCloseActionItems, promisedAtOf } from '@useroothq/core';
 
 // ── the naming rule ──────────────────────────────────────────────────────────
 

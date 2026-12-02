@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { getSupabaseClient, getWorkspaceMemberProfiles } from '@nous/core';
+import { getSupabaseClient, getWorkspaceMemberProfiles } from '@useroothq/core';
 import { verifySupabaseAuth } from '../../middleware/supabaseAuth.mjs';
 import { ensureUserAndTeam, workspaceInTeam } from '../../lib/auth.mjs';
 import { RETRIEVAL_EVENT_TYPES } from '../../lib/plans.mjs';

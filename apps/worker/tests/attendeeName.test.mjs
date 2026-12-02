@@ -45,10 +45,10 @@ test('an attendee that is only an email gives no name', async () => {
 
 test('extraction is told what the workspace sells, from its positioning', async () => {
   const { offerExcerpt, ourOfferBlock } = await import('../src/signals/extractionText.mjs');
-  const md = '# Nous positioning\n\n> Nous is the **revenue intelligence layer**. One agent layer that unifies every sales conversation.\n\n## Who it is for\nRevenue teams.';
+  const md = '# Root positioning\n\n> Root is the **revenue intelligence layer**. One agent layer that unifies every sales conversation.\n\n## Who it is for\nRevenue teams.';
   const offer = offerExcerpt(md);
-  assert.equal(offer, 'Nous is the revenue intelligence layer. One agent layer that unifies every sales conversation. Revenue teams.');
-  assert.match(ourOfferBlock({ companyName: 'OpenNous', offer }), /^WHAT OPENNOUS SELLS \(its own positioning — decide competitor vs status_quo against THIS\):\nNous is the revenue/);
-  assert.equal(ourOfferBlock({ companyName: 'OpenNous', offer: null }), '');
+  assert.equal(offer, 'Root is the revenue intelligence layer. One agent layer that unifies every sales conversation. Revenue teams.');
+  assert.match(ourOfferBlock({ companyName: 'Root', offer }), /^WHAT ROOT SELLS \(its own positioning — decide competitor vs status_quo against THIS\):\nRoot is the revenue/);
+  assert.equal(ourOfferBlock({ companyName: 'Root', offer: null }), '');
   assert.equal(offerExcerpt('# Title only'), null);
 });

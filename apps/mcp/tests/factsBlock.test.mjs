@@ -12,16 +12,16 @@ const daysAgo = (n) => new Date(Date.now() - n * 86_400_000).toISOString();
 
 test('CURRENT POSITION leads, then the facts, each dated and marked when it may no longer hold', () => {
   const lines = factsBlock({
-    current_position: [{ category: 'buying_signal', content: 'Dana Reyes wants to present Nous to the other stakeholders.', date: daysAgo(1), freshness: 'fresh' }],
+    current_position: [{ category: 'buying_signal', content: 'Dana Reyes wants to present Root to the other stakeholders.', date: daysAgo(1), freshness: 'fresh' }],
     facts: [
-      { category: 'buying_signal', content: 'Dana Reyes wants to present Nous to the other stakeholders.', date: daysAgo(1), freshness: 'fresh' },
+      { category: 'buying_signal', content: 'Dana Reyes wants to present Root to the other stakeholders.', date: daysAgo(1), freshness: 'fresh' },
       { category: 'goal', content: 'Dana Reyes needs the turnaround for a couple of months.', date: daysAgo(20), freshness: 'aging' },
     ],
     meta: { facts_total: 2 },
   });
   const text = lines.join('\n');
   assert.ok(text.indexOf('CURRENT POSITION') < text.indexOf('FACTS'), 'current position first');
-  assert.match(text, /\[buying_signal\] Dana Reyes wants to present Nous to the other stakeholders\.\s+\(said \w{3} \d{1,2} · 1d ago\)/);
+  assert.match(text, /\[buying_signal\] Dana Reyes wants to present Root to the other stakeholders\.\s+\(said \w{3} \d{1,2} · 1d ago\)/);
   assert.match(text, /couple of months\.\s+\(said \w{3} \d{1,2} · 20d ago · aging\)/);
 });
 
@@ -38,7 +38,7 @@ test('no current position, no empty section; old payloads without freshness stil
 test('sections in order: CURRENT POSITION (blockers grouped), TECH STACK, RECENTLY REPLACED, FACTS', () => {
   const lines = factsBlock({
     current_position: [
-      { category: 'buying_signal', content: 'Dana Reyes wants to present Nous to the other stakeholders.', date: daysAgo(1), freshness: 'fresh' },
+      { category: 'buying_signal', content: 'Dana Reyes wants to present Root to the other stakeholders.', date: daysAgo(1), freshness: 'fresh' },
       { category: 'blocker', content: 'Security review is pending.', date: daysAgo(2), freshness: 'fresh', status: 'open' },
       { category: 'requirement', content: 'Acme needs SSO.', date: daysAgo(5), freshness: 'fresh' },
       { category: 'blocker', content: 'Legal has not signed the DPA.', date: daysAgo(4), freshness: 'fresh', status: 'open' },
@@ -49,7 +49,7 @@ test('sections in order: CURRENT POSITION (blockers grouped), TECH STACK, RECENT
     ],
     recently_replaced: [{
       old: { category: 'timeline', content: 'Dana Reyes needs another couple of months.', said_at: daysAgo(9) },
-      new: { category: 'buying_signal', content: 'Dana Reyes wants to present Nous to the other stakeholders.', said_at: daysAgo(1) },
+      new: { category: 'buying_signal', content: 'Dana Reyes wants to present Root to the other stakeholders.', said_at: daysAgo(1) },
     }],
     facts: [{ category: 'status_quo', content: 'Dana Reyes routes leads by hand today.', date: daysAgo(1), freshness: 'fresh', speaker: 'Dana Reyes', quote: 'we do it by hand', source: 'fellow' }],
     facts_total: 1,
@@ -63,7 +63,7 @@ test('sections in order: CURRENT POSITION (blockers grouped), TECH STACK, RECENT
   assert.match(text, /Requirements:\n    - Acme needs SSO\./);
   assert.match(text, /  HubSpot — Acme moved its pipeline into HubSpot\.\s+\(said \w{3} \d{1,2} · 2d ago\)/);
   assert.match(text, /  RingCentral — Acme dials through RingCentral\./);
-  assert.match(text, /\w{3} \d{1,2} \[timeline\] 'Dana Reyes needs another couple of months\.' → \w{3} \d{1,2} \[buying_signal\] 'Dana Reyes wants to present Nous/);
+  assert.match(text, /\w{3} \d{1,2} \[timeline\] 'Dana Reyes needs another couple of months\.' → \w{3} \d{1,2} \[buying_signal\] 'Dana Reyes wants to present Root/);
   assert.match(text, /\[status_quo\] Dana Reyes routes leads by hand today\./);
   assert.match(text, /Dana Reyes · "we do it by hand"/, 'facts keep their evidence lines');
 });

@@ -353,3 +353,14 @@ export async function canonicalEntityNames(supabase: SupabaseClient, workspaceId
   }
   return out;
 }
+
+/**
+ * What a competitor claim groups on (GET-1049): its market entity's canonical name when it has one,
+ * else the name it was written with (a possessive dropped, so "HubSpot's" is "HubSpot" even before
+ * the backfill), else its label. Pure. (Moved here from the retired insight engine, GET-1482.)
+ */
+export function competitorKey(v: any, canonical: Map<string, string>): string | null {
+  const id = v?.metadata?.market_entity_id;
+  const named = (id && canonical.get(id)) || v?.metadata?.entity || v?.label || null;
+  return named ? String(named).replace(/['\u2019]s\b/g, '').trim() || null : null;
+}

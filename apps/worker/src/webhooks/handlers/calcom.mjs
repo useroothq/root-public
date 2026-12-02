@@ -5,7 +5,7 @@
 // keyed with the secret we supplied to Cal.com at subscription time.
 
 import crypto from 'crypto';
-import { getSupabaseClient } from '@nous/core';
+import { getSupabaseClient } from '@useroothq/core';
 import { decrypt } from '../../utils/encryption.mjs';
 import { logActivity } from '../../utils/activity.mjs';
 import { resolveContact } from '../../utils/resolveContact.mjs';

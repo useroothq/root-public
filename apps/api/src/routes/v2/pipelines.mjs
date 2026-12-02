@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import {
   getSupabaseClient, getWorkspaceStages, PIPELINE_LADDER, TERMINAL_STAGES, STAGE_LABEL, STAGE_RANK,
-} from '@nous/core';
+} from '@useroothq/core';
 import { listCrmPipelines } from '../../lib/crmPipelines.mjs';
 import { unknownParams, viewerBook } from '../../lib/publicApi.mjs';
 

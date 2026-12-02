@@ -6,7 +6,7 @@
 // Scheduler / no-reply senders (Zoom Scheduler, Calendly, Cal.com, …) are transport, not
 // people. Their address must never be matched to or saved as a person.
 const NOREPLY_RE = /(no-?reply|do-?not-?reply|scheduler|notification|invite|mailer-daemon|calendar-server)/i;
-const SCHEDULER_DOMAIN_RE = /(^|\.)(zoom\.us|calendly\.com|cal\.com|savvycal\.com|acuityscheduling\.com|chilipiper\.com|hubspot\.com|youcanbook\.me|group\.calendar\.google\.com|resource\.calendar\.google\.com)$/i;
+const SCHEDULER_DOMAIN_RE = /(^|\.)(zoom\.us|luma-mail\.com|lu\.ma|luma\.com|calendly\.com|cal\.com|savvycal\.com|acuityscheduling\.com|chilipiper\.com|hubspot\.com|youcanbook\.me|group\.calendar\.google\.com|resource\.calendar\.google\.com)$/i;
 
 /**
  * Arguments for GOOGLECALENDAR_EVENTS_LIST. Composio's published schema is Google's own camelCase
@@ -102,11 +102,14 @@ export function normalizeCalendarEvent(raw) {
   }
 
   const selfEmail = attendees.find(a => a.self)?.email || null;
+  const endRaw = raw.end?.dateTime || raw.end?.date || raw.end_time || raw.endTime || (typeof raw.end === 'string' ? raw.end : null);
+  const end = endRaw && !Number.isNaN(new Date(endRaw).getTime()) ? new Date(endRaw).toISOString() : null;
   return {
     id: String(id),
     summary: (raw.summary || raw.title || '').trim() || 'Calendar meeting',
     status: raw.status || 'confirmed',
     start: new Date(start).toISOString(),
+    end,
     allDay: !!raw.start?.date && !raw.start?.dateTime,
     attendees,
     organizerEmail,
@@ -129,6 +132,36 @@ export function externalAttendees(event, { internal = new Set(), internalDomains
     if (d && internalDomains.has(d)) return false;
     return true;
   });
+}
+
+/**
+ * Everyone on an event we log it against (GET-1166: we never skip anyone). Teammates count: their
+ * meeting is logged like any other, and their relationship (Teammate) tells the reads what it is.
+ * Only the calendar owner, under any of their own addresses, and machines are left out.
+ * `ownAddresses`: every address on file for the calendar's owner (login, mailboxes, "Me" addresses).
+ */
+export function eventGuests(event, { ownAddresses = new Set(), ownEmail = null } = {}) {
+  return event.attendees.filter(a => {
+    if (a.self) return false;
+    if (ownEmail && a.email === ownEmail) return false;
+    if (ownAddresses.has(a.email)) return false;
+    return !isNonHumanEmail(a.email);
+  });
+}
+
+/** Past this many outside guests a meeting is an all-hands or a webinar, not a relationship. */
+export const MAX_DISCOVERY_GUESTS = 8;
+
+/**
+ * Whether this guest is someone you really meet, for a sync (GET-1087): they organised it or said
+ * yes, you didn't decline, and the room is small. Pure.
+ */
+export function discoverableGuest(event, attendee, guests) {
+  if (guests > MAX_DISCOVERY_GUESTS) return false;
+  const self = event.attendees.find(a => a.self)?.name;
+  if (self && attendee?.name?.toLowerCase() === self.toLowerCase()) return false;   // your other address
+  if (event.attendees.some(a => a.self && a.responseStatus === 'declined')) return false;
+  return !!attendee?.organizer || attendee?.responseStatus === 'accepted';
 }
 
 /** scheduled | held, and the label the timeline + stage derivation read. */

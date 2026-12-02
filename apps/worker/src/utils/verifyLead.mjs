@@ -3,7 +3,7 @@
 // decrypt + activity helpers (same way enrichContact is duplicated worker-side).
 // Used by workers/bulkLeadJobs.mjs to drain async bulk-verify jobs.
 
-import { recordVerificationObservation } from '@nous/core';
+import { recordVerificationObservation } from '@useroothq/core';
 import { logActivity } from './activity.mjs';
 import { decrypt } from './encryption.mjs';
 

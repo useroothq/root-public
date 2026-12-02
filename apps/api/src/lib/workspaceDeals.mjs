@@ -9,7 +9,7 @@
 // Outcome is crmDealState — the same reading the account's Deals section and the deal page use —
 // so a deal is never "won" on one screen and "open" on the other.
 
-import { crmDealState } from '@nous/core';
+import { crmDealState } from '@useroothq/core';
 import { inDealWindow, lostCutoff } from './dealListWindow.mjs';
 
 const PAGE = 1000;

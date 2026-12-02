@@ -1,7 +1,7 @@
-import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
+import { MemberAvatar } from "@/components/ui/member-avatar";
 
 // The team member who owns an account or a person — a face plus a name. Shows the
-// member's profile picture when we have one, otherwise their initial. Kept quiet
+// member's profile picture when we have one, otherwise their character (GET-1206). Kept quiet
 // and small so it reads as "whose desk this is", not a heading. Mirrors the
 // OwnerAvatar on the Tasks page so ownership looks the same everywhere.
 export function OwnerBadge({
@@ -14,12 +14,7 @@ export function OwnerBadge({
   if (!name) return <span className="text-muted-foreground/40">—</span>;
   return (
     <span className="inline-flex items-center gap-1.5 min-w-0" title={name}>
-      <Avatar className="h-5 w-5 border border-border flex-shrink-0">
-        <AvatarImage src={avatar || undefined} alt={name} />
-        <AvatarFallback className="text-[8.5px] font-semibold bg-muted text-muted-foreground">
-          {name.charAt(0).toUpperCase()}
-        </AvatarFallback>
-      </Avatar>
+      <MemberAvatar name={name} src={avatar} size={20} />
       <span className="truncate">{name}</span>
     </span>
   );

@@ -4,7 +4,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { htmlToText, messageBodyText, decodeEntities, looksLikeHtml, dropQuotedText, splitMessage } from '@nous/core';
+import { htmlToText, messageBodyText, decodeEntities, looksLikeHtml, dropQuotedText, splitMessage } from '@useroothq/core';
 
 test('a Gmail reply becomes the words that were written, without the quoted thread', () => {
   const html = '<div dir="ltr">Thank you, we will send you an NDA to sign before.</div><br><div class="gmail_quote"><div dir="ltr" class="gmail_attr">On Mon, Sep 14, 2026 at 1:41 PM Avery Castellan wrote:<br></div><blockquote class="gmail_quote">Rowan, here is the DPA.</blockquote></div>';

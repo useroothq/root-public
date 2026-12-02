@@ -42,7 +42,7 @@ const EVENTS = [
   envelope(5, "conversation.reply_received", 140, "c2", { data: { source: "gmail", thread_id: "t-northwind-pricing" } }),
   envelope(6, "deal.stage_changed", 60 * 3, "c3", { data: { stage: "pilot", changed_at: ago(60 * 3) } }),
   envelope(7, "signal.competitor_evaluating", 60 * 5, "c6", { data: { signal: "competitor_evaluating", label: "Evaluating a competitor", title: "Running a Gong trial in parallel" } }),
-  envelope(8, "icp.score_changed", 60 * 7, "c5", { data: { from: { score: 71, tier: "Tier 2" }, to: { score: 88, tier: "Tier 1" }, scorer: "nous" } }),
+  envelope(8, "icp.score_changed", 60 * 7, "c5", { data: { from: { score: 71, tier: "Tier 2" }, to: { score: 88, tier: "Tier 1" }, scorer: "root" } }),
   envelope(9, "deal.won", 60 * 26, "c4", { deal: { name: "Atlas Health: platform", stage: "closed_won", amount: 120000, currency: "USD" }, data: { outcome: "won" } }),
   envelope(10, "people.added", 60 * 30, null, { data: { count: 14, person_ids: [], more: false } }),
   envelope(11, "signal.next_step", 60 * 32, "c2", { data: { signal: "next_step", label: "Next step", title: "Send the security questionnaire by Friday" } }),

@@ -167,15 +167,15 @@ function positionInMonth(word: string, c: Civil): Civil {
 
 /**
  * The zone used to read an anchor when a caller doesn't name one, from
- * NOUS_DEFAULT_TIMEZONE. Falls back to UTC, which is correct only for people
+ * ROOT_DEFAULT_TIMEZONE. Falls back to UTC, which is correct only for people
  * who genuinely work in UTC — which is why any caller with a better answer
  * (the workspace's own zone) should pass it explicitly.
  */
 export function defaultTimeZone(): string {
-  if (typeof process !== 'undefined' && process.env && process.env.NOUS_DEFAULT_TIMEZONE) {
+  if (typeof process !== 'undefined' && process.env && process.env.ROOT_DEFAULT_TIMEZONE) {
     // Trimmed: a stray space or trailing newline in an env file makes Intl
     // reject the zone, and the fallback to UTC would be silent.
-    const tz = process.env.NOUS_DEFAULT_TIMEZONE.trim();
+    const tz = process.env.ROOT_DEFAULT_TIMEZONE.trim();
     if (tz) return tz;
   }
   return 'UTC';
@@ -417,7 +417,7 @@ function rollToFuture(base: Civil, month0: number, day: number): Civil | null {
  * Resolve a due-timing phrase ("in 4 days", "by Friday", "end of month") into
  * an ISO date (YYYY-MM-DD), anchored to `anchor` — the moment the commitment
  * was made (a meeting's observed_at, or the message's send time) — as read in
- * `timeZone` (defaults to NOUS_DEFAULT_TIMEZONE, else UTC).
+ * `timeZone` (defaults to ROOT_DEFAULT_TIMEZONE, else UTC).
  * Returns null when the phrase isn't a confidently-parseable date.
  */
 export function resolveDuePhrase(

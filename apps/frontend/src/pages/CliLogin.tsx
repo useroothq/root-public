@@ -12,7 +12,7 @@ const API_URL = import.meta.env.VITE_API_URL ?? "";
 // current workspace, and the CLI's next poll picks it up.
 //
 // This page is the account-creation step of "one command from zero". Someone runs the
-// install command with NO Nous account, the CLI opens this URL, and if they aren't signed
+// install command with NO Root account, the CLI opens this URL, and if they aren't signed
 // in we send them to sign up and bring them straight back here — code intact — so the
 // terminal finishes. It used to just error ("Couldn't read your session"), which meant the
 // terminal front door only worked for people who had already signed up on the web.
@@ -111,14 +111,14 @@ export default function CliLogin() {
         className="relative z-10 w-full max-w-[400px] rounded-2xl border border-[#ECEAE4] bg-white p-7 text-center"
         style={BOX_SHADOW}
       >
-        {/* Your agent → Nous */}
+        {/* Your agent → Root */}
         <div className="flex items-center justify-center gap-3">
           <div className="grid h-12 w-12 place-items-center rounded-full border border-[#ECEAE4] bg-[#FAF8F4] text-[#6B655B]">
             <Terminal className="h-[22px] w-[22px]" strokeWidth={1.6} />
           </div>
           <ArrowRight className="h-4 w-4 text-[#C9C4BA]" />
           <div className="grid h-12 w-12 place-items-center rounded-full bg-[#E0912B]/12">
-            <img src="/nous-logo.svg" alt="" className="h-6 w-6 object-contain" />
+            <img src="/root-mark.svg" alt="" className="h-6 w-6 object-contain" />
           </div>
         </div>
 
@@ -126,7 +126,7 @@ export default function CliLogin() {
           <>
             <h1 className="mt-5 text-[19px] font-semibold tracking-[-0.01em]">Missing sign-in code</h1>
             <p className="mt-1.5 text-[13px] leading-relaxed text-[#6B655B]">
-              Start from your terminal — run <span className="font-mono text-[#1A1712]">/opennous:login</span>.
+              Start from your terminal — run <span className="font-mono text-[#1A1712]">/root:login</span>.
             </p>
           </>
         ) : loading ? (
@@ -136,7 +136,7 @@ export default function CliLogin() {
           </>
         ) : !signedIn ? (
           <>
-            <h1 className="mt-5 text-[19px] font-semibold tracking-[-0.01em]">Create your Nous account</h1>
+            <h1 className="mt-5 text-[19px] font-semibold tracking-[-0.01em]">Create your Root account</h1>
             <p className="mt-1.5 text-[13px] leading-relaxed text-[#6B655B]">
               We&apos;ll bring you right back here to finish connecting your agent.
             </p>
@@ -168,7 +168,7 @@ export default function CliLogin() {
           </>
         ) : (
           <>
-            <h1 className="mt-5 text-[19px] font-semibold tracking-[-0.01em]">Connect your agent to Nous</h1>
+            <h1 className="mt-5 text-[19px] font-semibold tracking-[-0.01em]">Connect your agent to Root</h1>
             <p className="mt-1.5 text-[13px] leading-relaxed text-[#6B655B]">
               Your coding agent is asking to sign in and work in your workspace.
             </p>

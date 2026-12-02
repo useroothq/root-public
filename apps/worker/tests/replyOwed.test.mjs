@@ -4,7 +4,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { replyOwedFromTouches, touchDirection } from '@nous/core';
+import { replyOwedFromTouches, touchDirection } from '@useroothq/core';
 
 const t = (property, observed_at, is_outbound) => ({ property, observed_at, is_outbound });
 

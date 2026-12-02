@@ -20,7 +20,7 @@
 // graph can answer "what did we know about Acme in March". A CRM cannot; it only holds now.
 
 import { isMeeting, isEmail, oneEach } from './activityKinds.mjs';
-import { getSupabaseClient, crmDealState } from '@nous/core';
+import { getSupabaseClient, crmDealState } from '@useroothq/core';
 import { pageAll } from './pageAll.mjs';
 
 // Stage values that mean a deal ENDED, mapped to the three outcomes the model cares about.

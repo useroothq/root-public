@@ -4,7 +4,7 @@
 // known is UNTOUCHED (neutral encodes to an exact no-op) and the hand-set defaults only nudge.
 // Fitting the model on closed deals: test/winModelFit.test.mjs.
 //
-// Run: pnpm --filter @nous/core build && node --test packages/core/test/winModel.test.mjs
+// Run: pnpm --filter @useroothq/core build && node --test packages/core/test/winModel.test.mjs
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

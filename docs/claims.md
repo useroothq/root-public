@@ -1,6 +1,6 @@
 # Claims (Intel)
 
-Most CRMs only hold the fields a human types into them. Nous also extracts durable **claims** from the actual conversation: what a person reveals about their goals, their stack, their pain, their budget, in their own words, across email, LinkedIn, Slack, and meetings. These extracted claims show up on a person under the **Intel** tab and an agent reads them in one call. This document describes the actual infrastructure. It is precise rather than illustrative, and it points at the code. For the substrate as a whole see [Context Graph](./context-graph.md); for the identity layer see [Identity Resolution](./identity-resolution.md).
+Most CRMs only hold the fields a human types into them. Root also extracts durable **claims** from the actual conversation: what a person reveals about their goals, their stack, their pain, their budget, in their own words, across email, LinkedIn, Slack, and meetings. These extracted claims show up on a person under the **Intel** tab and an agent reads them in one call. This document describes the actual infrastructure. It is precise rather than illustrative, and it points at the code. For the substrate as a whole see [Context Graph](./context-graph.md); for the identity layer see [Identity Resolution](./identity-resolution.md).
 
 ---
 

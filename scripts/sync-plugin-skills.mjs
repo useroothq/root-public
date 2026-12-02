@@ -2,13 +2,13 @@
 //
 // Pull the revenue plugin's skill library into the app.
 //
-// The plugin (github.com/NousC/revenue-plugin) is the source of truth for what skills exist —
+// The plugin (github.com/useroothq/revops-skills) is the source of truth for what skills exist —
 // one `skills/<name>/SKILL.md` per skill, exactly the format Claude Code reads. The app
 // needs the same list to show an operator what their agent knows how to do, but the app
 // can't read another repo at runtime, so we generate a manifest and commit it.
 //
-//   node scripts/sync-plugin-skills.mjs            # ../revenue-plugin (or ../nous-plugin) next to this repo
-//   NOUS_PLUGIN_DIR=/path/to/revenue-plugin node scripts/sync-plugin-skills.mjs
+//   node scripts/sync-plugin-skills.mjs            # ../revenue-plugin (or ../root-plugin) next to this repo
+//   ROOT_PLUGIN_DIR=/path/to/revenue-plugin node scripts/sync-plugin-skills.mjs
 //
 // Writes apps/api/src/data/plugin-skills.json. Re-run it whenever the plugin ships or
 // renames a skill; the diff is the changelog. Deliberately NOT wired into the build —
@@ -26,13 +26,13 @@ import { existsSync } from 'node:fs';
 import { parseSkillFile } from '../apps/api/src/lib/skillFile.mjs';
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const PLUGIN_DIR = process.env.NOUS_PLUGIN_DIR
-  ? resolve(process.env.NOUS_PLUGIN_DIR)
-  // The repo was renamed nous-plugin -> revenue-plugin (GET-210). A fresh clone lands in
-  // revenue-plugin; older checkouts still sit in nous-plugin, so take whichever exists.
-  : [resolve(REPO, '..', 'revenue-plugin'), resolve(REPO, '..', 'nous-plugin')].find((d) => existsSync(d))
+const PLUGIN_DIR = process.env.ROOT_PLUGIN_DIR
+  ? resolve(process.env.ROOT_PLUGIN_DIR)
+  // The repo was renamed root-plugin -> revenue-plugin (GET-210). A fresh clone lands in
+  // revenue-plugin; older checkouts still sit in root-plugin, so take whichever exists.
+  : [resolve(REPO, '..', 'revenue-plugin'), resolve(REPO, '..', 'root-plugin')].find((d) => existsSync(d))
     ?? resolve(REPO, '..', 'revenue-plugin');
-const SKILLS_DIR = join(PLUGIN_DIR, 'plugins', 'opennous', 'skills');
+const SKILLS_DIR = join(PLUGIN_DIR, 'plugins', 'root', 'skills');
 const MANIFEST_JSON = join(REPO, 'apps', 'api', 'src', 'data', 'plugin-skills.json');
 
 // The catalog's own sections, in the order an operator meets them: get set up, work the
@@ -43,7 +43,7 @@ const GROUPS = [
   { key: 'daily',      label: 'Every day',         blurb: 'The morning worklist.',                            skills: ['focus'] },
   { key: 'account',    label: 'Accounts',          blurb: 'Build the record, then act on it.',                skills: ['build-record', 'plan-account', 'brief', 'meeting-prep', 'reach-out'] },
   { key: 'deal',       label: 'Deals',             blurb: 'Plans to win the one in front of you.',            skills: ['map-committee', 'objection-prep', 'forecast'] },
-  { key: 'pipeline',   label: 'Pipeline',          blurb: 'Patterns across every account at once.',           skills: ['review-pipeline', 'whats-changed', 'triage-leads', 'ask-nous'] },
+  { key: 'pipeline',   label: 'Pipeline',          blurb: 'Patterns across every account at once.',           skills: ['review-pipeline', 'whats-changed', 'triage-leads', 'ask-root'] },
   { key: 'reporting',  label: 'Close the loop',    blurb: 'The one revenue report, and your seat\'s read of it.', skills: ['revenue-report', 'role-report'] },
   { key: 'automation', label: 'Automation',        blurb: 'The skills that run without being asked.',         skills: ['after-call', 'automate'] },
 ];
@@ -239,7 +239,7 @@ const APP_TOOLS = new Set([
  */
 function summarize(description) {
   const text = String(description || '').replace(/\s+/g, ' ').trim();
-  // Sentence-split that survives the quoted trigger phrases ("is Nous set up?", "who am I").
+  // Sentence-split that survives the quoted trigger phrases ("is Root set up?", "who am I").
   const sentences = text.match(/[^.!?]+[.!?]?/g)?.map(s => s.trim()).filter(Boolean) ?? [text];
   // A few skills lead with the trigger list rather than the job ("Use when the user asks…").
   // Take the first sentence that actually says what the skill does.
@@ -257,7 +257,7 @@ let dirs;
 try {
   dirs = (await readdir(SKILLS_DIR, { withFileTypes: true })).filter(d => d.isDirectory()).map(d => d.name);
 } catch {
-  console.error(`No plugin skills at ${SKILLS_DIR}.\nClone github.com/NousC/revenue-plugin next to this repo, or set NOUS_PLUGIN_DIR.`);
+  console.error(`No plugin skills at ${SKILLS_DIR}.\nClone github.com/useroothq/revops-skills next to this repo, or set ROOT_PLUGIN_DIR.`);
   process.exit(1);
 }
 
@@ -296,11 +296,11 @@ const order = new Map(GROUPS.map((g, i) => [g.key, i]));
 skills.sort((a, b) => (order.get(a.group) ?? 99) - (order.get(b.group) ?? 99) || a.name.localeCompare(b.name));
 
 let version = null;
-try { version = JSON.parse(await readFile(join(PLUGIN_DIR, 'plugins', 'opennous', '.claude-plugin', 'plugin.json'), 'utf8')).version ?? null; } catch { /* optional */ }
+try { version = JSON.parse(await readFile(join(PLUGIN_DIR, 'plugins', 'root', '.claude-plugin', 'plugin.json'), 'utf8')).version ?? null; } catch { /* optional */ }
 
 const manifest = {
   schema_version: 1,
-  source: { repo: 'NousC/revenue-plugin', plugin_version: version, commit: gitRev(PLUGIN_DIR) },
+  source: { repo: 'useroothq/revops-skills', plugin_version: version, commit: gitRev(PLUGIN_DIR) },
   generated_at: new Date().toISOString(),
   groups: GROUPS.map(({ key, label, blurb }) => ({ key, label, blurb })),
   skills,

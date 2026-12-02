@@ -1,5 +1,5 @@
 // Enrich one company (GET-669) — what it is, how big, where, and what it does — on the workspace's
-// OWN enrichment keys. Nous supplies no data and pays for no lookup: no connected Apollo or Prospeo,
+// OWN enrichment keys. Root supplies no data and pays for no lookup: no connected Apollo or Prospeo,
 // no enrichment, said plainly (no_enrichment_provider), never a quiet fall back to a platform key.
 //
 //   1. Apollo's organization lookup by domain (it burns no email credits), when the workspace's
@@ -9,12 +9,12 @@
 // What comes back lands as OBSERVATIONS on the company, tagged with the provider that said it, and
 // the claims are recomputed from them, the same way person enrichment lands. Every person at the
 // company inherits these through works_at, so it is the fit layer of their scores that fills in:
-// for Nous's own scorecard on the spot (the company's people are re-scored), and for a workspace's
+// for Root's own scorecard on the spot (the company's people are re-scored), and for a workspace's
 // own scorer the next time it reads /v2/context.
 //
 // A company enriched in the last 90 days comes back from what we already hold, nothing spent; pass
 // force to buy it again. Same rule as POST /v2/people/:id/enrich.
-import { recordObservations, recomputeClaim, rescoreCompanyMembers, listSignals, getIcpScorer } from '@nous/core';
+import { recordObservations, recomputeClaim, rescoreCompanyMembers, listSignals, getIcpScorer } from '@useroothq/core';
 import { getApolloEnrichmentKey, getProspeoEnrichmentKey, PROSPEO_BASE, prospeoHeaders } from './enrichment.mjs';
 import { fetchOrg, normKeywords } from './companyFirmographics.mjs';
 
@@ -140,7 +140,7 @@ export async function enrichCompanyEntity(supabase, workspaceId, entityId, { for
     catch (e) { console.warn('[company enrich] recompute', p, e.message); }
   }
 
-  // The company's people inherit this: re-score them on Nous's scorecard. A workspace that scores
+  // The company's people inherit this: re-score them on Root's scorecard. A workspace that scores
   // with its own model is skipped inside (GET-586); its scorer reads the new facts on its next run.
   let rescored = 0;
   try {

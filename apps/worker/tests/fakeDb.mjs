@@ -1,10 +1,11 @@
 // A small in-memory stand-in for the Supabase client, for tests that need to see what a code path
-// WRITES. Selects filter the seeded rows (eq / in / is / neq / not / gte / lt / like are applied,
+// WRITES. Selects filter the seeded rows (eq / in / is / neq / not / gt / gte / lt / like are applied,
 // ordering and column lists are ignored); inserts, upserts, updates and deletes are applied to the
-// tables and also recorded in `writes`. rpc() answers { data: null }. Not a database: just enough
-// to compare two runs of the same ingest.
+// tables and also recorded in `writes`. rpc() answers { data: null }, unless a handler is passed
+// for that function name: `fakeDb(seed, { rpc: { name: (args, tables) => data } })`. Not a
+// database: just enough to compare two runs of the same ingest.
 
-export function fakeDb(seed = {}) {
+export function fakeDb(seed = {}, { rpc = {} } = {}) {
   const tables = Object.fromEntries(Object.entries(seed).map(([k, v]) => [k, v.map((r) => ({ ...r }))]));
   const writes = [];
   let nextId = 1;
@@ -29,11 +30,13 @@ export function fakeDb(seed = {}) {
       in(c, vs) { filters.push((r) => vs.includes(r[c])); return q; },
       is(c, v) { filters.push((r) => (r[c] ?? null) === v); return q; },
       not(c, o, v) { if (o === 'is') filters.push((r) => (r[c] ?? null) !== v); return q; },
+      gt(c, v) { filters.push((r) => r[c] > v); return q; },
       gte(c, v) { filters.push((r) => r[c] >= v); return q; },
       lt(c, v) { filters.push((r) => r[c] < v); return q; },
       lte(c, v) { filters.push((r) => r[c] <= v); return q; },
       like(c, p) { const re = likeRe(p); filters.push((r) => re.test(String(r[c] ?? ''))); return q; },
       ilike(c, p) { const re = new RegExp(likeRe(p).source, 'i'); filters.push((r) => re.test(String(r[c] ?? ''))); return q; },
+      overlaps(c, vs) { filters.push((r) => Array.isArray(r[c]) && r[c].some((x) => vs.includes(x))); return q; },
       or() { return q; },
       order() { return q; },
       range() { return q; },
@@ -92,6 +95,10 @@ export function fakeDb(seed = {}) {
     tables,
     writes,
     from: (t) => builder(t),
-    rpc: async () => ({ data: null, error: null }),
+    rpc: async (name, args) => {
+      if (!rpc[name]) return { data: null, error: null };
+      writes.push({ rpc: name, args });
+      return { data: await rpc[name](args ?? {}, tables), error: null };
+    },
   };
 }

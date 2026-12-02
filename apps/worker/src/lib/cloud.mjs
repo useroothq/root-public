@@ -1,6 +1,6 @@
 // The one door between the public worker and the Workspace (Cloud) layer — GET-754.
 //
-// Everything that only runs on app.opennous.cloud lives under src/cloud/. The open-source
+// Everything that only runs on app.useroothq.com lives under src/cloud/. The open-source
 // export is this repo minus those folders, so nothing outside src/cloud/ imports from it
 // (scripts/check-cloud-imports.mjs enforces that). This file is the only place that reaches
 // in, and it checks the folder exists first: without it, loadCloud() resolves to null and the

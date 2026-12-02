@@ -1,7 +1,8 @@
+import { requestBook, inBook } from '../../lib/visibility.mjs';
 import { Router } from 'express';
-import { getSupabaseClient, listFlags, setFlagStatus, getWorkspaceMemberNames } from '@nous/core';
+import { getSupabaseClient, listFlags, setFlagStatus, getWorkspaceMemberNames } from '@useroothq/core';
 import { verifySupabaseAuth } from '../../middleware/supabaseAuth.mjs';
-import { isWorkspaceMember } from '../../lib/authz.mjs';
+import { isWorkspaceMember, canWrite } from '../../lib/authz.mjs';
 
 export const flagsApiRouter = Router();
 
@@ -18,7 +19,8 @@ flagsApiRouter.get('/', verifySupabaseAuth, async (req, res) => {
       return res.status(403).json({ error: 'forbidden' });
     }
 
-    const flags = await listFlags(supabase, workspaceId, { statuses: ['open'], limit: 100 });
+    const book = await requestBook(supabase, workspaceId, req);
+    const flags = (await listFlags(supabase, workspaceId, { statuses: ['open'], limit: 100 })).filter(f => inBook(book, f.entity_id));
     const entityIds = [...new Set(flags.map(f => f.entity_id))];
     let companyById = new Map();
     if (entityIds.length) {
@@ -53,7 +55,7 @@ flagsApiRouter.patch('/:id', verifySupabaseAuth, async (req, res) => {
     }
     const { data: flag } = await supabase.from('flags').select('workspace_id').eq('id', id).maybeSingle();
     if (!flag) return res.status(404).json({ error: 'not_found' });
-    if (!(await isWorkspaceMember(supabase, flag.workspace_id, req.internalUserId))) {
+    if (!(await canWrite(supabase, flag.workspace_id, req.internalUserId))) {
       return res.status(403).json({ error: 'forbidden' });
     }
     const updated = await setFlagStatus(supabase, id, status, { snoozedUntil: snoozedUntil ?? null });

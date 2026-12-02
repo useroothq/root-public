@@ -153,7 +153,7 @@ export default function MemberSetup() {
   return (
     <div className="min-h-screen w-full bg-muted/30 flex items-center justify-center p-6">
       <div className="w-full max-w-[560px] rounded-2xl border border-border bg-background p-7 shadow-sm">
-        <p className="text-[11px] font-semibold uppercase tracking-wide text-primary">Welcome to {teamName}</p>
+        <p className="text-[11px] font-semibold uppercase tracking-wide text-brand-ink">Welcome to {teamName}</p>
         <h1 className="mt-1 text-[19px] font-bold text-foreground">Two quick steps to make it yours</h1>
         <p className="mt-1.5 text-[13px] text-muted-foreground/90">
           Your team's workspace is already set up, so you're skipping the heavy part. Connect your own accounts so your
@@ -193,8 +193,8 @@ export default function MemberSetup() {
         </div>
 
         <div className="mt-6 flex items-center justify-between">
-          <button onClick={() => navigate("/accounts")} className="text-[12px] text-muted-foreground/70 hover:text-foreground">Skip for now</button>
-          <Button onClick={() => navigate("/accounts")} className="h-9 rounded-lg bg-primary px-4 text-[13px] text-primary-foreground hover:bg-primary/90">
+          <button onClick={() => navigate("/companies")} className="text-[12px] text-muted-foreground/70 hover:text-foreground">Skip for now</button>
+          <Button onClick={() => navigate("/companies")} className="h-9 rounded-lg bg-primary px-4 text-[13px] text-primary-foreground hover:bg-primary/90">
             Go to workspace <ArrowRight className="ml-1.5 h-3.5 w-3.5" />
           </Button>
         </div>

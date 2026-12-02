@@ -5,7 +5,7 @@
 // render in the human contact UI (which only shows activities + note.*/signal.*
 // claims). owner_kind tags whose commitment it is — yours vs the prospect's.
 
-import { recordObservation, extractDuePhrase, resolveDuePhrase, dueDateAgreeingWith, getWorkspaceTimezone, writesTasks } from '@nous/core';
+import { recordObservation, extractDuePhrase, resolveDuePhrase, dueDateAgreeingWith, getWorkspaceTimezone, writesTasks } from '@useroothq/core';
 import { createMessage, messageText } from '../lib/llm.mjs';
 import { meterLLM } from './meterLLM.mjs';
 
@@ -174,7 +174,7 @@ export async function recordActionItems(supabase, { workspaceId, entityId, conta
   const modelPhrases = await extractDuePhrasesWithModel(items, { occurredAt, workspaceId, supabase });
   // The workspace's own timezone (cached ~5 min in core) — the meeting's "within
   // 2 weeks" resolves against the founder's calendar, not the server's. Falls
-  // back to NOUS_DEFAULT_TIMEZONE / UTC inside resolveDuePhrase when unset.
+  // back to ROOT_DEFAULT_TIMEZONE / UTC inside resolveDuePhrase when unset.
   const timeZone = await getWorkspaceTimezone(supabase, workspaceId).catch(() => undefined);
   let recorded = 0;
   for (let i = 0; i < items.length; i++) {

@@ -24,8 +24,9 @@ import {
   ARCHIVAL_AFTER_DAYS, writesTasks, resolveDuePhrase, dueDateAgreeingWith, getWorkspaceTimezone, recordObservation,
   emptyTaskProvenance, provenanceFromModel, dealForTask, companyOfContact,
   isAutoNotification, AUTO_NOTIFICATION_REASON, notACommitment, saveAboutUsClaims,
-} from '@nous/core';
-import { ownModelActive } from '@nous/core';
+} from '@useroothq/core';
+import { ownModelActive, roomPlan, groupCriteria } from '@useroothq/core';
+import { routeCall } from '../signals/relationship.mjs';
 import { read, parseArray, acceptsArray } from './read.mjs';
 import { theirSideOf, sideBlocks, groundQuote } from './grounding.mjs';
 import { renderThread, lastAt } from './emailThreads.mjs';
@@ -37,6 +38,7 @@ import { saveOurSideFacts } from '../signals/ourSide.mjs';
 import { CauseLedger, saveCauseLinks } from '../signals/causeLinks.mjs';
 import { meterLLM } from '../utils/meterLLM.mjs';
 import { loadOurSide, tidyFactContent } from '../signals/extractionText.mjs';
+import { writeSourceMentions, writeTeamMentions } from '../memory/sourceMentions.mjs';   // memory (GET-1152)
 
 const DAY = 86_400_000;
 
@@ -440,7 +442,7 @@ export async function readGmailThread({ supabase, workspaceId, thread, dryRun = 
   // read. For threads already read before tasks carried provenance (GET-400) — one read each
   // instead of re-buying the claims and insights that are already on the graph and fine.
   commitmentsOnly = false,
-}) {
+}, deps = {}) {
   const sourceRef = threadSourceRef(thread);
   const text = renderThread(thread);
   const treatment = threadTreatment(thread, now);
@@ -479,8 +481,21 @@ export async function readGmailThread({ supabase, workspaceId, thread, dryRun = 
   const ourSide = await loadOurSide(supabase, workspaceId, { activityId: ourFirst?.id ?? null, text });
   const ourName = ourSide?.ownerName || ourSide?.companyName || 'our team';
 
+  // WHO THE THREAD IS WITH (GET-1147), read from the thread itself before anything is extracted.
+  // A friend's thread keeps only their news, a teammate's is ours (no buyer facts, no insights), a
+  // candidate's gets no insights. No verdict (paused, filing only, or a failed read) reads as before.
+  const people = [{ contactId, name: contact.name, company: contact.company ?? null }];
+  const ourNames = [ourSide?.ownerName].filter(Boolean);
+  const routed = commitmentsOnly ? null : await (deps.route ?? routeCall)({ supabase, workspaceId, participants: people, ourNames,
+    transcript: text, title: thread.subject ?? null, occurredAt: lastAt(thread), sourceRef, dryRun });
+  const plan = routed ? roomPlan({ participants: people, verdict: routed.verdict, groups: routed.groups, ourNames }) : null;
+  const group = plan ? plan.readers[0]?.group ?? null : null;
+  const unread = !!plan && !group;   // ours, or a group that reads nothing
+
   // Claims. The model reads the whole thread; a claim may only rest on their side of it.
-  const out = commitmentsOnly ? { facts: [], offered: 0, grounded: 0 } : await extractFactsFromText({
+  const out = commitmentsOnly || unread ? { facts: [], offered: 0, grounded: 0 } : await extractFactsFromText({
+    // Held to who they are (GET-1147); no group reads everything, as before.
+    group, decisions: !!plan?.decisions, criteria: group ? groupCriteria(group, { decisions: !!plan?.decisions }) : '',
     contactName: contact.name,
     company: contact.company,
     type: 'email_thread',
@@ -502,6 +517,9 @@ export async function readGmailThread({ supabase, workspaceId, thread, dryRun = 
     // cannot approve, and the whole staged-batch approach rests on approving it.
     onCall: (msg) => meterLLM(supabase, workspaceId, 'signal-extraction', msg),
   });
+  // memory (GET-1152): a thread with only our own team on it reads no facts, but its mentions are kept.
+  if (!commitmentsOnly && plan?.teamOnly) writeTeamMentions({ supabase, workspaceId, text, type: 'email_thread', source: SOURCE, sourceRef, messages: thread.messages, participants: thread.externalIds.map(contactId => ({ contactId })), ourNames: plan.ourNames, occurredAt: lastAt(thread), dryRun }).catch(err => console.warn('[MEMORY_MENTIONS_ERROR]', err?.message ?? err));
+  else if (!commitmentsOnly) writeSourceMentions({ supabase, workspaceId, answers: out.calls, text, type: 'email_thread', source: SOURCE, sourceRef, messages: thread.messages, participants: thread.externalIds.map(contactId => ({ contactId })), ourNames: [ourSide?.ownerName].filter(Boolean), occurredAt: lastAt(thread), dryRun }).catch(err => console.warn('[MEMORY_MENTIONS_ERROR]', err?.message ?? err));   // memory (GET-1152)
 
   const kept = out.facts.map(f => ({
     ...f,
@@ -544,7 +562,7 @@ export async function readGmailThread({ supabase, workspaceId, thread, dryRun = 
   // Failure is caught and counted as zero, so a thread never loses its claims to a slow insight.
   let insights = 0;
   let insightStatus = null;
-  if (!dryRun && !commitmentsOnly) {
+  if (!dryRun && !commitmentsOnly && !unread && (!plan || plan.insights)) {
     insights = await extractCallInsights({
       onResult: (r) => { insightStatus = r; },
       supabase, workspaceId,

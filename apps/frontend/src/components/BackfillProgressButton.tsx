@@ -1,29 +1,24 @@
 // The backfill, top right next to Get started (GET-549): a thin bar and a percentage while it
 // reads, "History in" for a day after. Click it for the detail — the bar, what has been read, and
-// the backfill credits spent against the plan's allowance.
-import { useEffect, useState } from "react";
+// the usage the backfill spent this period (GET-1447: nothing on a connected subscription).
+import { useState } from "react";
 import { Check } from "lucide-react";
-import { useAuth } from "@/contexts/AuthContext";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Bar, useBackfillPreview } from "@/pages/GetStarted";
+import { appLocale } from "@/i18n/languages";
+import { useT } from "@/i18n";
+import { useBillingState } from "@/hooks/useBilling";
+import { usd } from "@/lib/billingModel";
 
-const apiUrl = import.meta.env.VITE_API_URL ?? "";
-const num = (n: number) => n.toLocaleString("en-US");
+const num = (n: number) => n.toLocaleString(appLocale("en-US"));
 
 export function BackfillProgressButton() {
-  const { session, userData } = useAuth();
-  const token = session?.access_token ?? "";
-  const workspaceId = userData?.workspace?.id ?? "";
+  const t = useT();
   const { p } = useBackfillPreview(15_000);
   const [open, setOpen] = useState(false);
-  const [credits, setCredits] = useState<{ used: number; allowance: number | null } | null>(null);
-
-  // The credits come from the billing state, which already counts the backfill apart (GET-515).
-  useEffect(() => {
-    if (!open || !token) return;
-    fetch(`${apiUrl}/api/billing/state${workspaceId ? `?workspace_id=${encodeURIComponent(workspaceId)}` : ""}`, { headers: { Authorization: `Bearer ${token}` } })
-      .then((r) => (r.ok ? r.json() : null)).then((d) => setCredits(d?.aiCredits?.backfill ?? null)).catch(() => {});
-  }, [open, token, workspaceId, p?.progress?.read]);
+  // The backfill's share of usage, from the billing state (GET-1447).
+  const billing = useBillingState(open).data;
+  const spent = billing ? billing.usage.byCategory.backfill ?? 0 : null;
 
   if (!p || (p.state !== "running" && p.state !== "done")) return null;
   // "History in" is a moment, not a fixture: gone 30 minutes after this person's backfill finished (GET-571).
@@ -35,10 +30,10 @@ export function BackfillProgressButton() {
       <button onClick={() => setOpen(true)}
         className="inline-flex h-8 items-center gap-2 rounded-full border border-border bg-background px-3.5 text-[12.5px] text-foreground shadow-sm transition-colors hover:bg-muted/40">
         {p.state === "done" ? (
-          <><Check className="h-3.5 w-3.5 text-emerald-600" /> History in</>
+          <><Check className="h-3.5 w-3.5 text-emerald-600" /> {t("shell.backfill.historyIn")}</>
         ) : (
           <>
-            Backfill
+            {t("shell.backfill.title")}
             <span className="block h-1 w-14 overflow-hidden rounded-full bg-muted">
               <span className="block h-full rounded-full bg-foreground/80 transition-all duration-700" style={{ width: `${Math.max(4, pct)}%` }} />
             </span>
@@ -48,25 +43,25 @@ export function BackfillProgressButton() {
       </button>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="max-w-[380px] gap-0 p-5">
-          <DialogTitle className="text-[15px] font-semibold tracking-tight">Backfill</DialogTitle>
+          <DialogTitle className="text-[15px] font-semibold tracking-tight">{t("shell.backfill.title")}</DialogTitle>
           <div className="mt-4 mb-2 flex items-baseline justify-between text-[13px]">
             <span className="text-muted-foreground">
-              {p.state === "done" ? "Done" : p.progress?.phase === "reading" ? "Reading" : "Pulling in history"} · last {p.window_days === 30 ? "30 days" : "3 months"}
+              {p.state === "done" ? t("common.done") : p.progress?.phase === "reading" ? t("shell.backfill.readingPhase") : t("shell.backfill.pulling")} · {p.window_days === 30 ? t("shell.backfill.last30") : t("shell.backfill.last3m")}
             </span>
             <span className="tabular-nums text-foreground">{pct}%</span>
           </div>
           <Bar pct={pct} />
           <dl className="mt-5 space-y-2 text-[13px]">
             <div className="flex justify-between">
-              <dt className="text-muted-foreground">Conversations read</dt>
+              <dt className="text-muted-foreground">{t("shell.backfill.conversationsRead")}</dt>
               <dd className="tabular-nums text-foreground">
-                {num(p.progress?.read ?? 0)}{p.progress?.to_read ? <span className="text-muted-foreground"> of {num(p.progress.to_read)}</span> : null}
+                {num(p.progress?.read ?? 0)}{p.progress?.to_read ? <span className="text-muted-foreground"> {t("shell.backfill.of", { n: num(p.progress.to_read) })}</span> : null}
               </dd>
             </div>
             <div className="flex justify-between">
-              <dt className="text-muted-foreground">Backfill credits used</dt>
+              <dt className="text-muted-foreground">{t("shell.backfill.creditsUsed")}</dt>
               <dd className="tabular-nums text-foreground">
-                {credits ? <>{num(credits.used)}{credits.allowance != null && <span className="text-muted-foreground"> of {num(credits.allowance)}</span>}</> : "—"}
+                {spent == null ? "—" : billing?.aiSource === "subscription" ? t("settings.billing.onSubscription") : usd(spent)}
               </dd>
             </div>
           </dl>

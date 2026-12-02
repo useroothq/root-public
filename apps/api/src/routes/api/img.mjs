@@ -13,11 +13,16 @@ const ALLOWED = [
   /(^|\.)ggpht\.com$/i,
 ];
 
+// Branding's "From website" (GET-1231): the website favicon the app already shows as the workspace
+// logo (lib/externalImages faviconUrl), read same-origin so it can be stored and its colours read.
+// Exactly that one endpoint, not the rest of google.com.
+export const isSiteLogo = (u) => u.hostname === 'www.google.com' && u.pathname === '/s2/favicons';
+
 imgProxyRouter.get('/', async (req, res) => {
   const raw = String(req.query.url || '');
   let u;
   try { u = new URL(raw); } catch { return res.status(400).end(); }
-  if (u.protocol !== 'https:' || !ALLOWED.some((rx) => rx.test(u.hostname))) return res.status(403).end();
+  if (u.protocol !== 'https:' || !(ALLOWED.some((rx) => rx.test(u.hostname)) || isSiteLogo(u))) return res.status(403).end();
   try {
     const r = await fetch(u.toString(), {
       headers: {

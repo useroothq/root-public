@@ -4,7 +4,7 @@
 // All other events are update-only.
 
 import { createHash } from 'crypto';
-import { getSupabaseClient, upsertCampaignMessage, replySignalToSentiment } from '@nous/core';
+import { getSupabaseClient, upsertCampaignMessage, replySignalToSentiment } from '@useroothq/core';
 import { logActivity } from '../../utils/activity.mjs';
 import { resolveContact } from '../../utils/resolveContact.mjs';
 import { enqueueForRetry } from '../../utils/webhookInbox.mjs';

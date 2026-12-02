@@ -5,15 +5,17 @@ import { cn } from "@/lib/utils";
 
 // The real logo of every system we can pull from — you should recognise where a
 // fact came from before you've read a word of it. Falls back to a lucide glyph
-// for the things that have no brand (an import, a manual note, Nous itself).
+// for the things that have no brand (an import, a manual note, Root itself).
 export const SYSTEM_LOGOS: Record<string, string> = {
   Gmail:      "/provider-logos/gmail.svg",
   Calendar:   "/provider-logos/google.svg",
   LinkedIn:   "/provider-logos/linkedin.png",
   Slack:      "/provider-logos/slack.svg",
+  WhatsApp:   "/provider-logos/whatsapp.svg",
   Fireflies:  "/provider-logos/fireflies.svg",
   Fathom:     "/provider-logos/fathom.svg",
   Granola:    "/provider-logos/granola.svg",
+  "Wispr Flow": "/provider-logos/wispr.png",
   Fellow:     "/provider-logos/fellow.png",
   RingCentral: "/provider-logos/ringcentral.svg",
   PostHog:    "/provider-logos/posthog.svg",
@@ -32,10 +34,10 @@ export const SYSTEM_LOGOS: Record<string, string> = {
   "Cal.com":  "/provider-logos/cal_com.svg",
   Notion:     "/provider-logos/notion.svg",
   Airtable:   "/provider-logos/airtable.svg",
-  // Nous derived it rather than observing it — our own mark. Use the current
-  // brand logo the app chrome uses (/nous-logo.svg), not the old exported mark.
-  Nous:       "/nous-logo.svg",
-  Agent:      "/nous-logo.svg",
+  // Root derived it rather than observing it — our own mark. Use the current
+  // brand logo the app chrome uses (/root-mark.svg; /root-logo.svg stays for old links), not the old exported mark.
+  Root:  "/root-mark.svg",
+  Agent:      "/root-mark.svg",
 };
 
 const SYSTEM_GLYPHS: Record<string, { icon: typeof Mail; color: string }> = {
@@ -50,10 +52,11 @@ const SYSTEM_GLYPHS: Record<string, { icon: typeof Mail; color: string }> = {
 // Inferred from the system; a good-enough default that makes the panel read the
 // way a person would say where a fact came from.
 const EVIDENCE_KIND: Record<string, string> = {
-  Fireflies: "Call", Fathom: "Call", Granola: "Call", Fellow: "Call", RingCentral: "Phone call",
+  Fireflies: "Call", Fathom: "Call", Granola: "Call", "Wispr Flow": "Call", Fellow: "Call", RingCentral: "Phone call",
   Gmail: "Email",
   LinkedIn: "LinkedIn message",
   Slack: "Slack message",
+  WhatsApp: "WhatsApp message",
   Calendar: "Meeting",
   HubSpot: "CRM record", Salesforce: "CRM record", Attio: "CRM record",
   Pipedrive: "CRM record", Close: "CRM record",
@@ -61,7 +64,7 @@ const EVIDENCE_KIND: Record<string, string> = {
   HeyReach: "Campaign", Lemlist: "Campaign", RB2B: "Website visit",
   Calendly: "Booking", "Cal.com": "Booking",
   Notion: "Note", Airtable: "Record",
-  Nous: "Recorded by Nous", Agent: "Recorded by Nous",
+  Root: "Recorded by Root", Agent: "Recorded by Root",
   Import: "Imported", CSV: "Imported", Manual: "Manual note", System: "System",
 };
 export const evidenceKind = (system: string) => EVIDENCE_KIND[system] ?? system;
@@ -71,10 +74,10 @@ export function SystemMark({ system, className = "h-3.5 w-3.5" }: { system: stri
   const logo = SYSTEM_LOGOS[system];
   if (logo) return <img src={logo} alt="" className={cn(className, "object-contain")} />;
   // An import, a manual note, or a CSV keeps its own glyph. Everything else with
-  // no upstream logo (Onboarding, a recorded foundation, anything Nous derived
-  // itself) is ours — show the Nous mark, never a blank circle.
+  // no upstream logo (Onboarding, a recorded foundation, anything Root derived
+  // itself) is ours — show the Root mark, never a blank circle.
   const glyph = SYSTEM_GLYPHS[system];
-  if (!glyph) return <img src="/nous-logo.svg" alt="" className={cn(className, "object-contain")} />;
+  if (!glyph) return <img src="/root-mark.svg" alt="" className={cn(className, "object-contain")} />;
   const { icon: Icon, color } = glyph;
   return <Icon className={cn(className, color)} />;
 }

@@ -17,7 +17,7 @@ import { syncGmailConnection } from './gmailSync.mjs';
 import { syncCalendarConnection } from './calendarSync.mjs';
 import { isNativeGoogle } from '../utils/googleNative.mjs';
 import { nativeConnections } from '../utils/googleClient.mjs';
-import { logActivity as coreLogActivity, replySignalToSentiment, isSyncOnly } from '@nous/core';
+import { logActivity as coreLogActivity, replySignalToSentiment, isSyncOnly, syncOnlyStore, normalizeLevelPlanId } from '@useroothq/core';
 import { classifyReplySignal } from '../signals/replySentiment.mjs';
 import { extractAfterActivity } from '../signals/index.mjs';
 // The Fireflies backfill REPLAYS each recent transcript through the same handler the
@@ -27,6 +27,7 @@ import { extractAfterActivity } from '../signals/index.mjs';
 import { reprocessFireflies, firefliesBodyFromTranscript, FIREFLIES_TRANSCRIPT_FIELDS } from '../webhooks/handlers/fireflies.mjs';
 import { reprocessFathom } from '../webhooks/handlers/fathom.mjs';
 import { replayGranolaHistory } from '../pollers/granola.mjs';
+import { replayWisprHistory } from '../pollers/wispr.mjs';
 import { isSelfHosted } from '../lib/cloud.mjs';
 
 // The worker's decrypt THROWS on a bad/foreign-key credential; the API's crypto.mjs
@@ -178,13 +179,13 @@ export async function appOwnsHistoryBackfill(supabase, workspaceId) {
     if (!ws?.team_id) return true;
     const { data: sub } = await supabase.from('subscriptions').select('plan_id, status').eq('team_id', ws.team_id).maybeSingle();
     const dead = sub && (sub.status === 'canceled' || sub.status === 'incomplete_expired' || sub.status === 'past_due');
-    const planId = (!sub || dead) ? 'free' : (sub.plan_id || 'free');
-    if (planId === 'api') return false;   // API plan → the agent backfills; the app does not
+    // A metered plan (every level but Enterprise, GET-1445) → the agent backfills; the app does not.
+    if (!dead && sub && normalizeLevelPlanId(sub.plan_id) && normalizeLevelPlanId(sub.plan_id) !== 'enterprise') return false;
 
     // The plan is the wrong axis on its own.
     //
     // A CUSTOM-plan workspace that also runs the revenue plugin used to get BOTH backfills:
-    // this server-side pull AND the plugin's /opennous:backfill over the same tools and the
+    // this server-side pull AND the plugin's /root:backfill over the same tools and the
     // same window. Double extraction, double credit burn, and the server extractor is the
     // weaker of the two (no full transcript, no per-person attribution). The plan never said
     // anything about it because a plugin seat is not a plan, it is a choice a user makes.
@@ -238,8 +239,9 @@ export async function historySyncOnly(supabase, workspaceId) {
     if (!ws?.team_id) return false;
     const { data: sub } = await supabase.from('subscriptions').select('plan_id, status').eq('team_id', ws.team_id).maybeSingle();
     const dead = sub && (sub.status === 'canceled' || sub.status === 'incomplete_expired');
-    const planId = String((!sub || dead) ? 'api' : (sub.plan_id ?? 'api')).toLowerCase();
-    return planId !== 'custom' && planId !== 'enterprise' && planId !== 'headless' && planId !== 'workspace';
+    // Only Enterprise has its history read on us (GET-1445): on every level a backfill is paid from
+    // usage or run on the team's own Claude or Codex subscription.
+    return (!sub || dead) ? true : normalizeLevelPlanId(sub.plan_id) !== 'enterprise';
   } catch {
     return false;
   }
@@ -327,14 +329,15 @@ const GMAIL_MAX_MSGS_PER_CHUNK = 3000; // pagination safety cap per chunk
  * window. It files mail against everyone already in the graph rather than a contact list, so the
  * count comes back unattributed. Throws when the read fails, so the lane says failed.
  */
-async function scanGmailComposio(supabase, gmailConn, contacts = []) {
+async function scanGmailComposio(supabase, gmailConn, contacts = [], onProgress = null) {
   const days = cutoffMs() ? Math.max(1, Math.ceil((Date.now() - cutoffMs()) / 86_400_000)) : 90;
   // Only the people being backfilled (GET-557). With nobody to look for there is nothing to file,
   // except on a sync, which finds the people in the mailbox's own conversations (GET-1087).
-  const addresses = contacts.map(c => c.email).filter(Boolean);
   const discover = isSyncOnly();
+  // Whoever the calendar just found is searched for too: their mail is why they matter.
+  const addresses = [...new Set([...contacts.map(c => c.email).filter(Boolean), ...(syncOnlyStore()?.discovered.keys() ?? [])])];
   if (!addresses.length && !discover) { const none = new Map(); none.unattributed = 0; return none; }
-  const r = await syncGmailConnection(supabase, gmailConn, { days, addresses, discover });
+  const r = await syncGmailConnection(supabase, gmailConn, { days, addresses, discover, onProgress });
   if (!r?.ok) throw new Error(`composio gmail read failed: ${r?.error || 'unknown'}`);
   console.log(`[ENRICH_GMAIL_COMPOSIO] connection=${gmailConn.id} ${days}d: ${r.fetched} messages, ${r.logged} filed`);
   const counts = new Map();
@@ -342,16 +345,35 @@ async function scanGmailComposio(supabase, gmailConn, contacts = []) {
   return counts;
 }
 
-async function scanGmailBulk(supabase, workspaceId, contacts, gmailConn) {
+/**
+ * Every mailbox in turn, counts added up. One that fails doesn't cost the others their read: it
+ * fails the lane once they've all had their turn, so the run still isn't marked complete.
+ */
+export async function scanMailboxes(conns, scan) {
+  const total = new Map();
+  total.unattributed = 0;
+  let failure = null;
+  for (const [i, conn] of conns.entries()) {
+    try {
+      const counts = await scan(conn, i);
+      for (const [id, n] of counts) total.set(id, (total.get(id) || 0) + n);
+      total.unattributed += counts.unattributed || 0;
+    } catch (e) { failure ??= e; console.error(`[ENRICH_GMAIL_BULK] connection=${conn.id}`, e?.message || e); }
+  }
+  if (failure) throw failure;
+  return total;
+}
+
+async function scanGmailBulk(supabase, workspaceId, contacts, gmailConn, onProgress = null) {
   // A COMPOSIO MAILBOX HAS NO TOKEN OF OURS (GET-552). Gmail connects through Composio now, and
   // Composio holds the Google grant — so the refresh below found no refresh_token, called the
   // connection revoked, flagged it for re-auth and read nothing. Every new customer's Gmail
   // history was skipped this way. Read it the way the 30-minute scan does instead: the same
   // mailbox read, over the backfill's window, filed through the same ingestGmail.
-  if (gmailConn.managed_by === 'composio') return scanGmailComposio(supabase, gmailConn, contacts);
+  if (gmailConn.managed_by === 'composio') return scanGmailComposio(supabase, gmailConn, contacts, onProgress);
   // A mailbox connected with the install's own Google OAuth app (GET-765, self-host) takes the
   // same read: the mailbox scan files through ingestGmail, so history lands exactly as live mail.
-  if (isNativeGoogle(gmailConn)) return scanGmailComposio(supabase, gmailConn, contacts);
+  if (isNativeGoogle(gmailConn)) return scanGmailComposio(supabase, gmailConn, contacts, onProgress);
 
   const withEmail = contacts.filter(c => c.email);
   const counts = new Map(withEmail.map(c => [c.id, 0]));
@@ -406,7 +428,12 @@ async function scanGmailBulk(supabase, workspaceId, contacts, gmailConn) {
     }
 
     // 2) Fetch each unique thread once (metadata), map participants → contacts, log.
+    let threadsDone = 0;
+    onProgress?.({ done: 0, total: threadIds.size, unit: 'conversations' });
     await pool([...threadIds], GMAIL_THREAD_CONCURRENCY, async (threadId) => {
+      try { await fileThread(threadId); } finally { onProgress?.({ done: ++threadsDone, total: threadIds.size, unit: 'conversations' }); }
+    });
+    async function fileThread(threadId) {
       let t;
       try {
         t = await gmail.users.threads.get({
@@ -480,7 +507,7 @@ async function scanGmailBulk(supabase, workspaceId, contacts, gmailConn) {
           if (r) counts.set(c.id, (counts.get(c.id) || 0) + 1);
         }
       }
-    });
+    }
 
     const total = [...counts.values()].reduce((a, b) => a + b, 0);
     console.log(`[ENRICH_GMAIL_BULK] ${withEmail.length} contacts, ${threadIds.size} threads, ${total} logged`);
@@ -541,10 +568,13 @@ async function calendarConnections(supabase, workspaceId) {
   return [...(data || []), ...native].filter(connectionInScope);
 }
 
-async function scanGoogleCalendarBulk(supabase, workspaceId, calendarConns) {
+async function scanGoogleCalendarBulk(supabase, workspaceId, calendarConns, onProgress = null) {
   // The reconcile logs per person itself; the enrichment job's per-contact tally stays empty.
-  for (const conn of calendarConns) {
-    const r = await syncCalendarConnection(supabase, conn, { lookbackDays: calendarLookbackDays(cutoffMs(), { syncOnly: isSyncOnly() }) });
+  for (const [i, conn] of calendarConns.entries()) {
+    const r = await syncCalendarConnection(supabase, conn, {
+      lookbackDays: calendarLookbackDays(cutoffMs(), { syncOnly: isSyncOnly() }),
+      onProgress: onProgress && ((p) => onProgress({ ...p, part: i, parts: calendarConns.length })),
+    });
     console.log(`[ENRICH_GOOGLE_CALENDAR_BULK] connection=${conn.id} ok=${r.ok} logged=${r.logged ?? 0}${r.error ? ` err=${r.error}` : ''}`);
   }
   return new Map();
@@ -552,17 +582,36 @@ async function scanGoogleCalendarBulk(supabase, workspaceId, calendarConns) {
 
 // ── Connection loader ─────────────────────────────────────────────────────────
 
+const MAIL_OR_CALENDAR = new Set(['gmail_oauth', 'gmail', 'google_calendar']);
+const NOTETAKERS = ['fireflies', 'fathom', 'granola', 'wispr'];
+
+/**
+ * What a sync started by connecting one tool reads (GET-1087): that tool, not the workspace again.
+ * The newest mailbox of several. Mail or a calendar can name people a notetaker's meetings could not
+ * place, so those are read again too: free, and dedup keeps them from filing twice. Pure.
+ */
+export function connectionsForSync(connections, provider) {
+  if (!provider) return connections;
+  const keep = new Set([provider, ...(MAIL_OR_CALENDAR.has(provider) ? NOTETAKERS : [])]);
+  const out = Object.fromEntries(Object.entries(connections).filter(([name]) => keep.has(name)));
+  if (provider === 'gmail_oauth' && connections.gmail_mailboxes?.length) out.gmail_mailboxes = connections.gmail_mailboxes.slice(-1);
+  return out;
+}
+
 async function getWorkspaceConnections(supabase, workspaceId) {
   const { data: conns } = await supabase
     .from('workflow_provider_connections')
     .select('id, workspace_id, owner_user_id, account_email, managed_by, composio_connection_id, encrypted_credentials, workflow_providers!inner(name)')
     .eq('workspace_id', workspaceId)
-    .eq('is_verified', true);
+    .eq('is_verified', true)
+    .order('created_at', { ascending: true });
 
   const map = {};
   for (const conn of (conns || []).filter(connectionInScope)) {
     const name = conn.workflow_providers?.name;
     if (name) map[name] = conn;
+    // One person can hold several mailboxes (GET-1087): the map keeps one, the sync reads them all.
+    if (name === 'gmail_oauth') (map.gmail_mailboxes ??= []).push(conn);
   }
 
   const { data: liConn } = await supabase
@@ -1316,7 +1365,7 @@ async function scanFirefliesBulk(supabase, workspaceId, contacts, apiKey) {
 // stop at the first page that reaches back past the window; 40 pages is the counter's own cap.
 const FIREFLIES_REPLAY_PAGES = 40;
 
-async function scanFirefliesReplay(supabase, workspaceId, apiKey) {
+async function scanFirefliesReplay(supabase, workspaceId, apiKey, onProgress = null) {
   const transcripts = [];
   try {
     for (let page = 0; page < FIREFLIES_REPLAY_PAGES; page++) {
@@ -1341,7 +1390,8 @@ async function scanFirefliesReplay(supabase, workspaceId, apiKey) {
       if (_beforeBackfillCutoff(ts[ts.length - 1]?.date)) break;
     }
 
-    let touched = 0;
+    let touched = 0, replayed = 0;
+    onProgress?.({ done: 0, total: transcripts.length });
     // Hydrated body → reprocessFireflies skips its per-transcript fetch. Extraction still
     // runs (LLM), but only for transcripts that resolve to a contact we hold.
     await pool(transcripts, 3, async (t) => {
@@ -1353,6 +1403,7 @@ async function scanFirefliesReplay(supabase, workspaceId, apiKey) {
         const r = await reprocessFireflies(supabase, workspaceId, body, { onceOnly: true });
         if (r?.logged) touched += r.logged;
       } catch (e) { console.warn('[ENRICH_FIREFLIES_REPLAY]', t.id, e?.message || e); }
+      finally { onProgress?.({ done: ++replayed, total: transcripts.length }); }
     });
     console.log(`[ENRICH_FIREFLIES_REPLAY] ${transcripts.length} transcripts (hydrated, one API call per 50), ${touched} contact-meetings logged`);
     return touched;
@@ -1552,6 +1603,41 @@ const LANES = {
   linkedin:  2,
 };
 
+/**
+ * HOW FAR THE RUN IS, PER SOURCE (GET-1196). The Syncing pop-up shows a percent, and a percent needs
+ * a total. Each source this run reads is one part: pending, running, then done or failed. While it
+ * runs, a source that knows how much it has to file says so: the messages a mailbox read listed,
+ * the events a calendar listed, the meetings a notetaker listed, the people a per-contact lane works
+ * through. `part` of `parts` is which connection of several (two mailboxes are two halves of Gmail).
+ * A source with no known total (a cursor it pages through) says only running, never a guess.
+ * Written beside the lanes as state.progress, independent of contacts: a discovery run has none.
+ * A step never moves a source backwards. Pure (no I/O); the heartbeat persists it.
+ */
+export function runProgressTracker(connected) {
+  const sources = {};
+  for (const [source, on] of Object.entries(connected ?? {})) if (on) sources[source] = { status: 'pending' };
+  const share = (s) => (s.total > 0 ? ((s.part ?? 0) + Math.min(s.done, s.total) / s.total) / (s.parts || 1) : 0);
+  return {
+    sources,
+    start(source) {
+      const s = sources[source];
+      if (s && s.status === 'pending') s.status = 'running';
+    },
+    step(source, { done, total, unit = null, part = 0, parts = 1 }) {
+      const s = sources[source];
+      if (!s || s.status === 'done' || s.status === 'failed') return;
+      if (!(Number(total) > 0) || !(Number(done) >= 0)) return;
+      const next = { status: 'running', done: Math.min(Number(done), Number(total)), total: Number(total), unit, part, parts: Math.max(1, parts) };
+      if (share(next) < share(s)) return;
+      sources[source] = next;
+    },
+    finish(source, failed = false) {
+      const s = sources[source];
+      if (s) sources[source] = { ...s, status: failed ? 'failed' : 'done', ...(s.total > 0 ? { done: s.total } : {}) };
+    },
+  };
+}
+
 // Write the in-memory job snapshot through to the DB row (created by the API on
 // enqueue) so progress survives a worker restart / the 10-min in-memory cleanup. An
 // UPDATE, not an upsert — it must never clobber the queue columns (status,
@@ -1566,11 +1652,14 @@ async function persistJob(supabase, jobId, done = false) {
     // progress writes add the contacts beside them instead of replacing them.
     if (job._stateMeta === undefined) {
       const { data } = await supabase.from('contact_enrichment_jobs').select('state').eq('job_id', jobId).maybeSingle();
-      const { contacts: _drop, ...meta } = data?.state ?? {};
+      const { contacts: _drop, progress: _old, ...meta } = data?.state ?? {};
       job._stateMeta = meta;
     }
+    const progress = job.progress ? { sources: job.progress.sources } : undefined;
     await supabase.from('contact_enrichment_jobs')
-      .update({ state: { ...job._stateMeta, contacts: job.contacts }, done: done || job.done, updated_at: new Date().toISOString() })
+      // While it runs, the heartbeat also renews the claim (GET-1476): a sync longer than the stale
+      // lock (20 minutes) was otherwise claimed again by another worker and run twice.
+      .update({ state: { ...job._stateMeta, contacts: job.contacts, ...(progress ? { progress } : {}) }, done: done || job.done, updated_at: new Date().toISOString(), ...(done || job.done ? {} : { locked_at: new Date().toISOString() }) })
       .eq('job_id', jobId);
   } catch { /* best-effort */ }
 }
@@ -1673,11 +1762,13 @@ async function enrichOneRun(supabase, workspaceId, input, jobId, opts) {
   console.log(`[ENRICH] Starting: ${contacts.length} contacts in ${workspaceId}${allowEmpty && !contacts.length ? ' (discovery run — the notetaker replay creates them)' : ''}`);
   if (!contacts.length && !allowEmpty) return { enriched: 0, activitiesLogged: 0 };
 
-  const connections = await getWorkspaceConnections(supabase, workspaceId);
+  const onlyProvider = syncOnlyStore()?.onlyProvider ?? null;
+  const connections = connectionsForSync(await getWorkspaceConnections(supabase, workspaceId), onlyProvider);
 
   // Resolve credentials once
   const gmailConn      = connections.gmail_oauth || null;
-  const calendarConns  = await calendarConnections(supabase, workspaceId);
+  const gmailConns     = connections.gmail_mailboxes ?? [];
+  const calendarConns  = onlyProvider && onlyProvider !== 'google_calendar' ? [] : await calendarConnections(supabase, workspaceId);
   const smtpConn       = connections.smtp        || null;
   const instantlyKey   = connections.instantly?.encrypted_credentials?.api_key
     ? decrypt(connections.instantly.encrypted_credentials.api_key) : null;
@@ -1699,31 +1790,36 @@ async function enrichOneRun(supabase, workspaceId, input, jobId, opts) {
   }
 
   // Initialise job progress state
+  const connected = {
+    gmail:           !!gmailConn,
+    google_calendar: calendarConns.length > 0,
+    smtp:      !!smtpConn,
+    linkedin:  !!connections.linkedin?.account_id,
+    instantly: !!instantlyKey,
+    fireflies: !!firefliesKey,
+    fathom:    !!fathomKey,
+    granola:   !!connections.granola,
+    wispr:     !!connections.wispr,
+    calendly:  !!calendlyPat && !!calendlyUserUri,
+    cal_com:   !!calComPat,
+  };
+  const progress = runProgressTracker(connected);
   if (jobId) {
-    const makeSource = (connected) => ({ status: connected ? 'pending' : 'skipped', count: 0 });
+    const makeSource = (on) => ({ status: on ? 'pending' : 'skipped', count: 0 });
     enrichmentJobs.set(jobId, {
       contacts: contacts.map(c => ({
         id:    c.id,
         name:  [c.first_name, c.last_name].filter(Boolean).join(' ') || c.email,
         email: c.email,
-        sources: {
-          gmail:           makeSource(!!gmailConn),
-          google_calendar: makeSource(calendarConns.length > 0),
-          smtp:      makeSource(!!smtpConn),
-          linkedin:  makeSource(!!connections.linkedin?.account_id),
-          instantly: makeSource(!!instantlyKey),
-          fireflies: makeSource(!!firefliesKey),
-          fathom:    makeSource(!!fathomKey),
-          granola:   makeSource(!!connections.granola),
-          calendly:  makeSource(!!calendlyPat && !!calendlyUserUri),
-          cal_com:   makeSource(!!calComPat),
-        },
+        sources: Object.fromEntries(Object.entries(connected).map(([s, on]) => [s, makeSource(on)])),
       })),
+      progress,
       done: false,
     });
-    // Long enough to outlast a big run (the LinkedIn lane is the slow tail). The DB
-    // row is the durable copy the API reads once this is gone.
-    setTimeout(() => enrichmentJobs.delete(jobId), 30 * 60 * 1000);
+    // Dropped when the run ends (below). This is only the backstop for a run that dies without
+    // finishing (GET-1476): at 30 minutes it cut the progress of every long sync, whose bar then
+    // stood still while the work went on.
+    setTimeout(() => enrichmentJobs.delete(jobId), 12 * 60 * 60 * 1000);
   }
 
   const setSource = (contactId, source, status, count = 0) => {
@@ -1760,9 +1856,11 @@ async function enrichOneRun(supabase, workspaceId, input, jobId, opts) {
     const runBulk = async (source, enabled, fn) => {
       if (!enabled) return;
       for (const c of contacts) setSource(c.id, source, 'scanning');
+      progress.start(source);
       let counts = new Map();
       let failed = false;
       try { counts = await fn(); } catch (e) { failed = true; failedSources.add(source); console.error(`[ENRICH_${source.toUpperCase()}_BULK]`, e?.message || e); }
+      progress.finish(source, failed);
       for (const c of contacts) {
         const n = counts.get(c.id) || 0;
         setSource(c.id, source, failed ? 'failed' : 'done', n);
@@ -1777,15 +1875,19 @@ async function enrichOneRun(supabase, workspaceId, input, jobId, opts) {
     // LinkedIn/Unipile is per-attendee and rate-limited — smallest lane + fetchRetry backoff.)
     const runLane = async (source, enabled, laneSize, scan) => {
       if (!enabled) return;
+      progress.start(source);
+      let scanned = 0;
       await pool(contacts, laneSize, async (contact) => {
         setSource(contact.id, source, 'scanning');
         let n = 0;
         let failed = false;
         try { n = await scan(contact); } catch (e) { failed = true; failedSources.add(source); console.error(`[ENRICH_${source.toUpperCase()}]`, e?.message || e); }
         setSource(contact.id, source, failed ? 'failed' : 'done', n);
+        progress.step(source, { done: ++scanned, total: contacts.length, unit: 'people' });
         logScanEvent(contact, source, n);
         totalActivities += n;
       });
+      progress.finish(source);
     };
 
     // ── The order of the tiers below is identity, not tidiness ───────────────
@@ -1806,10 +1908,15 @@ async function enrichOneRun(supabase, workspaceId, input, jobId, opts) {
       c => scanInstantly(supabase, workspaceId, c, instantlyKey));
     await guard('outbound');
 
-    await runBulk('gmail', !!gmailConn, () => scanGmailBulk(supabase, workspaceId, contacts, gmailConn));
+    // A sync goes the other way round: the calendar names people, and the mail sweep looks for them.
+    const scanCalendar = () => runBulk('google_calendar', calendarConns.length > 0, () => scanGoogleCalendarBulk(supabase, workspaceId, calendarConns,
+      (p) => progress.step('google_calendar', { ...p, unit: 'events' })));
+    if (syncOnly) await scanCalendar();
+    await runBulk('gmail', gmailConns.length > 0, () => scanMailboxes(gmailConns, (conn, i) => scanGmailBulk(supabase, workspaceId, contacts, conn,
+      (p) => progress.step('gmail', { unit: 'emails', ...p, part: i, parts: gmailConns.length }))));
     await runBulk('smtp',  !!smtpConn,  () => scanImapBulk(supabase, workspaceId, contacts, smtpConn));
     // Calendar before Fireflies: its bookings feed Fireflies co-attendance matching.
-    await runBulk('google_calendar', calendarConns.length > 0, () => scanGoogleCalendarBulk(supabase, workspaceId, calendarConns));
+    if (!syncOnly) await scanCalendar();
     // Fathom runs the REPLAY path too (transcript fetch + identity resolution +
     // create-missing + transcript docs + claim extraction → intent), not a bulk map —
     // reprocessFathom resolves contacts itself, so there's no per-contact count up front.
@@ -1817,9 +1924,11 @@ async function enrichOneRun(supabase, workspaceId, input, jobId, opts) {
 
     if (fathomKey) {
       for (const c of contacts) setSource(c.id, 'fathom', 'scanning');
+      progress.start('fathom');
       await persist();
       const touched = await scanFathomReplay(supabase, workspaceId, fathomKey);
       for (const c of contacts) setSource(c.id, 'fathom', 'done', 0);
+      progress.finish('fathom');
       totalActivities += touched;
       await persist();
     }
@@ -1831,9 +1940,12 @@ async function enrichOneRun(supabase, workspaceId, input, jobId, opts) {
     await guard('fathom');
     if (firefliesKey) {
       for (const c of contacts) setSource(c.id, 'fireflies', 'scanning');
+      progress.start('fireflies');
       await persist();
-      const touched = await scanFirefliesReplay(supabase, workspaceId, firefliesKey);
+      const touched = await scanFirefliesReplay(supabase, workspaceId, firefliesKey,
+        (p) => progress.step('fireflies', { ...p, unit: 'meetings' }));
       for (const c of contacts) setSource(c.id, 'fireflies', 'done', 0);
+      progress.finish('fireflies');
       totalActivities += touched;
       await persist();
     }
@@ -1853,15 +1965,33 @@ async function enrichOneRun(supabase, workspaceId, input, jobId, opts) {
     await guard('fireflies');
     if (connections.granola) {
       for (const c of contacts) setSource(c.id, 'granola', 'scanning');
+      progress.start('granola');
       await persist();
-      const sinceIso = new Date(Date.now() - (windowDays ?? 90) * 86400000).toISOString();
+      // A sync passes no window: it takes its twelve months, like every other source (GET-1087).
+      const sinceIso = syncOnly ? new Date(cutoffMs()).toISOString() : new Date(Date.now() - (windowDays ?? 90) * 86400000).toISOString();
       const touched = await replayGranolaHistory(supabase, workspaceId, { sinceIso, guard });
       for (const c of contacts) setSource(c.id, 'granola', 'done', 0);
+      progress.finish('granola');
       totalActivities += touched;
       await persist();
     }
 
     await guard('granola');
+    // Wispr Flow's history (GET-1136), the same read as Granola's: no webhook, personal connections.
+    if (connections.wispr) {
+      for (const c of contacts) setSource(c.id, 'wispr', 'scanning');
+      progress.start('wispr');
+      await persist();
+      const sinceIso = syncOnly ? new Date(cutoffMs()).toISOString() : new Date(Date.now() - (windowDays ?? 90) * 86400000).toISOString();
+      const touched = await replayWisprHistory(supabase, workspaceId, { sinceIso, guard,
+        onProgress: (p) => progress.step('wispr', { ...p, unit: 'meetings' }) });
+      for (const c of contacts) setSource(c.id, 'wispr', 'done', 0);
+      progress.finish('wispr');
+      totalActivities += touched;
+      await persist();
+    }
+
+    await guard('wispr');
     // The URL lookup is a paid enrichment with a model behind it: never on a sync (GET-1087).
     if (connections.linkedin?.account_id && !syncOnly) {
       const needUrl = contacts.filter(c => c.email && !c.linkedin_url && !c.linkedin_member_id);
@@ -1945,6 +2075,8 @@ async function enrichOneRun(supabase, workspaceId, input, jobId, opts) {
     if (job) job.done = true;
   }
   await persist(true);
+  // The last state is written; the in-memory copy goes a little later (GET-1476).
+  if (jobId) setTimeout(() => enrichmentJobs.delete(jobId), 5 * 60 * 1000);
 
   console.log(`[ENRICH] Done: ${totalActivities} activities for ${contacts.length} contacts`);
   return { enriched: contacts.length, activitiesLogged: totalActivities, failedSources: [...failedSources] };

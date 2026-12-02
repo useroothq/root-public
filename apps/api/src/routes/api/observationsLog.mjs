@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { getSupabaseClient, redactObservationRowsForViewer, filterDerivedForViewer, isOurSideClaim } from '@nous/core';
+import { getSupabaseClient, redactObservationRowsForViewer, filterDerivedForViewer, isOurSideClaim } from '@useroothq/core';
 import { requestMessageViewer } from '../../lib/messagePrivacy.mjs';
 import { verifySupabaseAuth } from '../../middleware/supabaseAuth.mjs';
 import { ensureUserAndTeam, workspaceInTeam } from '../../lib/auth.mjs';
@@ -21,7 +21,7 @@ const HIDDEN_PROPS = [
 // Firmographic / contact-card fields that enrichment providers (prospeo, apollo,
 // findymail…) dump in bulk the moment a contact is created — a phone, a job title,
 // a city, a LinkedIn URL. They populate the profile card, but they are scaffolding,
-// not "what Nous learned about the deal," and at volume they bury the real intel.
+// not "what Root learned about the deal," and at volume they bury the real intel.
 // Kept out of this stream (they still live on the contact/company record).
 const ENRICHMENT_PROPS = [
   'phone', 'mobile', 'email', 'work_email', 'personal_email',
@@ -33,7 +33,7 @@ const ENRICHMENT_PROPS = [
 ];
 
 // Identity + mechanical-derivation fields: an entity's own name, and the pipeline
-// stage the engine derives from activity. These are how Nous keeps its records
+// stage the engine derives from activity. These are how Root keeps its records
 // wired together, not something it "learned about the deal." Out of the stream.
 const MECHANICAL_PROPS = [
   'first_name', 'last_name', 'full_name', 'name', 'display_name',
@@ -52,7 +52,7 @@ const NOISE_METHODS = new Set(['enrichment', 'mention', 'stage_derivation']);
 const isNoiseRow = (r) =>
   NOISE_SOURCES.has(String(r.source || '').toLowerCase()) || NOISE_METHODS.has(String(r.method || '').toLowerCase());
 
-// The derived-intel layer we fold in from the CLAIMS table: what Nous CONCLUDED
+// The derived-intel layer we fold in from the CLAIMS table: what Root CONCLUDED
 // from raw data (a pain point from a meeting, an intent read, a deal-health call),
 // not a raw field. These are entity-scoped, carry confidence + freshness, and are
 // deduped out of the raw observation rows so we don't show intent twice. Action
@@ -109,7 +109,7 @@ function shortLabel(v) {
 }
 
 // GET /api/workspace/observations
-// The human-readable "what did Nous learn" stream for the Activity page: raw
+// The human-readable "what did Root learn" stream for the Activity page: raw
 // observation facts (entity · property · value · confidence · source) AND the
 // derived intel claims (pains, signals, intent, deal health), one time-ordered
 // feed, entity names resolved. Workspace-private with the same team guard as the
@@ -219,7 +219,7 @@ observationsLogRouter.get('/', verifySupabaseAuth, async (req, res) => {
           entity_id: c.entity_id,
           property: CATEGORY_LABEL[cat] || cat.replace(/_/g, ' '),
           value: shortLabel(v.content ?? v),
-          source: c.epistemic_class || 'nous',
+          source: c.epistemic_class || 'root',
           method: 'derived',
           source_confidence: conf,
           freshness: c.freshness || null,
@@ -233,7 +233,7 @@ observationsLogRouter.get('/', verifySupabaseAuth, async (req, res) => {
         entity_id: c.entity_id,
         property: intelLabel(c.property),
         value: shortLabel(c.value),
-        source: c.epistemic_class || 'nous',
+        source: c.epistemic_class || 'root',
         method: 'derived',
         source_confidence: conf,
         freshness: c.freshness || null,

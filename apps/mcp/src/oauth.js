@@ -24,7 +24,7 @@ export function publicOrigin(req) {
       || (/^(localhost|127\.0\.0\.1)(:|$)/.test(host) ? "http" : "https");
     return `${proto}://${host}`;
   }
-  return "https://mcp.opennous.cloud";
+  return "https://mcp.useroothq.com";
 }
 
 export function issuer() {
@@ -32,7 +32,7 @@ export function issuer() {
   if (process.env.API_DOMAIN) return `https://${process.env.API_DOMAIN}`;
   // API_URL is often the in-cluster http://api:3000, which clients can't reach.
   if (process.env.API_URL?.startsWith("https://")) return strip(process.env.API_URL);
-  return "https://api.opennous.cloud";
+  return "https://api.useroothq.com";
 }
 
 export const PROTECTED_RESOURCE_PATHS = [
@@ -45,10 +45,10 @@ export function protectedResourceMetadata(req) {
   return {
     resource: `${publicOrigin(req)}/mcp`,
     authorization_servers: [issuer()],
-    scopes_supported: ["nous"],
+    scopes_supported: ["root"],
     bearer_methods_supported: ["header"],
-    resource_name: "OpenNous",
-    resource_documentation: "https://docs.opennous.cloud/mcp",
+    resource_name: "Root",
+    resource_documentation: "https://docs.useroothq.com/mcp",
   };
 }
 

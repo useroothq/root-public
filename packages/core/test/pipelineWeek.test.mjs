@@ -204,7 +204,7 @@ test('join cuts a long line to the limit but the money is the whole line', () =>
 
 // ── dealsAtRisk ─────────────────────────────────────────────────────────────────────────────
 
-test('at risk, the Pipeline page\'s rule: known activity 9+ days old, or a Nous health under 50 when the row has one', () => {
+test('at risk, the Pipeline page\'s rule: known activity 9+ days old, or a Root health under 50 when the row has one', () => {
   const t = Date.parse('2026-10-02T12:00:00Z');
   const ago = (d) => new Date(t - d * 86_400_000).toISOString();
   const open = [

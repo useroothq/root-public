@@ -6,7 +6,7 @@
 import { withoutLapsedTrials } from '../lib/trialGate.mjs';
 import { ImapFlow } from 'imapflow';
 import { simpleParser } from 'mailparser';
-import { getSupabaseClient, messageBodyText } from '@nous/core';
+import { getSupabaseClient, messageBodyText } from '@useroothq/core';
 import { logActivity } from '../utils/activity.mjs';
 import { decrypt } from '../utils/encryption.mjs';
 

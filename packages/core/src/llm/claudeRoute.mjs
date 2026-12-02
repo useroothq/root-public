@@ -60,7 +60,7 @@ export function claudeClientOptions({ env = process.env, headers = null } = {}) 
     return { provider, options: {
       // apiKey must be null, not absent: the SDK would read ANTHROPIC_API_KEY and send it as x-api-key.
       apiKey: null, authToken: openRouterKey(env), baseURL: OPENROUTER_MESSAGES_BASE,
-      defaultHeaders: { 'X-Title': 'opennous' },
+      defaultHeaders: { 'X-Title': 'root' },
     } };
   }
   if (provider === 'anthropic') {

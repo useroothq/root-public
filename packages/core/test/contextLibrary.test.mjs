@@ -5,6 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   listContextLibrary, createContextFile, updateContextFile, deleteContextFile, loadContextFile, listContextVersions, restoreContextVersion,
+  withUpdate, withUpdatesKept, UPDATES_HEADING,
 } from '../dist/context/library.mjs';
 
 const WS = 'ws-1';
@@ -76,4 +77,29 @@ test('open source: the About us file is one, shared, an admin\'s to choose', asy
   await assert.rejects(createContextFile(sb, WS, 'member', { title: 'About us', body: 'We sell Lumen.', kind: 'about' }), e => e.status === 403);
   const about = await createContextFile(sb, WS, 'owner', { title: 'About us', body: 'We sell Lumen.', kind: 'about' });
   assert.equal(about.kind, 'about'); assert.equal(about.visibility, 'workspace');
+});
+
+test('a workflow adds a dated entry under one heading and leaves the text alone (GET-1132)', () => {
+  const once = withUpdate('# Objections\n\nPrice.\n', { date: '2026-11-02', source: 'New objections', text: 'Timing.' });
+  assert.ok(once.startsWith('# Objections\n\nPrice.'));
+  assert.match(once, /## New from Workflows\n\n### 2026-11-02 · New objections\n\nTiming\./);
+  const twice = withUpdate(once, { date: '2026-11-03', source: 'New objections', text: 'Budget.' });
+  assert.equal(twice.split(UPDATES_HEADING).length, 2, 'one heading');
+  assert.ok(twice.indexOf('Timing.') < twice.indexOf('Budget.'));
+});
+
+test('a push keeps what workflows added, unless it already carries it (GET-1132)', () => {
+  const current = withUpdate('# Old', { date: '2026-11-02', source: 'R', text: 'Keep me.' });
+  assert.match(withUpdatesKept('# New', current), /^# New\n\n## New from Workflows[\s\S]*Keep me\./);
+  assert.equal(withUpdatesKept('# New', '# Old'), '# New');
+  const carried = `# New\n\n${UPDATES_HEADING}\n\nMine.`;
+  assert.equal(withUpdatesKept(carried, current), carried);
+});
+
+test('a document written under the old New from RevPlays heading keeps it (GET-1203)', () => {
+  const old = '# Objections\n\n## New from RevPlays\n\n### 2026-11-01 · R\n\nTiming.\n';
+  const next = withUpdate(old, { date: '2026-11-08', source: 'R', text: 'Budget.' });
+  assert.ok(!next.includes(UPDATES_HEADING), 'no second heading');
+  assert.ok(next.indexOf('Timing.') < next.indexOf('Budget.'));
+  assert.match(withUpdatesKept('# New', old), /^# New\n\n## New from RevPlays[\s\S]*Timing\./);
 });

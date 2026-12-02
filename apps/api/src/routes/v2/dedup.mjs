@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { getSupabaseClient, classifyIdentifiers } from '@nous/core';
+import { getSupabaseClient, classifyIdentifiers } from '@useroothq/core';
 
 export const dedupV2Router = Router();
 

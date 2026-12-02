@@ -8,7 +8,7 @@
 // folder exists first. Cloud code may import public code freely.
 //
 // This fails on any import/export-from/import()/require() whose target is inside a cloud
-// folder, from a file outside one — including core's, as '@nous/core/cloud' (the learned ICP
+// folder, from a file outside one — including core's, as '@useroothq/core/cloud' (the learned ICP
 // scorer, GET-754 slice 8; public core reaches it only through src/services/icpScorer.ts).
 // Frontend public code also may not import @clerk/* (the Clerk SDK is Cloud's).
 //
@@ -69,7 +69,7 @@ for (const file of sourceFiles()) {
     let target = null;
     if (spec.startsWith('.')) target = resolve(dirname(file), spec);
     else if (spec.startsWith('@/') && inFrontend) target = join(FRONTEND_SRC, spec.slice(2));
-    if ((target && isCloudPath(target)) || /^@nous\/core\/cloud(\/|$)/.test(spec)) {
+    if ((target && isCloudPath(target)) || /^@useroothq\/core\/cloud(\/|$)/.test(spec)) {
       violations.push(`${relative(root, file)} imports '${spec}' (cloud-only code)`);
     } else if (inFrontend && /^@clerk\//.test(spec)) {
       violations.push(`${relative(root, file)} imports '${spec}' (the Clerk SDK is Cloud-only; go through lib/cloud.ts)`);

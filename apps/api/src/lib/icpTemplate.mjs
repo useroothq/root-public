@@ -13,11 +13,11 @@
 //   Trigger signals      — the WHEN (feeds the decaying intent score, not fit).
 //   Anchors              — real named examples for the model to reason from.
 //
-// The <!-- nous:icp start/end --> markers are where export_icp_model writes the
+// The <!-- root:icp start/end --> markers are where export_icp_model writes the
 // LEARNED half back in (which signals actually predict a win, from closed-won/lost
 // deals) — see lib/icpModel.mjs renderIcpBlock(). The human writes ABOVE the block;
-// Nous owns everything inside it. So the file compounds: your definition on top,
-// what Nous learned underneath, one document.
+// Root owns everything inside it. So the file compounds: your definition on top,
+// what Root learned underneath, one document.
 //
 // Usage: onboarding/scaffold seeds a new context/icp.md from ICP_TEMPLATE, then the
 // agent fills each <!-- guidance --> with the workspace's real answers.
@@ -67,11 +67,11 @@ export const ICP_TEMPLATE = `# ICP — <one line: the single definition you scor
 <!-- The product/motion tag is applied AFTER scoring — scoring is one ocean; state
      your product mapping here if you have more than one offer. -->
 
-<!-- nous:icp start -->
-<!-- Managed by Nous from your closed-deal outcomes. Which signals actually predict a
+<!-- root:icp start -->
+<!-- Managed by Root from your closed-deal outcomes. Which signals actually predict a
      win — and by how much — is learned here and regenerated on each sync. Edit your
      ICP ABOVE this block, never inside it. -->
-<!-- nous:icp end -->
+<!-- root:icp end -->
 `;
 
 // The canonical sections a complete ICP file carries, keyed by slug with the

@@ -1,4 +1,4 @@
-import { NousPageLayout, Theme } from "@/components/NousPageLayout";
+import { RootPageLayout, Theme } from "@/components/RootPageLayout";
 import { legalEntity, legalAddress } from "@/config/legal";
 
 const S = {
@@ -24,9 +24,9 @@ function Li({ t, children }: { t: Theme; children: React.ReactNode }) {
 
 export default function CookiePolicy() {
   return (
-    <NousPageLayout
-      seoTitle="Cookie Policy | Nous"
-      seoDescription="Learn about how Nous uses cookies and similar technologies."
+    <RootPageLayout
+      seoTitle="Cookie Policy | Root"
+      seoDescription="Learn about how Root uses cookies and similar technologies."
     >
       {(t) => (
         <>
@@ -37,7 +37,7 @@ export default function CookiePolicy() {
           </div>
 
           <Section t={t} title="1. Introduction">
-            <p style={S.body(t)}>This Cookie Policy explains how Nous uses cookies and similar tracking technologies when you visit opennous.cloud and use our platform. By using the Service, you consent to the use of cookies in accordance with this policy.</p>
+            <p style={S.body(t)}>This Cookie Policy explains how Root uses cookies and similar tracking technologies when you visit useroothq.com and use our platform. By using the Service, you consent to the use of cookies in accordance with this policy.</p>
           </Section>
 
           <Section t={t} title="2. What Are Cookies?">
@@ -106,14 +106,14 @@ export default function CookiePolicy() {
 
           <Section t={t} title="8. Contact">
             <div style={{ fontFamily: "Inter, sans-serif", fontSize: "14px", color: t.muted, lineHeight: 1.9 }}>
-              <p><span style={{ color: t.text, fontFamily: "JetBrains Mono, monospace" }}>Nous</span> — {legalEntity.operatorName}</p>
+              <p><span style={{ color: t.text, fontFamily: "JetBrains Mono, monospace" }}>Root</span> — {legalEntity.operatorName}</p>
               <p>{legalAddress}</p>
               <p>Email: <a href={`mailto:${legalEntity.email}`} style={S.link(t)}>{legalEntity.email}</a></p>
-              <p>Web: <a href="https://opennous.cloud" style={S.link(t)}>opennous.cloud</a></p>
+              <p>Web: <a href="https://useroothq.com" style={S.link(t)}>useroothq.com</a></p>
             </div>
           </Section>
         </>
       )}
-    </NousPageLayout>
+    </RootPageLayout>
   );
 }

@@ -1,5 +1,5 @@
 // Canonical reply classifier — ONE Haiku pass that maps an inbound reply to the
-// canonical reply-signal taxonomy (@nous/core replySignals). This replaces the
+// canonical reply-signal taxonomy (@useroothq/core replySignals). This replaces the
 // old 3-way sentiment classifier here AND the separate outcome classifier that
 // lived in workers/leadReplies: ingest classifies once, and both the CRM
 // create-gate (via the derived sentiment) and the lead-graduation cron read the
@@ -11,7 +11,7 @@
 // Anthropic directly and returned null on every reply from the day the credit ran out. Callers treat null as "unclassified" — the CRM gate stays
 // closed and the lead is left for the next pass, so an outage never mislabels.
 
-import { isReplySignal, isSyncOnly } from '@nous/core';
+import { isReplySignal, isSyncOnly } from '@useroothq/core';
 import { createMessage, messageText } from '../lib/llm.mjs';
 import { meterLLM } from '../utils/meterLLM.mjs';
 
@@ -41,7 +41,7 @@ export function detectOptOut(body) {
  * @param {string|null|undefined} text  The reply body.
  * @param {object|null} [supabase]      Supabase client, for credit metering.
  * @param {string|null} [workspaceId]   Workspace to bill the model call to.
- * @returns {Promise<import('@nous/core').ReplySignal|null>}
+ * @returns {Promise<import('@useroothq/core').ReplySignal|null>}
  */
 export async function classifyReplySignal(text, supabase = null, workspaceId = null) {
   const body = (text || '').trim();

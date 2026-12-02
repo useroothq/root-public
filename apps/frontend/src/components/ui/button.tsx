@@ -14,7 +14,7 @@ const buttonVariants = cva(
         outline: "border border-input bg-card shadow-[0_1px_0_rgba(20,20,18,0.04)] hover:bg-hover",
         secondary: "bg-secondary text-secondary-foreground hover:bg-secondary/80",
         ghost: "text-ink-2 hover:bg-hover hover:text-foreground",
-        link: "text-primary underline-offset-4 hover:underline",
+        link: "text-brand-ink underline-offset-4 hover:underline",
       },
       size: {
         // Interface refresh sizes (GET-594): 32 / 28 / 36px, matching the canvas.
@@ -44,5 +44,9 @@ const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
   },
 );
 Button.displayName = "Button";
+
+/** A toolbar's secondary action (Filter, Options, a view picker), Attio's bordered button (GET-1644). */
+export const toolbarButtonCls =
+  "inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-lg border border-border bg-card px-2.5 text-[12.5px] font-medium text-ink-2 shadow-[0_1px_1px_rgba(16,24,40,0.04)] transition-colors duration-fast hover:bg-hover hover:text-foreground data-[state=open]:bg-hover [&_svg]:size-3.5 [&_svg]:shrink-0";
 
 export { Button, buttonVariants };

@@ -1,13 +1,14 @@
 // The small pieces the account page is built from: card and section chrome, the category tones
 // the Intel tab and the Overview's Intel preview share, and the two health badges.
 //
-// Two health numbers live on a customer's page and they are not the same claim. Nous account
+// Two health numbers live on a customer's page and they are not the same claim. Root account
 // health is ours (0-100, derived from the conversation). The CRM's customer health is the score the
-// customer's own CS team maintains; Nous reads it and never computes it. Every place one is drawn
+// customer's own CS team maintains; Root reads it and never computes it. Every place one is drawn
 // says whose it is in words: "Health 38" is ours, "HubSpot 91" is the CRM's.
 import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { crmName } from "@/lib/crm";
+import { appLocale } from "@/i18n/languages";
 
 /**
  * The record header's chip: one shape for every chip in the cluster (an owner, the customer
@@ -100,21 +101,21 @@ export function SectionHead({ title, meta, onAll, allLabel = "View all" }: { tit
 
 // Same cut-offs as RecordParts.bandOf, so the chip and the Deal Health read agree. Colour sits on
 // the number only, and only says something: healthy, needs attention, at risk.
-const nousTone = (s: number) => (s >= 70 ? "text-positive" : s >= 40 ? "text-warning" : "text-risk");
+const rootTone = (s: number) => (s >= 70 ? "text-positive" : s >= 40 ? "text-warning" : "text-risk");
 
-/** Nous health, ours: "Health 38", labelled in words, the weakest signal in the tooltip. */
-export function NousHealthBadge({ score, title, label = "Deal health" }: { score: number | null | undefined; title?: string; label?: string }) {
+/** Root health, ours: "Health 38", labelled in words, the weakest signal in the tooltip. */
+export function RootHealthBadge({ score, title, label = "Deal health" }: { score: number | null | undefined; title?: string; label?: string }) {
   if (score == null) return null;
   return (
     <span title={title} className={cn(CHIP, "cursor-help")}>
       <span className="text-muted-foreground/70">{label}</span>
-      <span className={cn("tabular-nums", nousTone(score))}>{Math.round(score)}</span>
+      <span className={cn("tabular-nums", rootTone(score))}>{Math.round(score)}</span>
     </span>
   );
 }
 
 /**
- * The account's Nous health as a full tag (GET-804): the band in words and the score, on a tint of
+ * The account's Root health as a full tag (GET-804): the band in words and the score, on a tint of
  * its state colour, so it reads at a glance where the outline chip did not. Green Healthy, amber
  * Needs attention, red At risk; the same cut-offs as the score's band.
  */
@@ -143,7 +144,7 @@ const crmTone = (h: number) => (h >= 70 ? "text-positive" : h >= 50 ? "text-warn
 export function CrmHealthBadge({ score }: { score: number | null }) {
   if (score == null || score <= 0) return null;
   return (
-    <span title={`${crmName()}'s own customer health: ${crmHealthWord(score)}. Nous reads it, never computes it.`}
+    <span title={`${crmName()}'s own customer health: ${crmHealthWord(score)}. Root reads it, never computes it.`}
       className={cn(CHIP, "cursor-help")}>
       <span className="text-muted-foreground/70">{crmName()}</span>
       <span className={cn("tabular-nums", crmTone(score))}>{Math.round(score)}</span>
@@ -163,7 +164,7 @@ export function updatedAgo(iso: string | null | undefined): string | null {
   if (hrs < 24) return `updated ${hrs}h ago`;
   const days = Math.round(hrs / 24);
   if (days < 30) return `updated ${days}d ago`;
-  return `updated ${new Date(t).toLocaleDateString("en-US", { month: "short", day: "numeric" })}`;
+  return `updated ${new Date(t).toLocaleDateString(appLocale("en-US"), { month: "short", day: "numeric" })}`;
 }
 
 /** Tone text for a health signal: good / warn / bad / unknown. */

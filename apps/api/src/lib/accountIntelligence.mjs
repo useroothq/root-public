@@ -2,9 +2,9 @@
 // before it writes, says or decides something about it. Shared by POST /v2/context (which the MCP's
 // get_context renders) and the in-app agent, so both read the same sections for the same account.
 //
-// The reader is @nous/core's intelligenceFor: null on an install with no Intelligence, and never
+// The reader is @useroothq/core's intelligenceFor: null on an install with no Intelligence, and never
 // throws. This only finds the account, and the cut the task wants.
-import { intelligenceFor } from '@nous/core';
+import { intelligenceFor } from '@useroothq/core';
 
 /** The intents that end in words for the buyer: they get the draft cut. Pure. */
 export function intelligencePurpose(intent) {

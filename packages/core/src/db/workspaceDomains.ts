@@ -11,17 +11,19 @@
 // somebody has to remember to fill in:
 //
 //   seats           — a member login on a corporate domain. One customer's owner is rowan@harborline.example.
-//   source accounts — the address a connected source authenticates as. Fellow's is nous@harborline.example.
+//   source accounts — the address a connected source authenticates as. Fellow's is root@harborline.example.
 //
 // A domain counts as ours only when TWO independent sources agree, or a person says so. One source
 // is a coincidence — a single freelancer seat on a client's domain would otherwise make that
-// client's whole staff "internal" and delete them from the pipeline.
+// client's whole staff "internal" and delete them from the pipeline. Two different tools signed in on
+// the domain are two sources (GET-1087): a founder on a Gmail login who connects their work inbox and
+// their work Slack has no seat on it, and Slack read every teammate as a stranger.
 //
 // Free mail is never a domain: gmail.com as "ours" would swallow half the graph. That is also why
 // the two admin seats on this workspace (a gmail and a gmx address) correctly contribute nothing.
 
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { isFreeEmailDomain, emailDomain } from '../utils/identity.js';
+import { isFreeEmailDomain, emailDomain, companyDomainFromEmail } from '../utils/identity.js';
 
 export type DomainSource = 'seat' | 'source_account' | 'manual';
 
@@ -29,6 +31,7 @@ export interface OwnDomainCandidate {
   domain: string;
   sources: DomainSource[];
   evidence: string[];       // the addresses that argued for it, for a human reading the decision
+  tools?: string[];         // which connected tools authenticate on it
 }
 
 // `emailDomain` comes from utils/identity: one rule for "the domain half of an address", already
@@ -46,11 +49,12 @@ export async function gatherOwnDomainEvidence(
   workspaceId: string,
 ): Promise<OwnDomainCandidate[]> {
   const byDomain = new Map<string, OwnDomainCandidate>();
-  const add = (email: string | null | undefined, source: DomainSource) => {
+  const add = (email: string | null | undefined, source: DomainSource, tool: string | null = null) => {
     const d = emailDomain(email);
     if (!d || isFreeEmailDomain(d)) return;
     const c = byDomain.get(d) ?? { domain: d, sources: [], evidence: [] };
     if (!c.sources.includes(source)) c.sources.push(source);
+    if (tool && !(c.tools ??= []).includes(tool)) c.tools.push(tool);
     const addr = String(email).toLowerCase().trim();
     if (!c.evidence.includes(addr)) c.evidence.push(addr);
     byDomain.set(d, c);
@@ -70,11 +74,12 @@ export async function gatherOwnDomainEvidence(
   //    company that pays for it, so the account it reports is the company's own.
   const { data: conns } = await supabase
     .from('workflow_provider_connections')
-    .select('account_email')
+    .select('account_email, workflow_providers(name)')
     .eq('workspace_id', workspaceId)
     .eq('is_verified', true);
-  for (const c of (conns ?? []) as { account_email?: string | null }[]) {
-    add(c.account_email, 'source_account');
+  for (const c of (conns ?? []) as { account_email?: string | null; workflow_providers?: { name?: string } | { name?: string }[] | null }[]) {
+    const p = Array.isArray(c.workflow_providers) ? c.workflow_providers[0] : c.workflow_providers;
+    add(c.account_email, 'source_account', toolFamily(p?.name));
   }
 
   return [...byDomain.values()];
@@ -88,7 +93,16 @@ export async function gatherOwnDomainEvidence(
  */
 export function qualifyingDomains(candidates: OwnDomainCandidate[]): OwnDomainCandidate[] {
   return (candidates ?? []).filter(c =>
-    c.sources.includes('manual') || new Set(c.sources).size >= 2);
+    c.sources.includes('manual') || new Set(c.sources).size >= 2 || new Set(c.tools ?? []).size >= 2);
+}
+
+/** One vendor's tools are one source: two Google sign-ins are the same account, not two witnesses. Pure. */
+export function toolFamily(provider: string | null | undefined): string | null {
+  const n = String(provider ?? '').toLowerCase();
+  if (!n) return null;
+  if (/^(gmail|google)/.test(n)) return 'google';
+  if (n.startsWith('slack')) return 'slack';
+  return n;
 }
 
 /** Record the qualifying domains. Idempotent: re-running merges sources rather than duplicating. */
@@ -205,4 +219,42 @@ export async function recogniseOwnPeople(
     catch { /* one bad row must not stop the rest */ }
   }
   return { candidates, qualifying, people, toMark, marked };
+}
+
+/** The company domain a website names, or null for none, a free-mail host or nonsense. Pure. */
+export function websiteDomain(website: string | null | undefined): string | null {
+  const raw = String(website ?? '').trim();
+  if (!raw) return null;
+  try {
+    const host = new URL(raw.includes('://') ? raw : `https://${raw}`).hostname.replace(/^www\./, '').toLowerCase();
+    const domain = companyDomainFromEmail(`identity@${host}`);
+    return domain && !isFreeEmailDomain(domain) ? domain : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The workspace's website is a person saying which domain is ours (GET-1087): saving it records the
+ * domain as `manual` for every reader — mail, calendar, meetings and Slack — and marks its people.
+ * A website changed to another domain takes `manual` off the old one; what other sources said stays.
+ */
+export async function adoptWebsiteDomain(
+  supabase: SupabaseClient,
+  workspaceId: string,
+  website: string | null | undefined,
+  previous: string | null | undefined,
+): Promise<string | null> {
+  const domain = websiteDomain(website);
+  const before = websiteDomain(previous);
+  if (before && before !== domain) {
+    const { data } = await supabase.from('workspace_own_domains').select('sources')
+      .eq('workspace_id', workspaceId).eq('domain', before).maybeSingle();
+    const rest = (((data as { sources?: string[] } | null)?.sources) ?? []).filter(s => s !== 'manual');
+    const q = supabase.from('workspace_own_domains');
+    if (rest.length) await q.update({ sources: rest, updated_at: new Date().toISOString() }).eq('workspace_id', workspaceId).eq('domain', before);
+    else await q.delete().eq('workspace_id', workspaceId).eq('domain', before);
+  }
+  if (domain) await recogniseOwnPeople(supabase, workspaceId, { confirm: domain });
+  return domain;
 }

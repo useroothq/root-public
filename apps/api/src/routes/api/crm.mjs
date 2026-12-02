@@ -2,8 +2,8 @@ import { Router } from 'express';
 import {
   getSupabaseClient, logActivity, syncCrmProvider,
   runHygieneForConfig, listHygieneProposals, countHygieneProposals, updateHygieneProposalStatus,
-  applyProposal, isApplyable, writePrimaryPipelineRef,
-} from '@nous/core';
+  applyProposal, isApplyable, writePrimaryPipelineRef, crmCursorAfterRun,
+} from '@useroothq/core';
 import { verifySupabaseAuth } from '../../middleware/supabaseAuth.mjs';
 
 // Both helpers moved to lib/connectIngest.mjs, which is now the single implementation of
@@ -301,9 +301,9 @@ crmRouter.post('/sync-config', verifySupabaseAuth, requireCrmSync, async (req, r
       connection_id:   connectionId,
       provider,
       auto_sync:       typeof autoSync       === 'boolean' ? autoSync       : (existing?.auto_sync       ?? false),
-      push_activities: typeof pushActivities === 'boolean' ? pushActivities : (existing?.push_activities ?? true),
+      push_activities: typeof pushActivities === 'boolean' ? pushActivities : (existing?.push_activities ?? false),
       // Create policy — only overwrite fields that were actually sent.
-      create_in_crm:          typeof createInCrm          === 'boolean' ? createInCrm          : (existing?.create_in_crm          ?? true),
+      create_in_crm:          typeof createInCrm          === 'boolean' ? createInCrm          : (existing?.create_in_crm          ?? false),
       create_trigger:         CREATE_TRIGGERS.includes(createTrigger)   ? createTrigger        : (existing?.create_trigger         ?? 'positive_reply_or_meeting'),
       create_require_icp_fit: typeof createRequireIcpFit  === 'boolean' ? createRequireIcpFit  : (existing?.create_require_icp_fit ?? true),
       create_icp_threshold:   Number.isFinite(createIcpThreshold)       ? Math.max(0, Math.min(100, Math.round(createIcpThreshold))) : (existing?.create_icp_threshold ?? 70),
@@ -322,104 +322,9 @@ crmRouter.post('/sync-config', verifySupabaseAuth, requireCrmSync, async (req, r
   }
 });
 
-// POST /api/crm/onboarding-sync  { workspaceId, provider }
-//
-// The wizard calls this right after a CRM connects. It sets up the sync config (so the
-// onboarding gate's data-source check flips immediately) and kicks off the first pull —
-// contacts, companies and deals — in the BACKGROUND, so connect returns instantly and the
-// records stream in while the user keeps going. When records land it enqueues the history
-// backfill (→ the revenue report). Only the v2-sync providers; Salesforce isn't supported
-// on this path yet.
-crmRouter.post('/onboarding-sync', verifySupabaseAuth, requireCrmSync, async (req, res) => {
-  try {
-    const supabase = getSupabaseClient();
-    const { workspaceId, provider } = req.body;
-    if (!workspaceId || !provider) return res.status(400).json({ error: 'workspaceId and provider required' });
-    if (!['hubspot', 'pipedrive', 'attio'].includes(provider)) {
-      return res.status(400).json({ error: 'unsupported_provider', message: `${provider} auto-sync isn't supported yet.` });
-    }
-
-    // Find the connection the user just made for this provider.
-    const { data: prov } = await supabase.from('workflow_providers').select('id').eq('name', provider).maybeSingle();
-    if (!prov?.id) return res.status(404).json({ error: 'unknown_provider' });
-    const { data: conn } = await supabase.from('workflow_provider_connections')
-      .select('id, encrypted_credentials')
-      .eq('workspace_id', workspaceId).eq('provider_id', prov.id)
-      .order('created_at', { ascending: false }).limit(1).maybeSingle();
-    if (!conn?.id) return res.status(404).json({ error: 'not_connected' });
-
-    // Ensure a sync config exists (this is what the onboarding data-source check reads, so
-    // it flips true the instant the CRM is connected — before the first pull finishes).
-    await supabase.from('crm_sync_configs').upsert({
-      workspace_id: workspaceId, connection_id: conn.id, provider,
-      auto_sync: true, updated_at: new Date().toISOString(),
-    }, { onConflict: 'workspace_id,provider' }).then(() => {}, () => {});
-
-    // Decrypt the token (same resolution as sync-now).
-    const creds = {};
-    for (const [k, v] of Object.entries(conn.encrypted_credentials || {})) creds[k] = decryptCred(v);
-    const firstCred = Object.values(creds).find(Boolean);
-    let token;
-    if (provider === 'hubspot')        token = creds.access_token || creds.api_key || firstCred;
-    else if (provider === 'pipedrive') token = creds.api_token || creds.api_key || firstCred;
-    else if (provider === 'attio')     token = creds.api_key || creds.access_token || firstCred;
-    if (!token) return res.status(400).json({ error: 'missing_credentials' });
-
-    // Fire-and-forget: pull contacts + companies + deals, then enqueue the backfill. The
-    // API is a long-running process, so this keeps running after the response is sent.
-    (async () => {
-      const startedAt = new Date().toISOString();
-      try {
-        // Stages first, so the board already speaks their language when the records land.
-        await adoptStagesAfterSync(supabase, workspaceId, provider, token, 'onboarding');
-        const result = await syncCrmProvider(supabase, workspaceId, provider, token, null);
-        // Same rule as sync-now: a run that hit the page cap resumes from the newest record
-        // it saw, never from "now" — otherwise the rest of the portal is skipped forever.
-        const cursorAt = !result.truncated?.length ? startedAt : (result.resumeFrom ?? null);
-        await supabase.from('crm_sync_configs').update({
-          ...(cursorAt ? { last_synced_at: cursorAt } : {}),
-          contacts_synced: result.contacts.inserted + result.companies.inserted,
-        }).eq('workspace_id', workspaceId).eq('provider', provider).then(() => {}, () => {});
-        // Which pipeline is "the pipeline" here, in its own write: the column arrives by a
-        // hand-applied migration, and naming an unknown one would reject the cursor update above.
-        await writePrimaryPipelineRef(supabase, workspaceId, provider, result.primaryPipelineRef);
-        // The CRM agent's cutover: the moment the first COMPLETE pull finished. Everything
-        // the CRM held before this is taken on trust; only activity after it is asked about.
-        // Stamped once (never moved by a later sync) and only on a clean, untruncated run.
-        if (!result.errors.length && !result.truncated?.length) {
-          await supabase.from('crm_sync_configs').update({ baseline_completed_at: new Date().toISOString() })
-            .eq('workspace_id', workspaceId).eq('provider', provider).is('baseline_completed_at', null)
-            .then(() => {}, () => {});   // column absent until the crm_agent migration is applied
-        }
-
-        const totalNew = result.contacts.inserted + result.companies.inserted + result.deals.inserted;
-        await supabase.from('workspace_system_log').insert({
-          workspace_id: workspaceId, source: provider,
-          event_type: result.errors.length ? 'sync_partial' : 'sync_complete',
-          summary: `Onboarding pull from ${provider}: ${totalNew} new (c:${result.contacts.fetched} co:${result.companies.fetched} d:${result.deals.fetched})`,
-          metadata: { trigger: 'onboarding', ...result },
-        }).then(() => {}, () => {});
-
-        trainFromSyncedDeals(supabase, workspaceId, result, 'onboarding').catch(() => {});
-        if (totalNew > 0) {
-          await enqueueWorkspaceHistoryBackfill(supabase, workspaceId, { reason: 'crm_onboarding_sync' });
-        }
-      } catch (e) {
-        console.error('[crm/onboarding-sync bg]', provider, e.message);
-        await supabase.from('workspace_system_log').insert({
-          workspace_id: workspaceId, source: provider, event_type: 'sync_failed',
-          summary: `${provider} onboarding sync failed — ${e.message}`,
-          metadata: { trigger: 'onboarding', error: e.message },
-        }).then(() => {}, () => {});
-      }
-    })();
-
-    return res.json({ ok: true, syncing: true });
-  } catch (err) {
-    console.error('[POST /api/crm/onboarding-sync]', err);
-    return res.status(500).json({ error: 'internal_error', message: err.message });
-  }
-});
+// POST /api/crm/onboarding-sync was removed (2026-11-17). Nothing called it since the onboarding wizard
+// went (connectIngest.mjs), and it ran an UNSCOPED pull: a second, wider way into the portal than the
+// connect. Connecting a CRM imports it (importFromCrm); Retry is POST /api/crm/import/retry.
 
 // ── CRM hygiene (propose-only) ───────────────────────────────────────────────
 
@@ -593,7 +498,7 @@ crmRouter.post('/sync-now', verifySupabaseAuth, requireCrmSync, async (req, res)
 
     let result;
     try {
-      result = await syncCrmProvider(supabase, workspaceId, provider, token, since);
+      result = await syncCrmProvider(supabase, workspaceId, provider, token, since, { trigger: 'manual' });
     } catch (err) {
       return res.status(502).json({ error: 'provider_fetch_failed', message: err.message });
     }
@@ -605,15 +510,13 @@ crmRouter.post('/sync-now', verifySupabaseAuth, requireCrmSync, async (req, res)
     // Advance the cursor only on a clean run — otherwise next call retries
     // the same window (no missed records). A run that hit the page cap resumes from the
     // newest record it saw rather than from "now", or holds the cursor if it can't say;
-    // see SyncRunResult.truncated in @nous/core.
+    // see SyncRunResult.truncated in @useroothq/core.
     const patch = {
       contacts_synced: (cfg.contacts_synced || 0) + result.contacts.inserted + result.companies.inserted,
       updated_at:      new Date().toISOString(),
     };
-    if (result.errors.length === 0) {
-      if (!result.truncated?.length) patch.last_synced_at = startedAt;
-      else if (result.resumeFrom)    patch.last_synced_at = result.resumeFrom;
-    }
+    const next = crmCursorAfterRun(result, startedAt, { since });
+    if (next) patch.last_synced_at = next;
     await supabase.from('crm_sync_configs').update(patch).eq('id', cfg.id);
     // Separate write, so an un-migrated column can never reject the sync cursor above.
     await writePrimaryPipelineRef(supabase, workspaceId, provider, result.primaryPipelineRef);
@@ -708,7 +611,7 @@ crmRouter.get('/records', verifySupabaseAuth, async (req, res) => {
   }
 });
 
-// POST /api/crm/import — import selected records into Nous contacts + log deal signals
+// POST /api/crm/import — import selected records into Root contacts + log deal signals
 crmRouter.post('/import', verifySupabaseAuth, requireCrmSync, async (req, res) => {
   try {
     const supabase = getSupabaseClient();

@@ -1,4 +1,4 @@
-// Nous deal health on every open deal row (2026-10-02).
+// Root deal health on every open deal row (2026-10-02).
 //
 // A deal's health was only ever computed when someone opened that one deal, so the lists that show
 // many deals at once (the Pipeline board, Home's "deals at risk", /api/companies/deals) had no number
@@ -18,7 +18,7 @@
 // What a run does not reach it reaches next run, with no cursor: never-scored and stalest deals go
 // first, so the order itself is the resume point.
 
-import { getSupabaseClient, dealHealthForAccount, logWorkerRun } from '@nous/core';
+import { getSupabaseClient, dealHealthForAccount, logWorkerRun } from '@useroothq/core';
 
 const envNum = (name, fallback) => {
   const n = Number(process.env[name]);

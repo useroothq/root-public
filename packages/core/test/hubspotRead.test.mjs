@@ -1,7 +1,7 @@
 // HubSpot · Read records (GET-773): a window of days against the one before, boiled down to the
 // rows with activity, so the AI step and Slack read a short exact table.
 //
-// Run: pnpm --filter @nous/core build && node --test packages/core/test/hubspotRead.test.mjs
+// Run: pnpm --filter @useroothq/core build && node --test packages/core/test/hubspotRead.test.mjs
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

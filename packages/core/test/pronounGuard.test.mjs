@@ -61,7 +61,7 @@ test('a pronoun inside a quoted span is the contact speaking, not the model', ()
 });
 
 test('first person plural is the workspace, never flagged', () => {
-  // "us"/"our"/"we" mean Nous or the seat's own company — legitimate in a claim.
+  // "us"/"our"/"we" mean Root or the seat's own company — legitimate in a claim.
   assert.equal(violatesPronounRule('Asked us to hold pricing until Q3'), false);
   assert.equal(violatesPronounRule('Sees our portal as the system of record'), false);
   assert.equal(violatesPronounRule('Wants we-do-it-for-them onboarding'), false);

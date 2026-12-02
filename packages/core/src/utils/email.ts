@@ -10,7 +10,7 @@
 // OSS/self-host build never sends as a founder's email. The cloud sets its own
 // RESEND_FROM_EMAIL / RESEND_REPLY_TO; self-hosters set theirs to a verified
 // domain. Reply-to falls back to the from address rather than a hardcoded inbox.
-const DEFAULT_FROM = process.env.RESEND_FROM_EMAIL || 'Nous <noreply@opennous.cloud>';
+const DEFAULT_FROM = process.env.RESEND_FROM_EMAIL || 'Root <noreply@useroothq.com>';
 const DEFAULT_REPLY_TO = process.env.RESEND_REPLY_TO || DEFAULT_FROM;
 
 export interface SendEmailParams {

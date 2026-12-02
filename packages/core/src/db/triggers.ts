@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { GITHUB_REPO_RE, CLAUDE_FIRE_URL_RE } from './webhookDeliveries.js';
 
-// Triggers — outbound webhooks. Nous tells the user's workflow ("n8n, Claude
+// Triggers — outbound webhooks. Root tells the user's workflow ("n8n, Claude
 // routine, custom backend") that something happened on the Account Record.
 //
 // V1 was interactions only: six thin events carrying a person snapshot. The
@@ -24,7 +24,7 @@ export const TRIGGER_EVENTS = [
   'deal.won',
   'deal.lost',
   'deal.stage_changed',
-  // ICP events (GET-588): any writer's score — Nous's own or a workspace's scorer via /v2/scores.
+  // ICP events (GET-588): any writer's score — Root's own or a workspace's scorer via /v2/scores.
   'icp.score_changed',
   'icp.tier_changed',
   // New people, batched hourly (GET-588): a backfill adds thousands at once, and one event each
@@ -54,6 +54,7 @@ export const TRIGGER_EVENTS = [
   'signal.product_qualified',
   'signal.seats_growing',
   'signal.account_activated',
+  'signal.market_mention',
   'signal.feature_requested',
   // Interpreted events (GET-950): what a signal or a quiet deal means for the account, with the
   // evidence and how sure we are. Never the action.
@@ -98,6 +99,7 @@ export const EVENT_CATALOG: { type: TriggerEvent; description: string; record: b
   { type: 'signal.product_qualified', record: true, description: '3 or more people at the account used the product in the last 30 days, after fewer than 3 the 30 days before: a product-qualified account. Read from PostHog once a day; once per account.' },
   { type: 'signal.seats_growing', record: true, description: 'More people at the account use the product: active users up by 2 or more and by half again against the 30 days before. Read from PostHog once a day; at most once a month per account.' },
   { type: 'signal.account_activated', record: true, description: 'The account has used every one of the workspace\'s key product events (2 or more), the last of them for the first time in the last 8 days. Read from PostHog once a day; once per account.' },
+  { type: 'signal.market_mention', record: true, description: 'A monitor workflow found the account named in a post outside (Reddit first). Carries the post\'s title, link, where it was posted, who posted it and the keyword it matched; once per post and account.' },
   { type: 'signal.feature_requested', record: true, description: 'A customer asked for a capability we do not have (a feature request heard in a call, email or Slack message). Carries what they asked for, the use case and their own words unless the message was private; once per request.' },
   { type: 'account.champion_left', record: true, description: 'A champion of the account left. Carries who left, who took over when someone was named, the quote it came from, and a confidence (high, medium or low) with the reason.' },
   { type: 'account.expansion_requested', record: true, description: 'A customer asked for more of a named product, in their words: the product, the quote, who said it and when.' },

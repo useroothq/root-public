@@ -1,5 +1,5 @@
 // Living files (GET-1039, GET-1044), what the Context sidebar's tree and the explorer share. The files
-// OpenNous keeps current; the API's /api/context/living-files. The gallery that lived here went with
+// Root keeps current; the API's /api/context/living-files. The gallery that lived here went with
 // Settings > Knowledge (GET-1082).
 
 // GET-1055: how far behind an enabled file is: items newer than the last one it read, cited items

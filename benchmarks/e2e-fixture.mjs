@@ -1,13 +1,13 @@
 // e2e-fixture.mjs
 //
-// End-to-end benchmark: loads synthetic observations into a REAL Nous workspace
+// End-to-end benchmark: loads synthetic observations into a REAL Root workspace
 // via POST /v2/observations + POST /v2/notes, reconciles identity via
 // POST /v2/accounts/merge (the agent-driven path), then reads back via
 // POST /v2/context and POST /v2/query and scores five epistemic metrics against
 // planted ground truth.
 //
 // This is the complement to fixture.mjs (which proves the VALUE of a resolved
-// graph). This file proves the CORRECTNESS of the Nous engine itself: given
+// graph). This file proves the CORRECTNESS of the Root engine itself: given
 // connector-grade messy input, do identity resolution, staleness detection,
 // contradiction handling, confidence ranking, and cross-account querying
 // actually work?
@@ -15,13 +15,13 @@
 // Usage (in Claude Code / VS Code terminal):
 //
 //   # Step 1: load observations + notes, then reconcile identity
-//   NOUS_API_URL=https://your-nous-instance.com NOUS_API_KEY=... node e2e-fixture.mjs --load
+//   ROOT_API_URL=https://your-root-instance.com ROOT_API_KEY=... node e2e-fixture.mjs --load
 //
-//   # Step 2: score what Nous produced
-//   NOUS_API_URL=https://your-nous-instance.com NOUS_API_KEY=... node e2e-fixture.mjs --score
+//   # Step 2: score what Root produced
+//   ROOT_API_URL=https://your-root-instance.com ROOT_API_KEY=... node e2e-fixture.mjs --score
 //
 //   # Step 3: full run (load + reconcile + score in one pass)
-//   NOUS_API_URL=https://your-nous-instance.com NOUS_API_KEY=... node e2e-fixture.mjs --run
+//   ROOT_API_URL=https://your-root-instance.com ROOT_API_KEY=... node e2e-fixture.mjs --run
 //
 //   # Dry run: validate payloads and ground truth without hitting the API
 //   node e2e-fixture.mjs --dry-run
@@ -176,7 +176,7 @@ export const GROUND_TRUTH_E2E = {
 // ---------------------------------------------------------------------------
 // OBSERVATION PAYLOADS — what we POST to /v2/observations.
 // Each payload is { focus, observations: [...] }.
-// The focus is the identifier Nous resolves to (or creates) an entity for.
+// The focus is the identifier Root resolves to (or creates) an entity for.
 // external_id values are stable so re-loading the fixture is idempotent.
 // ---------------------------------------------------------------------------
 
@@ -319,7 +319,7 @@ export const OBSERVATION_PAYLOADS = [
   },
 
   // New title: observed 5 days ago. This is the CURRENT fact.
-  // freshness should be 'fresh'. Nous must pick this over the older value.
+  // freshness should be 'fresh'. Root must pick this over the older value.
   {
     focus: 'james@globex.io',
     observations: [
@@ -774,7 +774,7 @@ export async function readFixture(apiUrl, apiKey) {
 }
 
 // ---------------------------------------------------------------------------
-// SCORER — grades Nous's output against GROUND_TRUTH_E2E.
+// SCORER — grades Root's output against GROUND_TRUTH_E2E.
 // Returns five metric scores + detailed breakdown per scenario.
 // ---------------------------------------------------------------------------
 
@@ -1077,7 +1077,7 @@ function dryRun() {
     console.log('\nTotal observation payloads:', OBSERVATION_PAYLOADS.length);
     console.log('Total observations:', OBSERVATION_PAYLOADS.reduce((n, p) => n + p.observations.length, 0));
     console.log('Total notes:', NOTE_PAYLOADS.length);
-    console.log('\nDry run PASSED. Run with --load to POST to Nous.\n');
+    console.log('\nDry run PASSED. Run with --load to POST to Root.\n');
   } else {
     console.error('\nDry run FAILED. Fix errors above before loading.\n');
     process.exit(1);
@@ -1090,13 +1090,13 @@ function dryRun() {
 
 function requireEnv(apiUrl, apiKey) {
   if (!apiUrl || !apiKey) {
-    console.error('NOUS_API_URL and NOUS_API_KEY must be set.\n');
+    console.error('ROOT_API_URL and ROOT_API_KEY must be set.\n');
     process.exit(1);
   }
 }
 
 async function doLoad(apiUrl, apiKey) {
-  console.log('Loading observations into Nous at', apiUrl, '...\n');
+  console.log('Loading observations into Root at', apiUrl, '...\n');
   const obs = await loadFixture(apiUrl, apiKey, { verbose: true });
   console.log('\nLoading notes (documents)...');
   const notes = await loadNotes(apiUrl, apiKey, { verbose: true });
@@ -1112,7 +1112,7 @@ async function doLoad(apiUrl, apiKey) {
 }
 
 async function doScore(apiUrl, apiKey) {
-  console.log('Reading Nous context + query for all fixture entities...\n');
+  console.log('Reading Root context + query for all fixture entities...\n');
   const { responses, focusQuery } = await readFixture(apiUrl, apiKey);
   const scored = scoreFixture(responses, focusQuery);
   console.log('=== BENCHMARK RESULTS ===');
@@ -1124,8 +1124,8 @@ async function doScore(apiUrl, apiKey) {
 
 if (process.argv[1] && process.argv[1].endsWith('e2e-fixture.mjs')) {
   const mode = process.argv[2];
-  const apiUrl = process.env.NOUS_API_URL;
-  const apiKey = process.env.NOUS_API_KEY;
+  const apiUrl = process.env.ROOT_API_URL;
+  const apiKey = process.env.ROOT_API_KEY;
 
   if (mode === '--dry-run') {
     dryRun();
@@ -1148,8 +1148,8 @@ if (process.argv[1] && process.argv[1].endsWith('e2e-fixture.mjs')) {
   } else {
     console.log('Usage:');
     console.log('  node e2e-fixture.mjs --dry-run');
-    console.log('  NOUS_API_URL=... NOUS_API_KEY=... node e2e-fixture.mjs --load');
-    console.log('  NOUS_API_URL=... NOUS_API_KEY=... node e2e-fixture.mjs --score');
-    console.log('  NOUS_API_URL=... NOUS_API_KEY=... node e2e-fixture.mjs --run');
+    console.log('  ROOT_API_URL=... ROOT_API_KEY=... node e2e-fixture.mjs --load');
+    console.log('  ROOT_API_URL=... ROOT_API_KEY=... node e2e-fixture.mjs --score');
+    console.log('  ROOT_API_URL=... ROOT_API_KEY=... node e2e-fixture.mjs --run');
   }
 }

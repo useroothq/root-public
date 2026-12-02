@@ -1,7 +1,12 @@
 # Product events
 
-The events Nous Cloud sends to its own PostHog project, so we can see a signup become an active
+The events Root Cloud sends to its own PostHog project, so we can see a signup become an active
 workspace and a paying one (GET-820). Self-hosted and open-source instances send none of them.
+
+A self-hosted install can send the three CLI events at the end of this page, and only those, and
+only when the operator answered yes to the question the installer asks. The server still sends
+nothing on its own: `captureProductEvent` refuses outright when `SELF_HOSTED` is true, and that
+has not changed.
 
 Two rules hold for every event:
 
@@ -41,6 +46,28 @@ Sent by the app with `trackProductEvent`, only after the visitor accepted cookie
 | `automation_enabled` | An automation is switched on | `built_in`, `workspace_id` |
 | `plan_checkout_started` | Stripe Checkout is opened for a plan | `plan`, `interval` |
 
+## Self-host CLI events
+
+Sent by `root selfhost`, from the operator's own machine, and only after they answered yes to
+the telemetry question (GET-1566). `DISABLE_TELEMETRY=true` in `root.env`, `DISABLE_TELEMETRY` in
+the environment, or `DO_NOT_TRACK` each switch it off on their own. The distinct id is
+`DEPLOYMENT_ID`, a random UUID in `root.env` that is only minted if they said yes; it maps to no
+person and no workspace.
+
+The question this answers is where the installer loses people, so the properties describe the
+shape of the install and nothing else. The operator's domain is deliberately left out even though
+the CLI knows it: it identifies the deployment.
+
+| Event | When | Properties |
+|---|---|---|
+| `selfhost_started` | Settings are collected, before anything is written | `mode`, `local`, `cli` |
+| `selfhost_finished` | The stack is up and healthy and the owner link is printed | `mode`, `local`, `cli` |
+| `selfhost_stopped` | The operator declined at the "start it now?" confirm | `mode`, `local`, `cli`, `at` |
+
+Every event also carries `$lib`, `os`, `os_release`, `arch` and `node`. `CLI_EVENTS` in
+`apps/cli/src/selfhost/telemetry.js` refuses anything not listed here, and a test asserts the
+body carries no domain, key or address.
+
 ## The funnels this answers
 
 - **Activation:** `signed_up` → `integration_connected` → `backfill_started` → `onboarding_completed`.
@@ -49,6 +76,6 @@ Sent by the app with `trackProductEvent`, only after the visitor accepted cookie
 
 ## Our own workspace
 
-Our PostHog project is connected to our own Nous workspace as a source (GET-751). The
+Our PostHog project is connected to our own Root workspace as a source (GET-751). The
 `signed_up` event reaches it through the destination and puts each new signup on People with
 their company, within seconds.

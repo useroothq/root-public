@@ -2,7 +2,7 @@
 // needs: how much is open, when the nearest one is expected to land, and how much this
 // account has already been worth.
 //
-// WHY THIS EXISTS. We resolved that a "deal" in Nous is a COMPANY (see the forecasting
+// WHY THIS EXISTS. We resolved that a "deal" in Root is a COMPANY (see the forecasting
 // build log): the product already treats one account as one deal everywhere. But a CRM
 // happily hangs several deals off one company (a new-business deal, a renewal, two closed
 // ones from last year). So something has to reduce many CRM deals to one account-level

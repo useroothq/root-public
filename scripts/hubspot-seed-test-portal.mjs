@@ -14,7 +14,7 @@
 // SAFETY
 //   - Only reads HUBSPOT_TEST_TOKEN (never HUBSPOT_TOKEN), and requires --yes-test-portal.
 //   - Refuses to run if the portal already holds more than 100 deals (looks real).
-//   - Every record it creates is prefixed "[nous-seed]" so --wipe can find and delete them.
+//   - Every record it creates is prefixed "[root-seed]" so --wipe can find and delete them.
 //
 // Run:  node scripts/hubspot-seed-test-portal.mjs --env .env --yes-test-portal
 //       node scripts/hubspot-seed-test-portal.mjs --env .env --yes-test-portal --wipe
@@ -48,7 +48,7 @@ const TOKEN = resolveToken();
 if (!TOKEN) { console.error('HUBSPOT_TEST_TOKEN not found (deliberately not HUBSPOT_TOKEN).'); process.exit(1); }
 
 const BASE = 'https://api.hubapi.com';
-const SEED = '[nous-seed]';
+const SEED = '[root-seed]';
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
 async function hs(path, init = {}) {
@@ -91,7 +91,7 @@ async function associate(from, fromId, to, toId) {
 // --- wipe ---------------------------------------------------------------------
 
 // List every record and filter on the prefix client-side. Search's CONTAINS_TOKEN
-// tokenises on punctuation, so "[nous-seed]" is not reliably matchable server-side; a
+// tokenises on punctuation, so "[root-seed]" is not reliably matchable server-side; a
 // test portal is small enough that a full list is the honest way to find our own rows.
 async function findSeeded(object, nameProp) {
   const ids = [];

@@ -5,7 +5,7 @@ import {
   getSupabaseClient,
   logActivity,
   resolveEntityPredictions,
-} from '@nous/core';
+} from '@useroothq/core';
 
 // Event-driven outcome resolution: a won/lost activity resolves the entity's
 // open icp_fit prediction immediately (no nightly poll). Covers (1) the core

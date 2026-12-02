@@ -1,7 +1,7 @@
 -- Reusable, owner-issued join tokens for CLI self-provisioning (docs/api-plan-cli-join.md).
 -- Distinct from single-use email team_invitations: a token can be shared, domain-locked,
 -- use-capped, and revoked, and a member redeems it over the CLI device-auth flow
--- (`npx @opennous/cli join <token>`). Idempotent — safe to re-run.
+-- (`npx nrthstr join <token>`). Idempotent — safe to re-run.
 create table if not exists public.team_join_tokens (
   id uuid primary key default gen_random_uuid(),
   team_id uuid not null references public.teams(id) on delete cascade,

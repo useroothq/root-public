@@ -1,4 +1,4 @@
-// What a workspace adds to fact extraction (GET-862; a seam since GET-910). Nous Cloud's workspace
+// What a workspace adds to fact extraction (GET-862; a seam since GET-910). Root Cloud's workspace
 // signals ask the extractor to keep the facts their rules are about, so the signal runtime can read
 // them. Cloud's index exports that as `extractionCriteria`; it is looked up through lib/cloud.mjs on
 // each read, so a one-off script extracts exactly as the worker does. Without the Cloud layer a

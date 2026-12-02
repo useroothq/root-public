@@ -29,11 +29,6 @@ test('GET /api/admin/users → 401 without token', async () => {
   assert.equal(res.status, 401);
 });
 
-test('GET /api/admin/blog/articles → 401 without token', async () => {
-  const res = await get('/api/admin/blog/articles');
-  assert.equal(res.status, 401);
-});
-
 test('POST /api/invitations/bad-token/accept → 401 without auth', async () => {
   const res = await post('/api/invitations/bad-token/accept', {});
   assert.equal(res.status, 401);

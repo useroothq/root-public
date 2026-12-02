@@ -6,7 +6,6 @@
 // for the aggregates, fills the gaps (days with no calls) and shapes the response. Every Supabase
 // call checks `error`: a failed read is an error, never a quiet zero.
 
-import { conversationCreditsByKey } from '@nous/core';
 import { parseCursor, afterCursorFilter, nextCursor, BIGINT_ID } from './keysetCursor.mjs';
 
 const DAY_MS = 86_400_000;
@@ -262,14 +261,17 @@ export function keyCredits(sum, keyId) {
  * window. Non-admins see only their own keys.
  *
  * Calls come from api_request_log. Credits do NOT (its `credits` column is per request, and a
- * credit is spent later, in the worker, when Nous reads a conversation a key's write cited): they
+ * credit is spent later, in the worker, when Root reads a conversation a key's write cited): they
  * come from the read ledger, per key (conversationCreditsByKey). Credits from sources connected
  * over OAuth (Gmail, note-takers, the CRM) belong to no key. `credits_complete` is false when the
  * window holds reads whose key is not on record, or the credit sum failed: a number shown is then
  * what is on record, and a key with nothing on record is null.
  */
 export async function loadUsageByKey(supabase, {
-  req, workspaceId, days, now = Date.now(), creditsByKey = conversationCreditsByKey,
+  // No per-key credits since GET-1446: a conversation read is no longer a credit, and usage (model
+  // dollars) is not attributed to a key. `credits` is null and credits_complete false unless a
+  // caller supplies a per-key sum.
+  req, workspaceId, days, now = Date.now(), creditsByKey = async () => null,
 }) {
   const since = windowStart(now, days);
   const [aggRes, keysRes, creditSum] = await Promise.all([

@@ -936,6 +936,9 @@ export async function mergeEntities(
   prov.contact = (contactRow as Record<string, unknown> | null) ?? null;
   await supabase.from('contacts').delete().eq('id', dropId);
   await supabase.from('entities').update({ status: 'merged', merged_into: keepId }).eq('id', dropId);
+  // Contacts and Accounts read this table, and the hourly crawl was the only thing clearing it:
+  // the merged-away person stayed on screen for up to an hour after the merge (GET-1087).
+  await supabase.from('entity_list_rows').delete().eq('workspace_id', workspaceId).eq('entity_id', dropId).then(() => {}, () => {});
 
   // Record provenance so this merge is reversible. Best-effort: a logging failure must
   // not fail the merge — it only means this particular merge can't be un-merged later.

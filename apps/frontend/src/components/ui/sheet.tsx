@@ -2,8 +2,14 @@ import * as SheetPrimitive from "@radix-ui/react-dialog";
 import { cva, type VariantProps } from "class-variance-authority";
 import { X } from "lucide-react";
 import * as React from "react";
+import { useT } from "@/i18n";
 
 import { cn } from "@/lib/utils";
+
+/** The close button's screen-reader name, in the reader's language. */
+function CloseLabel() {
+  return <>{useT()("common.close")}</>;
+}
 
 const Sheet = SheetPrimitive.Root;
 
@@ -62,7 +68,7 @@ const SheetContent = React.forwardRef<React.ElementRef<typeof SheetPrimitive.Con
         {children}
         <SheetPrimitive.Close className="absolute right-3 top-3 flex h-7 w-7 items-center justify-center rounded-lg text-muted-foreground transition-colors duration-fast hover:bg-hover hover:text-foreground disabled:pointer-events-none">
           <X className="h-4 w-4" />
-          <span className="sr-only">Close</span>
+          <span className="sr-only"><CloseLabel /></span>
         </SheetPrimitive.Close>
       </SheetPrimitive.Content>
     </SheetPortal>

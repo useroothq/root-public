@@ -1,31 +1,31 @@
-// Nous Worker — background signal ingestion and scheduled pollers.
+// Root Worker — background signal ingestion and scheduled pollers.
 //
 // Runs two things:
 //   1. A lightweight HTTP server for inbound webhooks (LinkedIn, Fireflies, RB2B, etc.)
 //   2. Scheduled pollers using node-cron for predictable timing
 
+import { keepSelfPages } from './workers/selfPages.mjs';
+import { advanceBrainSetups, kickBrainSetup } from './workers/brainSetup.mjs';
+import { logDueForDeletion } from './workers/dataDeletionList.mjs';
+import { learnBrains } from './workers/brainLearn.mjs';
+import { mapBrains, brainMapOn } from './workers/brainMap.mjs';
+import { retryUnreadMeetings } from './workers/retryUnreadMeetings.mjs';
 import './bootEnv.mjs'; // first — normalizes APP_URL/API_URL from domains before any module reads them
 import express from 'express';
 import cron from 'node-cron';
-import { runAutomationDailyPoll, emitDealEventsPoll, emitStalledDealsPoll, emitIcpEventsPoll, emitPeopleAddedPoll, pruneWebhookDeliveries, reconcileAfterCallWebhooks, processAccountSignals, detectNextStepSignalsPoll, processHubspotFieldChanges, processPostHogEvents, registerStepHandler } from '@nous/core';
+import { runAutomationDailyPoll, emitDealEventsPoll, emitStalledDealsPoll, emitIcpEventsPoll, emitPeopleAddedPoll, pruneWebhookDeliveries, reconcileAfterCallWebhooks, processAccountSignals, detectNextStepSignalsPoll, processHubspotFieldChanges, processPostHogEvents, registerStepHandler, resumeWaitingRuns, tickMonitors, workflowAiSource } from '@useroothq/core';
 
-import { runFlagSweepCron } from './flags/sweep.mjs';
-import {
-  runIntelligenceBehaviorsCron,
-  runIntelligenceLearningCron,
-  runIntelligenceRecommendationsCron,
-  runDecisionTracesCron,
-} from './intelligence/index.mjs';
-import { getSupabaseClient, sweepSupportAccess, registerCrmPushHandler, pushActivityToAllCrms, logWorkerRun, registerActivityHook, pipelineStageHook, crmAgentHook, registerCommitteeProvider, loadBuyingCommittee } from '@nous/core';
+import { getSupabaseClient, sweepSupportAccess, registerCrmPushHandler, pushActivityToAllCrms, logWorkerRun, registerActivityHook, pipelineStageHook, crmAgentHook, registerCommitteeProvider, loadBuyingCommittee } from '@useroothq/core';
 import { registerEvidenceLayer } from './lib/evidence/index.mjs';
 import { registerEngineStepHandlers } from './lib/engineStepHandlers.mjs';
-import { mayReadWorkspace } from './lib/creditGate.mjs';
+import { mayReadWorkspace, mayUseDataCredits } from './lib/creditGate.mjs';
 // Gmail and Google Calendar are scheduled scans through Composio (services/gmailSync.mjs,
 // services/calendarSync.mjs); their push triggers only get new items in sooner — GET-221, GET-234.
 import { syncAllCalendars } from './services/calendarSync.mjs';
 import { syncAllGmail } from './services/gmailSync.mjs';
 import { pollAllSmtpWorkspaces } from './pollers/smtp.mjs';
 import { pollAllGranolaWorkspaces } from './pollers/granola.mjs';
+import { pollAllWisprWorkspaces } from './pollers/wispr.mjs';
 import { pollAllFellowWorkspaces } from './pollers/fellow.mjs';
 import { pollAllRingCentralWorkspaces } from './pollers/ringcentral.mjs';
 import { pollPostHogUsage } from './pollers/posthog.mjs';
@@ -33,10 +33,6 @@ import { pollNotetakers } from './pollers/notetakers.mjs';
 import { backfillComposioConnection } from './services/composioBackfill.mjs';
 import { webhookRouter, cloudWebhookRouter } from './webhooks/index.mjs';
 import { loadCloud, isSelfHosted } from './lib/cloud.mjs';
-import { reprocessFireflies } from './webhooks/handlers/fireflies.mjs';
-import { reprocessGranola } from './webhooks/handlers/granola.mjs';
-import { reprocessFellow } from './webhooks/handlers/fellow.mjs';
-import { reprocessRingCentral } from './webhooks/handlers/ringcentral.mjs';
 import { processWebhookInbox } from './workers/webhookRetry.mjs';
 import { deliverTriggers } from './workers/triggerDelivery.mjs';
 import { deliverGithubDispatches } from './workers/githubDispatch.mjs';
@@ -52,24 +48,26 @@ import { processContactEnrichmentJobs, processSyncJobs } from './workers/contact
 import { startOwnBackfills } from './workers/ownBackfillJobs.mjs';
 import { scoreIntentCron } from './intentScore.mjs';
 import { runPipelineStageStats } from './workers/pipelineStageStats.mjs';
-import { runInsightThemes } from './workers/insightThemes.mjs';
-import { runInsightBoard } from './workers/insightBoard.mjs';
-import { runInsightPatterns } from './workers/insightPatterns.mjs';
-import { runInsightInterpretations } from './workers/insightInterpretations.mjs';
 import { runEmailThreadsDaily } from './workers/emailThreadsDaily.mjs';
+import { REINGEST } from './webhooks/reingest.mjs';
+import { runRoutingRereads } from './workers/routingRereads.mjs';
+import { matchUnresolvedByName } from './workers/unmatchedByName.mjs';
 import { runReadLedger } from './workers/readLedger.mjs';
 import { computeClaimPatternsCron } from './computeClaimPatterns.mjs';
 import { campaignStatsRefreshCron } from './campaignStatsRefresh.mjs';
 import { processEmbeddings } from './workers/embeddings.mjs';
-import { runCrmAutoSync } from './workers/crmSync.mjs';
+import { runCrmAutoSync, runCrmDealSync } from './workers/crmSync.mjs';
 import { runCrmHygieneSweep } from './workers/crmHygiene.mjs';
 import { runRuleChecks } from './workers/ruleChecks.mjs';
 import { runStageDerivation } from './workers/stageDerivation.mjs';
 import { runWentQuietNightly } from './workers/wentQuiet.mjs';
+import { runMemoryNightly } from './memory/coldStart.mjs';
 import { runApiNotificationEmails } from './workers/apiNotificationEmails.mjs';
 import { runAuditSweep } from './workers/auditSweep.mjs';
 import { runHealthRefresh } from './workers/healthRefresh.mjs';
-import { refreshCompanySummary, runCompanySummaryStageSweep } from './signals/companySummary.mjs';
+import { refreshCompanySummary, runCompanySummaryStageSweep, runAccountSummaryCatchUp } from './signals/companySummary.mjs';
+import { runPersonSummaryCatchUp } from './signals/summaryRefresh.mjs';
+import { runTopicCatchUp } from './signals/topicRefresh.mjs';
 import { runReconcileSweep } from './signals/reconcileAccount.mjs';
 import { refreshDealOverview, ACCOUNT_DEAL_ID } from './signals/dealOverview.mjs';
 import { opsAlert } from './lib/opsAlert.mjs';
@@ -78,13 +76,14 @@ import { runAdoptOwnership } from './workers/adoptOwnership.mjs';
 import { runListRowsRefresh } from './workers/listRowsRefresh.mjs';
 import { runDealHealthRefresh } from './workers/dealHealthRefresh.mjs';
 import { runApiRequestLogRetention } from './workers/apiRequestLogRetention.mjs';
+import { runViewLogRetention } from './workers/viewLogRetention.mjs';
 import { apiInternalBase } from './lib/apiInternal.mjs';
 initSentry('worker'); // no-op unless SENTRY_DSN is set
 
 // Wire webhook-driven activity logging → CRM push at module load.
 // Worker is where most logActivity() calls originate (Instantly/Lemlist replies,
 // Fireflies/Fathom meetings, LinkedIn messages, Calendly bookings, etc.)
-// CRM push is OFF — Nous is read-only. We pull the CRM into the substrate and
+// CRM push is OFF — Root is read-only. We pull the CRM into the substrate and
 // never write back. Unregistered handler = notifyCrmPush() is a no-op, so every
 // logActivity() call path is unchanged. Re-enable by uncommenting (same in
 // apps/api/src/index.mjs).
@@ -108,8 +107,14 @@ registerStepHandler('slack', viaApi('slack', (r) => ({ ok: false, reason: `slack
 registerStepHandler('gmail_draft', viaApi('gmail-draft', (r) => ({ status: 'failed', error: r })));
 registerStepHandler('meter', viaApi('meter', () => ({ ok: false })));
 registerStepHandler('smtp_send', viaApi('smtp-send', (r) => ({ ok: false, reason: `smtp_${r}` })));
+// Records are written by the API, through the same edit policies as a person's edit (GET-1215).
+registerStepHandler('record_write', viaApi('record-write', (r) => ({ ok: false, reason: `record_write_${r}` })));
 // The daily deal pass asks before each run (GET-881): the same cached, fail-open gate extraction uses.
 registerStepHandler('credit_gate', ({ workspaceId }) => mayReadWorkspace(workspaceId));
+// Signals on tracked accounts spend data credits (GET-1446): monitors ask before they file.
+registerStepHandler('data_credit_gate', ({ workspaceId }) => mayUseDataCredits(workspaceId));
+// Who pays for a workflow's AI steps (GET-1374): the owner's own Claude or Codex by default.
+registerStepHandler('workflow_ai_source', ({ supabase, workspaceId }) => workflowAiSource(supabase ?? getSupabaseClient(), workspaceId));
 // Every webhook a run posts to goes through the SSRF guard, and what a run reads about an account on
 // its owner's behalf is what its owner may see (GET-868).
 registerEngineStepHandlers(registerStepHandler);
@@ -160,7 +165,7 @@ process.on('uncaughtException', (err) => {
 // seconds; a handful of deletes takes well under one.
 for (const sig of ['SIGTERM', 'SIGINT']) {
   process.once(sig, async () => {
-    const { releaseHeldLocks } = await import('@nous/core');
+    const { releaseHeldLocks } = await import('@useroothq/core');
     const n = await releaseHeldLocks().catch(() => 0);
     console.log(`[WORKER] ${sig}: released ${n} lock${n === 1 ? '' : 's'}, exiting`);
     process.exit(0);
@@ -176,7 +181,7 @@ app.use(express.json({
   verify: (req, _res, buf) => { req.rawBody = buf; },
 }));
 
-app.get('/health', (_req, res) => res.json({ ok: true, service: 'nous-worker' }));
+app.get('/health', (_req, res) => res.json({ ok: true, service: 'root-worker' }));
 app.use('/inbound', webhookRouter);
 
 // Internal: run the history backfill for a just-connected Composio account, so a member's
@@ -209,8 +214,40 @@ const connectionBackfillHandler = async (req, res) => {
 app.post('/internal/composio/backfill', connectionBackfillHandler);
 app.post('/internal/google/backfill', connectionBackfillHandler);
 
+// Internal: a new person's first look (GET-1322), the onboarding's "Here's your profile". Answers
+// with the page: their About you page when there is one, else one written now from their mail's
+// headers and their calendar. Called by the API over the compose network (ROOT_WORKER_URL).
+app.post('/internal/first-look', async (req, res) => {
+  const secret = process.env.WORKER_SECRET;
+  if (!secret || req.get('x-worker-secret') !== secret) return res.status(403).json({ error: 'forbidden' });
+  const { workspaceId, userId } = req.body || {};
+  if (!workspaceId || !userId) return res.status(400).json({ error: 'workspace_and_user_required' });
+  try {
+    const { firstLook } = await import('./workers/firstLook.mjs');
+    return res.json(await firstLook(getSupabaseClient(), workspaceId, userId));
+  } catch (err) {
+    console.warn('[first-look] failed:', err?.message || err);
+    return res.status(500).json({ error: 'first_look_failed' });
+  }
+});
+
+// Internal: start a GTM Brain research run now (GET-1508). Called by the API (POST /api/brain/setup)
+// over the compose network (ROOT_WORKER_URL) right after it creates the run, so the onboarding screen
+// shows the research begin within a second instead of at the next 15 second pass. Acks at once; the
+// run is worked in the background, and the 15 second pass skips it while it is.
+app.post('/internal/brain-setup/kick', (req, res) => {
+  const secret = process.env.WORKER_SECRET;
+  if (!secret || req.get('x-worker-secret') !== secret) return res.status(403).json({ error: 'forbidden' });
+  const runId = req.body?.runId;
+  if (!runId) return res.status(400).json({ error: 'run_id_required' });
+  res.status(202).json({ ok: true, queued: true });
+  kickBrainSetup(getSupabaseClient(), runId)
+    .then((n) => { if (n) console.log(`[BRAIN_SETUP] kick ${runId}: worked ${n} step(s)`); })
+    .catch((err) => console.error('[BRAIN_SETUP] kick failed', err.message));
+});
+
 // Internal: rewrite one account's summary now — the refresh button on the account page.
-// Called by the API over the compose network (NOUS_WORKER_URL). Answers with the new text,
+// Called by the API over the compose network (ROOT_WORKER_URL). Answers with the new text,
 // because the claim it writes is projected a moment later and a re-fetch would miss it.
 app.post('/internal/company-summary', async (req, res) => {
   const secret = process.env.WORKER_SECRET;
@@ -249,14 +286,7 @@ app.post('/internal/deal-overview', async (req, res) => {
 // proxies only /inbound/*, so /internal/* is reachable on the compose network alone — plus the
 // same x-worker-secret every internal route uses.
 //
-// Each note-taker's reprocessor takes the id in its own shape, so the mapping lives here rather
-// than in the API, which should not have to know how a handler reads its own payload.
-const REINGEST = {
-  fireflies: (id, entityId) => [reprocessFireflies, { meetingId: id, eventType: 'agent_resolve', resolveToEntityId: entityId }],
-  granola:   (id, entityId) => [reprocessGranola,   { type: 'agent_resolve', data: { id }, resolveToEntityId: entityId }],
-  fellow:    (id, entityId) => [reprocessFellow,    { type: 'resolve', noteId: id, resolveToEntityId: entityId }],
-  ringcentral: (id, entityId) => [reprocessRingCentral, { type: 'resolve', callId: id, resolveToEntityId: entityId }],
-};
+// Each note-taker's reprocessor takes the id in its own shape: webhooks/reingest.mjs.
 
 app.post('/internal/reingest', async (req, res) => {
   const secret = process.env.WORKER_SECRET;
@@ -291,7 +321,7 @@ app.listen(PORT, () => console.log(`[WORKER] Webhook server on :${PORT}`));
 // remember to remove is access nobody removes, so the clock removes it. Frequent on purpose:
 // the window between expiry and sweep is time we can still read a customer's data after we
 // said we would stop.
-cron.schedule('3-59/15 * * * *', async () => {
+cron.schedule('3,18,33,48 * * * *', async () => {
   try { await sweepSupportAccess(getSupabaseClient()); } catch (e) { console.error('[WORKER] support sweep:', e?.message || e); }
 });
 console.log('[WORKER] Support-access sweeper — every 15 minutes');
@@ -314,15 +344,29 @@ async function runCalendarSync() {
   catch (err) { console.error('[WORKER] Calendar sync error:', err.message); }
 }
 runCalendarSync();
-cron.schedule('6-59/30 * * * *', runCalendarSync);
+cron.schedule('6,36 * * * *', runCalendarSync);
 console.log('[WORKER] Google Calendar scan — every 30 min, at :06 and :36');
 
 // ── Account summaries after a stage change — every 15 min ─────────────────────
 // Rewrites only the accounts whose stage moved since the last tick (GET-223). New facts
 // refresh a summary from the extractor; this covers stage writers that aren't extraction.
-cron.schedule('9-59/15 * * * *', () => runCompanySummaryStageSweep().catch(err =>
+cron.schedule('9,24,39,54 * * * *', () => runCompanySummaryStageSweep().catch(err =>
   console.error('[WORKER] Company summary sweep error:', err.message)));
 console.log('[WORKER] Account summary stage sweep — every 15 min');
+
+// ── Account summaries behind their facts — every 15 min (GET-1255) ────────────
+// Restart-proof: the after-facts timer lives in memory and a deploy drops it.
+cron.schedule('4,19,34,49 * * * *', () => runAccountSummaryCatchUp().catch(err =>
+  console.error('[WORKER] Account summary catch-up error:', err.message)));
+console.log('[WORKER] Account summary catch-up — every 15 min');
+// ── Person summaries behind their facts — every 15 min (GET-1273) ─────────────
+cron.schedule('9,24,39,54 * * * *', () => runPersonSummaryCatchUp().catch(err =>
+  console.error('[WORKER] Person summary catch-up error:', err.message)));
+console.log('[WORKER] Person summary catch-up — every 15 min');
+// ── Topics behind their recent facts — every 15 min (GET-1276) ────────────────
+cron.schedule('12,27,42,57 * * * *', () => runTopicCatchUp().catch(err =>
+  console.error('[WORKER] Topics catch-up error:', err.message)));
+console.log('[WORKER] Topics catch-up — every 15 min');
 
 // ── Gmail scan — every 30 min ─────────────────────────────────────────────────
 // Every connected mailbox, last day, received and sent. Filed only against people already in
@@ -344,8 +388,73 @@ async function runGranolaPoller() {
   catch (err) { console.error('[WORKER] Granola poll error:', err.message); }
 }
 runGranolaPoller();
-cron.schedule('11-59/15 * * * *', runGranolaPoller);
+cron.schedule('11,26,41,56 * * * *', runGranolaPoller);
 console.log('[WORKER] Granola poller — every 15 min, offset');
+
+// ── Wispr Flow poller — every 15 min (GET-1136) ──────────────────────────────
+// Wispr sends no webhooks, so on every install this is how its meetings arrive. A no-op with no
+// connection. Started on the schedule only: a restart must not race a token refresh in flight.
+async function runWisprPoller() {
+  try { await pollAllWisprWorkspaces(); }
+  catch (err) { console.error('[WORKER] Wispr poll error:', err.message); }
+}
+cron.schedule('7,22,37,52 * * * *', runWisprPoller);
+console.log('[WORKER] Wispr Flow poller — every 15 min, offset');
+
+// ── Reads cut short — every 15 min (GET-1174) ─────────────────────────────────
+// A call's read runs after its transcript is saved; a restart in those minutes lost it for good.
+// This reads those calls again, once.
+async function runReadRetry() {
+  try { const n = await retryUnreadMeetings(getSupabaseClient()); if (n) console.log(`[READ_RETRY] read ${n} call(s)`); }
+  catch (err) { console.error('[WORKER] Read retry error:', err.message); }
+}
+cron.schedule('12,27,42,57 * * * *', runReadRetry);
+console.log('[WORKER] Reads cut short — every 15 min, offset');
+
+// ── Who we are — hourly (GET-1174) ───────────────────────────────────────────
+// Every workspace's Company page and every person's About you page, written from the website and the
+// calls without anyone setting them up, and kept current (at most once a day per page, only when
+// something new came in).
+async function runSelfPages() {
+  try { const n = await keepSelfPages(getSupabaseClient()); if (n) console.log(`[SELF_PAGES] wrote ${n} page(s)`); }
+  catch (err) { console.error('[WORKER] Self pages error:', err.message); }
+}
+cron.schedule('33 * * * *', runSelfPages);
+console.log('[WORKER] Who we are pages — hourly');
+
+// The GTM Brain's research setup (GET-1400): open server runs work their next steps; results are proposals.
+// Every 15 seconds since GET-1418: a new person watches it run during onboarding. A new run is also
+// kicked the moment it is created (/internal/brain-setup/kick, GET-1508). Passes may overlap: each run
+// is worked by one pass at a time (advanceBrainSetups skips a run already in flight), so a long run no
+// longer holds up a new one.
+cron.schedule('*/15 * * * * *', () => {
+  advanceBrainSetups(getSupabaseClient())
+    .then((n) => { if (n) console.log(`[BRAIN_SETUP] worked ${n} step(s)`); })
+    .catch((err) => console.error('[BRAIN_SETUP] failed', err.message));
+});
+console.log('[WORKER] GTM Brain setup — every 15 seconds');
+
+// Data due to be deleted (GET-1455): blocked 30 days. LIST ONLY, daily; nothing is deleted yet.
+if (!isSelfHosted()) {
+  cron.schedule('15 5 * * *', () => logDueForDeletion(getSupabaseClient())
+    .catch((err) => console.error('[DATA_DELETION_DUE] failed', err.message)), { timezone: 'UTC' });
+  console.log('[WORKER] Data deletion list (list only) — daily at 05:15 UTC');
+}
+
+// The GTM Brain's update loop (GET-1400): shared buyer evidence becomes suggested updates, daily.
+cron.schedule('40 4 * * *', () => learnBrains(getSupabaseClient())
+  .then((r) => { if (r.proposed) console.log(`[BRAIN_LEARN] ${r.proposed} suggested update(s) across ${r.workspaces} workspace(s)`); })
+  .catch((err) => console.error('[BRAIN_LEARN] failed', err.message)), { timezone: 'UTC' });
+console.log('[WORKER] GTM Brain updates — daily');
+
+// Intelligence · Map (GET-1593): new claims tagged to the Brain hourly; a changed Brain re-maps 90 days.
+// Off until the tagging is measured on a hand-checked sample: BRAIN_MAP=on.
+if (brainMapOn()) {
+  cron.schedule('25 * * * *', () => mapBrains(getSupabaseClient())
+    .then((r) => { if (r.facts || r.settled) console.log(`[BRAIN_MAP] ${r.tagged}/${r.facts} claim(s) tagged, ${r.settled} outcome(s) settled across ${r.workspaces} workspace(s)`); })
+    .catch((err) => console.error('[BRAIN_MAP] failed', err.message)), { timezone: 'UTC' });
+  console.log('[WORKER] Intelligence · Map — hourly at :25');
+}
 
 // ── Fireflies + Fathom pollers — every 15 min, self-host (GET-854) ───────────
 // Cloud gets these meetings by webhook. A self-hosted install usually has no public address
@@ -357,7 +466,7 @@ const notetakerPolling = process.env.NOTETAKER_POLLING
 if (notetakerPolling) {
   const runNotetakerPoller = () => pollNotetakers()
     .catch(err => console.error('[WORKER] Notetaker poll error:', err.message));
-  cron.schedule('14-59/15 * * * *', runNotetakerPoller);
+  cron.schedule('14,29,44,59 * * * *', runNotetakerPoller);
   console.log('[WORKER] Fireflies + Fathom poller — every 15 min');
 }
 
@@ -368,7 +477,7 @@ async function runFellowPoller() {
   try { await pollAllFellowWorkspaces(); }
   catch (err) { console.error('[WORKER] Fellow poll error:', err.message); }
 }
-cron.schedule('7-59/15 * * * *', runFellowPoller);
+cron.schedule('7,22,37,52 * * * *', runFellowPoller);
 console.log('[WORKER] Fellow poller — every 15 min');
 
 // ── RingCentral poller — every 5 min ─────────────────────────────────────────
@@ -379,7 +488,7 @@ async function runRingCentralPoller() {
   try { await pollAllRingCentralWorkspaces(); }
   catch (err) { console.error('[WORKER] RingCentral poll error:', err.message); }
 }
-cron.schedule('2-59/5 * * * *', runRingCentralPoller);
+cron.schedule('2,7,12,17,22,27,32,37,42,47,52,57 * * * *', runRingCentralPoller);
 console.log('[WORKER] RingCentral poller — every 5 min');
 
 // ── PostHog usage — hourly, each connection once a day (GET-751) ──────────────
@@ -469,6 +578,22 @@ async function runOwnDomainSweep() {
 cron.schedule('20 * * * *', runOwnDomainSweep);
 console.log('[WORKER] Own-people recognition — hourly at :20');
 
+// ── Live reads (GET-1306) — every 5 minutes ─────────────────────────────────
+// In own-plan reading: for each person with a runner online, count what waits with the readers' own
+// selection, and start a live read on their plan when anything does.
+cron.schedule('*/5 * * * *', () => import('./workers/liveReads.mjs')
+  .then(({ runLiveReads }) => runLiveReads())
+  .catch(err => console.warn('[LIVE_READS] failed:', err?.message || err)));
+console.log('[WORKER] Live reads on own plans — every 5 minutes');
+
+// ── A runner away for a day (GET-1303) — hourly at :50 ───────────────────────
+// In own-plan reading only a person's runner reads their new mail; a day without it, they hear.
+cron.schedule('50 * * * *', () => import('./workers/runnerAway.mjs')
+  .then(({ runRunnerAway }) => runRunnerAway())
+  .then(({ emailed }) => { if (emailed) console.log(`[RUNNER_AWAY] emailed ${emailed}`); })
+  .catch(err => console.warn('[RUNNER_AWAY] failed:', err?.message || err)));
+console.log('[WORKER] Runner away emails — hourly at :50');
+
 // ── Outcome resolution — daily at 03:30 UTC ──────────────────────────────────
 // Joins each open `icp_fit` prediction to its realized outcome — reply,
 // pipeline advance, closed-won revenue, all read from observations — and
@@ -499,7 +624,7 @@ console.log('[WORKER] Pipeline stage medians — daily at 03:45 UTC');
 // Runs the data audit for every connected workspace, stores a health snapshot, and
 // writes an audit_regression event to the workspace log when a check breaks since
 // yesterday (a dead connector, a sharp health drop). Runs after decay + outcomes so
-// it audits a settled graph. This is what makes `nous audit` self-watching instead of
+// it audits a settled graph. This is what makes `root audit` self-watching instead of
 // something you have to remember to run. See workers/auditSweep.mjs.
 async function runAudits() {
   try {
@@ -524,19 +649,11 @@ cron.schedule('30 4 * * *', () => processInvariants().catch(err =>
   console.error('[INVARIANTS] failed', err.message)), { timezone: 'UTC' });
 console.log('[WORKER] Data-quality invariants — daily at 04:30 UTC');
 
-// ── Insight clustering — daily at 05:00 UTC ──────────────────────────────────
-// Turns the night's new insights into the themes the Insights tab shows. Routes each new
-// insight into a theme that already exists (which keeps the theme's id, and therefore the
-// status a founder set on it), and clusters only what fit nowhere.
-//
-// This used to run INSIDE the page load: opening the tab fired two LLM calls over the
-// workspace's entire insight history, and one new insight invalidated the whole build. On
-// 2026-09-20 one customer had over a thousand insights and zero themes — the page was falling back
-// to rendering hundreds of raw cards. Clustering is a background job, not something a reader pays for.
-// Runs last in the nightly window so the night's ingestion has already landed its insights.
-cron.schedule('0 5 * * *', () => runInsightThemes().catch(err =>
-  console.error('[INSIGHT_THEMES] failed', err.message)), { timezone: 'UTC' });
-console.log('[WORKER] Insight clustering — daily at 05:00 UTC');
+// ── Insights: retired (GET-1299) ─────────────────────────────────────────────
+// The Insights board, its clustering, patterns and interpretations no longer run: Memory (Pulse)
+// and its tags (Objection, Feature ask, Bug...) hold what customers say, and a Feature ask, Bug or
+// Friction goes to Linear from its point. The workers stay in the tree, unscheduled.
+console.log('[WORKER] Insights board, clustering, patterns, interpretations — retired (GET-1299)');
 
 // ── Current state — daily at 02:30 UTC (GET-1027) ────────────────────────────
 // Every account whose record changed in the last day is read once more as a whole, and claims a
@@ -544,28 +661,6 @@ console.log('[WORKER] Insight clustering — daily at 05:00 UTC');
 cron.schedule('30 2 * * *', () => runReconcileSweep().catch(err =>
   console.error('[RECONCILE] sweep failed', err.message)), { timezone: 'UTC' });
 console.log('[WORKER] Current-state reconcile — daily at 02:30 UTC');
-
-// ── Insights board — daily at 05:30 UTC ──────────────────────────────────────
-// Places each new insight under one board button with its tags and account, and refreshes the
-// row summaries that grew. After clustering so both read the same night's insights. A workspace
-// with nothing new costs no model call. See workers/insightBoard.mjs.
-cron.schedule('30 5 * * *', () => runInsightBoard().catch(err =>
-  console.error('[INSIGHT_BOARD] failed', err.message)), { timezone: 'UTC' });
-console.log('[WORKER] Insights board — daily at 05:30 UTC');
-
-// ── Insight engine — hourly ──────────────────────────────────────────────────
-// Rebuilds a workspace's insights (GET-971) when something new landed, and once a day; fires
-// insight.emerged / insight.rising. See workers/insightPatterns.mjs.
-cron.schedule('25 * * * *', () => runInsightPatterns().catch(err =>
-  console.error('[INSIGHT_PATTERNS] failed', err.message)));
-console.log('[WORKER] Insight engine — hourly at :25');
-
-// ── Insight interpretations — daily ─────────────────────────────────────────
-// What each insight over its bar means for us (GET-1006), written at 5 accounts and again at 10,
-// 15, 20. See workers/insightInterpretations.mjs.
-cron.schedule('45 6 * * *', () => runInsightInterpretations().catch(err =>
-  console.error('[INSIGHT_INTERPRET] failed', err?.message ?? err)), { timezone: 'UTC' });
-console.log('[WORKER] Insight interpretations — daily at 06:45 UTC');
 
 // ── Lead reply classification — every 15 minutes ─────────────────────────────
 // Classifies inbound replies and graduates matched leads into People.
@@ -578,7 +673,16 @@ async function runLeadReplies() {
   }
 }
 
-cron.schedule('13-59/15 * * * *', runLeadReplies);
+cron.schedule('13,28,43,58 * * * *', runLeadReplies);
+
+// ── Routing re-reads — every 15 minutes (GET-1157) ───────────────────────────
+// Calls queued from the Logs drawer's Routing tab: a person's relationship was set, so what was
+// filed from their calls follows it, or a read that failed is retried. Bounded per run.
+cron.schedule('8,23,38,53 * * * *', () => runRoutingRereads().catch(err =>
+  console.error('[ROUTING_REREAD] failed:', err?.message || err)));
+// Unmatched calls whose name is now exactly one contact (GET-1166): linked through the re-ingest.
+cron.schedule('11,26,41,56 * * * *', () => matchUnresolvedByName().catch(err =>
+  console.error('[UNMATCHED_BY_NAME] failed:', err?.message || err)));
 console.log('[WORKER] Lead reply classification — every 15 minutes, offset');
 
 // ── Deal-health refresh — daily at 03:40 UTC ─────────────────────────────────
@@ -610,11 +714,13 @@ cron.schedule('40 3 * * *', runHealthRefreshJob, { timezone: 'UTC' });
 // lists were a one-off snapshot that nothing refreshed, while their claims kept changing
 // underneath. On by default; LIST_ROWS_REFRESH=0 turns it off.
 if (process.env.LIST_ROWS_REFRESH !== '0') {
-  cron.schedule('25 * * * *', () => runListRowsRefresh().catch(e => console.error('[LIST_ROWS]', e.message)));
-  console.log('[WORKER] List rows refresh — hourly at :25, chunked, resumable');
+  // Every 3 hours (was hourly; GET-1478: on the smallest database the hourly sweep was a steady CPU
+  // cost). 03:25 and 15:25 still land before the deal health refresh at 03:35 / 15:35.
+  cron.schedule('25 */3 * * *', () => runListRowsRefresh().catch(e => console.error('[LIST_ROWS]', e.message)));
+  console.log('[WORKER] List rows refresh — every 3 hours at :25, chunked, resumable');
 }
 
-// Nous deal health on every open deal row, so a list of deals can show it without computing it.
+// Root deal health on every open deal row, so a list of deals can show it without computing it.
 // Twice a day, trailing each CRM auto-sync (02:00 / 14:00) by the hour-and-a-half the list sweep
 // (:25) needs to land the synced deals on their rows, since the score is written onto those rows.
 // There is no post-sync hook to hang this on: the sync writes claims, and the rows only follow at
@@ -627,7 +733,15 @@ if (process.env.DEAL_HEALTH_REFRESH !== '0') {
 
 // Per-key request log retention (GET-623): api_request_log keeps 90 days. Batched deletes.
 cron.schedule('55 2 * * *', () => runApiRequestLogRetention().catch(e => console.error('[API_REQUEST_LOG]', e.message)), { timezone: 'UTC' });
+// The Views log (GET-1220): 180 days, the same off-peak hour.
+cron.schedule('58 2 * * *', () => runViewLogRetention().catch(e => console.error('[VIEW_LOG]', e.message)), { timezone: 'UTC' });
 console.log('[WORKER] API request log retention (90 days): daily at 02:55 UTC');
+
+// Memory's late binding (GET-1152): every open mention, re-resolved against what memory knows now
+// (new records, richer profiles, new aliases), then grouped for review. Hosted model, capped per
+// workspace; a mention whose candidates did not change is not asked again.
+cron.schedule('5 2 * * *', () => runMemoryNightly(getSupabaseClient()).catch(e => console.error('[MEMORY_NIGHTLY]', e.message)), { timezone: 'UTC' });
+console.log('[WORKER] Memory re-resolve and review groups — daily at 02:05 UTC');
 
 cron.schedule('50 3 * * *', () => runAdoptOwnership().catch(e => console.error('[ADOPT_OWNERSHIP]', e.message)), { timezone: 'UTC' });
 console.log('[WORKER] Deal-health refresh — daily at 03:40 UTC');
@@ -652,42 +766,10 @@ async function runComputeConcepts() {
 cron.schedule('30 4 * * *', runComputeConcepts, { timezone: 'UTC' });
 console.log('[WORKER] Claim-pattern graph (free, embedding-based) — daily at 04:30 UTC');
 
-// ── Flag sweep — daily at 05:15 UTC ──────────────────────────────────────────
-// The change-detection layer: turns state movement into the "accounts to re-engage"
-// worklist (fit-gone-cold, fresh buying signal, went dark). Runs after deal-health /
-// concepts so it reads fresh scores. See docs/accounts-flagging-brief.md.
-async function runFlagSweepJob() {
-  try {
-    await runFlagSweepCron();
-  } catch (err) {
-    console.error('[WORKER] Flag sweep error:', err.message);
-  }
-}
-
-// RETIRED 2026-08-07 — the Revenue Intelligence Engine now covers all four flag
-// concepts (buying_signal → signals.buying, went_dark → pipeline.stall, fit_cold →
-// leakage.fit_cold, cooling → leakage.cooling), and both consumers (Studio, the
-// Accounts board) read the engine's recommendations. The hardcoded flag sweep is no
-// longer scheduled. runFlagSweepJob is kept for a manual backfill if ever needed.
-// cron.schedule('15 5 * * *', runFlagSweepJob, { timezone: 'UTC' });
-console.log('[WORKER] Flag sweep — RETIRED (replaced by the Revenue Intelligence Engine)');
-void runFlagSweepJob;
-
-// ── Revenue Intelligence Engine — on the calibration chain, after flags ──────
-// The learning engine: extract behaviors, run learning jobs, match recommendations.
-// Phase 0 is IDLE — the registries are empty, so each entrypoint returns before any
-// work. It sits on the chain (behaviors -> nightly learn -> recommendations, plus
-// weekly/monthly learn) so Phase 1 lights up with no scheduling change.
-async function runIntelligence(fn, label) {
-  try { await fn(); } catch (err) { console.error(`[WORKER] Intelligence ${label} error:`, err.message); }
-}
-cron.schedule('20 5 * * *',  () => runIntelligence(runIntelligenceBehaviorsCron, 'behaviors'), { timezone: 'UTC' });
-cron.schedule('25 5 * * *',  () => runIntelligence(() => runIntelligenceLearningCron('nightly'), 'learn:nightly'), { timezone: 'UTC' });
-cron.schedule('30 5 * * 1',  () => runIntelligence(() => runIntelligenceLearningCron('weekly'), 'learn:weekly'), { timezone: 'UTC' });
-cron.schedule('35 5 1 * *',  () => runIntelligence(() => runIntelligenceLearningCron('monthly'), 'learn:monthly'), { timezone: 'UTC' });
-cron.schedule('40 5 * * *',  () => runIntelligence(runIntelligenceRecommendationsCron, 'recommendations'), { timezone: 'UTC' });
-cron.schedule('45 5 * * *',  () => runIntelligence(runDecisionTracesCron, 'decision-traces'), { timezone: 'UTC' });
-console.log('[WORKER] Revenue Intelligence Engine — behaviors 05:20, learn 05:25 (wk Mon 05:30, mo 1st 05:35), recs 05:40, traces 05:45 UTC (idle until jobs registered)');
+// ── Revenue Intelligence Engine: retired (GET-1302) ─────────────────────────────
+// It sat idle since Phase 0 (empty registries) and its objection matcher is replaced by Pulse's
+// Objection tag. Behaviors, learning, recommendations and decision traces are no longer scheduled.
+console.log('[WORKER] Revenue Intelligence Engine — retired (GET-1302)');
 
 // ── Campaign analytics refresh — daily at 05:00 UTC ──────────────────────────
 // Pulls each workspace's real campaign funnel (sent/opened/replied/opportunities)
@@ -834,20 +916,23 @@ if (process.env.EMBEDDINGS_ENABLED === 'true') {
   console.log('[WORKER] Embedding worker — DISABLED (set EMBEDDINGS_ENABLED=true to enable; see 2026_09_21_embedding_queue_indexes.sql first)');
 }
 
-// ── CRM auto-sync — daily at 02:00 UTC ───────────────────────────────────────
-// For every workspace with auto_sync=true on a CRM config, pulls new/updated
-// contacts + companies + deals incrementally (since last_synced_at) and
-// upserts into the v2 substrate. Runs BEFORE pipeline decay (03:00) so the
-// calibration chain (decay → outcomes → scorecard) sees fresh CRM state.
-// Users can always trigger an on-demand pull via the "Sync now" button.
-// See workers/crmSync.mjs.
-// Twice a day (GET-503): once a day meant an email sent at 09:00 reached an account the next
-// morning. 14:00 UTC is mid-morning in North America, so the day's first replies land by lunch.
+// ── CRM auto-sync — twice daily at 02:00 and 14:00 UTC, HubSpot deals hourly ──
+// For every workspace with auto_sync=true on a CRM config, pulls what changed since the cursor and
+// upserts into the v2 substrate. For HubSpot that is the CRM's verdicts only: deals (open, or closed
+// in 24 months), their companies and customers, the people on those deals as identity links. No
+// HubSpot conversations unless the workspace turns crm_sync_configs.sync_engagements on. Runs BEFORE
+// pipeline decay (03:00) so the calibration chain (decay → outcomes → scorecard) sees fresh CRM state.
+// Twice a day (GET-503). See workers/crmSync.mjs.
 cron.schedule('0 2,14 * * *', runCrmAutoSync, { timezone: 'UTC' });
 console.log('[WORKER] CRM auto-sync — twice daily at 02:00 and 14:00 UTC');
+// Deals and in-scope companies move a forecast within the day, and a few thousand deals are cheap to
+// poll: HubSpot every hour at :30, the same scope, its own cursor (deals_synced_at). A config still
+// syncing from the run before is skipped, never run twice at once.
+cron.schedule('30 * * * *', runCrmDealSync, { timezone: 'UTC' });
+console.log('[WORKER] HubSpot deal sync — hourly at :30 UTC');
 
 // ── Email threads read — daily at 02:45 UTC ──────────────────────────────────
-// The CRM sync above pulls the day's email; this READS it — each new thread, and each thread with
+// The mail syncs pull the day's email; this READS it — each new thread, and each thread with
 // a reply since it was last read — into account facts and tasks. Before this, reading email only
 // ever happened from a backfill script by hand. After the sync so it reads the night's mail, and
 // before the health refresh (03:40) and the summaries so accounts reflect it by morning.
@@ -864,7 +949,7 @@ console.log('[WORKER] Email threads read — hourly at :45 UTC, and 10 min after
 // One noema.read per meeting or call, stamped when a claim first cites it, so a credit is
 // consumed when the conversation is READ, not on the day it happened (GET-510). Billing sums
 // these. Email writes its own. See workers/readLedger.mjs.
-cron.schedule('8-59/15 * * * *', () => runReadLedger().catch(err => console.error('[READ_LEDGER] failed', err.message)));
+cron.schedule('8,23,38,53 * * * *', () => runReadLedger().catch(err => console.error('[READ_LEDGER] failed', err.message)));
 console.log('[WORKER] Read ledger — every 15 minutes');
 
 // ── CRM hygiene — daily tick at 08:00 UTC, runs configs due per their cadence ─
@@ -906,7 +991,7 @@ console.log('[WORKER] Pipeline-stage derivation — hourly at :15');
 // WORKER_INTERNAL_SECRET is set. See workers/apiNotificationEmails.mjs.
 const runApiNotify = (kinds) => () => runApiNotificationEmails(kinds)
   .catch((err) => console.error('[WORKER] api notifications error:', err?.message));
-cron.schedule('8-59/15 * * * *', runApiNotify(['webhook_failures']));
+cron.schedule('8,23,38,53 * * * *', runApiNotify(['webhook_failures']));
 console.log('[WORKER] API-plan notifications — webhooks every 15 min');
 
 // The automation engine's daily pass (GET-426). Turns a deal changing stage into the
@@ -964,7 +1049,7 @@ cron.schedule('47 */6 * * *', () => emitStalledDealsPoll().catch(err =>
 console.log('[WORKER] deal.stalled, every 6 hours at :47');
 
 // ICP events (GET-588) — icp.score_changed / icp.tier_changed for the workspaces subscribed to them,
-// from any scorer (Nous's own, or a workspace's own via /v2/scores). Hourly, off the deal pass.
+// from any scorer (Root's own, or a workspace's own via /v2/scores). Hourly, off the deal pass.
 cron.schedule('37 * * * *', () => emitIcpEventsPoll().catch(err =>
   console.error('[WORKER] ICP events error:', err.message)));
 console.log('[WORKER] ICP events — hourly at :37');
@@ -973,7 +1058,7 @@ console.log('[WORKER] ICP events — hourly at :37');
 // Account signals (GET-686) — objections, competitors, stakeholders, budget, next steps,
 // expansion and churn risk, as the claim trigger records them: sent to webhooks and to the
 // automations that listen for them, every few minutes.
-cron.schedule('2-59/5 * * * *', () => processAccountSignals().catch(err =>
+cron.schedule('2,7,12,17,22,27,32,37,42,47,52,57 * * * *', () => processAccountSignals().catch(err =>
   console.error('[WORKER] account signals error:', err.message)));
 console.log('[WORKER] Account signals — every 5 minutes');
 
@@ -985,14 +1070,29 @@ cron.schedule('23 * * * *', () => detectNextStepSignalsPoll().catch(err =>
 console.log('[WORKER] Next step missed and slipped — hourly at :23');
 
 // When a HubSpot field changes (GET-781): the watched fields' recent history, every 5 minutes.
-cron.schedule('4-59/5 * * * *', () => processHubspotFieldChanges().catch(err =>
+cron.schedule('4,9,14,19,24,29,34,39,44,49,54,59 * * * *', () => processHubspotFieldChanges().catch(err =>
   console.error('[WORKER] hubspot field changes error:', err.message)));
 console.log('[WORKER] HubSpot field changes — every 5 minutes');
 
 // When a PostHog event fires (GET-751): the product events the PostHog webhook filed, every 2 minutes.
-cron.schedule('1-59/2 * * * *', () => processPostHogEvents().catch(err =>
+cron.schedule('1,3,5,7,9,11,13,15,17,19,21,23,25,27,29,31,33,35,37,39,41,43,45,47,49,51,53,55,57,59 * * * *', () => processPostHogEvents().catch(err =>
   console.error('[WORKER] posthog events error:', err.message)));
 console.log('[WORKER] PostHog events — every 2 minutes');
+
+// A workflow's Wait step (GET-1214): runs whose wait is over carry on at the step after it.
+cron.schedule('* * * * *', () => resumeWaitingRuns().catch(err =>
+  console.error('[WORKER] waiting runs error:', err.message)));
+console.log('[WORKER] Waiting workflow runs — every minute');
+
+// Monitor workflows (GET-1261): each monitor runs on its own cadence (hourly, daily, weekly); this
+// only looks for the ones whose slot has passed. Reddit needs REDDIT_CLIENT_ID / REDDIT_CLIENT_SECRET.
+let monitorsRunning = false;
+cron.schedule('*/5 * * * *', async () => {
+  if (monitorsRunning) return;
+  monitorsRunning = true;
+  try { await tickMonitors(); } catch (err) { console.error('[WORKER] monitors error:', err.message); } finally { monitorsRunning = false; }
+});
+console.log('[WORKER] Monitor workflows — every 5 minutes');
 
 cron.schedule('7 * * * *', () => emitPeopleAddedPoll().catch(err =>
   console.error('[WORKER] people.added error:', err.message)));
@@ -1064,6 +1164,21 @@ async function runContextRepoTick() {
   if (r.synced) console.log(`[CONTEXT_REPO] ${r.synced} repo(s) read`);
 }
 cron.schedule('6 * * * *', () => runContextRepoTick().catch(e => console.error('[CONTEXT_REPO]', e.message)));
+
+// The Brain's pending pushes (GET-1661): every 5 minutes, every brain file changed since its last sync
+// goes to the connected repo. Covers this worker's own brain writes (only the API commits as it writes)
+// and pushes that failed.
+async function runBrainPushTick() {
+  const secret = process.env.WORKER_SECRET;
+  if (!secret) return;
+  const resp = await fetch(`${apiInternalBase()}/internal/context-repo/push-tick`, {
+    method: 'POST', headers: { 'x-worker-secret': secret, 'content-type': 'application/json' },
+  });
+  if (!resp.ok) throw new Error(`brain push tick failed: ${resp.status}`);
+  const r = await resp.json();
+  if (r.pushed) console.log(`[BRAIN_REPO] ${r.pushed} brain file(s) pushed`);
+}
+cron.schedule('*/5 * * * *', () => runBrainPushTick().catch(e => console.error('[BRAIN_REPO]', e.message)));
 
 // Intelligence (GET-1039, GET-1044): win/loss and the objection playbook fold in what is new, hourly at :52.
 async function runLivingFilesTick() {

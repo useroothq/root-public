@@ -69,7 +69,7 @@ export function RequiresFeature({
   const { access, loading } = usePlan();
   if (loading) return <MinimalLoader />;
   const state = access(feature);
-  if (state === "hidden") return <Navigate to="/accounts" replace />;
+  if (state === "hidden") return <Navigate to="/companies" replace />;
   if (state === "locked") return <FeatureUpgrade feature={feature} />;
   return <>{children}</>;
 }
@@ -91,6 +91,6 @@ export function RequiresRole({
   const { userData, userDataLoading } = useAuth();
   if (userDataLoading && !userData) return <MinimalLoader />;
   const viewerRole = roleOf(userData);
-  if (viewerRole !== null && viewerRole !== role) return <Navigate to="/accounts" replace />;
+  if (viewerRole !== null && viewerRole !== role) return <Navigate to="/companies" replace />;
   return <>{children}</>;
 }

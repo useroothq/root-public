@@ -3,7 +3,7 @@
 // resolution keys on any of them (the Ilsa case: ilsa.v@bigcorp.example +
 // ilsa.varnholt@mail.example).
 //
-// Run: pnpm --filter @nous/core build && node --test packages/core/test/multiEmail.test.mjs
+// Run: pnpm --filter @useroothq/core build && node --test packages/core/test/multiEmail.test.mjs
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

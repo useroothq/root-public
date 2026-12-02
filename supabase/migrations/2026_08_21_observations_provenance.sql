@@ -3,7 +3,7 @@
 --   source_ref   — a pointer/URI to where the raw lives (source://<source>/<external_id>, a
 --                  vault file path, or a git sha). resolveRaw() follows it on demand.
 --   content_hash — sha256 of the raw we stored, so a fetched raw can be verified untampered.
--- This is the groundwork for the eventual edge cutover (raw at the customer, Nous keeps the
+-- This is the groundwork for the eventual edge cutover (raw at the customer, Northstar keeps the
 -- pointer). We do NOT remove any blob here.
 alter table public.observations add column if not exists source_ref  text;
 alter table public.observations add column if not exists content_hash text;

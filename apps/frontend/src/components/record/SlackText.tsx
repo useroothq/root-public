@@ -10,6 +10,7 @@ import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "@/contexts/AuthContext";
+import { t as tr } from "@/i18n";
 
 export type SlackMentions = Record<string, { name?: string | null; personId?: string | null }>;
 
@@ -40,7 +41,7 @@ export function useSlackMembers(enabled = true): SlackMentions {
 
 /** The text as plain words: each mention as @Name, for places that cannot hold a link. */
 export function slackPlainText(text: string, mentions: SlackMentions = {}): string {
-  return text.replace(/<@([UW][A-Z0-9]+)(?:\|([^>]*))?>/g, (_, id: string, label?: string) => `@${mentions[id]?.name || label || "Slack member"}`);
+  return text.replace(/<@([UW][A-Z0-9]+)(?:\|([^>]*))?>/g, (_, id: string, label?: string) => `@${mentions[id]?.name || label || tr("recordPage.slackMember")}`);
 }
 
 /** Slack text with mentions drawn as names; a resolved customer links to their Person. */
@@ -53,7 +54,7 @@ export function SlackText({ text, mentions }: { text: string; mentions?: SlackMe
     const match = ONE.exec(part);
     if (!match) return part;
     const person = names[match[1]];
-    const label = `@${person?.name || match[2] || "Slack member"}`;
+    const label = `@${person?.name || match[2] || tr("recordPage.slackMember")}`;
     return person?.personId && /^[0-9a-f-]{36}$/i.test(person.personId)
       ? <Link key={index} to={`/contacts/${person.personId}`} className="text-foreground hover:underline" onClick={e => e.stopPropagation()}>{label}</Link>
       : <span key={index}>{label}</span>;

@@ -6,7 +6,7 @@
 // upgrades the `email_status` shown on a lead.
 // ============================================================
 
-import { logActivity, recordVerificationObservation } from '@nous/core';
+import { logActivity, recordVerificationObservation } from '@useroothq/core';
 import { getProviderApiKey } from './enrichment.mjs';
 
 // Our canonical reachability vocabulary, shared with enrichment so the

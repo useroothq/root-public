@@ -9,7 +9,7 @@ interface ThemeContextType {
   setMode: (m: Mode) => void;
 }
 
-const STORAGE_KEY = "nous-theme";
+const STORAGE_KEY = "root-theme";
 
 const ThemeContext = createContext<ThemeContextType>({
   mode: "system",

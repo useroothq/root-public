@@ -1,8 +1,10 @@
 // Slack is an adapter to the signal/insight readers, not a new extraction prompt.
+import { writeTeamMentions } from '../memory/sourceMentions.mjs';   // memory (GET-1152)
 import { createHash } from 'node:crypto';
-import { activityByExternalId, refreshActivityEvidence, recordObservation, CREDIT_SCALE } from '@nous/core';
+import { activityByExternalId, refreshActivityEvidence, recordObservation, CREDIT_SCALE, ownModelActive, roomPlan } from '@useroothq/core';
 import { extractActivitySignals, extractConversationActionItems } from './index.mjs';
 import { extractCallInsights } from './insights.mjs';
+import { routeCall } from './relationship.mjs';
 import { logActivity } from '../utils/activity.mjs';
 import { noteCreditsSpent } from '../lib/creditGate.mjs';
 
@@ -37,6 +39,7 @@ export function prepareSlackConversation({ source, messages, authors, conversati
 export async function extractSlackConversation({ supabase, source, messages, authors, conversationId, dryRun = false, insightsEnabled = true, owner = null }, {
   signals = extractActivitySignals, insights = extractCallInsights, activity = logActivity, existingActivity = activityByExternalId,
   observation = recordObservation, refreshActivity = refreshActivityEvidence, actionItems = extractConversationActionItems,
+  route = routeCall,
 } = {}) {
   const prepared = prepareSlackConversation({ source, messages, authors, conversationId });
   if (!prepared.external.length) return { ...prepared, facts: [], insights: 0, skipped: 'no_confirmed_external_author' };
@@ -77,8 +80,18 @@ export async function extractSlackConversation({ supabase, source, messages, aut
         messages: prepared.evidence.filter(m => m.side !== 'unknown'), ...mailbox },
     });
   }
+  // WHO THE CONVERSATION IS WITH (GET-1147), read from it before anything is extracted, one group
+  // per person: a friend's DM keeps only their news, a teammate's words are ours, a candidate gets
+  // no insights. No verdict (paused, filing only, or a failed read) reads everyone as before.
+  const people = [...new Map(prepared.external.map(m => [m.contactId, { contactId: m.contactId, name: m.speaker ?? null }])).values()];
+  const ourNames = [...authors.values()].filter(a => (a.side === 'internal' || a.side === 'us') && a.name).map(a => a.name);
+  const routed = await route({ supabase, workspaceId: source.workspace_id, participants: people, ourNames,
+    transcript: prepared.transcript, title: 'Slack conversation', occurredAt: prepared.occurredAt, sourceRef: prepared.sourceRef, dryRun });
+  const plan = routed ? roomPlan({ participants: people, verdict: routed.verdict, groups: routed.groups, ourNames }) : null;
   const facts = [];
   for (const contactId of new Set(prepared.external.map(m => m.contactId))) {
+    const reader = plan ? plan.readers.find(r => r.contactId === contactId) : null;
+    if (plan && !reader) continue;   // ours, or in a group that reads nothing
     const mine = prepared.external.filter(m => m.contactId === contactId);
     facts.push(...await signals({ supabase, workspaceId: source.workspace_id,
       contactId, activityId: mine[0].activityId ?? null, sourceActivityIds: mine.map(m => m.activityId).filter(Boolean),
@@ -87,10 +100,15 @@ export async function extractSlackConversation({ supabase, source, messages, aut
       evidenceMessages: prepared.evidence, dryRun, strict: true,
       // Claims about us follow the source's insights switch, as the insight read does (GET-969).
       aboutUs: insightsEnabled,
+      ...(reader ? { group: reader.group, decisions: plan.decisions } : {}),
     }));
   }
+  // memory (GET-1152): a conversation with only our own team on it reads no facts, but its mentions are kept.
+  if (plan?.teamOnly) writeTeamMentions({ supabase, workspaceId: source.workspace_id, text: prepared.transcript, type, source: 'slack', sourceRef: prepared.sourceRef,
+    activityIds: prepared.external.map(m => m.activityId).filter(Boolean), participants: people, ourNames: plan.ourNames, occurredAt: prepared.occurredAt, dryRun,
+    ...(owner ? { ownerUserId: owner.userId } : {}) }).catch(err => console.warn('[MEMORY_MENTIONS_ERROR]', err?.message ?? err));
   let count = 0;
-  if (!dryRun && insightsEnabled && !owner && prepared.transcript.length >= 20) {
+  if (!dryRun && insightsEnabled && !owner && (!plan || plan.insights) && prepared.transcript.length >= 20) {
     let result;
     count = await insights({ supabase, workspaceId: source.workspace_id,
       transcript: prepared.transcript, attendees: [...new Set(prepared.external.map(m => m.speaker))],
@@ -112,12 +130,15 @@ export async function extractSlackConversation({ supabase, source, messages, aut
       sourceTitle: "Slack conversation" });
   }
   if (!dryRun) {
+    // Read on the person's own plan (GET-1087): the marker is not a credit, as an email read's is not.
+    const own = ownModelActive();
     const read = await observation(supabase, { workspaceId: source.workspace_id, entityId: prepared.external[0].contactId,
       kind: 'state', property: 'noema.read', source: 'slack', method: 'extraction',
       externalId: `slack_read_${prepared.fingerprint}`, value: { kind: 'message', credits: 1,
-        source_ref: prepared.sourceRef, claims: facts.length, insights: count, tasks: tasks.length, messages: prepared.external.length },
+        source_ref: prepared.sourceRef, claims: facts.length, insights: count, tasks: tasks.length, messages: prepared.external.length,
+        ...(own ? { own_model: true } : {}) },
     });
-    if (read) noteCreditsSpent(source.workspace_id, CREDIT_SCALE);
+    if (read && !own) noteCreditsSpent(source.workspace_id, CREDIT_SCALE);
   }
   return { ...prepared, facts, insights: count, tasks };
 }

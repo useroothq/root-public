@@ -14,7 +14,7 @@
 //
 // See docs/adaptive-lead-scoring.md.
 
-import { getSupabaseClient, findLeadById, findLeadByEmail, updateLead, addSuppression, listActivities, logWorkerRun, LEARNABLE_REPLY_SIGNALS, SUPPRESSING_REPLY_SIGNALS } from '@nous/core';
+import { getSupabaseClient, findLeadById, findLeadByEmail, updateLead, addSuppression, listActivities, logWorkerRun, LEARNABLE_REPLY_SIGNALS, SUPPRESSING_REPLY_SIGNALS } from '@useroothq/core';
 import { classifyReplySignal } from '../signals/replySentiment.mjs';
 import { logSysEvent } from '../utils/systemLog.mjs';
 

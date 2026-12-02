@@ -1,7 +1,8 @@
-// The worker's side of a lapsed trial (GET-1087): every pull asks here. Remembered for a few
+// The worker's side of a lapsed trial (GET-1087) or a canceled plan past its 7 more days (GET-1455):
+// every pull asks here. Remembered for a few
 // minutes so a sweep over many connections costs one read a workspace. Fails open, like the credit
 // gate: a lookup glitch must not stop a paying workspace's sync. Self-host has no trial.
-import { trialHasLapsed } from '@nous/core';
+import { accessBlocked } from '@useroothq/core';
 import { isSelfHosted } from './cloud.mjs';
 
 const TTL_MS = 5 * 60_000;
@@ -14,9 +15,9 @@ export async function workspaceTrialLapsed(supabase, workspaceId, { fresh = fals
   try {
     const { data: ws } = await supabase.from('workspaces').select('team_id').eq('id', workspaceId).maybeSingle();
     const { data: sub } = ws?.team_id
-      ? await supabase.from('subscriptions').select('status, trial_ends_at, stripe_subscription_id, is_comp').eq('team_id', ws.team_id).maybeSingle()
+      ? await supabase.from('subscriptions').select('status, plan_id, trial_ends_at, current_period_end, stripe_subscription_id, is_comp').eq('team_id', ws.team_id).maybeSingle()
       : { data: null };
-    const lapsed = trialHasLapsed(sub);
+    const lapsed = accessBlocked(sub);
     memo.set(workspaceId, { lapsed, at: Date.now() });
     return lapsed;
   } catch {

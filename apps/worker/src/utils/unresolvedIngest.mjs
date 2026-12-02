@@ -12,7 +12,7 @@
 // refresh the detected fields, but never resurrect a row already resolved/dismissed.
 export async function recordUnresolved(supabase, {
   workspaceId, source, kind = 'meeting', externalId,
-  title = null, occurredAt = null, detectedNames = [], detectedEmails = [], summary = null, raw = null,
+  title = null, occurredAt = null, detectedNames = [], detectedEmails = [], summary = null, raw = null, ownerUserId = null,
 }) {
   try {
     const names  = [...new Set((detectedNames  || []).filter(Boolean).map(s => String(s).trim()).filter(Boolean))];
@@ -22,7 +22,8 @@ export async function recordUnresolved(supabase, {
       source, kind, external_id: externalId,
       title, occurred_at: occurredAt,
       detected_names: names, detected_emails: emails,
-      summary, raw: raw || null,
+      // Whose meeting it is (GET-1143): the queue shows a seat its own calls, never a teammate's.
+      summary, raw: ownerUserId ? { ...(raw || {}), owner_user_id: ownerUserId } : raw || null,
       status: 'pending',
       last_seen_at: new Date().toISOString(),
     }, { onConflict: 'workspace_id,source,external_id', ignoreDuplicates: false });

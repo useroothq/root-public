@@ -2,9 +2,10 @@
 // Payload: calendar_invitees[], title, default_summary, recording_start_time, url
 // Update-only — never creates new contacts from meeting invitees.
 
-import { getSupabaseClient, saveDocument, resolveMeetingOwner, attributeRelationship, isEntityInternal } from '@nous/core';
+import { getSupabaseClient, saveDocument, resolveMeetingOwner, attributeRelationship, isEntityInternal } from '@useroothq/core';
 import { logActivity, filedUnreadMeeting } from '../../utils/activity.mjs';
 import { extractMeetingSignals } from '../../signals/index.mjs';
+import { routeCall } from '../../signals/relationship.mjs';
 import { summarizeInternalMeeting } from '../../signals/meetingSummary.mjs';
 import { scoreCall, recordSecondRecording } from '../../signals/callScore.mjs';
 import { resolveMeetingContacts, sameMeetingAlreadyLogged } from '../../utils/resolveMeeting.mjs';
@@ -227,9 +228,13 @@ export async function reprocessFathom(supabase, workspaceId, payload, { onceOnly
 
   // One extraction pass over the whole room, reading the transcript (or the recap
   // when that's all we have). This is what populates note.* facts → intent.
+  // Who the call is with, read once before extraction and scoring run beside each other (GET-1147):
+  // the extraction reads this verdict, and scoreCall skips a call with no one we sell to.
   if (externals.length && extractionText) {
+    await routeCall({ supabase, workspaceId, participants: externals, transcript: extractionText, title, occurredAt, sourceRef: `source://fathom/${meetingKey}`,
+      ourNames: [...contacts.filter(c => internals.includes(c.id)).map(c => [c.first_name, c.last_name].filter(Boolean).join(' '))].filter(Boolean) });
     extractMeetingSignals({
-      onceOnly,
+      onceOnly, title,
       sourceRef:    `source://fathom/${meetingKey}`,
       supabase,
       workspaceId,

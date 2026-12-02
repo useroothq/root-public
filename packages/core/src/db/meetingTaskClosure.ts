@@ -19,20 +19,29 @@ export interface TaskVerdict { task: string; verdict: 'done' | 'dropped'; quote:
 const LOOKBACK_DAYS = 45;
 const MAX_TASKS = 80;
 
-/** Open tasks from internal meetings held before this one, newest first. */
-export async function openInternalMeetingTasks(
-  supabase: SupabaseClient, workspaceId: string, before: string | null,
-): Promise<OpenMeetingTask[]> {
-  const since = new Date(Date.parse(before ?? new Date().toISOString()) - LOOKBACK_DAYS * 86_400_000).toISOString().slice(0, 10);
-  const { data, error } = await supabase.from('claims').select('id, value')
-    .eq('workspace_id', workspaceId).gte('property', 'action_item.internal_').lt('property', 'action_item.internal`')
-    .is('invalid_at', null).limit(2000);
-  if (error) throw error;
-  const day = (before ?? '9999').slice(0, 10);
-  return (data ?? [])
-    .map(r => ({ id: r.id as string, v: (r.value ?? {}) as Record<string, unknown> }))
+/**
+ * A later call needs to come at least this long after the one a task was said on. The same call
+ * recorded twice (Wispr Flow and Granola) lands minutes apart, and must never close its own tasks.
+ */
+const SAME_CALL_MS = 30 * 60_000;
+
+/**
+ * Which open team tasks a call can close: said before it (the same day counts, GET-1317), not on
+ * this call, and within the lookback. Newest first. Pure.
+ *
+ * It used to compare calendar days, so the call that afternoon where the work was reported done
+ * never read the tasks from that morning, and by the next day's call nobody mentioned them again.
+ */
+export function tasksOpenBefore(
+  rows: { id: string; value: unknown }[], before: string | null, sourceRef: string | null = null,
+): OpenMeetingTask[] {
+  const at = Date.parse(before ?? '') || Date.now();
+  const since = at - LOOKBACK_DAYS * 86_400_000;
+  return rows
+    .map(r => ({ id: r.id, v: (r.value ?? {}) as Record<string, unknown> }))
     .filter(r => r.v.status === 'open')
-    .filter(r => { const d = String(r.v.occurred_at ?? '').slice(0, 10); return d && d < day && d >= since; })
+    .filter(r => !sourceRef || String(r.v.source_id ?? '') !== sourceRef)
+    .filter(r => { const t = Date.parse(String(r.v.occurred_at ?? '')); return Number.isFinite(t) && t <= at - SAME_CALL_MS && t >= since; })
     .sort((a, b) => String(b.v.occurred_at).localeCompare(String(a.v.occurred_at)))
     .slice(0, MAX_TASKS)
     .map((r, i) => ({
@@ -42,9 +51,20 @@ export async function openInternalMeetingTasks(
     .filter(t => t.title);
 }
 
+/** Open tasks from team calls held before this call, newest first. */
+export async function openInternalMeetingTasks(
+  supabase: SupabaseClient, workspaceId: string, before: string | null, sourceRef: string | null = null,
+): Promise<OpenMeetingTask[]> {
+  const { data, error } = await supabase.from('claims').select('id, value')
+    .eq('workspace_id', workspaceId).gte('property', 'action_item.internal_').lt('property', 'action_item.internal`')
+    .is('invalid_at', null).limit(2000);
+  if (error) throw error;
+  return tasksOpenBefore((data ?? []) as { id: string; value: unknown }[], before, sourceRef);
+}
+
 export function buildTaskClosurePrompt(input: { title: string; date: string | null; tasks: OpenMeetingTask[]; transcript: string }): string {
   return [
-    'You are checking an internal meeting against the team\'s open tasks.',
+    'You are checking a meeting against the team\'s open tasks. It may be a team call or a call with a customer or partner.',
     `Meeting: ${input.title}${input.date ? ` (${input.date})` : ''}`,
     '',
     'OPEN TASKS (from earlier meetings)',

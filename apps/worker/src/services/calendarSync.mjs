@@ -28,42 +28,55 @@
 // only when their email domain belongs to a company the workspace already tracks — Corin Ashdale at
 // harborline.example joins the Harborline account; a random vendor on a random domain does not become
 // a lead because they sent an invite. Personal mailboxes (gmail.com, …) are never created.
+// A sync is the exception (GET-1087): it is looking for who you work with, so someone you really
+// met is created whatever their domain, and the mail sweep after it searches for them too. With no
+// CRM to say who counts, the daily scan does the same, so someone who books next week appears.
 
 import { withoutLapsedTrials } from '../lib/trialGate.mjs';
-import { getSupabaseClient, getInternalIdentities, getInternalEntityIds, isFreeEmailDomain } from '@nous/core';
+import { getSupabaseClient, getInternalIdentities, getInternalEntityIds, teamUserIdsForEntities, isFreeEmailDomain, meetingPlace, isSyncOnly, syncOnlyStore } from '@useroothq/core';
 import { logActivity } from '../utils/activity.mjs';
+import { keyedPool, fileConcurrency } from '../utils/keyedPool.mjs';
 import { calendarHooks } from '../lib/calendarHooks.mjs';
 import { resolveContact } from '../utils/resolveContact.mjs';
+import { nameFromEmail } from '../utils/resolveMeeting.mjs';
 import { googleClientFor, hasGoogleTransport, noClientError, nativeConnections } from '../utils/googleClient.mjs';
 import {
-  normalizeCalendarEvent, externalAttendees, meetingKind, emailDomainOf, likeEscape, calendarListArgs,
+  normalizeCalendarEvent, eventGuests, meetingKind, emailDomainOf, likeEscape, calendarListArgs, discoverableGuest,
 } from '../utils/calendarEvent.mjs';
 
 const DAY = 86_400_000;
 export const LOOKBACK_DAYS = 1;
 export const LOOKAHEAD_DAYS = 30;
 const PAGE_SIZE = 50;     // Composio caps the page; more pages follow nextPageToken
-const MAX_PAGES = 10;
+const MAX_PAGES = 100;   // Oldest first, so a low cap on a year's read never reached next week (GET-1087)
 
 // ── Workspace context ─────────────────────────────────────────────────────────
 
-async function loadInternal(supabase, workspaceId) {
+export async function loadInternal(supabase, workspaceId, ownerUserId = null) {
   const internal = new Set();
   const internalDomains = new Set();
+  const ownAddresses = new Set();
   let internalEntityIds = new Set();
+  let ownEntityIds = new Set();
   try {
     for (const idy of await getInternalIdentities(supabase, workspaceId)) {
       if (idy.kind !== 'email' || !idy.value) continue;
       const e = idy.value.trim().toLowerCase();
       internal.add(e);
+      if (ownerUserId && idy.ownerUserId === ownerUserId) ownAddresses.add(e);
       const d = emailDomainOf(e);
       if (d && !isFreeEmailDomain(d)) internalDomains.add(d);
     }
     internalEntityIds = new Set(await getInternalEntityIds(supabase, workspaceId));
+    // The calendar owner's own record (an internal person whose member is the owner): it is them.
+    if (ownerUserId && internalEntityIds.size) {
+      const members = await teamUserIdsForEntities(supabase, workspaceId, [...internalEntityIds]);
+      ownEntityIds = new Set([...members].filter(([, uid]) => uid === ownerUserId).map(([id]) => id));
+    }
   } catch (e) {
     console.warn('[CALENDAR] internal identities unavailable:', e.message);
   }
-  return { internal, internalDomains, internalEntityIds };
+  return { internal, internalDomains, internalEntityIds, ownAddresses, ownEntityIds };
 }
 
 /** Which of these domains belong to a company the workspace already tracks. */
@@ -81,7 +94,7 @@ async function knownCompanyDomains(supabase, workspaceId, domains) {
 
 // A Google event keeps its id when moved. A moved start drops a "Rescheduled:" cancellation
 // on the old slot (stage derivation and `getMeetings` both read that) and logs the new time.
-async function recordMeeting(supabase, conn, event, contact, attendee) {
+async function recordMeeting(supabase, conn, event, contact, attendee, { teammate = false } = {}) {
   const workspaceId = conn.workspace_id;
   const ownerUserId = conn.owner_user_id ?? null;
   const { type, label } = meetingKind(event, attendee);
@@ -129,7 +142,8 @@ async function recordMeeting(supabase, conn, event, contact, attendee) {
     rawData: {
       event_id: event.id, summary: event.summary, start_time: event.start,
       organizer_email: event.organizerEmail, attendee_emails: event.attendees.map(a => a.email),
-      response_status: attendee?.responseStatus ?? null,
+      response_status: attendee?.responseStatus ?? null, location: meetingPlace(event.meetingUrl),
+      ...(teammate ? { relationship: 'teammate' } : {}),
     },
   });
   return result ? 1 : 0;
@@ -189,30 +203,44 @@ export async function recordCalendarEvent(supabase, conn, rawEvent, ctx) {
   if (!event) { skip('unparseable'); return out; }
   if (event.allDay) { skip('all_day'); return out; }
 
-  const people = externalAttendees(event, { ...ctx, ownEmail: ctx.ownEmail || event.selfEmail });
-  if (!people.length) { skip('no_external_attendees'); return out; }
+  // Everyone but the owner (GET-1166). An event with no one else on it (the gym, a routine) is the
+  // only event that is not a meeting.
+  const people = eventGuests(event, { ownAddresses: ctx.ownAddresses ?? new Set(), ownEmail: ctx.ownEmail || event.selfEmail });
+  if (!people.length) { skip('no_guests'); return out; }
 
   const domains = await knownCompanyDomains(supabase, conn.workspace_id, people.map(p => emailDomainOf(p.email)));
+  const internalDomains = ctx.internalDomains ?? new Set();
 
   for (const person of people) {
     try {
       const domain = emailDomainOf(person.email);
-      const mayCreate = !!domain && domains.has(domain);
-      const [first, ...rest] = (person.name || '').trim().split(/\s+/);
+      const finding = isSyncOnly() || ctx.noCrm;
+      const name = person.name || (finding ? nameFromEmail(person.email) : null);
+      const met = finding && !!name && discoverableGuest(event, person, people.length);
+      // A colleague on our own work domain is one of us: they get a record like a teammate does.
+      const colleague = !!domain && internalDomains.has(domain);
+      // A workspace that leaves personal addresses out (GET-1328) creates nobody from one.
+      const mayCreate = !(ctx.skipPersonal && domain && isFreeEmailDomain(domain))
+        && ((!!domain && domains.has(domain)) || met || (colleague && !!name));
+      const [first, ...rest] = (name || '').trim().split(/\s+/);
       const { contact, created } = await resolveContact(supabase, conn.workspace_id, {
         email: person.email,
-        first_name: person.name ? first : undefined,
-        last_name: person.name && rest.length ? rest.join(' ') : undefined,
-        company_domain: mayCreate ? domain : undefined,
+        first_name: name ? first : undefined,
+        last_name: name && rest.length ? rest.join(' ') : undefined,
+        company_domain: mayCreate && !colleague ? domain : undefined,
         source: 'google_calendar',
       }, { createIfMissing: mayCreate });
 
       if (!contact) { skip(domain && isFreeEmailDomain(domain) ? 'unknown_personal_email' : 'unknown_company'); continue; }
-      if (ctx.internalEntityIds.has(contact.id)) { skip('internal'); continue; }
+      // The owner's own record under an address we hadn't tied to them: still them, not a guest.
+      if (ctx.ownEntityIds?.has(contact.id)) { skip('self'); continue; }
+      const teammate = !!ctx.internalEntityIds?.has(contact.id) || !!ctx.teammateIds?.has(contact.id);
+      syncOnlyStore()?.discovered.set(person.email, { id: contact.id, company_id: contact.company_id ?? null });
       out.matched++;
       if (created) out.created++;
+      if (teammate) out.teammates = (out.teammates || 0) + 1;
 
-      out.logged += await recordMeeting(supabase, conn, event, contact, person);
+      out.logged += await recordMeeting(supabase, conn, event, contact, person, { teammate });
     } catch (e) {
       skip('error');
       console.warn(`[CALENDAR] event ${event.id} attendee failed:`, e.message);
@@ -222,13 +250,77 @@ export async function recordCalendarEvent(supabase, conn, rawEvent, ctx) {
 }
 
 export async function loadScanContext(supabase, conn) {
-  const internalCtx = await loadInternal(supabase, conn.workspace_id);
-  return { ...internalCtx, ownEmail: conn.account_email ? conn.account_email.trim().toLowerCase() : null };
+  const internalCtx = await loadInternal(supabase, conn.workspace_id, conn.owner_user_id ?? null);
+  const { data: crm } = await supabase.from('workflow_provider_connections')
+    .select('id, workflow_providers!inner(name)').eq('workspace_id', conn.workspace_id)
+    .in('workflow_providers.name', ['hubspot', 'salesforce', 'attio', 'pipedrive']).limit(1);
+  // People set as Teammate by hand (GET-1157): their meetings are logged as teammate meetings.
+  const { data: mates } = await Promise.resolve(supabase.from('contact_relationships').select('contact_id')
+    .eq('workspace_id', conn.workspace_id).eq('group_key', 'teammate')).then(r => r, () => ({ data: [] }));
+  const { skipsPersonal } = await import('./mailDiscovery.mjs');
+  const skipPersonal = await skipsPersonal(supabase, conn.workspace_id, conn.owner_user_id ?? null).catch(() => false);
+  return { ...internalCtx, skipPersonal, teammateIds: new Set((mates ?? []).map(r => String(r.contact_id))), noCrm: !crm?.length, ownEmail: conn.account_email ? conn.account_email.trim().toLowerCase() : null };
+}
+
+// ── Many events ───────────────────────────────────────────────────────────────
+
+/** Newest first, so a long read fills the last weeks before last year. Events with no start last. Pure. */
+export function newestFirst(items) {
+  const at = (raw) => Date.parse(raw?.start?.dateTime ?? raw?.start?.date ?? '') || -Infinity;
+  return [...items].sort((a, b) => at(b) - at(a));
+}
+
+/**
+ * What an event must not be filed alongside (GET-1351): another event with one of its people, or
+ * with a new person at the same company, could make that person or company twice. Our own side and
+ * free mail domains are left out of the company keys, or every such event would wait on every other.
+ * A cancellation, which has no guests, holds only itself. Pure.
+ */
+export function calendarKeys(raw, ctx) {
+  const event = raw?.status === 'cancelled' ? null : normalizeCalendarEvent(raw);
+  if (!event) return [`event:${raw?.id ?? ''}`];
+  const keys = [];
+  for (const p of eventGuests(event, { ownAddresses: ctx.ownAddresses ?? new Set(), ownEmail: ctx.ownEmail || event.selfEmail })) {
+    const email = String(p.email).toLowerCase();
+    keys.push(email);
+    const d = emailDomainOf(email);
+    if (d && !isFreeEmailDomain(d) && !(ctx.internalDomains ?? new Set()).has(d)) keys.push(`domain:${d}`);
+    // Two personal addresses of one name can be matched to one person by name.
+    else if (p.name) keys.push(`name:${String(p.name).trim().toLowerCase()}`);
+  }
+  return keys;
+}
+
+/**
+ * File every listed event, newest first, several at once (SYNC_FILE_CONCURRENCY). Events that share
+ * a person or a company wait for each other; the rest run alongside. `onProgress({ done, total })`
+ * after each event. Returns the totals the scan logs.
+ */
+export async function fileCalendarEvents(supabase, conn, items, ctx, { concurrency = fileConcurrency(), onProgress = null, record = recordCalendarEvent, keysOf = calendarKeys } = {}) {
+  const totals = { fetched: items.length, logged: 0, matched: 0, created: 0, skipped: {} };
+  onProgress?.({ done: 0, total: items.length });
+  await keyedPool(newestFirst(items), {
+    limit: concurrency,
+    keysOf: (raw) => keysOf(raw, ctx),
+    fn: async (raw) => {
+      const r = await record(supabase, conn, raw, ctx);
+      totals.logged += r.logged;
+      totals.matched += r.matched;
+      totals.created += r.created;
+      for (const [k, v] of Object.entries(r.skipped)) totals.skipped[k] = (totals.skipped[k] || 0) + v;
+    },
+    onDone: (done, total) => onProgress?.({ done, total }),
+    onError: (e, raw) => {
+      totals.skipped.error = (totals.skipped.error || 0) + 1;
+      console.warn(`[CALENDAR] connection=${conn.id} event ${raw?.id} failed:`, e?.message || e);
+    },
+  });
+  return totals;
 }
 
 // ── One calendar ──────────────────────────────────────────────────────────────
 
-async function listEvents(composio, conn, { timeMin, timeMax }) {
+export async function listEvents(composio, conn, { timeMin, timeMax }) {
   const items = [];
   let pageToken = null;
   for (let page = 0; page < MAX_PAGES; page++) {
@@ -255,7 +347,7 @@ async function listEvents(composio, conn, { timeMin, timeMax }) {
  * Scan one connected calendar over a window and reconcile every event.
  * `lookbackDays` > LOOKBACK_DAYS is a history backfill; the schedule uses the defaults.
  */
-export async function syncCalendarConnection(supabase, conn, { lookbackDays = LOOKBACK_DAYS, lookaheadDays = LOOKAHEAD_DAYS } = {}) {
+export async function syncCalendarConnection(supabase, conn, { lookbackDays = LOOKBACK_DAYS, lookaheadDays = LOOKAHEAD_DAYS, onProgress = null } = {}) {
   // Composio or the install's own Google OAuth app (GET-765): the same reconcile either way.
   if (!hasGoogleTransport(conn)) return { ok: false, error: 'no composio_connection_id' };
   const composio = await googleClientFor(supabase, conn);
@@ -282,20 +374,14 @@ export async function syncCalendarConnection(supabase, conn, { lookbackDays = LO
     if (selfEmail) {
       ctx.ownEmail = selfEmail;
       ctx.internal.add(selfEmail);
+      ctx.ownAddresses?.add(selfEmail);
       await supabase.from('workflow_provider_connections')
         .update({ account_email: selfEmail }).eq('id', conn.id).is('account_email', null)
         .then(null, () => {});
     }
   }
 
-  const totals = { fetched: items.length, logged: 0, matched: 0, created: 0, skipped: {} };
-  for (const raw of items) {
-    const r = await recordCalendarEvent(supabase, conn, raw, ctx);
-    totals.logged += r.logged;
-    totals.matched += r.matched;
-    totals.created += r.created;
-    for (const [k, v] of Object.entries(r.skipped)) totals.skipped[k] = (totals.skipped[k] || 0) + v;
-  }
+  const totals = await fileCalendarEvents(supabase, conn, items, ctx, { onProgress });
 
   // A hook that fails must not read as a calendar that stopped syncing.
   await calendarHooks.afterScan(supabase, conn, items, ctx)

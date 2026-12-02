@@ -7,7 +7,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { activityText } from '../src/signals/extractionText.mjs';
-import { messageBodyText } from '@nous/core';
+import { messageBodyText } from '@useroothq/core';
 
 const long = 'Thanks for the call. ' + 'We run HubSpot for sales and the CS team lives in spreadsheets. '.repeat(12)
   + 'Budget is approved for Q4 and the CRO signs off.';

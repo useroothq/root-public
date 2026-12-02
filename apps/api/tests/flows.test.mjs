@@ -20,7 +20,11 @@ test('PostHog is an account signal, and every family is offered', () => {
 
 test('the schedule shape follows the trigger, so the table constraint holds', () => {
   assert.deepEqual(scheduleColumns('clock', { frequency: 'weekly', at: '09:00' }),
-    { trigger_kind: 'clock', frequency: 'weekly', at_time: '09:00', offset_minutes: null, tools: null });
+    { trigger_kind: 'clock', frequency: 'weekly', at_time: '09:00', offset_minutes: null, tools: null, next_run_at: null });
+  // A clock's zone and day go to their columns when set (GET-1370), and the next slot is worked out again.
+  assert.deepEqual(scheduleColumns('clock', { frequency: 'monthly', at: '06:00', timezone: 'America/New_York', day_of_month: 15 }),
+    { trigger_kind: 'clock', frequency: 'monthly', at_time: '06:00', offset_minutes: null, tools: null, next_run_at: null, timezone: 'America/New_York', day_of_month: 15 });
+  assert.equal('timezone' in scheduleColumns('clock', { timezone: 'Nowhere/Land' }), false);
   assert.equal(scheduleColumns('before_meeting', { offset: '60' }).offset_minutes, 60);
   const ev = scheduleColumns('health_changed', { frequency: 'daily' });
   assert.equal(ev.frequency, null); assert.equal(ev.at_time, null); assert.equal(ev.offset_minutes, null);
@@ -35,4 +39,15 @@ test('the first delivery step becomes the legacy destination', () => {
 test('a missing flows column is recognised, so the API can say the migration has not run', () => {
   assert.equal(isMissingFlowColumn({ message: "Could not find the 'steps' column of 'agent_routines' in the schema cache" }), true);
   assert.equal(isMissingFlowColumn({ message: 'duplicate key' }), false);
+});
+
+// GET-1238: a webhook workflow is whole without steps; its trigger makes the record. Every other
+// trigger still needs one, or it would run and do nothing.
+test('checkFlow: a webhook workflow may have no steps; other triggers still need one', () => {
+  const ok = checkFlow({ when: 'webhook_in', steps: [], trigger_config: { object: 'lead', mapping: [{ field: 'name', path: 'name' }] } });
+  assert.equal(ok.ok, true);
+  assert.deepEqual(ok.steps, []);
+  assert.equal(checkFlow({ when: 'webhook_in' }).ok, true);
+  assert.equal(checkFlow({ when: 'record_created', steps: [] }).error, 'no_steps');
+  assert.equal(checkFlow({ when: 'clock', steps: [] }).error, 'no_steps');
 });

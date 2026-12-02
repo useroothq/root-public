@@ -1,8 +1,8 @@
 import { Router } from 'express';
-import { getSupabaseClient, recogniseTeamMembers, adoptCrmOwnership } from '@nous/core';
+import { getSupabaseClient } from '@useroothq/core';
 import { verifySupabaseAuth } from '../../middleware/supabaseAuth.mjs';
 import { ensureUserAndTeam } from '../../lib/auth.mjs';
-import { invalidateAuthCache } from '../../lib/auth.mjs';
+import { addMemberToTeam } from '../../lib/joinTeam.mjs';
 import { canJoinByInvitedEmail, authProviderName, emailConfirmedWithoutRoundTrip } from '../../lib/authProvider/index.mjs';
 
 export const invitationsRouter = Router();
@@ -49,7 +49,7 @@ invitationsRouter.post('/:token/accept', verifySupabaseAuth, async (req, res) =>
     }
 
     let { user } = await ensureUserAndTeam(req.user, true);
-    // Supabase Auth (self-host): a new invitee may have no Nous user yet. Under
+    // Supabase Auth (self-host): a new invitee may have no Root user yet. Under
     // autoconfirm an invite is never joined by matching the email, because anyone can
     // sign up as any address; and with DISABLE_SIGNUPS, /me never makes them a user of
     // their own. The token is the proof: provision them straight into the invited team,
@@ -93,48 +93,14 @@ invitationsRouter.post('/:token/accept', verifySupabaseAuth, async (req, res) =>
     }
     if (invitation.status !== 'pending') return res.status(400).json({ error: 'invitation_already_processed', status: invitation.status });
 
-    // Tolerate a concurrent insert: the racing call gets a 23505 (already a member),
-    // which is success, not an error.
-    const { error: tmErr } = await supabase.from('team_members').insert({ team_id: invitation.team_id, user_id: user.id, role: memberRole });
-    if (tmErr && tmErr.code !== '23505') throw tmErr;
-
-    const { data: allWorkspaces } = await supabase.from('workspaces').select('id').eq('team_id', invitation.team_id);
-    if (allWorkspaces?.length) {
-      const wsRole = ['founder', 'owner', 'admin'].includes(memberRole) ? 'admin' : memberRole === 'member' ? 'member' : 'viewer';
-      // Auto-assign the pre-picked department, but only on the workspace it belongs to
-      // (departments are per-workspace) — so the member lands in the right team on join.
-      let deptWorkspaceId = null;
-      if (invitation.department_id) {
-        const { data: d } = await supabase.from('company_departments').select('workspace_id').eq('id', invitation.department_id).maybeSingle();
-        deptWorkspaceId = d?.workspace_id ?? null;
-      }
-      await Promise.allSettled(allWorkspaces.map(ws => supabase.from('workspace_members').insert({
-        workspace_id: ws.id, user_id: user.id, role: wsRole,
-        department_id: (deptWorkspaceId && ws.id === deptWorkspaceId) ? invitation.department_id : null,
-      }).select().single()));
-      // A new teammate is an operator, not a prospect. Flag them internal on every
-      // workspace they just joined so their emails and your internal meetings are
-      // never treated as leads. Best-effort: a hiccup here must not fail the accept.
-      await Promise.allSettled(allWorkspaces.map(ws => recogniseTeamMembers(supabase, ws.id)));
-      // And the records that were already theirs in the CRM become theirs here: imported rows
-      // carry the owner's EMAIL and no user id until that person exists (GET-284).
-      await Promise.allSettled(allWorkspaces.map(ws => adoptCrmOwnership(supabase, ws.id, user.id)));
-    }
-
-    if (user.team_id !== invitation.team_id) {
-      try { await supabase.from('users').update({ team_id: invitation.team_id }).eq('id', user.id); } catch { /* best-effort */ }
-      // Their team just changed; the 30s identity cache must not serve the old one (GET-312).
-      invalidateAuthCache(req.user?.id);
-    }
-
-    if (!user.onboarding_completed_at) {
-      try { await supabase.from('users').update({ onboarding_completed_at: new Date().toISOString() }).eq('id', user.id); } catch { /* best-effort */ }
-    }
+    // Joining itself is shared with joining by email domain (GET-1191).
+    await addMemberToTeam(supabase, { user, authUserId: req.user?.id, teamId: invitation.team_id, role: memberRole, departmentId: invitation.department_id || null });
 
     await supabase.from('team_invitations').update({ status: 'accepted', accepted_at: new Date().toISOString(), updated_at: new Date().toISOString() }).eq('id', invitation.id);
 
     return res.json({ success: true, team: invitation.teams, role: memberRole, onboarding_completed: true });
   } catch (err) {
+    // Past the free seats on a self-hosted server (team licence): say so, not a 500.
     return res.status(500).json({ error: 'internal_error', ...(process.env.NODE_ENV !== 'production' && { detail: String(err.message) }) });
   }
 });

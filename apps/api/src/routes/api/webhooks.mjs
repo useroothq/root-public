@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { getSupabaseClient, TOKENED_PROVIDERS, inboundToken } from '@nous/core';
+import { getSupabaseClient, TOKENED_PROVIDERS, inboundToken } from '@useroothq/core';
 import { WEBHOOK_EVENT_TYPES } from '../../lib/webhookStatus.mjs';
 import { publicApiBase } from '../../lib/publicApiBase.mjs';
 

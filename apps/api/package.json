@@ -1,5 +1,5 @@
 {
-  "name": "@nous/api",
+  "name": "@useroothq/api",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -7,13 +7,13 @@
     "dev": "lsof -ti:3000 | xargs kill -9 2>/dev/null; node --env-file=../../.env --watch src/index.mjs",
     "start": "node --env-file=../../.env src/index.mjs",
     "test": "node ../../scripts/run-tests.mjs",
-    "typecheck": "echo 'no ts in api — skipping'"
+    "typecheck": "echo 'no ts in api \u2014 skipping'"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.71.2",
     "@clerk/backend": "^3.12.0",
     "@composio/core": "^0.17.0",
-    "@nous/core": "workspace:*",
+    "@useroothq/core": "workspace:*",
     "@sentry/node": "^8.0.0",
     "cors": "^2.8.5",
     "e2b": "^2.39.0",
@@ -25,6 +25,7 @@
     "jose": "^6.2.3",
     "nodemailer": "^8.0.7",
     "openai": "^4.0.0",
+    "quickjs-emscripten": "0.31.0",
     "stripe": "^17.7.0",
     "useleak": "^0.4.0",
     "yaml": "^2.5.0"

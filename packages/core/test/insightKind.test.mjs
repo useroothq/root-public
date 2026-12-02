@@ -2,7 +2,7 @@
 // improvement to something that exists, or praise. Customer feedback on our features used to be
 // filed as the customer's pain; it now lands here, typed, so product can filter it.
 //
-// Run: pnpm --filter @nous/core build && node --test packages/core/test/insightKind.test.mjs
+// Run: pnpm --filter @useroothq/core build && node --test packages/core/test/insightKind.test.mjs
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

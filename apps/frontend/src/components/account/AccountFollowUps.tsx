@@ -7,12 +7,12 @@
 // query's cache, so leaving and coming back shows the receipt rather than the card again; the
 // next refetch drops it, since only waiting cards are asked for.
 import { useCallback, useMemo } from "react";
-import { useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/contexts/AuthContext";
 import { FollowUpCard, followUpApi, isReady, rowToRecommendation } from "@/components/home/FollowUps";
 import type { FollowUp, FollowUpRow, Recommendation } from "@/components/home/types";
 import { SectionHead } from "@/components/account/parts";
+import { useTaskDialog } from "@/components/tasks/TaskDialog";
 
 const apiUrl = import.meta.env.VITE_API_URL ?? "";
 
@@ -49,7 +49,7 @@ export function FollowUpReady({ recs }: { recs: Recommendation[] }) {
   const token = session?.access_token ?? "";
   const wsId = (userData as { workspace?: { id?: string } } | null)?.workspace?.id ?? "";
   const qc = useQueryClient();
-  const navigate = useNavigate();
+  const taskDialog = useTaskDialog();
   const actions = useMemo(() => followUpApi(apiUrl, token, wsId), [token, wsId]);
   // The cards were read by account, so a card's account is the key it was cached under.
   const onChange = useCallback((r: Recommendation, fu: FollowUp) => {
@@ -68,9 +68,10 @@ export function FollowUpReady({ recs }: { recs: Recommendation[] }) {
           // overview below it stays in reach.
           <FollowUpCard key={r.id} r={r} tasks={null} dealChange={null}
             actions={actions} onChange={onChange}
-            onTask={(t) => navigate(`/tasks/${encodeURIComponent(t.id)}`)} />
+            onTask={taskDialog.open} />
         ))}
       </div>
+      {taskDialog.dialog}
     </div>
   );
 }

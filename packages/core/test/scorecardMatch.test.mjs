@@ -4,7 +4,7 @@
 // stores titles as written ('Head of Sales'), so an exact match meant the role rules never
 // fired and the lead fell to the 50 baseline with "no signals matched this profile".
 //
-// Run: pnpm --filter @nous/core build && node --test packages/core/test/scorecardMatch.test.mjs
+// Run: pnpm --filter @useroothq/core build && node --test packages/core/test/scorecardMatch.test.mjs
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

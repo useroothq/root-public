@@ -4,7 +4,7 @@ import { useAuth } from "@/contexts/AuthContext";
 
 const apiUrl = import.meta.env.VITE_API_URL ?? "";
 
-// Exactly the browser's raw text/plain view (like opennous.cloud/llms.txt):
+// Exactly the browser's raw text/plain view (like useroothq.com/llms.txt):
 // default monospace at 13px, pure black, full width, 8px margin, literal markdown
 // symbols. No rendering, no design — the content's structure is what reads clean.
 const pre: React.CSSProperties = {

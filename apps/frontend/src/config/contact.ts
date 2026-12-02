@@ -7,4 +7,4 @@
 // comes up as a blank page (GET-1087).
 import { cloud } from "@/lib/cloud";
 
-export const contactUrl = (): string => cloud.contactUrl || import.meta.env.VITE_CONTACT_URL || "https://opennous.cloud";
+export const contactUrl = (): string => cloud.contactUrl || import.meta.env.VITE_CONTACT_URL || "https://useroothq.com";

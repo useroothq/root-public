@@ -16,8 +16,8 @@ function fakeDb(ws, sub) {
 
 test('a held workspace reads whatever the month says', async () => {
   const realFetch = globalThis.fetch;
-  const env = { s: process.env.WORKER_INTERNAL_SECRET, u: process.env.NOUS_API_INTERNAL_URL };
-  process.env.WORKER_INTERNAL_SECRET = 'x'; process.env.NOUS_API_INTERNAL_URL = 'http://api.example';
+  const env = { s: process.env.WORKER_INTERNAL_SECRET, u: process.env.ROOT_API_INTERNAL_URL };
+  process.env.WORKER_INTERNAL_SECRET = 'x'; process.env.ROOT_API_INTERNAL_URL = 'http://api.example';
   let asked = 0;
   globalThis.fetch = async () => { asked++; return { ok: true, json: async () => ({ allowed: false, reason: 'no_plan' }) }; };
   try {
@@ -32,7 +32,7 @@ test('a held workspace reads whatever the month says', async () => {
   } finally {
     globalThis.fetch = realFetch;
     process.env.WORKER_INTERNAL_SECRET = env.s ?? ''; if (env.s === undefined) delete process.env.WORKER_INTERNAL_SECRET;
-    if (env.u === undefined) delete process.env.NOUS_API_INTERNAL_URL; else process.env.NOUS_API_INTERNAL_URL = env.u;
+    if (env.u === undefined) delete process.env.ROOT_API_INTERNAL_URL; else process.env.ROOT_API_INTERNAL_URL = env.u;
   }
 });
 
@@ -51,7 +51,7 @@ test('a calendar read reaches as far as the window: 180 days at least, a year fo
   const ago = (d) => now - d * 86_400_000;
   assert.equal(calendarLookbackDays(ago(365), { now }), 365, 'paid 365');
   assert.equal(calendarLookbackDays(ago(180), { now }), 180, 'paid 180');
-  assert.equal(calendarLookbackDays(ago(730), { now }), 730, 'nous backfill --days 730');
+  assert.equal(calendarLookbackDays(ago(730), { now }), 730, 'root backfill --days 730');
   assert.equal(calendarLookbackDays(ago(30), { now }), 180, 'a short window keeps what it always read');
   assert.equal(calendarLookbackDays(null, { now }), 180);
   assert.equal(calendarLookbackDays(null, { now, syncOnly: true }), SYNC_WINDOW_DAYS);

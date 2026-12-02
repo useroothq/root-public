@@ -12,12 +12,12 @@
 // claim's time, with its credits. The dedup key makes it once per conversation, so a re-read
 // never bills twice. Email is skipped: its reader writes its own.
 
-import { getSupabaseClient, recordObservation } from '@nous/core';
+import { getSupabaseClient, recordObservation } from '@useroothq/core';
 
 const PAGE = 1000;
 const FIRST_LOOKBACK_DAYS = 60;   // a workspace's first sweep reaches back this far
 const MEETING_CREDITS = 3;        // 30 minutes, the measured median, at one credit per ten
-const MEETING = new Set(['fellow', 'fireflies', 'granola', 'fathom', 'recall', 'otter', 'zoom', 'gong', 'chorus', 'meet']);
+const MEETING = new Set(['fellow', 'fireflies', 'granola', 'wispr', 'fathom', 'recall', 'otter', 'zoom', 'gong', 'chorus', 'meet']);
 const CALL = new Set(['ringcentral', 'justcall', 'aircall', 'dialpad', 'openphone']);
 
 /** What reading this conversation costs, or null when it is not a billable conversation. */
@@ -54,6 +54,31 @@ export function readValue(claim, bill) {
   };
 }
 
+// Where each workspace's sweep stopped (GET-1555): read_ledger_cursor. Starting at the last billable
+// read instead meant a workspace whose new claims are not billable (email, notes) never moved its
+// start, and every 15 minutes the sweep re-read up to 60 days of its claims: the Micro database's
+// CPU ran out and the app went down. The next sweep starts at the cursor less an overlap, for a claim
+// whose write committed late. Reading again is harmless: a conversation bills once (its dedup key).
+export const CURSOR_OVERLAP_MS = 5 * 60_000;
+
+/** Where a sweep starts: its cursor less the overlap, else the last billable read. Pure. */
+export function sweepStart(cursorAt, watermarkAt) {
+  const t = Date.parse(String(cursorAt ?? ''));
+  return Number.isFinite(t) ? new Date(t - CURSOR_OVERLAP_MS).toISOString() : watermarkAt;
+}
+
+/** The workspace's cursor, or null (none yet, or the table not there: then the sweep is as before). */
+async function readCursor(supabase, workspaceId) {
+  const { data, error } = await supabase.from('read_ledger_cursor').select('swept_to').eq('workspace_id', workspaceId).maybeSingle();
+  return error ? null : (data?.swept_to ?? null);
+}
+
+/** Move the cursor to when this sweep began. A missing table is not an error. */
+async function writeCursor(supabase, workspaceId, at) {
+  await supabase.from('read_ledger_cursor').upsert({ workspace_id: workspaceId, swept_to: at, updated_at: new Date().toISOString() }, { onConflict: 'workspace_id' })
+    .then(() => null, () => null);
+}
+
 async function watermark(supabase, workspaceId) {
   const { data } = await supabase.from('observations').select('observed_at')
     .eq('workspace_id', workspaceId).eq('property', 'noema.read').neq('source', 'gmail')
@@ -85,9 +110,15 @@ export async function meetingMinutes(supabase, workspaceId, sourceRef) {
   return Number.isFinite(span) && span > 0 && span < 600 ? span : null;
 }
 
-/** Sweep one workspace's claims written since its watermark. Returns how many reads it recorded. */
-export async function sweepWorkspace(supabase, workspaceId, { since = null } = {}) {
-  const from = since ?? await watermark(supabase, workspaceId);
+/**
+ * Sweep one workspace's claims written since its cursor (or, the first time, its last billable read).
+ * `since` reads from there instead and leaves the cursor alone (a backfill or a re-run). Returns how
+ * many reads it recorded.
+ */
+export async function sweepWorkspace(supabase, workspaceId, { since = null, now = Date.now() } = {}) {
+  const began = new Date(now).toISOString();
+  const cursor = since ? null : await readCursor(supabase, workspaceId);
+  const from = since ?? sweepStart(cursor, null) ?? await watermark(supabase, workspaceId);
   const seen = new Set();
   let recorded = 0;
   for (let off = 0; ; off += PAGE) {
@@ -102,7 +133,9 @@ export async function sweepWorkspace(supabase, workspaceId, { since = null } = {
       .order('computed_at').range(off, off + PAGE - 1);
     if (error) throw error;
     for (const c of data ?? []) {
-      if (!c.ref || seen.has(c.ref)) continue;
+      // The document a sync filed cites its meeting and is not a read (GET-1087). Stamping it billed
+      // the sync, and marked the meeting read so that nothing would ever read it.
+      if (!c.ref || c.meta?.filed_unread || seen.has(c.ref)) continue;
       seen.add(c.ref);
       let bill = readCredits(c.ref, c.meta ?? {});
       if (!bill) continue;
@@ -122,6 +155,8 @@ export async function sweepWorkspace(supabase, workspaceId, { since = null } = {
     }
     if (!data || data.length < PAGE) break;
   }
+  // Swept through: the next sweep starts here (less the overlap). A sweep that threw keeps the old cursor.
+  if (!since) await writeCursor(supabase, workspaceId, began);
   return recorded;
 }
 

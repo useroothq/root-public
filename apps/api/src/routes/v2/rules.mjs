@@ -1,7 +1,8 @@
 import { Router } from 'express';
+import { requireAction } from '../../lib/v2Query.mjs';
 import {
   getSupabaseClient, addRule, listRules, updateRule, removeRule, RULE_CHECKS, RULE_WEIGHTS, normalizeCheck,
-} from '@nous/core';
+} from '@useroothq/core';
 
 export const rulesV2Router = Router();
 
@@ -75,7 +76,7 @@ rulesV2Router.get('/', wrap('GET /v2/rules', async (req, res) => {
   return res.json({ rules: rules.map(ruleView), count: rules.length });
 }));
 
-rulesV2Router.post('/', wrap('POST /v2/rules', async (req, res) => {
+rulesV2Router.post('/', requireAction('rules.write'), wrap('POST /v2/rules', async (req, res) => {
   const user = needPerson(req, res); if (!user) return;
   const parsed = parseRuleInput(req.body);
   if (!parsed.ok) return res.status(400).json(parsed);
@@ -83,7 +84,7 @@ rulesV2Router.post('/', wrap('POST /v2/rules', async (req, res) => {
   return res.status(201).json({ rule: ruleView(row) });
 }));
 
-rulesV2Router.patch('/:id', wrap('PATCH /v2/rules/:id', async (req, res) => {
+rulesV2Router.patch('/:id', requireAction('rules.write'), wrap('PATCH /v2/rules/:id', async (req, res) => {
   const user = needPerson(req, res); if (!user) return;
   if (!UUID.test(req.params.id)) return res.status(404).json({ error: 'rule_not_found' });
   const b = req.body ?? {};
@@ -95,7 +96,7 @@ rulesV2Router.patch('/:id', wrap('PATCH /v2/rules/:id', async (req, res) => {
   return res.json({ rule: ruleView(row) });
 }));
 
-rulesV2Router.delete('/:id', wrap('DELETE /v2/rules/:id', async (req, res) => {
+rulesV2Router.delete('/:id', requireAction('rules.write'), wrap('DELETE /v2/rules/:id', async (req, res) => {
   const user = needPerson(req, res); if (!user) return;
   if (!UUID.test(req.params.id)) return res.status(404).json({ error: 'rule_not_found' });
   const row = await removeRule(getSupabaseClient(), req.workspaceId, req.params.id, user);

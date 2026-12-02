@@ -30,7 +30,7 @@ function configured() {
 /** The capture body for one event, or null when it is not one we send. Pure. */
 export function productEventBody({ distinctId, event, properties = {}, set = null, workspaceId = null, at = new Date() }, apiKey = KEY) {
   if (!distinctId || !PRODUCT_EVENTS.includes(event)) return null;
-  const props = { ...properties, $lib: 'opennous-api' };
+  const props = { ...properties, $lib: 'root-api' };
   if (workspaceId) props.workspace_id = workspaceId;
   if (set && Object.keys(set).length) props.$set = set;
   return { api_key: apiKey, event, distinct_id: String(distinctId), properties: props, timestamp: at.toISOString() };

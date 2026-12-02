@@ -41,14 +41,14 @@
 import { getSupabaseClient, getAccountRecord, mirrorDraftAsDecision, loadDealCandidates, getRelationshipOwners,
   effectiveOwnerUserId, getInternalEntityIds, bindingConstraints, filterDerivedForViewer, filterByCitedClaimsForViewer,
   TEAM_VIEWER, emailVoiceBlock, touchDirection, REPLY_TOUCH_PROPERTIES, quietOpenDeals, staleDealFiring,
-  intelligenceFor, intelligenceRefs, intelligenceRule, withoutIntelligenceRefs } from '@nous/core';
+  intelligenceFor, intelligenceRefs, intelligenceRule, withoutIntelligenceRefs } from '@useroothq/core';
 import { pickRecipientEmail } from './recipientEmail.mjs';
 import { EMAIL_DRAFT_SYSTEM, parseEmailDraft, DEFAULT_SUBJECT } from './emailDraft.mjs';
 
 const DAY = 86_400_000;
 const PAGE = 1000;
 
-/** The llm_usage feature these drafts are metered under (listed in AI_CREDIT_FEATURES). */
+/** The llm_usage feature these drafts are metered under (usage, GET-1446). */
 export const DRAFT_FEATURE = 'automation-email-draft';
 export const ORIGIN_CATEGORY = 'automation';
 
@@ -561,7 +561,7 @@ export function draftRequest(firing, { recipient, context, intelligence = null }
   const d = DETECTORS[firing.automation];
   return [
     `Recipient: ${recipient}`,
-    `Why you are writing (OpenNous noticed this): ${firing.why}`,
+    `Why you are writing (Root noticed this): ${firing.why}`,
     firing.quote ? `What they said, in their words: "${firing.quote}"` : null,
     researchLine(firing.trigger?.research),
     stepLine(firing.trigger),
@@ -1181,7 +1181,7 @@ export async function trackSignalMoves(supabase, workspaceId, { ledger, now = Da
         if (await setTracking(supabase, rec, { tracking: { state: 'quiet', reason: blocked, closed_at: at } }, now)) out.quiet += 1;
         continue;
       }
-      credited ??= await deps.requireAiCredits(supabase, workspaceId);
+      credited ??= await deps.requireUsage(supabase, workspaceId);
       if (!credited.ok) { out.waiting += 1; continue; }
       // Claim the case before spending: of two overlapping passes only one drafts the nudge.
       if (!(await setTracking(supabase, rec, { tracking: { state: 'nudging', first_action_id: action.id, claimed_at: at } }, now))) continue;
@@ -1250,10 +1250,10 @@ export function registerEmailVoices(fn) { CORE_DEPS.emailVoices = fn ?? null; }
  */
 export function registerSignalResearch(fn) { CORE_DEPS.signalResearch = fn ?? null; }
 async function apiDeps() {
-  const [{ createMessage, messageText }, { trackLlmUsage }, { requireAiCredits }, { loadMemberProfile, buildMemberBlock }] = await Promise.all([
-    import('./llm.mjs'), import('./llmUsage.mjs'), import('./plans.mjs'), import('./agentDirectives.mjs'),
+  const [{ createMessage, messageText }, { trackLlmUsage }, { requireUsage }, { loadMemberProfile, buildMemberBlock }] = await Promise.all([
+    import('./llm.mjs'), import('./llmUsage.mjs'), import('./meters.mjs'), import('./agentDirectives.mjs'),
   ]);
-  return { createMessage, messageText, trackLlmUsage, requireAiCredits, loadMemberProfile, buildMemberBlock };
+  return { createMessage, messageText, trackLlmUsage, requireUsage, loadMemberProfile, buildMemberBlock };
 }
 
 /**
@@ -1302,7 +1302,7 @@ export async function runDetectorDraftsForWorkspace(supabase, workspaceId, { now
 
   if (!given?.createMessage) deps = { ...(await apiDeps()), ...deps };
   // Credits: the same hard gate every AI action uses, once, before the first model call.
-  const credit = await deps.requireAiCredits(supabase, workspaceId);
+  const credit = await deps.requireUsage(supabase, workspaceId);
   if (!credit.ok) { summary.skipped.credits = draft.length; return summary; }
 
   let { data: members, error: me } = await supabase.from('workspace_members')

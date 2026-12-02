@@ -6,16 +6,19 @@
 //
 // The deal board is its own page now (/pipeline), and the relationship graph is a global
 // shortcut on the tab bar (top-right of every page), so neither lives here anymore.
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
+import { COMPANY_PARAM, isPersonalList } from "@/components/shell/spaces";
 import People from "./People";
 
 export default function Accounts() {
   const navigate = useNavigate();
-  const openPerson = (id: string) => { if (id) navigate(`/contacts/${id}`); };
+  const { search } = useLocation();
+  // A Company Brain record keeps its space (GET-1147), so its page stays as it is.
+  const openPerson = (id: string) => { if (id) navigate(`/contacts/${id}${isPersonalList(search) ? "" : `?${COMPANY_PARAM}`}`); };
 
   return (
     <div className="h-full flex flex-col bg-background overflow-hidden">
-      <People embedded onOpen={c => openPerson(c.id)} />
+      <People embedded personal={isPersonalList(search)} company={!isPersonalList(search)} onOpen={c => openPerson(c.id)} />
     </div>
   );
 }

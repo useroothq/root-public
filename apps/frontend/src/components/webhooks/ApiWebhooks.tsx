@@ -3,7 +3,7 @@
 // event count, enabled switch, actions) that opens in place to its full destination, its events
 // and its recent deliveries with Resend (C2, GET-624). The signing secret is never listed: it shows
 // once, with Copy, right after the endpoint is created or an admin rotates it. The tools card
-// (your tools pushing into Nous) is passed in by the page, which already owns that data.
+// (your tools pushing into Root) is passed in by the page, which already owns that data.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Check, ChevronDown, Copy, Github, MoreHorizontal, Plus, Webhook } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -19,13 +19,15 @@ import { NewEndpointDialog, eventDef, type EditableEndpoint } from "@/components
 import { ListAction, ListCard, ListEmpty, ListGroup, ListHeader, ListText, ListTile, listRowClass } from "@/components/ui/list";
 import { day, time } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { SettingsDetailHead, SettingsEmpty, SettingsGroup, headingButtonCls, sectionTitleCls, settingsTableCls, settingsTdCls, settingsThCls, settingsTrCls } from "@/components/settings/SettingsKit";
+import { useSearchParams } from "react-router-dom";
 import {
   deliveryStatus, formatDuration, isFailing, resendMessage, successLabel, testSendMessage,
   type Delivery, type DeliveryStats, type DeliveryTone,
 } from "@/lib/webhookDeliveries";
 
 const apiUrl = import.meta.env.VITE_API_URL ?? "";
-const EVENT_REFERENCE_URL = "https://docs.opennous.cloud/public-api/webhooks/events";
+const EVENT_REFERENCE_URL = "https://docs.useroothq.com/public-api/webhooks/events";
 const DELIVERIES_SHOWN = 10;
 
 /** The board's small 28×16 switch, on the shared primitive. */
@@ -89,7 +91,7 @@ function whenSent(iso: string): string {
   return d.toDateString() === today.toDateString() ? time(d) : `${day(d)} ${time(d)}`;
 }
 
-/** "hooks.n8n.cloud/webhook/nous" — host and path, no scheme or query. */
+/** "hooks.n8n.cloud/webhook/root" — host and path, no scheme or query. */
 function shortUrl(url: string): string {
   try {
     const u = new URL(url);
@@ -105,32 +107,25 @@ const HOST_LOGOS: [needle: string, logo: string][] = [
   ["hubspot", "hubspot.svg"], ["clickup", "clickup.svg"], ["notion", "notion.svg"],
 ];
 
-function EndpointTile({ ep }: { ep: Endpoint }) {
+/** The endpoint's logo: in a 24px list tile, or `plain` for a tile the caller draws (the settings detail head). */
+function EndpointTile({ ep, plain = false }: { ep: Endpoint; plain?: boolean }) {
   const [broken, setBroken] = useState(false);
-  if (ep.destination?.type === "slack") {
-    return <ListTile><img src="/provider-logos/slack.svg" alt="" className="h-3.5 w-3.5 object-contain" /></ListTile>;
-  }
-  if (ep.destination?.type === "github") {
-    return <ListTile className="text-foreground"><Github className="h-3.5 w-3.5" strokeWidth={1.8} /></ListTile>;
-  }
-  if (ep.destination?.type === "claude") {
-    return <ListTile><img src="/provider-logos/claude.svg" alt="" className="h-3.5 w-3.5 object-contain" /></ListTile>;
-  }
+  const wrap = (node: ReactNode, cls?: string) => plain ? node : <ListTile className={cls}>{node}</ListTile>;
+  const size = plain ? "h-[18px] w-[18px]" : "h-3.5 w-3.5";
+  if (ep.destination?.type === "slack") return wrap(<img src="/provider-logos/slack.svg" alt="" className={cn(size, "object-contain")} />);
+  if (ep.destination?.type === "github") return wrap(<Github className={size} strokeWidth={1.8} />, "text-foreground");
+  if (ep.destination?.type === "claude") return wrap(<img src="/provider-logos/claude.svg" alt="" className={cn(size, "object-contain")} />);
   let host = "";
   try { host = new URL(ep.url ?? "").host.toLowerCase(); } catch { /* not a URL */ }
   const logo = HOST_LOGOS.find(([needle]) => host.includes(needle))?.[1];
-  return (
-    <ListTile>
-      {logo && !broken
-        ? <img src={`/provider-logos/${logo}`} alt="" className="h-3.5 w-3.5 object-contain" onError={() => setBroken(true)} />
-        : <Webhook className="h-3.5 w-3.5" strokeWidth={1.75} />}
-    </ListTile>
-  );
+  return wrap(logo && !broken
+    ? <img src={`/provider-logos/${logo}`} alt="" className={cn(size, "object-contain")} onError={() => setBroken(true)} />
+    : <Webhook className={size} strokeWidth={1.75} />);
 }
 
 function EndpointRow({
   ep, token, workspaceId, refreshKey, open, onOpenChange, secret, canRotate, onSecretDone,
-  onToggle, onEdit, onRotate, onDelete, onFailing,
+  onToggle, onEdit, onRotate, onDelete, onFailing, roomy = false, detail = false,
 }: {
   ep: Endpoint; token: string; workspaceId: string; refreshKey: number;
   open: boolean; onOpenChange: (open: boolean) => void;
@@ -138,6 +133,10 @@ function EndpointRow({
   secret: string | null; canRotate: boolean; onSecretDone: () => void;
   onToggle: (active: boolean) => void; onEdit: () => void; onRotate: () => void; onDelete: () => void;
   onFailing: (id: string, failing: boolean, stats: DeliveryStats | null) => void;
+  /** In Settings (GET-1158): a full-width row of the settings card, its dividers and padding. */
+  roomy?: boolean;
+  /** In Settings: the endpoint as its own page (GET-1158), opened from the list like Data model's objects. */
+  detail?: boolean;
 }) {
   const [stats, setStats] = useState<DeliveryStats | null>(null);
   const [rows, setRows] = useState<Delivery[] | null>(null);
@@ -235,11 +234,103 @@ function EndpointRow({
     ? { label: "No deliveries yet", cls: "text-muted-foreground/70" }
     : null;
   const toggleOpen = () => onOpenChange(!open);
+  const actionsMenu = (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground" aria-label={`${ep.name} actions`}>
+          <MoreHorizontal />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-48">
+        <DropdownMenuItem onSelect={sendTest} disabled={testing || !ep.active}>
+          {testing ? "Sending…" : ep.active ? "Send test" : "Send test (enable first)"}
+        </DropdownMenuItem>
+        {!managed && <DropdownMenuItem onSelect={onEdit}>Edit</DropdownMenuItem>}
+        {!managed && canRotate && !isGithub && !isClaude && <DropdownMenuItem onSelect={onRotate}>Rotate signing secret</DropdownMenuItem>}
+        {!managed && <>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem onSelect={onDelete} className="text-risk focus:text-risk">Delete</DropdownMenuItem>
+        </>}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+  const enabledSwitch = (
+    <Switch aria-label={`${ep.name} enabled`} className={smallSwitchCls} checked={ep.active} onCheckedChange={onToggle} disabled={managed}
+      title={managed ? "Turned on and off in Plays" : undefined} />
+  );
+
+  if (detail) return (
+    <>
+      <SettingsDetailHead parent="Endpoints" onBack={() => onOpenChange(false)} title={ep.name} icon={<EndpointTile ep={ep} plain />}
+        meta={<>{managed ? "From Plays · " : ""}{isGithub || isSlack || isClaude ? target : shortUrl(target)}</>}
+        badge={health && <span className={cn("whitespace-nowrap text-[12.5px] tabular-nums", health.cls)}>{health.label}</span>}
+        actions={<>{enabledSwitch}{actionsMenu}</>} />
+
+      <SettingsGroup title="Destination">
+        <div className="grid gap-3 px-5 py-4 [grid-template-columns:repeat(auto-fit,minmax(min(280px,100%),1fr))]">
+          <CopyField id={`wh-url-${ep.id}`} label={isGithub ? "GitHub repo" : isSlack ? "Slack webhook (shown shortened)" : isClaude ? "Claude task" : "Endpoint URL"} value={target}
+            copied={copied === "url"} onCopy={() => copy(target, "url")} copyLabel={isGithub ? "Copy repo" : "Copy endpoint URL"} />
+          {secret && !isSlack && !isClaude && (
+            <CopyField id={`wh-sec-${ep.id}`} label="Signing secret · shown once" value={secret}
+              copied={copied === "secret"} onCopy={() => copy(secret, "secret")} copyLabel="Copy signing secret">
+              <Button variant="ghost" size="sm" className="h-6 px-1.5 text-[12px]" onClick={onSecretDone}>Done</Button>
+            </CopyField>
+          )}
+        </div>
+      </SettingsGroup>
+
+      <SettingsGroup title="Events">
+        <div className="flex flex-wrap gap-1.5 px-5 py-4">
+          {ep.events.map((ev) => {
+            const def = eventDef(ev);
+            return (
+              <span key={ev} title={def ? `${def.label}. ${def.description}` : undefined}
+                className="inline-flex h-6 items-center whitespace-nowrap rounded-md bg-muted px-2 font-mono text-[11.5px] text-ink-2">
+                {ev}
+              </span>
+            );
+          })}
+        </div>
+      </SettingsGroup>
+
+      <SettingsGroup title="Recent deliveries" bodyClassName="overflow-x-auto">
+        {rows === null ? (
+          <div className="p-3"><div className="h-20 animate-pulse rounded-lg bg-muted/40" /></div>
+        ) : rows.length === 0 ? (
+          <p className="px-5 py-4 text-[13px] text-muted-foreground">No deliveries yet.</p>
+        ) : (
+          <table className={cn(settingsTableCls, "min-w-[560px]")}>
+            <thead><tr>
+              <th className={settingsThCls}>Sent</th><th className={settingsThCls}>Event</th><th className={settingsThCls}>Result</th>
+              <th className={settingsThCls}>Attempt</th><th className={cn(settingsThCls, "text-right")}>Time</th>
+              <th className={cn(settingsThCls, "w-20")}><span className="sr-only">Resend</span></th>
+            </tr></thead>
+            <tbody>{rows.map((r) => {
+              const st = deliveryStatus(r);
+              return (
+                <tr key={r.id} className={settingsTrCls}>
+                  <td className={cn(settingsTdCls, "whitespace-nowrap tabular-nums")}>{whenSent(r.created_at)}</td>
+                  <td className={cn(settingsTdCls, "font-mono text-[12px] text-foreground")} title={r.event_id ?? undefined}>{r.event}</td>
+                  <td className={cn(settingsTdCls, "tabular-nums", TONE[st.tone])} title={r.error ?? undefined}>{st.label}</td>
+                  <td className={cn(settingsTdCls, "tabular-nums")}>{r.attempt}</td>
+                  <td className={cn(settingsTdCls, "text-right tabular-nums")}>{formatDuration(r.duration_ms)}</td>
+                  <td className={cn(settingsTdCls, "text-right")}>
+                    <button type="button" onClick={() => resend(r)} disabled={resending === r.id}
+                      className="text-[12.5px] font-medium text-foreground hover:underline disabled:opacity-50">{resending === r.id ? "Sending…" : "Resend"}</button>
+                  </td>
+                </tr>
+              );
+            })}</tbody>
+          </table>
+        )}
+      </SettingsGroup>
+    </>
+  );
 
   return (
-    <div className={cn("rounded-lg transition-colors duration-fast", open && "bg-hover/40")}>
+    <div className={cn("transition-colors duration-fast", !roomy && "rounded-lg", open && "bg-hover/40")}>
       {/* The row opens on a click anywhere outside its own controls; the name is the keyboard target. */}
-      <div className={cn(listRowClass, "cursor-pointer", open && "hover:bg-transparent")} onClick={toggleOpen}>
+      <div className={cn(listRowClass, "cursor-pointer", roomy && "min-h-[64px] gap-3.5 rounded-none px-5 py-3 hover:bg-hover/60", open && "hover:bg-transparent")} onClick={toggleOpen}>
         <EndpointTile ep={ep} />
         <button type="button" aria-expanded={open} aria-controls={panelId}
           onClick={(e) => { e.stopPropagation(); toggleOpen(); }}
@@ -247,7 +338,7 @@ function EndpointRow({
           <ListText
             titleClassName="sm:flex-shrink-0 sm:max-w-[60%]"
             title={ep.name}
-            sub={<span className="max-sm:hidden">{managed ? "From Workflows · " : ""}{isGithub || isSlack || isClaude ? (isSlack ? `Slack · ${target}` : target) : shortUrl(target)}</span>}
+            sub={<span className="max-sm:hidden">{managed ? "From Plays · " : ""}{isGithub || isSlack || isClaude ? (isSlack ? `Slack · ${target}` : target) : shortUrl(target)}</span>}
           />
         </button>
         {health && (
@@ -260,34 +351,16 @@ function EndpointRow({
           {ep.events.length} {ep.events.length === 1 ? "event" : "events"}
         </span>
         <span className="flex flex-shrink-0 items-center" onClick={(e) => e.stopPropagation()}>
-          <Switch aria-label={`${ep.name} enabled`} className={smallSwitchCls} checked={ep.active} onCheckedChange={onToggle} disabled={managed}
-            title={managed ? "Turned on and off in Settings → Workflows" : undefined} />
+          {enabledSwitch}
         </span>
         <span className="flex flex-shrink-0 items-center" onClick={(e) => e.stopPropagation()}>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground" aria-label={`${ep.name} actions`}>
-                <MoreHorizontal />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-48">
-              <DropdownMenuItem onSelect={sendTest} disabled={testing || !ep.active}>
-                {testing ? "Sending…" : ep.active ? "Send test" : "Send test (enable first)"}
-              </DropdownMenuItem>
-              {!managed && <DropdownMenuItem onSelect={onEdit}>Edit</DropdownMenuItem>}
-              {!managed && canRotate && !isGithub && !isClaude && <DropdownMenuItem onSelect={onRotate}>Rotate signing secret</DropdownMenuItem>}
-              {!managed && <>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem onSelect={onDelete} className="text-risk focus:text-risk">Delete</DropdownMenuItem>
-              </>}
-            </DropdownMenuContent>
-          </DropdownMenu>
+          {actionsMenu}
         </span>
         <ChevronDown aria-hidden className={cn("h-3.5 w-3.5 flex-shrink-0 text-muted-foreground/50 transition-transform duration-fast max-sm:hidden", open && "rotate-180")} />
       </div>
 
       {open && (
-        <div id={panelId} className="space-y-4 pb-3 pl-2 pr-2 pt-1 sm:pl-[42px]">
+        <div id={panelId} className={cn("space-y-4 pb-3 pt-1", roomy ? "px-5 pb-4 sm:pl-[62px]" : "pl-2 pr-2 sm:pl-[42px]")}>
           <div className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(min(280px,100%),1fr))]">
             <CopyField id={`wh-url-${ep.id}`} label={isGithub ? "GitHub repo" : isSlack ? "Slack webhook (shown shortened)" : isClaude ? "Claude task" : "Endpoint URL"} value={target}
               copied={copied === "url"} onCopy={() => copy(target, "url")} copyLabel={isGithub ? "Copy repo" : "Copy endpoint URL"} />
@@ -368,6 +441,16 @@ export function ApiWebhooks({
   const [fresh, setFresh] = useState<{ id: string; secret: string } | null>(null);
   const { userData } = useAuth();
   const canRotate = isWorkspaceAdmin(userData);
+  // In Settings (bare) an endpoint opens as its own page, ?endpoint=<id> (GET-1158), like Data model's objects.
+  const [params, setParams] = useSearchParams();
+  const openId = bare ? params.get("endpoint") : null;
+  const goEndpoint = useCallback((id: string | null) => {
+    setParams((cur) => {
+      const next = new URLSearchParams(cur);
+      if (id) next.set("endpoint", id); else next.delete("endpoint");
+      return next;
+    });
+  }, [setParams]);
   const qs = `workspace_id=${encodeURIComponent(workspaceId)}`;
 
   const setRowOpen = useCallback((id: string, isOpen: boolean) => {
@@ -437,11 +520,13 @@ export function ApiWebhooks({
     }
   };
 
-  const remove = async (id: string) => {
-    if (!confirm("Delete this endpoint? Events not yet delivered to it are dropped.")) return;
+  /** True once the endpoint is gone (the detail page then goes back to the list). */
+  const remove = async (id: string): Promise<boolean> => {
+    if (!confirm("Delete this endpoint? Events not yet delivered to it are dropped.")) return false;
     const r = await fetch(`${apiUrl}/api/triggers/${id}?${qs}`, { method: "DELETE", headers: { Authorization: `Bearer ${token}` } });
-    if (!r.ok && r.status !== 204) { toast.error("Couldn't delete the endpoint."); return; }
+    if (!r.ok && r.status !== 204) { toast.error("Couldn't delete the endpoint."); return false; }
     setEndpoints((list) => list?.filter((e) => e.id !== id) ?? list);
+    return true;
   };
 
   const onFailing = useCallback((id: string, isBad: boolean, stats: DeliveryStats | null) => {
@@ -475,7 +560,7 @@ export function ApiWebhooks({
     <div className={bare ? "min-w-0" : "h-full min-w-0 overflow-y-auto bg-background"}>
       <div className={cn("flex w-full min-w-0 flex-col gap-4", !bare && "p-4 sm:p-5")}>
         {!only && <div role="tablist" aria-label="Webhook direction" className="flex items-center gap-1">
-          {([["out", "Endpoints", "Where OpenNous sends your events"], ["in", "Incoming", "Your tools sending data into OpenNous"]] as const).map(([id, label, hint]) => (
+          {([["out", "Endpoints", "Where Root sends your events"], ["in", "Incoming", "Your tools sending data into Root"]] as const).map(([id, label, hint]) => (
             <button key={id} type="button" role="tab" aria-selected={side === id} title={hint} onClick={() => setSide(id)}
               className={cn("h-7 rounded-md px-2.5 text-[13px] transition-colors duration-fast",
                 side === id ? "bg-hover text-foreground" : "text-ink-2 hover:bg-hover hover:text-foreground")}>
@@ -483,8 +568,39 @@ export function ApiWebhooks({
             </button>
           ))}
         </div>}
-        {side === "out" && <ListCard>
-          <ListHeader
+        {/* In Settings (bare, GET-1158): the settings group heading above a plain card, like every
+            other settings page. On its own page: the list card with its header inside. */}
+        {side === "out" && bare && openId && (() => {
+          const ep = endpoints?.find((e) => e.id === openId);
+          if (!ep) return endpoints === null ? null : <p className="text-[13px] text-muted-foreground">This endpoint is gone. <button type="button" className="text-foreground underline" onClick={() => goEndpoint(null)}>Back to endpoints</button></p>;
+          return (
+            <div>
+              <EndpointRow detail ep={ep} token={token} workspaceId={workspaceId} refreshKey={refreshKey}
+                open onOpenChange={(v) => { if (!v) goEndpoint(null); }}
+                secret={fresh?.id === ep.id ? fresh.secret : null} canRotate={canRotate} onSecretDone={() => setFresh(null)}
+                onToggle={(v) => setActive(ep.id, v)}
+                onEdit={() => setEditing({ id: ep.id, name: ep.name, url: ep.url, destination: ep.destination, events: ep.events })}
+                onRotate={() => rotate(ep.id)}
+                onDelete={() => { void remove(ep.id).then((gone) => { if (gone) goEndpoint(null); }); }}
+                onFailing={onFailing} />
+            </div>
+          );
+        })()}
+        {side === "out" && bare && !openId && (
+          <div className="flex flex-wrap items-end justify-between gap-4">
+            <div className="min-w-0">
+              <h2 className={sectionTitleCls}>Endpoints</h2>
+            </div>
+            <span className="flex items-center gap-1.5">
+              <a href={EVENT_REFERENCE_URL} target="_blank" rel="noreferrer" className="inline-flex h-8 items-center px-2 text-[12.5px] text-muted-foreground transition-colors duration-fast hover:text-foreground">Event reference</a>
+              {endpoints && endpoints.length > 0 && (
+                <button type="button" onClick={() => setAdding(true)} disabled={!workspaceId} className={headingButtonCls}><Plus />Add endpoint</button>
+              )}
+            </span>
+          </div>
+        )}
+        {side === "out" && !openId && <ListCard className={bare ? "divide-y divide-border/60 overflow-hidden rounded-xl p-0" : undefined}>
+          {!bare && <ListHeader
             title="Endpoints"
             count={endpoints === null ? null : endpoints.length}
             className="flex-wrap items-center gap-y-1"
@@ -498,11 +614,15 @@ export function ApiWebhooks({
                 </Button>
               </span>
             }
-          />
+          />}
           {endpoints === null ? (
-            <div className="space-y-1 p-1">{[0, 1].map((i) => <div key={i} className="h-10 animate-pulse rounded-lg bg-muted/40" />)}</div>
+            <div className={cn("space-y-1", bare ? "p-2" : "p-1")}>{[0, 1].map((i) => <div key={i} className="h-10 animate-pulse rounded-lg bg-muted/40" />)}</div>
           ) : endpoints.length === 0 ? (
-            <ListEmpty>No endpoints yet.</ListEmpty>
+            bare
+              ? <SettingsEmpty icon={<Webhook />} title="No endpoints yet.">
+                  <button type="button" onClick={() => setAdding(true)} disabled={!workspaceId} className={headingButtonCls}><Plus />Add endpoint</button>
+                </SettingsEmpty>
+              : <ListEmpty>No endpoints yet.</ListEmpty>
           ) : (
             endpoints.map((ep) => (
               <EndpointRow
@@ -511,16 +631,17 @@ export function ApiWebhooks({
                 token={token}
                 workspaceId={workspaceId}
                 refreshKey={refreshKey}
-                open={open.has(ep.id)}
-                onOpenChange={(v) => setRowOpen(ep.id, v)}
+                open={!bare && open.has(ep.id)}
+                onOpenChange={(v) => (bare ? (v ? goEndpoint(ep.id) : undefined) : setRowOpen(ep.id, v))}
                 secret={fresh?.id === ep.id ? fresh.secret : null}
                 canRotate={canRotate}
                 onSecretDone={() => setFresh(null)}
                 onToggle={(v) => setActive(ep.id, v)}
                 onEdit={() => setEditing({ id: ep.id, name: ep.name, url: ep.url, destination: ep.destination, events: ep.events })}
                 onRotate={() => rotate(ep.id)}
-                onDelete={() => remove(ep.id)}
+                onDelete={() => { void remove(ep.id); }}
                 onFailing={onFailing}
+                roomy={bare}
               />
             ))
           )}
@@ -539,6 +660,7 @@ export function ApiWebhooks({
           if (created?.id && created.signing_secret) {
             setFresh({ id: created.id, secret: created.signing_secret });
             setRowOpen(created.id, true);
+            if (bare) goEndpoint(created.id);
           }
           load();
         }}

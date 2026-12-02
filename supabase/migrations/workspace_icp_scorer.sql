@@ -1,7 +1,7 @@
 -- Who scores a workspace's accounts, and where its tiers cut (GET-586).
 --
 -- icp_scorer: 'nous' is the learned scorecard. 'external' means the workspace runs its own ICP
--- scorer and posts results to POST /v2/scores; Nous then stops staking, re-scoring and learning for
+-- scorer and posts results to POST /v2/scores; Northstar then stops staking, re-scoring and learning for
 -- it, and grades the external scores against won/lost like its own. NULL follows the plan: the API
 -- plan is external, every other plan is nous. External rows are marked by a model_version of
 -- 'ext:<scorer>', so nothing that recomputes a score ever overwrites one.

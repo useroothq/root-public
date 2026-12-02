@@ -3,7 +3,7 @@
 // June. Derivation fixes that in both directions — a risk stops counting when nobody repeats it,
 // and it survives calls that had nothing to do with it.
 //
-// Run: pnpm --filter @nous/core build && node --test packages/core/test/accountHealthState.test.mjs
+// Run: pnpm --filter @useroothq/core build && node --test packages/core/test/accountHealthState.test.mjs
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

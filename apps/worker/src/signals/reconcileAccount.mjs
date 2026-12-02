@@ -16,7 +16,7 @@
 // day: a new position fact or a new person. Every other account costs nothing. The prompt holds the
 // new items and the older open claims, never the account's whole history; one short call each.
 // A catch-up (no `since`) reads the whole record once.
-import { getSupabaseClient, listAccountNotes, retireNote, teamReadContext, normalizeClaimCategory } from '@nous/core';
+import { getSupabaseClient, listAccountNotes, retireNote, teamReadContext, normalizeClaimCategory } from '@useroothq/core';
 import { read, parseArray, acceptsArray } from '../noema/read.mjs';
 
 // The categories that say where the account stands, and so go stale when it moves.

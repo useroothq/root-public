@@ -5,7 +5,7 @@
 //                     account, else a Set of ids. A Test on a deal reads it, and so does anything a
 //                     run reads about an account on its owner's behalf.
 //   safe_fetch        the SSRF guard every webhook a run posts to goes through.
-import { registerStepHandler } from '@nous/core';
+import { registerStepHandler } from '@useroothq/core';
 import { viewerVisibleAccountSet } from './visibility.mjs';
 import { safeFetch } from './ssrf.mjs';
 

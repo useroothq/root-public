@@ -1,4 +1,4 @@
-// Living context files (GET-1039): win/loss folds in every deal that closes, as a version by OpenNous
+// Living context files (GET-1039): win/loss folds in every deal that closes, as a version by Root
 // with a one-line changelog, from the cursor forward.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -110,7 +110,7 @@ test('a pass edits the file with ops, writes the changelog from them, records wh
   assert.match(body, /## Recent closes\n\n- 2026-10-22 · Atlas Freight · won/);
   assert.ok(body.startsWith(seedBody('win_loss').split('## Why we win')[0]), 'the untouched intro is byte-identical');
   const v = sb.tables.workspace_context_file_versions[0];
-  assert.deepEqual([v.author_kind, v.changelog], ['opennous', '1 updated under Why we lose, 1 updated under Why we win, new section Recent closes (+1)']);
+  assert.deepEqual([v.author_kind, v.changelog], ['root', '1 updated under Why we lose, 1 updated under Why we win, new section Recent closes (+1)']);
   assert.deepEqual(v.based_on, { deals: ['d1', 'd2'] });
   const row = sb.tables.workspace_living_files[0];
   assert.equal(row.cursor_at, '2026-10-22T00:00:00Z');
@@ -309,17 +309,37 @@ test('the objection playbook reads each objection, its status, and what the buye
   assert.equal(sb.tables.workspace_context_file_versions[0].changelog, '1 removed under Objection playbook, new section Reps will not use an MCP (+1)');
 });
 
-// GET-1044: battlecards are hidden for now: not listed, not turned on, not run.
-test('intelligence lists win/loss and the objection playbook only, and never runs battlecards', async () => {
+// GET-1384: the hourly pass seeds the Objection playbook page from the old file, once, and never runs the file.
+test('the hourly pass carries the old objection file into the Objection playbook page and stops updating the file', async () => {
   const sb = db(signalsSeed());
-  assert.deepEqual((await listLivingFiles(sb, WS)).map(f => f.key), ['win_loss', 'objections']);
+  const f3 = sb.tables.workspace_context_files.find(f => f.id === 'f3');
+  f3.body = '# Objection playbook\n\n_About._\n\n## Reps will not use an MCP\n\n- Brindle. Answer that worked: show the CRO the desk.\n';
+  sb.tables.workspace_living_files = sb.tables.workspace_living_files.filter(r => r.key === 'objections');
+  let calls = 0;
+  await runLivingFiles(sb, { model: async () => { calls++; throw new Error('no call'); } });
+  assert.equal(calls, 0, 'the old file is not run');
+  const pages = (sb.tables.documents ?? []).filter(d => d.series === 'page:objection-playbook');
+  assert.equal(pages.length, 1);
+  assert.deepEqual(pages[0].sections.map(s => s.label), ['Reps will not use an MCP']);
+  assert.equal(sb.tables.workspace_living_files[0].enabled, false);
+  assert.match(f3.body, /show the CRO the desk/, 'the old text is untouched');
+  await runLivingFiles(sb);
+  assert.equal(sb.tables.documents.filter(d => d.series === 'page:objection-playbook').length, 1, 'once');
+});
+
+// GET-1044: battlecards are hidden for now: not listed, not turned on, not run. GET-1384: the old
+// objection file is retired the same way; the Objection playbook page is the handbook.
+test('intelligence lists win/loss only, and never runs battlecards or the old objection file', async () => {
+  const sb = db(signalsSeed());
+  assert.deepEqual((await listLivingFiles(sb, WS)).map(f => f.key), ['win_loss']);
   await assert.rejects(setLivingFile(sb, WS, 'u1', 'battlecards', true), /Unknown intelligence file/);
+  await assert.rejects(setLivingFile(sb, WS, 'u1', 'objections', true), /Unknown intelligence file/);
   sb.tables.workspace_living_files = sb.tables.workspace_living_files.filter(r => r.key === 'battlecards');
   assert.deepEqual(await runLivingFiles(sb), { files: 0, updated: 0 });
   assert.equal(sb.tables.workspace_context_files[0].body, seedBody('battlecards'));
 });
 
-// GET-1044: the ICP is Intelligence. OpenNous writes what closed deals taught under the workspace's own words.
+// GET-1044: the ICP is Intelligence. Root writes what closed deals taught under the workspace's own words.
 const icpSeed = () => ({ workspace_context_files: [{ id: 'icp1', workspace_id: WS, title: 'ICP', kind: 'icp', body: '# ICP\n\nB2B software, 20-200 staff.\n', visibility: 'workspace' }] });
 const model = (won, lost) => async () => ({ has_model: true, has_outcomes: true, model_version: 'v1',
   signals: [{ key: 'crm', label: 'Uses a CRM', weight: 12, rule: {}, fires: 4, hits: 3, lift: 2.5 }], calibration: { gap: 0.3, resolved: won + lost, won, lost } });
@@ -330,15 +350,15 @@ test('the ICP gets the learned block under its own words, once, and again only w
   assert.equal(first.status, 'updated');
   assert.equal(first.changelog, 'Learned from 5 closed deals: 3 won, 2 lost');
   const body = sb.tables.workspace_context_files[0].body;
-  assert.match(body, /^# ICP\n\nB2B software, 20-200 staff\.\n\n<!-- nous:icp start -->/);
+  assert.match(body, /^# ICP\n\nB2B software, 20-200 staff\.\n\n<!-- root:icp start -->/);
   assert.match(body, /\| Uses a CRM \| \+12 \| 2\.5x \| 4 \|/);
-  assert.equal(sb.tables.workspace_context_file_versions.at(-1).author_kind, 'opennous');
+  assert.equal(sb.tables.workspace_context_file_versions.at(-1).author_kind, 'root');
   // The next day, nothing new: not rewritten just for the date.
   assert.equal((await refreshIcpLearned(sb, WS, { compute: model(3, 2), now: new Date('2026-10-27T10:00:00Z') })).status, 'nothing_new');
   // A new close: the block is replaced in place, the prose kept.
   assert.equal((await refreshIcpLearned(sb, WS, { compute: model(4, 2) })).status, 'updated');
   const after = sb.tables.workspace_context_files[0].body;
-  assert.equal(after.match(/nous:icp start/g).length, 1);
+  assert.equal(after.match(/root:icp start/g).length, 1);
   assert.match(after, /6 closed deals — 4 won \/ 2 lost/);
   assert.match(after, /B2B software, 20-200 staff\./);
 });

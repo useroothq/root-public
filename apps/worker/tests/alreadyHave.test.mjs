@@ -13,7 +13,7 @@ Founder-led sales teams at seed to Series A.
 An account record agents can read: an MCP server and REST API, an installable phone app, Slack and email capture.
 
 ## Signals
-<!-- nous:icp start -->learned<!-- nous:icp end -->`;
+<!-- root:icp start -->learned<!-- root:icp end -->`;
 
 test('the catalogue is the ICP section that says what we sell', () => {
   assert.equal(whatWeSell(ICP), 'An account record agents can read: an MCP server and REST API, an installable phone app, Slack and email capture.');

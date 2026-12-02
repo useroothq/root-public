@@ -3,7 +3,7 @@
 // tests/getStarted.test.ts pins the step set (founder vs invited member), what counts as done, and
 // the one-line status under each step in the rail.
 
-import type { OnboardingChecklist } from "@/hooks/useOnboardingChecklist";
+import type { BackfillCounts, BackfillProgress, OnboardingChecklist } from "@/hooks/useOnboardingChecklist";
 import { num } from "./format.ts";
 
 /** What the backfill step needs from /api/backfill/preview. */
@@ -50,11 +50,63 @@ export type SetupStep = { key: StepKey; title: string; done: boolean };
 
 export const CRMS = [["hubspot", "HubSpot"], ["salesforce", "Salesforce"], ["attio", "Attio"]] as const;
 export const MAIL = [["gmail_oauth", "Gmail"]] as const;
-export const NOTES = [["fireflies", "Fireflies"], ["granola", "Granola"], ["fathom", "Fathom"]] as const;
+export const NOTES = [["fireflies", "Fireflies"], ["granola", "Granola"], ["fathom", "Fathom"], ["wispr", "Wispr Flow"]] as const;
+export const CALENDAR = [["google_calendar", "Google Calendar"]] as const;
 export const TOOL_NAME: Record<string, string> = Object.fromEntries([
-  ...CRMS, ...MAIL, ...NOTES, ["gmail", "Gmail"], ["otter", "Otter"], ["zoom", "Zoom"],
+  ...CRMS, ...MAIL, ...NOTES, ...CALENDAR, ["gmail", "Gmail"], ["otter", "Otter"], ["zoom", "Zoom"],
+  ["cal_com", "Cal.com"], ["calendly", "Calendly"], ["slack", "Slack"], ["slack_personal", "Slack"], ["smtp", "Email"], ["fellow", "Fellow"],
 ]);
-export const toolName = (id: string) => TOOL_NAME[id] ?? id.charAt(0).toUpperCase() + id.slice(1);
+/** A tool's name from its id. An id we have no name for reads as words, never "google_calendar". Pure. */
+export const toolName = (id: string) => TOOL_NAME[id]
+  ?? String(id ?? "").split("_").filter(Boolean).map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
+
+/** The sync bar's share, or null when the run has nothing to count. Pure. */
+export function syncShare(f: { done: number; total: number } | null | undefined): number | null {
+  if (!f || !(f.total > 0)) return null;
+  return Math.round((Math.min(f.done, f.total) / f.total) * 100);
+}
+
+type SyncBarInput = {
+  queued?: boolean;
+  percent?: number | null;
+  done?: number | null;
+  total?: number | null;
+  unit?: string | null;
+  finished?: { done: number; total: number } | null;
+} | null | undefined;
+
+/**
+ * How far the sync is, 0 to 99, or null while it waits or has nothing to count (GET-1196). The API's
+ * percent; an older API's finished sources otherwise. 100 is the Sync done pop-up's to say. Pure.
+ */
+export function syncPercent(p: SyncBarInput): number | null {
+  if (!p || p.queued) return null;
+  const pct = typeof p.percent === "number" && Number.isFinite(p.percent) ? p.percent : syncShare(p.finished);
+  return pct == null ? null : Math.max(0, Math.min(99, Math.floor(pct)));
+}
+
+/**
+ * The bar never goes back (GET-1196): the most seen for this run. A new run (another start) starts
+ * over; a poll with no number keeps the last one. Pure.
+ */
+export function keepMax(prev: { run: string; pct: number | null } | null, run: string, pct: number | null): { run: string; pct: number | null } {
+  if (!prev || prev.run !== run) return { run, pct };
+  if (pct == null) return prev;
+  return prev.pct != null && prev.pct >= pct ? prev : { run, pct };
+}
+
+const UNIT: Record<string, [string, string]> = {
+  emails: ["email", "emails"], conversations: ["conversation", "conversations"],
+  events: ["calendar event", "calendar events"], meetings: ["meeting", "meetings"], people: ["person", "people"],
+};
+
+/** "120 of 480 emails": what the running source has filed of what it listed. Null without a total. Pure. */
+export function syncCountLine(p: SyncBarInput): string | null {
+  if (!p || p.queued || !(Number(p.total) > 0) || p.done == null) return null;
+  const total = Number(p.total);
+  const [one, many] = UNIT[p.unit ?? ""] ?? ["item", "items"];
+  return `${num(Math.min(Number(p.done), total))} of ${num(total)} ${total === 1 ? one : many}`;
+}
 
 /**
  * DOES THE PLAN FIT A MONTH LIKE THEIR LAST ONE? (GET-682) The backfill draws on its own pool, so
@@ -94,7 +146,7 @@ export function setupSteps(c: OnboardingChecklist, skipped: ReadonlySet<StepKey>
   // The sync flow (GET-1087): email, notetaker, CRM, agent. A skipped step counts as settled.
   if (c.flow === "sync") {
     return [
-      { key: "email", title: "Connect email", done: c.mail.done || skipped.has("email") },
+      { key: "email", title: "Email and calendar", done: c.mail.done || skipped.has("email") },
       { key: "notes", title: "Connect notetaker", done: c.notes.done || skipped.has("notes") },
       ...(c.seat === "member" ? [] : [{ key: "crm" as const, title: "CRM", done: c.crm.done || skipped.has("crm") }]),
       { key: "agent", title: "Connect your agent", done: c.api_key.used || skipped.has("agent") },
@@ -115,15 +167,95 @@ export const setupDone = (c: OnboardingChecklist, skipped: ReadonlySet<StepKey> 
   setupSteps(c, skipped).every((s) => s.done);
 
 /**
- * What the top-right button is (GET-1087): Syncing… whenever the sync runs, whatever step they are
- * on, then Get started while a step is open, then gone. The sync never waits on the agent step.
+ * What the top bar's one status button is (GET-1205; was Get started, GET-1087): Syncing… while the
+ * sync runs; once it is done, Sync done until this person's history has been read since (it reopens
+ * the Sync done pop-up, whose first step is the backfill command); Backfilling N% while that read
+ * runs (GET-1208); Backfill done once it has, until its Intelligence report has been opened once;
+ * then gone. A read nobody is answering (paused) has not run, so Sync done stays.
  */
-export function topButton(c: OnboardingChecklist, complete: boolean): "get_started" | "syncing" | "none" {
+// GET-1464: no Sync done button any more. The pop-up opens once by itself; Settings › Inference after that.
+export type TopButton = "syncing" | "reading" | "backfill_done" | "none";
+export function topButton(c: OnboardingChecklist): TopButton {
   if (c.sync?.state === "running") return "syncing";
-  return complete ? "none" : "get_started";
+  const read = c.history_read?.state;
+  // Backfilling N% while the read runs (GET-1208), then Backfill done until its report is opened.
+  if (read === "running" && (c.sync?.state === "done" || c.history_read?.progress)) return "reading";
+  if (read === "done" && c.history_read?.report && !c.history_read.report.seen) return "backfill_done";
+  return "none";
 }
 
-/** The Sync done pop-up opens by itself once, when the sync has finished and nobody has seen it. */
+/** How far the backfill is, 0 to 99, or null until every phase has a size (the bar then moves softly). Pure. */
+export function backfillPercent(p: BackfillProgress | null | undefined): number | null {
+  return typeof p?.percent === "number" && Number.isFinite(p.percent) ? Math.max(0, Math.min(99, Math.floor(p.percent))) : null;
+}
+
+/** The pop-up's three counts, as Syncing shows its own (GET-1211): what the read has filed so far. Null hides the row. Pure. */
+export function backfillStats(counts: BackfillCounts | null | undefined): [string, number][] | null {
+  if (!counts) return null;
+  return [["Facts", counts.facts], ["Signals", counts.signals], ["Commitments", counts.commitments]];
+}
+
+/** What the backfill reads, as Syncing lists its sources: each inbox by address, then each notetaker. Pure. */
+export function backfillSources(c: Pick<OnboardingChecklist, "mail" | "notes">): { tool: string; account: string | null }[] {
+  const mailTool = c.mail.providers?.find((p) => p === "gmail_oauth" || p === "gmail") ?? c.mail.providers?.[0] ?? "gmail";
+  const inboxes = (c.mail.accounts ?? []).map((account) => ({ tool: mailTool, account }));
+  const mail = inboxes.length ? inboxes : (c.mail.providers ?? []).map((tool) => ({ tool, account: null }));
+  const seen = new Set<string>();
+  const notes = (c.notes.providers ?? []).filter((t) => !seen.has(toolName(t)) && seen.add(toolName(t))).map((tool) => ({ tool, account: null }));
+  return [...mail, ...notes];
+}
+
+/** The pop-up's last lines (GET-1211): the time left as its own sentence, then when the report comes. Pure. */
+export function backfillNote(etaSeconds: number | null | undefined): [string, string] {
+  const eta = etaLabel(etaSeconds);
+  return [eta ? `${eta}.` : "Working out the time left from how fast it reads.", "Your report is ready when it's done."];
+}
+
+/** "1,240 of 3,600 conversations", or "1,240 conversations" while the total is not known. Pure. */
+export function backfillCountLine(p: BackfillProgress | null | undefined): string | null {
+  if (!p || !(p.done >= 0)) return null;
+  const unit = p.unit || "conversations";
+  if (!(Number(p.total) > 0)) return p.done > 0 ? `${num(p.done)} ${unit}` : null;
+  return `${num(Math.min(p.done, Number(p.total)))} of ${num(Number(p.total))} ${unit}`;
+}
+
+/**
+ * The time left, rounded the way a person says it: "About 40 minutes left", "About 6 hours left",
+ * "About 2 days left". Null without an estimate: the API sends one only from the real read rate. Pure.
+ */
+export function etaLabel(seconds: number | null | undefined): string | null {
+  if (typeof seconds !== "number" || !Number.isFinite(seconds) || seconds < 0) return null;
+  const min = seconds / 60;
+  if (min < 1.5) return "Less than a minute left";
+  if (min < 10) return `About ${Math.round(min)} minutes left`;
+  if (min < 55) return `About ${Math.round(min / 5) * 5} minutes left`;
+  const hours = min / 60;
+  if (hours < 1.5) return "About an hour left";
+  if (hours < 36) return `About ${Math.round(hours)} hours left`;
+  return `About ${Math.round(hours / 24)} days left`;
+}
+
+/** A's command: works for anyone, signed in or not, with nothing installed (GET-1087). */
+export const BACKFILL_COMMAND = "npx @useroothq/cli@latest backfill";
+
+/** The same command, tied to this workspace: a key saved for another one must not answer it. */
+export const backfillCommand = (workspaceId?: string) =>
+  workspaceId ? `${BACKFILL_COMMAND} --workspace ${workspaceId}` : BACKFILL_COMMAND;
+
+/** Keeps reading on the person's own plan after the backfill (GET-1294): installs `root runner`. */
+export const RUNNER_COMMAND = "npx @useroothq/cli@latest runner install";
+export const runnerCommand = (workspaceId?: string, agent?: "claude" | "codex") =>
+  `${RUNNER_COMMAND}${agent ? ` --agent ${agent}` : ""}${workspaceId ? ` --workspace ${workspaceId}` : ""}`;
+
+/** "Fireflies synced: 12 new conversations", for a connection after onboarding. Null on the first sync. */
+export function syncHeadline(sync: OnboardingChecklist["sync"]): string | null {
+  const latest = sync?.latest;
+  if (!latest?.tools.length) return null;
+  const n = latest.new_conversations;
+  return `${latest.tools.map(toolName).join(" and ")} synced: ${num(n)} new conversation${n === 1 ? "" : "s"}`;
+}
+
+/** The Sync done pop-up opens by itself once per sync, when it has finished and nobody has seen it. */
 export const syncDoneDue = (c: OnboardingChecklist) => c.sync?.state === "done" && !c.sync.seen;
 
 /**
@@ -152,26 +284,26 @@ export type PlanFit = {
   months_measured?: number;
 };
 
-/** One line under the counts: "About 1,600 credits a month. Recommended: 2,000 credits, $99." Null when
- *  there is nothing to say. `credits` is what the upgrade passes; a custom size is Talk to us. */
+/** One line under the counts: "About 1,600 credits a month. Recommended: 2,000 credits." Null when
+ *  there is nothing to say. `credits` is what the upgrade passes; a custom size is Talk to us.
+ *  No price: prices stay off the app until the new model launches (GET-1443). */
 export function planFitLine(fit: PlanFit | null | undefined): { lead: string; rec: string; credits: number | null } | null {
   if (!fit || !fit.monthly_credits) return null;
   const lead = `About ${num(fit.monthly_credits)} credits a month.`;
   if (fit.recommended_credits === "custom") return { lead, rec: "Talk to us", credits: null };
-  const size = fit.sizes?.find((s) => s.credits === fit.recommended_credits);
-  const price = size?.price_usd ?? size?.priceUsd ?? size?.usd ?? size?.price;
-  if (price == null) return null;
-  return { lead, rec: `Recommended: ${num(fit.recommended_credits)} credits, $${num(price)}.`, credits: fit.recommended_credits };
+  return { lead, rec: `Recommended: ${num(fit.recommended_credits)} credits.`, credits: fit.recommended_credits };
 }
 
 export const SYNC_DAYS = [90, 180, 365] as const;
-export const INSTALL_PROMPT = "Get me started with OpenNous: call the OpenNous start tool and follow it.";
+/** Once history is in, the company brain gets checked against it (GET-1135). brain-health only proposes. */
+export const BRAIN_CHECK_PROMPT = "Run brain-health: check our company brain against our real calls and deals.";
+export const INSTALL_PROMPT = "Get me started with Root: call my_desk, then read the GTM Brain (brain { action: \"read\" }). If the Brain is empty, run its setup (brain { action: \"setup\" }).";
 
 /** The one grey line under a step's title in the rail. Only what the data says. */
 export function stepStatus(key: StepKey, c: OnboardingChecklist, p: BackfillPreview | null): string {
   switch (key) {
     case "email": {
-      if (c.mail.done) return (c.mail.providers ?? []).map(toolName).join(", ") || "Connected";
+      if (c.mail.done) return [...(c.mail.providers ?? []), ...(c.calendar?.providers ?? [])].map(toolName).join(", ") || "Connected";
       return "Google";
     }
     case "notes": {
@@ -219,7 +351,7 @@ export function providerPauseLine(e: BackfillPreview["provider_error"]): string 
   const who = named ?? "Your AI provider";
   switch (e?.reason) {
     case "credit": return `${who} says your account is out of credit. Top it up and the backfill continues by itself within about 5 minutes, from where it stopped.`;
-    case "auth": return `${who} rejected the API key. Fix the key in nous.env (OPENROUTER_API_KEY or LLM_API_KEY) and restart, and the backfill continues from where it stopped.`;
+    case "auth": return `${who} rejected the API key. Fix the key in root.env (OPENROUTER_API_KEY or LLM_API_KEY) and restart, and the backfill continues from where it stopped.`;
     case "rate_limit": return `${who} is rate-limiting this install. The backfill tries again every 5 minutes and continues from where it stopped.`;
     default: return `${who} is not answering. The backfill tries again every 5 minutes and continues from where it stopped.`;
   }

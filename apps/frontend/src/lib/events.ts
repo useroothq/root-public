@@ -2,8 +2,9 @@
 // bodies are exactly what a webhook receives (packages/core/src/services/events.mjs). Pure, so
 // tests/events.test.ts pins it.
 
+import { appLocale } from "../i18n/languages.ts";
 /** One event, as a webhook receives it. Only the fields the page reads are typed. */
-export type NousEvent = {
+export type RootEvent = {
   id: string;
   type: string;
   api_version?: string;
@@ -29,7 +30,7 @@ export function laterNote(l: EventLater | null | undefined): string | null {
   return `Settled${l.why ? `: ${l.why}` : ""}`;
 }
 
-export type EventsPage = { data: NousEvent[]; has_more: boolean; next_starting_after: string | null };
+export type EventsPage = { data: RootEvent[]; has_more: boolean; next_starting_after: string | null };
 
 /** The filter row: one family each, the way the event types are named. */
 export const EVENT_FILTERS: { id: string; label: string; type: string | null }[] = [
@@ -75,7 +76,7 @@ export function sentenceCase(label: string, text: string | null): string {
 }
 
 /** The one line a row says about what happened, from the event's own data. Empty when it has none. */
-export function eventSummary(e: NousEvent): string {
+export function eventSummary(e: RootEvent): string {
   const d = e.data ?? {};
   const [family] = e.type.split(".");
   if (family === "signal") { const t = str(d.title); return t ? sentenceCase(t, str(d.text)) : str(d.text) ?? ""; }
@@ -104,7 +105,7 @@ export function eventSummary(e: NousEvent): string {
     return to == null ? "" : from == null ? `Scored ${to}` : `${from} → ${to}`;
   }
   if (e.type === "people.added") { const n = num(d.count); return n == null ? "" : `${n} ${n === 1 ? "person" : "people"} added`; }
-  if (e.type === "automation.approval_requested") return str((d.automation as { name?: unknown } | null)?.name) ?? "A workflow is waiting";
+  if (e.type === "automation.approval_requested") return str((d.automation as { name?: unknown } | null)?.name) ?? "A play is waiting";
   return "";
 }
 
@@ -138,6 +139,7 @@ export const EVENT_LABEL: Record<string, string> = {
   "signal.product_qualified": "Product-qualified",
   "signal.seats_growing": "Seats growing",
   "signal.account_activated": "Account activated",
+  "signal.market_mention": "Mentioned outside",
   "signal.feature_requested": "Feature requested",
   "conversation.call_ended": "Meeting ended",
   "conversation.reply_received": "Reply received",
@@ -207,7 +209,7 @@ export function needsSubscription(type: string | null): boolean {
 }
 
 /** New events from a fresh first page, on top of what is loaded, without repeating any. Pure. */
-export function mergeNewer(loaded: NousEvent[], fresh: NousEvent[]): NousEvent[] {
+export function mergeNewer(loaded: RootEvent[], fresh: RootEvent[]): RootEvent[] {
   const have = new Set(loaded.map((e) => e.id));
   const added = fresh.filter((e) => !have.has(e.id));
   return added.length ? [...added, ...loaded] : loaded;
@@ -231,6 +233,7 @@ const TONE: Record<string, EventTone> = {
   "signal.next_step_missed": "risk", "signal.next_step_slipped": "warning",
   "signal.usage_dropped": "risk", "signal.account_inactive": "risk", "signal.seat_dropped": "warning", "signal.feature_adopted": "positive",
   "signal.product_qualified": "positive", "signal.seats_growing": "positive", "signal.account_activated": "positive",
+  "signal.market_mention": "positive",
 };
 
 /** An event type's tone; anything not listed is neutral. */
@@ -250,5 +253,5 @@ export function eventDay(iso: string, now: Date = new Date()): string {
   const days = Math.round((start(now) - start(d)) / 86_400_000);
   if (days === 0) return "Today";
   if (days === 1) return "Yesterday";
-  return d.toLocaleDateString("en-GB", { day: "numeric", month: "short", ...(d.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }) });
+  return d.toLocaleDateString(appLocale("en-GB"), { day: "numeric", month: "short", ...(d.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }) });
 }

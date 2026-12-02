@@ -15,7 +15,7 @@
 // email. Sources that carry no guest list (HubSpot, Fireflies, Cal.com …) fold on
 // source + start + title instead.
 
-import { getInternalIdentities, getInternalEntityIds } from '@nous/core';
+import { getInternalIdentities, getInternalEntityIds } from '@useroothq/core';
 
 const DAY = 86_400_000;
 
@@ -29,7 +29,7 @@ const MEETING_PROPS = [
 //
 // Every source files the call's content under `value.summary` — a Fireflies or Granola AI summary,
 // a Fathom transcript excerpt, a HubSpot note — and the name under `value.description`, dressed
-// as "Meeting: Harborline/Theo", "Booked: Connect with Nous" or "Weekly Partners Sync Call
+// as "Meeting: Harborline/Theo", "Booked: Connect with Root" or "Weekly Partners Sync Call
 // (Scheduled)". Reading `summary` first titled a meeting with a 2,700-character call summary. So:
 // the source's own title field on the raw payload first (Google's `summary` IS the title),
 // then `description`, `title`, with the dressing stripped. `summary` on the value, never.

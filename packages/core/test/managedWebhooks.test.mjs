@@ -2,7 +2,7 @@
 // seat has one, sync keeps it matching, the old queue skips moved seats, and installed workflows
 // keep receiving the event name they listen for.
 //
-// Run: pnpm --filter @nous/core build && node --test packages/core/test/managedWebhooks.test.mjs
+// Run: pnpm --filter @useroothq/core build && node --test packages/core/test/managedWebhooks.test.mjs
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -68,7 +68,7 @@ test('a seat wants the webhook only when the toggle is on AND a repo with a toke
   assert.equal(seatWantsAfterCall(null), false);
 });
 
-test('sync creates the webhook: GitHub, the seat repo and token, call_ended, sent as nous.meeting_held', async () => {
+test('sync creates the webhook: GitHub, the seat repo and token, call_ended, sent as root.meeting_held', async () => {
   const sb = fakeSupabase({ personal_workspaces: [seat()] });
   assert.equal(await syncAfterCallWebhook(sb, 'ws', 'u1'), 'created');
   const [w] = sb.tables.trigger_subscriptions;
@@ -142,12 +142,12 @@ test('connected_repo resolves to the seat repo and its stored token, or nothing'
   assert.equal(await connectedRepoDestination(sb, 'ws', 'nobody'), null);
 });
 
-test('a webhook github_event_type overrides nous.<event>', async () => {
+test('a webhook github_event_type overrides root.<event>', async () => {
   let sent;
   await sendGithubDispatch({
-    repo: 'acme/gtm', token: 't', eventType: 'conversation.call_ended', githubEventType: 'nous.meeting_held', payload: { id: 'e' },
+    repo: 'acme/gtm', token: 't', eventType: 'conversation.call_ended', githubEventType: 'root.meeting_held', payload: { id: 'e' },
     fetchImpl: async (_u, init) => { sent = JSON.parse(init.body); return { status: 204, statusText: '', headers: { get: () => null }, body: { cancel: async () => {} } }; },
   });
-  assert.equal(sent.event_type, 'nous.meeting_held');
+  assert.equal(sent.event_type, 'root.meeting_held');
   assert.equal(sent.client_payload.event_type, 'conversation.call_ended');
 });

@@ -21,7 +21,7 @@
 //
 // See internal/ONBOARDING.md §4.
 
-import { saveNote } from '@nous/core';
+import { saveNote } from '@useroothq/core';
 
 /** Never let a bookkeeping write take down the caller. */
 async function safe(fn) {
@@ -40,13 +40,13 @@ async function safe(fn) {
  * @param {string}  workspaceId
  * @param {object}  opts
  * @param {string}  opts.body_md    the ICP itself, markdown
- * @param {'nous'|'claude_code'} [opts.source='nous']
+ * @param {'root'|'claude_code'} [opts.source='root']
  *        Who authors it. 'claude_code' means a file in THEIR repo is the author and we are
  *        the mirror — so an edit made in the Vault has to land back in that file on the next
  *        sync, which is why file_path travels with it.
  * @param {string|null} [opts.file_path=null]  required in spirit when source is claude_code
  */
-export async function writeIcp(supabase, workspaceId, { body_md, source = 'nous', file_path = null }) {
+export async function writeIcp(supabase, workspaceId, { body_md, source = 'root', file_path = null }) {
   const text = String(body_md ?? '').trim();
   if (!workspaceId) throw new Error('writeIcp: workspaceId required');
   if (!text) throw new Error('writeIcp: body_md required');

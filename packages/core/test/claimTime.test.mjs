@@ -3,7 +3,7 @@
 // couple of months" stayed live and `fresh` after Dana said they were ready to take it to the
 // other stakeholders, and the chat advised a short pilot on the strength of it.
 //
-// Run: pnpm --filter @nous/core build && node --test packages/core/test/claimTime.test.mjs
+// Run: pnpm --filter @useroothq/core build && node --test packages/core/test/claimTime.test.mjs
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

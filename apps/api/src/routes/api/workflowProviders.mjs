@@ -1,8 +1,8 @@
 import { Router } from 'express';
-import { getSupabaseClient, getWorkspaceMemberProfiles, posthogSettings, posthogRequest, posthogEventNamesQuery, parseEventNames } from '@nous/core';
+import { getSupabaseClient, getWorkspaceMemberProfiles, posthogSettings, posthogRequest, posthogEventNamesQuery, parseEventNames } from '@useroothq/core';
 import { verifySupabaseAuth } from '../../middleware/supabaseAuth.mjs';
 import { resolveTeamAndPlan } from '../../lib/access.mjs';
-import { CUSTOM_ONLY_INTEGRATIONS, isSelfHosted } from '../../lib/plans.mjs';
+import { GATED_INTEGRATIONS, isSelfHosted } from '../../lib/plans.mjs';
 
 // How a provider connects, whether its key works, and what to do about its webhook now
 // all live in one place. This file used to answer those questions itself, from hardcoded
@@ -13,10 +13,11 @@ import { connectProvider, disconnectProvider } from '../../providers/connect.mjs
 import { decrypt, encryptCredentials } from '../../providers/crypto.mjs';
 import { updatePostHogEvents } from '../../providers/webhooks.mjs';
 import { assertPublicUrl } from '../../lib/ssrf.mjs';
-import { isWorkspaceMember, isWorkspaceAdmin } from '../../lib/authz.mjs';
+import { isWorkspaceMember, canWrite, isWorkspaceAdmin } from '../../lib/authz.mjs';
 import { sourceScope, canSeeConnection, canManageConnection, connectForbidden } from '../../providers/sourceScope.mjs';
 import { lastSyncedByConnection } from '../../providers/lastSynced.mjs';
 import { syncProgressByConnection } from '../../providers/syncProgress.mjs';
+import { readProgressByConnection } from '../../providers/readProgress.mjs';
 
 export const workflowProvidersRouter = Router();
 
@@ -49,8 +50,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /**
  * Is this workspace allowed to connect this provider?
  *
- * Returns null to allow, or a 402 body to refuse. Slack is the one Workspace-only connector
- * (CUSTOM_ONLY_INTEGRATIONS); HubSpot, Salesforce and the other 20+ integrations are open to
+ * Returns null to allow, or a 402 body to refuse. Slack's two connections are the gated ones
+ * (GATED_INTEGRATIONS): the bot is on every Cloud plan, Slack messages on Custom. HubSpot, Salesforce and the other 20+ integrations are open to
  * every plan, and self-host is the Self-serve plan (GET-576).
  *
  * Fails OPEN. A metering or lookup hiccup must never stop a customer connecting a
@@ -66,13 +67,14 @@ async function assertIntegrationAllowed(supabase, req, providerId) {
       .maybeSingle();
 
     const name = String(provider?.name ?? '').toLowerCase();
-    if (!name || !CUSTOM_ONLY_INTEGRATIONS.has(name)) return null;
+    const feature = GATED_INTEGRATIONS[name];
+    if (!feature) return null;
     if (isSelfHosted()) {
       return {
         error: 'cloud_only_feature',
         feature: 'slack',
         provider: provider.display_name || name,
-        message: `${provider.display_name || name} is available on OpenNous Cloud only.`,
+        message: `${provider.display_name || name} is available on Root Cloud only.`,
       };
     }
 
@@ -90,11 +92,11 @@ async function assertIntegrationAllowed(supabase, req, providerId) {
     }
 
     const { plan } = await resolveTeamAndPlan(req);
-    if (plan.features?.slack) return null;
+    if (plan.features?.[feature]) return null;
 
     return {
       error: 'feature_not_in_plan',
-      feature: 'slack',
+      feature,
       provider: provider.display_name || name,
       current_plan: plan.id,
       message: `${provider.display_name || name} is not on your plan. Everything else connects on any plan.`,
@@ -184,15 +186,18 @@ workflowProvidersRouter.get('/connections', verifySupabaseAuth, async (req, res)
 
     // ?include=last_synced — the API plan's source cards show when each one last brought
     // something in (GET-631). ?include=progress — and how far a running backfill has got for
-    // each source, as sync_progress { percent, done, total, label } or null (GET-620 E5). Both
+    // each source, as sync_progress { percent, done, total, label } or null (GET-620 E5).
+    // ?include=read_progress — how much of each source a backfill has read (GET-1087). All
     // opt-in, so the other callers don't pay for the lookups; asked together, they run in parallel.
     const include = String(req.query.include || '').split(',');
-    const [synced, progress] = await Promise.all([
+    const [synced, progress, read] = await Promise.all([
       include.includes('last_synced') ? lastSyncedByConnection(supabase, workspace_id, processed).catch(() => new Map()) : null,
       include.includes('progress') ? syncProgressByConnection(supabase, workspace_id, processed).catch(() => new Map()) : null,
+      include.includes('read_progress') ? readProgressByConnection(supabase, workspace_id, processed).catch(() => new Map()) : null,
     ]);
     if (synced) for (const c of processed) c.last_synced_at = synced.get(c.id) ?? null;
     if (progress) for (const c of processed) c.sync_progress = progress.get(c.id) ?? null;
+    if (read) for (const c of processed) c.read_progress = read.get(c.id) ?? null;
 
     return res.json({ connections: processed });
   } catch (err) {
@@ -313,7 +318,7 @@ workflowProvidersRouter.post('/connections/:id/test', verifySupabaseAuth, async 
       .select('workspace_id, encrypted_credentials, owner_user_id, provider:workflow_providers(name, category)')
       .eq('id', id).single();
     if (!conn) return res.status(404).json({ error: 'not_found' });
-    if (!(await isWorkspaceMember(supabase, conn.workspace_id, req.internalUserId))) {
+    if (!(await canWrite(supabase, conn.workspace_id, req.internalUserId))) {
       return res.status(404).json({ error: 'not_found' });
     }
     const denied = await manageDenied(supabase, conn, req);
@@ -345,7 +350,7 @@ workflowProvidersRouter.patch('/connections/:id', verifySupabaseAuth, async (req
 
     const { data: existing } = await supabase.from('workflow_provider_connections').select('workspace_id, encrypted_credentials, owner_user_id, provider:workflow_providers(name, category)').eq('id', id).single();
     if (!existing) return res.status(404).json({ error: 'not_found' });
-    if (!(await isWorkspaceMember(supabase, existing.workspace_id, req.internalUserId))) {
+    if (!(await canWrite(supabase, existing.workspace_id, req.internalUserId))) {
       return res.status(404).json({ error: 'not_found' });
     }
     const denied = await manageDenied(supabase, existing, req);
@@ -376,7 +381,7 @@ workflowProvidersRouter.patch('/connections/:id/enrichment-toggle', verifySupaba
       .select('encrypted_credentials, workspace_id, owner_user_id, provider:workflow_providers(name, category)')
       .eq('id', id).single();
     if (!existing) return res.status(404).json({ error: 'not_found' });
-    if (!(await isWorkspaceMember(supabase, existing.workspace_id, req.internalUserId))) {
+    if (!(await canWrite(supabase, existing.workspace_id, req.internalUserId))) {
       return res.status(404).json({ error: 'not_found' });
     }
     const denied = await manageDenied(supabase, existing, req);
@@ -424,7 +429,7 @@ workflowProvidersRouter.delete('/connections/:id', verifySupabaseAuth, async (re
 
     const { data: existing } = await supabase.from('workflow_provider_connections').select('workspace_id, name, owner_user_id, provider:workflow_providers(name, category)').eq('id', id).single();
     if (!existing) return res.status(404).json({ error: 'not_found' });
-    if (!(await isWorkspaceMember(supabase, existing.workspace_id, req.internalUserId))) {
+    if (!(await canWrite(supabase, existing.workspace_id, req.internalUserId))) {
       return res.status(404).json({ error: 'not_found' });
     }
     const denied = await manageDenied(supabase, existing, req);
@@ -473,7 +478,7 @@ workflowProvidersRouter.get('/connections/:id/posthog-events', verifySupabaseAut
         if (!apiBase.endsWith('.posthog.com')) await assertPublicUrl(apiBase);
         const r = await posthogRequest(decrypt(creds.api_key), apiBase, `/api/projects/${projectId}/query/`, {
           method: 'POST', timeoutMs: 15_000,
-          body: { query: { kind: 'HogQLQuery', query: posthogEventNamesQuery() }, name: 'opennous_event_names' },
+          body: { query: { kind: 'HogQLQuery', query: posthogEventNamesQuery() }, name: 'root_event_names' },
         });
         available = parseEventNames(r?.results);
       }

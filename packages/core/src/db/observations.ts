@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { rawVisible, NO_CONTENT_VIEWER, type ReadContext } from './readContext.js';
-import { isPrivateMessageType, canReadMessage, loadMessageViewer, filterDerivedForViewer, redactObservationForViewer } from '../privacy/messagePrivacy.mjs';
+import { isPrivateMessageType, canReadMessage, loadMessageViewer, filterDerivedForViewer, redactObservationForViewer, contentOpenOn } from '../privacy/messagePrivacy.mjs';
 import type { ProjectableObservation } from '../services/canonicalProjection.js';
+import { ownModelActive, ownModelOwner } from '../llm/modelDoor.mjs';
 
 // Observations are the immutable, append-only spine — the system of record.
 // Every enrichment result, email, reply, bounce, and agent action is one
@@ -58,13 +59,23 @@ export function deriveSourceRef(source: string, externalId?: string | null): str
   return externalId ? `source://${source}/${externalId}` : null;
 }
 
+/**
+ * A task filed inside a person's own-plan read says so (GET-1211), the way its facts do
+ * (saveNote's metadata.own_model): the top bar counts the commitments THIS person's backfill filed.
+ */
+function ownReadValue(property: string, value: unknown): unknown {
+  if (!property.startsWith('action_item.') || !ownModelActive() || !value || typeof value !== 'object' || Array.isArray(value)) return value;
+  const owner = ownModelOwner();
+  return { ...(value as Record<string, unknown>), own_model: true, ...(owner ? { own_owner_user_id: owner } : {}) };
+}
+
 function toRow(input: ObservationInput) {
   return {
     workspace_id: input.workspaceId,
     entity_id: input.entityId,
     kind: input.kind,
     property: input.property,
-    value: input.value ?? null,
+    value: ownReadValue(input.property, input.value ?? null),
     source: input.source,
     method: input.method,
     source_confidence: input.sourceConfidence ?? null,
@@ -207,7 +218,7 @@ export interface ResolvedRaw {
  * or an admin; everyone else gets null, exactly like every other raw read. Prefer claims;
  * this is the escape hatch for "let me see the actual email/transcript."
  *
- * Today raw lives in Nous, so this reads `observations.raw` by its pointer. When raw moves to
+ * Today raw lives in Root, so this reads `observations.raw` by its pointer. When raw moves to
  * the edge, this is the one place that branches on the source_ref scheme (vault:// , git://)
  * and fetches + verifies from there — callers never change.
  */
@@ -353,12 +364,18 @@ export async function getObservations(
   if (ctx && ctx.viewerUserId) {
     const noContent = ctx.viewerUserId === NO_CONTENT_VIEWER;
     const viewer = await loadMessageViewer(supabase, workspaceId, ctx.viewerUserId);
+    // Message content opened to the account (GET-1254): on a company record the function returns
+    // message content to every member. Sent only when open, so a database without the setting's
+    // migration is never asked for the new argument.
+    const contentOpen = !noContent && contentOpenOn(viewer, entityId);
     const { data, error } = await supabase.rpc('visible_observations_v2', {
+      ...(contentOpen ? { p_content_open: true } : {}),
       p_workspace_id: workspaceId,
       p_entity_id: entityId,
       p_viewer_user_id: ctx.viewerUserId,
       p_viewer_emails: [...(viewer?.emails ?? [])],
-      p_viewer_is_admin: ctx.viewerScope === 'admin' && !noContent,
+      // A named reader is never the all-seeing admin here (GET-1143): an owner reads their own rows.
+      p_viewer_is_admin: false,
       p_property: opts.property ?? null,
       p_kind: opts.kind ?? null,
       p_as_of: opts.asOf ?? null,

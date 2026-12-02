@@ -183,38 +183,3 @@ export async function listConflicts(
   const rows = (data as unknown as FieldConflict[]) ?? [];
   return rows.sort((a, b) => (a.resolution === 'pending' ? 0 : 1) - (b.resolution === 'pending' ? 0 : 1));
 }
-
-/** A human picks the winning value → sticky asserted-style resolution. The caller is
- *  responsible for also asserting the claim (assertClaims) so derivation won't revert it. */
-export async function resolveConflictByHuman(
-  supabase: SupabaseClient,
-  conflictId: string,
-  resolvedValue: unknown,
-  userId: string,
-): Promise<FieldConflict | null> {
-  const now = new Date().toISOString();
-  const { data } = await supabase
-    .from('field_conflicts')
-    .update({
-      resolved_value: resolvedValue,
-      resolution: 'human_resolved',
-      resolved_by: userId,
-      status: 'resolved',
-      resolved_at: now,
-    })
-    .eq('id', conflictId)
-    .select(COLUMNS)
-    .single();
-  return (data as unknown as FieldConflict) ?? null;
-}
-
-export async function setConflictStatus(
-  supabase: SupabaseClient,
-  conflictId: string,
-  status: ConflictStatus,
-): Promise<FieldConflict | null> {
-  const patch: Record<string, unknown> = { status };
-  if (status === 'resolved' || status === 'dismissed') patch.resolved_at = new Date().toISOString();
-  const { data } = await supabase.from('field_conflicts').update(patch).eq('id', conflictId).select(COLUMNS).single();
-  return (data as unknown as FieldConflict) ?? null;
-}

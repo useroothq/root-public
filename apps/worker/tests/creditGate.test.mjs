@@ -70,3 +70,26 @@ test('the answer is cached, so a backfill asks once and not once per thread', as
     reset();
   }
 });
+
+// Data credits (GET-1446): signals on tracked accounts ask the credit meter, with the same rules.
+test('data credits: unconfigured or unreachable is open, an explicit false is closed', async () => {
+  const { mayUseDataCredits } = await import('../src/lib/creditGate.mjs');
+  const ws2 = '22222222-2222-2222-2222-222222222222';
+  delete process.env.WORKER_INTERNAL_SECRET;
+  assert.equal((await mayUseDataCredits(ws2)).allowed, true);
+  process.env.WORKER_INTERNAL_SECRET = 's';
+  process.env.API_URL = 'http://api.example';
+  const original = globalThis.fetch;
+  const asked = [];
+  try {
+    globalThis.fetch = async (url) => { asked.push(String(url)); return { ok: true, json: async () => ({ allowed: false, reason: 'credits_paused' }) }; };
+    const r = await mayUseDataCredits(ws2, { fresh: true });
+    assert.deepEqual(r, { allowed: false, reason: 'credits_paused' });
+    assert.match(asked[0], /\/internal\/credits\/data-allowed\?workspaceId=/);
+    globalThis.fetch = async () => { throw new Error('down'); };
+    assert.equal((await mayUseDataCredits(ws2, { fresh: true })).allowed, true);
+  } finally {
+    globalThis.fetch = original;
+    delete process.env.WORKER_INTERNAL_SECRET; delete process.env.API_URL;
+  }
+});

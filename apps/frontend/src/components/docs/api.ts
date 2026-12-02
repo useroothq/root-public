@@ -6,6 +6,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/contexts/AuthContext";
 import type { ReportSection } from "@/components/ReportBlocks";
 import { freshAccessToken } from "@/lib/freshToken";
+import { appLocale } from "../../i18n/languages.ts";
 
 const apiUrl = import.meta.env.VITE_API_URL ?? "";
 
@@ -20,6 +21,8 @@ export type EntityLabel = {
   email: string | null;
   title: string | null;
   photo_url?: string | null;
+  /** The person's or company's LinkedIn page, when the graph holds one (GET-1512). */
+  linkedin?: string | null;
 };
 
 export type DocSummary = {
@@ -38,6 +41,11 @@ export type DocSummary = {
   word_count: number;
   created_at: string;
   updated_at: string;
+  author_user_id?: string | null;
+  /** Who wrote it: plugin (an agent over MCP), web_agent, person, automation (a workflow), ... */
+  written_by?: string | null;
+  /** Whose agent or workflow wrote it (GET-1386); null when that is not on file. */
+  author?: { id: string; name: string; avatar?: string | null } | null;
 };
 
 export type DocRow = DocSummary & {
@@ -76,23 +84,6 @@ export type DocDetail = {
   related: DocSummary[];
   chunks: number;
   can_manage: boolean;
-};
-
-export type DocTree = {
-  // `calls` is optional so a tree from an API that predates call pages still renders.
-  accounts: { entity: EntityLabel; documents: DocSummary[]; calls?: DocSummary[]; people: { entity: EntityLabel; documents: DocSummary[] }[] }[];
-  reports: Record<DocCadence, DocSummary[]>;
-  other: DocSummary[];
-};
-
-export type DocSearchHit = {
-  document: DocSummary;
-  section_index: number;
-  heading: string | null;
-  snippet: string;
-  score: number;
-  ref: string;
-  subject: EntityLabel | null;
 };
 
 export const KIND_LABEL: Record<DocKind, string> = {
@@ -149,16 +140,6 @@ function useApi() {
   return { call, ready: Boolean(token && workspaceId), workspaceId, token };
 }
 
-export function useDocTree() {
-  const { call, ready, workspaceId } = useApi();
-  return useQuery({
-    queryKey: ["docs", "tree", workspaceId] as const,
-    enabled: ready,
-    queryFn: async () => (await call<{ tree: DocTree }>("/api/docs/tree")).tree,
-    staleTime: 30_000,
-  });
-}
-
 export function useDoc(id: string | null) {
   const { call, ready, workspaceId } = useApi();
   return useQuery({
@@ -169,14 +150,14 @@ export function useDoc(id: string | null) {
   });
 }
 
-export function useDocSearch(q: string) {
+/** Every page agents and workflows wrote in the workspace, for Artifacts > Pages (GET-1379). */
+export function useWorkspaceDocs(kinds: string[], { enabled = true }: { enabled?: boolean } = {}) {
   const { call, ready, workspaceId } = useApi();
-  const query = q.trim();
   return useQuery({
-    queryKey: ["docs", "search", workspaceId, query] as const,
-    enabled: ready && query.length >= 2,
-    queryFn: async () => (await call<{ results: DocSearchHit[] }>(`/api/docs/search?q=${encodeURIComponent(query)}`)).results,
-    staleTime: 60_000,
+    queryKey: ["docs", "workspace", workspaceId, kinds.join(",")] as const,
+    enabled: ready && enabled && kinds.length > 0,
+    queryFn: async () => (await call<{ docs: DocSummary[] }>(`/api/docs?kind=${encodeURIComponent(kinds.join(","))}&limit=300`)).docs,
+    staleTime: 30_000,
   });
 }
 
@@ -205,6 +186,11 @@ export function useDocMutations() {
       await call(`/api/docs/${id}`, { method: "PATCH", body: JSON.stringify({ section, body, workspaceId }) });
       await refresh();
     },
+    /** Edit the whole page as Markdown (GET-1386): saved as a new version, the old text kept. */
+    revise: async (id: string, markdown: string) => {
+      await call(`/api/docs/${id}`, { method: "PATCH", body: JSON.stringify({ body_md: markdown, workspaceId }) });
+      await refresh();
+    },
     remove: async (id: string) => {
       await call(`/api/docs/${id}`, { method: "DELETE" });
       await refresh();
@@ -230,8 +216,9 @@ export function shortTitle(doc: Pick<DocSummary, "title" | "kind">, accountName?
   return t;
 }
 
-const dayFmt = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
-const fullFmt = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" });
+// Built per call so they follow the current language (GET-1216).
+const dayFmt = { format: (d: Date) => new Intl.DateTimeFormat(appLocale(), { month: "short", day: "numeric" }).format(d) };
+const fullFmt = { format: (d: Date) => new Intl.DateTimeFormat(appLocale(), { month: "short", day: "numeric", year: "numeric" }).format(d) };
 
 export function fmtDay(iso: string | null | undefined): string {
   if (!iso) return "";
@@ -241,7 +228,7 @@ export function fmtDay(iso: string | null | undefined): string {
 
 export function fmtFull(iso: string | null | undefined): string {
   if (!iso) return "—";
-  return new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(iso));
+  return new Intl.DateTimeFormat(appLocale(), { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(iso));
 }
 
 /**

@@ -17,11 +17,11 @@
 import {
   getEntity, crmDealState, accountStage, mapToCanonical, getWorkspaceStages, runDealOutlook,
   STAGE_LABEL, TERMINAL_STAGES, roleFromAuthorityClaims, getPersonalEntityIds,
-} from '@nous/core';
+} from '@useroothq/core';
 import { hasListRows, listRows, listDealRows, personStagesForAccounts, dealValueByCompany } from './listRows.mjs';
 import { listWorkspaceDeals } from './workspaceDeals.mjs';
 import { getAccountDeal, withDealPipelines, readPrimaryPipelineRef, ACCOUNT_DEAL_ID, impliedDealName } from './accountDeals.mjs';
-import { getVisibilityScope, memberVisibleAccounts, entityVisibleToMember } from './visibility.mjs';
+import { getVisibilityScope, memberVisibleAccounts, requestBook, requestHidden, inBook, ExceptSet } from './visibility.mjs';
 import { ownerByEmail } from './ownerScope.mjs';
 import { shapeHealth } from './dealOutlook.mjs';
 
@@ -99,17 +99,27 @@ export function matchesOwner(owner, name, email) {
  * a workspace-scoped key; otherwise the company and person ids a member key may see. Same dial
  * as the app's lists (visibility.mjs).
  */
+//
+// A teammate's personal records are out of every book, an admin's and an open workspace's too
+// (GET-1143): then the book is the whole workspace less those, and `restrict` is on so the lists
+// walk it rather than read one page straight off.
 export async function viewerBook(supabase, workspaceId, req) {
   const vis = await getVisibilityScope(supabase, workspaceId, req);
-  if (!vis.restrict) return { restrict: false };
+  const hidden = await requestHidden(supabase, workspaceId, req);
+  if (!vis.restrict) {
+    if (!hidden.size) return { restrict: false };
+    const except = new ExceptSet(hidden);
+    return { restrict: true, companyIds: except, contactIds: except };
+  }
   const { companyIds, contactIds } = await memberVisibleAccounts(supabase, workspaceId, vis.viewerUserId);
+  for (const h of hidden) { companyIds.delete(h); contactIds.delete(h); }
   return { restrict: true, companyIds, contactIds };
 }
 
 /** One entity, the single-record gate: 404 (not 403) for anything outside the caller's book. */
-export function visibleTo(req, supabase, workspaceId, entityId) {
-  const viewerId = req.memberUserId ?? req.internalUserId ?? null;
-  return entityVisibleToMember(supabase, workspaceId, viewerId, entityId, { isAdmin: req.viewerScope === 'admin' });
+export async function visibleTo(req, supabase, workspaceId, entityId) {
+  if (!entityId) return false;
+  return inBook(await requestBook(supabase, workspaceId, req), entityId);
 }
 
 // ─── Win odds ────────────────────────────────────────────────────────────────

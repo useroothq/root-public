@@ -1,11 +1,11 @@
 // GET /v2/audit — is this graph sound?
 //
-// The endpoint behind `nous audit`. Everything is a client of this: the CLI, a CI
+// The endpoint behind `root audit`. Everything is a client of this: the CLI, a CI
 // gate, an agent that wants to fix what it finds. One source of truth, so a build
 // that passes and a terminal that says "healthy" can never disagree.
 
 import { Router } from 'express';
-import { getSupabaseClient, mergeEntities, runAudit } from '@nous/core';
+import { getSupabaseClient, mergeEntities, runAudit } from '@useroothq/core';
 
 export const auditV2Router = Router();
 

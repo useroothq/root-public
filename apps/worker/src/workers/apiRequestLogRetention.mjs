@@ -5,7 +5,7 @@
 // 2026_10_03_api_request_log.sql) deletes in bounded batches so one call never runs into the
 // statement timeout; this loops until a batch comes back short. Daily, off-peak.
 
-import { getSupabaseClient } from '@nous/core';
+import { getSupabaseClient } from '@useroothq/core';
 
 export const RETAIN_DAYS = 90;
 const BATCH = 20_000;

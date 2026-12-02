@@ -1,7 +1,7 @@
 // Intent score — Plan 2, Phase 1 (the "reach out NOW?" axis, separate from ICP fit).
 //
 // Fit says WHO (durable). Intent says WHEN (decays). Computes a 0-100 intent_score
-// from the behavioural signals Nous already collects, with anti-over-prioritization
+// from the behavioural signals Root already collects, with anti-over-prioritization
 // baked in so no single channel (esp. a website visit) can fake readiness:
 //   1. per-signal CAP        — each signal contributes at most its weight
 //   2. SATURATION on repeats — 1-e^(-n/2): 1≈.39, 3≈.78, 20≈1.0 (no runaway)
@@ -23,7 +23,7 @@
 //   node src/intentScore.mjs --write          # WRITE claims, workspace-wide
 //   LIST_ID=<uuid> node src/intentScore.mjs --write   # write, scoped to a list
 
-import { getSupabaseClient, normalizeStage } from '@nous/core';
+import { getSupabaseClient, normalizeStage } from '@useroothq/core';
 import { isStrongBuyingSignal } from './buyingSignalStrength.mjs';
 
 const DAY = 86400000;

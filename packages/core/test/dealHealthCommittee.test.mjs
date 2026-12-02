@@ -2,7 +2,7 @@
 // economic buyer, blocker, and who left), whether budget came up, and whether a next step is agreed
 // and still in date. Each is graded from conversation facts, and silence is Unknown, never good.
 //
-// Run: pnpm --filter @nous/core build && node --test packages/core/test/dealHealthCommittee.test.mjs
+// Run: pnpm --filter @useroothq/core build && node --test packages/core/test/dealHealthCommittee.test.mjs
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

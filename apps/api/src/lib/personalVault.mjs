@@ -1,14 +1,14 @@
 // Embed-on-write for personal_files. The personal knowledge base (propose/search/read
-// a member's vault) was retired — Nous no longer reads a member's vault. What remains
+// a member's vault) was retired — Root no longer reads a member's vault. What remains
 // writing to personal_files is the EVIDENCE layer (the worker files each account/people
 // touch there) and the repo-connect that pushes it out. This module keeps the one thing
 // that layer still wants: a best-effort embedding so an evidence row is retrievable.
 //
 // Scoped to ONE member: (workspace_id, user_id). Embeddings reuse the same 1536-dim
-// OpenAI space as the rest of the substrate (see @nous/core embed); with no
+// OpenAI space as the rest of the substrate (see @useroothq/core embed); with no
 // OPENAI_API_KEY the embed step no-ops rather than failing.
 
-import { embed } from '@nous/core';
+import { embed } from '@useroothq/core';
 
 // ── Frontmatter ─────────────────────────────────────────────────────────────
 // Evidence/vault files carry YAML frontmatter (type, source, account, people…). We

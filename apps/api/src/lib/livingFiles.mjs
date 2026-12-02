@@ -1,16 +1,16 @@
-// Living context files (GET-1039): context OpenNous writes and keeps current, so it compounds.
+// Living context files (GET-1039): context Root writes and keeps current, so it compounds.
 //
 // A chatbot prompt forgets; a living file is updated by every new outcome and read by the next action.
 // Each lives in Settings > Context as an ordinary context file shared with the workspace, so it is read,
-// versioned and synced like any other (GET-1037, GET-1038). What makes it living: OpenNous writes it,
-// every update is a version authored by OpenNous with a one-line changelog ("+2 losses to Brightlist,
+// versioned and synced like any other (GET-1037, GET-1038). What makes it living: Root writes it,
+// every update is a version authored by Root with a one-line changelog ("+2 losses to Brightlist,
 // price"), and, with a repo connected, a commit with that line as its message.
 //
 // The first is win/loss. Every deal that closes won or lost (deal_outcomes: the date the close was
 // recorded) adds what the account's record says about why, and the file is rewritten around the
 // patterns: why we win, why we lose, by competitor, objection, segment and stage. Read from the cursor
 // forward, a few deals a pass, so a backfill never becomes one huge call.
-import { writingModel, canonicalEntityNames, competitorKey, occurredLabel, recordContextVersion, learnedBlockOf, withLearnedBlock } from '@nous/core';
+import { ensureObjectionPlaybookPage, writingModel, canonicalEntityNames, competitorKey, occurredLabel, recordContextVersion, learnedBlockOf, withLearnedBlock } from '@useroothq/core';
 import { computeIcpModel, renderIcpBlock } from './icpModel.mjs';
 import { createMessage, messageText } from './llm.mjs';
 import { trackLlmUsage } from './llmUsage.mjs';
@@ -31,9 +31,14 @@ export const LIVING_FILES = {
   battlecards: {
     hidden: true,
     title: 'Battlecards',
-    about: 'What each competitor pitches, where you meet them and whether you win, kept current by OpenNous from every competitor mention.',
+    about: 'What each competitor pitches, where you meet them and whether you win, kept current by Root from every competitor mention.',
   },
+  // GET-1384: retired. The Objection playbook page (series page:objection-playbook) is the one handbook;
+  // the old file's text seeds that page once (ensureObjectionPlaybookPage) and the file is never run,
+  // listed or read again. Its row and text stay.
   objections: {
+    hidden: true,
+    retired: true,
     title: 'Objection playbook',
     about: 'What buyers push back on, the answers given and what moved the deal. Updated from every objection raised.',
   },
@@ -202,7 +207,7 @@ export async function setLivingFile(sb, ws, uid, key, enabled) {
     }).select('id, workspace_id, title, kind, body').single();
     if (e2) throw e2;
     fileId = made.id;
-    await recordContextVersion(sb, ws, made, { kind: 'opennous', changelog: 'Turned on' });
+    await recordContextVersion(sb, ws, made, { kind: 'root', changelog: 'Turned on' });
   }
   const at = new Date().toISOString();
   const { error: e3 } = await sb.from('workspace_living_files').upsert({
@@ -421,12 +426,12 @@ async function basedOn(sb, ws, key, since, cursor) {
 }
 
 /**
- * The doc a pass edits (GET-1054). `stored` is the structure OpenNous last wrote (workspace_living_files.doc).
+ * The doc a pass edits (GET-1054). `stored` is the structure Root last wrote (workspace_living_files.doc).
  * - none yet (first run on a file, including one with years of whole-file text): parse the body into
  *   the doc model as it stands; nothing is rewritten.
  * - the body is what the stored doc renders to: the stored doc, ids and all.
  * - the body differs (someone edited it in the app, or in the repo and it was pulled): re-parse it,
- *   keeping the ids of every block whose text is unchanged, so OpenNous builds on the hand edit.
+ *   keeping the ids of every block whose text is unchanged, so Root builds on the hand edit.
  * -> { doc, handEdited }. Pure.
  */
 export function currentDoc(stored, body) {
@@ -508,7 +513,7 @@ export async function fullRebuild(sb, { ws, spec, model, file, items, company, p
 
 /**
  * One pass of a living file for a workspace: what happened since its cursor (a few at a time), folded
- * into the file, saved as a version by OpenNous and committed.
+ * into the file, saved as a version by Root and committed.
  *
  * GET-1054: the pass edits, it does not rewrite. The model gets the file as a doc of sections and
  * blocks with ids, and only the new items; it answers with operations; code validates and applies
@@ -622,8 +627,8 @@ export async function runLivingFile(sb, row, { model = createMessage, now = new 
     // again next pass as new, where they would be added twice.
     await saveDoc(sb, ws, row.key, keep(finalDoc));
     await stamp({ ...cursorPatch, last_error: lastError });
-    await recordContextVersion(sb, ws, saved, { kind: 'opennous', changelog, basedOn: moveCursor ? await basedOn(sb, ws, row.key, since, cursor) : null });
-    await pushContextFile(sb, ws, file.id, { who: { kind: 'opennous' }, changelog });
+    await recordContextVersion(sb, ws, saved, { kind: 'root', changelog, basedOn: moveCursor ? await basedOn(sb, ws, row.key, since, cursor) : null });
+    await pushContextFile(sb, ws, file.id, { who: { kind: 'root' }, changelog });
     return { status: 'updated', items: items.length, changelog };
   } catch (e) {
     console.warn(`[living-files] ${row.key} failed:`, ws, e?.message ?? e);
@@ -665,10 +670,10 @@ export async function runWinLoss(sb, row, opts = {}) {
 }
 
 /**
- * The ICP is Intelligence too (GET-1044): the workspace writes who it sells to, OpenNous writes what
+ * The ICP is Intelligence too (GET-1044): the workspace writes who it sells to, Root writes what
  * its closed deals taught underneath, as the learned block (which signals predict a win, how much,
  * and how well the score is calibrated). Rewritten only when what it says changes, as a version by
- * OpenNous and a commit. No closed deals yet, or the ICP is a linked document: nothing is written.
+ * Root and a commit. No closed deals yet, or the ICP is a linked document: nothing is written.
  * Scoring and the mirror never read the block (core workspaceIcpContext leaves it out).
  * -> { status: 'updated' | 'nothing_new' | 'no_file', changelog? }
  */
@@ -685,8 +690,8 @@ export async function refreshIcpLearned(sb, ws, { compute = computeIcpModel, now
   const { data: next, error } = await sb.from('workspace_context_files').update({ body: withLearnedBlock(file.body ?? '', block), updated_at: now.toISOString() })
     .eq('workspace_id', ws).eq('id', file.id).select('id, workspace_id, title, kind, body').single();
   if (error) throw error;
-  await recordContextVersion(sb, ws, next, { kind: 'opennous', changelog });
-  await pushContextFile(sb, ws, file.id, { who: { kind: 'opennous' }, changelog });
+  await recordContextVersion(sb, ws, next, { kind: 'root', changelog });
+  await pushContextFile(sb, ws, file.id, { who: { kind: 'root' }, changelog });
   return { status: 'updated', changelog };
 }
 
@@ -696,6 +701,13 @@ export async function runLivingFiles(sb, opts = {}) {
   if (error) { if (missing(error)) return { files: 0, updated: 0 }; throw error; }
   let updated = 0;
   const rows = (data ?? []).filter(r => !LIVING_FILES[r.key]?.hidden);
+  // GET-1384: every workspace with the old objection file gets the Objection playbook page seeded from
+  // it, once (a no-op when the page exists). The old file itself is never run again.
+  const { data: retired } = await sb.from('workspace_living_files').select('workspace_id').eq('key', 'objections');
+  for (const ws of new Set((retired ?? []).map(r => r.workspace_id))) {
+    try { await ensureObjectionPlaybookPage(sb, ws); }
+    catch (e) { console.warn('[living-files] objection playbook seed failed:', ws, e?.message ?? e); }
+  }
   for (const row of rows) {
     // GET-1077: a few closes analysed first (why won / why lost per deal), so the pass reads them analysed.
     if (row.key === 'win_loss') {

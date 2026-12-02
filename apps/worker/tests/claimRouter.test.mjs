@@ -31,7 +31,7 @@ test('both claim prompts carry the routing rules and ask for a home on every fac
 
 test('only claims are filed; product feedback and market views are routed away, and counted', () => {
   const { claims, routed } = routeFacts([
-    { content: 'Dana Reyes wants to present Nous to the other stakeholders.', category: 'buying_signal', home: 'claim' },
+    { content: 'Dana Reyes wants to present Root to the other stakeholders.', category: 'buying_signal', home: 'claim' },
     { content: 'Dana Reyes wants the account summary to lead with what to know for onboarding.', category: 'preference', home: 'our_product' },
     { content: 'Dana Reyes says agents give confident answers when they do not know.', category: 'objection', home: 'market' },
     { content: 'Dana Reyes uses HubSpot.', category: 'status_quo' },

@@ -4,7 +4,7 @@
 // de-duplication live in lib/apiNotifications.mjs; the worker sends what this returns.
 
 import { Router } from 'express';
-import { getSupabaseClient } from '@nous/core';
+import { getSupabaseClient } from '@useroothq/core';
 import { API_ALERT_KEYS, supabaseDb, sweepApiNotifications } from '../lib/apiNotifications.mjs';
 
 export const apiNotificationsRouter = Router();

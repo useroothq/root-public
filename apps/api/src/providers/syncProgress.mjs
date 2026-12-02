@@ -2,7 +2,7 @@
  * How far is each connection's running sync? (GET-620, E5)
  *
  * The API plan's source cards say "Syncing n%" with a thin bar while a source is being pulled
- * in. The only sync in Nous with a measurable denominator is the history backfill
+ * in. The only sync in Root with a measurable denominator is the history backfill
  * (contact_enrichment_jobs, the same row /api/backfill/preview and the sidebar's Backfill pill
  * read), and it is measurable per source:
  *
@@ -29,6 +29,8 @@ export const STALE_MS = 30 * 60 * 1000;
 /** The sources whose history the reading phase reads. */
 const EMAIL_SOURCES = new Set(['gmail', 'smtp']);
 const FINISHED = new Set(['done', 'failed']);
+// Connecting a CRM rereads every source against its accounts, so they all really are syncing.
+const CRMS = new Set(['hubspot', 'salesforce', 'attio', 'pipedrive']);
 
 const progress = (done, total, label) => {
   if (!(total > 0) || !(done >= 0) || done >= total) return null;
@@ -50,6 +52,9 @@ export function progressForConnection(conn, jobs, now = Date.now()) {
     : live.find((j) => ownerOf(j) === null);
   if (!job) return null;
   const state = job.state ?? {};
+  // A sync started by connecting one tool is that tool's: the others are not syncing (GET-1087).
+  const started = /^connect:(.+)$/.exec(state.reason ?? '')?.[1];
+  if (started && !CRMS.has(started) && sourceKeyFor(started) !== key) return null;
 
   if (!state.filed_at) {
     const lanes = (state.contacts ?? []).map((c) => c?.sources?.[key]).filter((s) => s && s.status !== 'skipped');

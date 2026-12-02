@@ -1,8 +1,8 @@
-// Wrapper around @nous/core logActivity that auto-fires signal extraction.
-// All worker webhook handlers import logActivity from here, not from @nous/core directly.
+// Wrapper around @useroothq/core logActivity that auto-fires signal extraction.
+// All worker webhook handlers import logActivity from here, not from @useroothq/core directly.
 
 import { activityText } from '../signals/extractionText.mjs';
-import { logActivity as _logActivity, isSyncOnly, addSuppression, recordVerificationObservation, replySignalToSentiment, closeActionItemsForActivity } from '@nous/core';
+import { logActivity as _logActivity, isSyncOnly, addSuppression, recordVerificationObservation, replySignalToSentiment, closeActionItemsForActivity, isSharedToolActivity, shareFromSharedTool, attributeRelationship } from '@useroothq/core';
 import { extractAfterActivity, meetingAlreadyRead } from '../signals/index.mjs';
 import { classifyReplySignal } from '../signals/replySentiment.mjs';
 import { resolveReplyAttribution } from './replyAttribution.mjs';
@@ -179,6 +179,21 @@ export async function logActivity(supabase, params) {
   }
 
   const result = await _logActivity(supabase, params);
+
+  // A tool connected for the whole team files the company's people (GET-1087).
+  if (result && isSharedToolActivity(params.source, params.type)) {
+    await shareFromSharedTool(supabase, params.workspaceId, [params.contactId, params.companyId]).catch(() => {});
+  }
+
+  // Whose tool it came from owns the relationship (GET-1174): a calendar invite or an email from
+  // your connected Google is your touch with them and their account, as a recorded call already is.
+  // A teammate on the invite is not an account. Best-effort, never blocks ingestion.
+  if (result && params.ownerUserId && params.rawData?.relationship !== 'teammate') {
+    const at = params.occurredAt || undefined;
+    for (const id of [params.contactId, params.companyId].filter(Boolean)) {
+      await attributeRelationship(supabase, params.workspaceId, id, params.ownerUserId, { at }).catch(() => {});
+    }
+  }
 
   // Best-effort: never block ingestion on the bounce/suppression writes.
   if (result && params.type === 'email_bounced') {

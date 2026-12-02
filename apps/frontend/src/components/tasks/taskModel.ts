@@ -30,6 +30,11 @@ export type TaskRecord = {
   assignee?: Person;
   account_owner?: Person;
   for_name?: string | null;
+  /** The contact's record, when the task names one (GET-1317). */
+  for_entity_id?: string | null;
+  /** The contact's photo on file and address, for the face in the Inbox (GET-1333). */
+  for_photo_url?: string | null;
+  for_email?: string | null;
   asked_by?: string | null;
   /** The sentence the promise was made in. */
   quote?: string | null;
@@ -44,6 +49,8 @@ export type TaskRecord = {
   deal_name?: string | null;
   due_phrase: string | null;
   due_at?: string | null;
+  /** No date was said or set: due_at is a week after the conversation. */
+  due_estimated?: boolean;
   /** When we filed it. */
   recorded_at: string;
   /** When it was said: the meeting's or the message's date. */
@@ -53,6 +60,7 @@ export type TaskRecord = {
   source_system?: string | null;
   source_type?: string | null;
   source_ref?: string | null;
+  source_id?: string | null;
   kind?: string;
   completed_at?: string | null;
   completed_reason?: string | null;
@@ -211,16 +219,16 @@ export function endOfThisWeek(now = new Date()): Date {
 
 /** Where a task came from, as that tool's own mark. */
 export const SOURCE_DOMAIN: Record<string, string> = {
-  fellow: "fellow.app", fireflies: "fireflies.ai", granola: "granola.ai",
+  fellow: "fellow.app", fireflies: "fireflies.ai", granola: "granola.ai", wispr: "wisprflow.ai",
   fathom: "fathom.video", otter: "otter.ai", zoom: "zoom.us",
   gmail: "mail.google.com", gmail_oauth: "mail.google.com", email: "mail.google.com",
   instantly: "instantly.ai", hubspot: "hubspot.com", salesforce: "salesforce.com",
   linkedin: "linkedin.com", slack: "slack.com",
 };
 export const SOURCE_LABEL: Record<string, string> = {
-  fellow: "Fellow", fireflies: "Fireflies", granola: "Granola", fathom: "Fathom", recall: "OpenNous",
+  fellow: "Fellow", fireflies: "Fireflies", granola: "Granola", wispr: "Wispr Flow", fathom: "Fathom", recall: "Root",
   gmail: "Gmail", email: "Email", instantly: "Instantly", meeting: "Meeting",
-  // Made in Nous (Phase 3.7): typed on Tasks, or from an Insights topic.
+  // Made in Root (Phase 3.7): typed on Tasks, or from an Insights topic.
   manual: "Added by hand", insight: "Insights", close_loop: "Insights",
 };
 
@@ -292,7 +300,7 @@ export function dueTone(t: Pick<TaskRecord, "due_at">, now = new Date()): "late"
  * "Added · 2 Oct" for one typed here, "Insights · …" for one made from a topic.
  */
 export type SourceKind = "call" | "email" | "manual" | "insight" | "followup" | "other";
-const CALL_SYSTEMS = new Set(["meeting", "fellow", "fireflies", "granola", "fathom", "recall", "otter", "zoom"]);
+const CALL_SYSTEMS = new Set(["meeting", "fellow", "fireflies", "granola", "wispr", "fathom", "recall", "otter", "zoom"]);
 const EMAIL_SYSTEMS = new Set(["email", "gmail", "gmail_oauth", "instantly"]);
 export function sourceInfo(t: TaskRecord, now = new Date()): { kind: SourceKind; text: string } {
   const system = sourceSystem(t);
@@ -310,3 +318,4 @@ export function sourceInfo(t: TaskRecord, now = new Date()): { kind: SourceKind;
   const name = sourceName(t);
   return { kind: "other", text: name ? say(name) : on };
 }
+

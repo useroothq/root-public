@@ -1,5 +1,5 @@
 // Layer B inbound sync for the personal vault — the two ways a change in a member's
-// connected GitHub repo reaches Nous without them clicking anything:
+// connected GitHub repo reaches Root without them clicking anything:
 //
 //   1. WEBHOOK (real-time) — GitHub POSTs here on every push. HMAC-verified against
 //      the per-source secret, then the source is ingested. This is the fast path.
@@ -12,7 +12,7 @@
 
 import { Router } from 'express';
 import crypto from 'node:crypto';
-import { getSupabaseClient } from '@nous/core';
+import { getSupabaseClient } from '@useroothq/core';
 import { decrypt } from '../providers/crypto.mjs';
 import { ingestRepoSkills } from '../lib/personalGithub.mjs';
 
@@ -22,9 +22,9 @@ async function ingestSource(supabase, src, via) {
   const token = src.github_token_enc ? decrypt(src.github_token_enc) : null;
   if (!token || !src.github_repo) return null;
   const cfg = { token, repo: src.github_repo, branch: src.github_branch, base_path: src.base_path, folder_map: src.folder_map };
-  // Vault foundation-folder ingest RETIRED 2026-08-22 — Nous no longer reads the personal
-  // vault, so there is nothing to pull in. The repo relationship is now one-way (Nous PUSHES
-  // account/people evidence to nous/). Skills import stays — it's a separate feature.
+  // Vault foundation-folder ingest RETIRED 2026-08-22 — Root no longer reads the personal
+  // vault, so there is nothing to pull in. The repo relationship is now one-way (Root PUSHES
+  // account/people evidence to root/). Skills import stays — it's a separate feature.
   const skills = await ingestRepoSkills(supabase, src.workspace_id, src.user_id, cfg).catch(() => ({ pulled: 0, removed: 0 }));
   await supabase.from('personal_workspaces')
     .update({ last_synced_at: new Date().toISOString(), last_synced_via: via, sync_status: 'synced' })

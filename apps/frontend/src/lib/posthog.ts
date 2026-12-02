@@ -19,7 +19,7 @@ export const initPostHog = () => {
     // Enable automatic pageview tracking
     loaded: (posthog) => {
       try {
-        const stored = localStorage.getItem('nous_cookie_consent');
+        const stored = localStorage.getItem('root_cookie_consent');
         const consent = stored ? JSON.parse(stored)?.consent : null;
         if (consent === 'all') posthog.opt_in_capturing();
       } catch { /* no consent yet — stay opted out */ }

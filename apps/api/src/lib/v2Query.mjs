@@ -5,6 +5,8 @@
 // filtered when it didn't. Paging: limit (default 50, max 200) + offset; lists answer
 // { <items>, limit, offset, has_more }.
 
+import { can, principalFromReq } from '@useroothq/core';
+
 export const DEFAULT_LIMIT = 50;
 export const MAX_LIMIT = 200;
 
@@ -35,6 +37,15 @@ export function parsePaging(query = {}) {
   if (l != null && (!Number.isInteger(l) || l < 1)) return { error: 'invalid_limit' };
   if (o != null && (!Number.isInteger(o) || o < 0)) return { error: 'invalid_offset' };
   return { limit: Math.min(l ?? DEFAULT_LIMIT, MAX_LIMIT), offset: o ?? 0 };
+}
+
+/** Express middleware: only a caller whose role allows this `tool.rule` may go on (GET-1111). */
+export function requireAction(action) {
+  return (req, res, next) => {
+    // No workspace named: the route answers that itself.
+    if (!req.workspaceId || can(principalFromReq(req), action)) return next();
+    return res.status(403).json({ error: 'role_required', detail: `Your role can't do this (${action}). Ask a workspace admin.` });
+  };
 }
 
 /** Express middleware: only an admin-scoped key may go on. Member-scoped keys get 403. */

@@ -1,70 +1,10 @@
 /**
- * Pure unit tests for the billing layer — no DB required.
- *
- * DELIBERATELY PARTIAL while pricing is in transition (2026-08): the ladder
- * moved from five tiers (free/starter/pro/growth/scale) to api ($199,
- * self-serve) + headless (sales-led), and includedOpsPerMonth is now null
- * everywhere. Tests that assert the retired ladder or the old ops meter are
- * marked `skip` with a reason rather than rewritten — rewriting before the
- * new ladder settles means rewriting twice. Invariant tests (plan resolution,
- * period math, self-host flag) still run and must stay green.
+ * Pure unit tests for the billing layer — no DB required. One plan at levels since GET-1445.
  */
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const SKIP_LADDER = 'asserts the retired 5-tier ladder — rewrite when the api/headless pricing is final (2026-08-05)';
-const SKIP_OPS = 'getTeamOpsUsage query shape changed and includedOpsPerMonth is now null — rewrite with the final pricing (2026-08-05)';
-
-test('plans: five tiers with the expected ops + enrichment ladders + prices', { skip: SKIP_LADDER }, async () => {
-  const { PLANS } = await import('../src/lib/plans.mjs');
-  assert.deepEqual(Object.keys(PLANS).sort(), ['free', 'growth', 'pro', 'scale', 'starter']);
-  assert.equal(PLANS.free.includedOpsPerMonth, 1_000);
-  assert.equal(PLANS.starter.includedOpsPerMonth, 10_000);
-  assert.equal(PLANS.pro.includedOpsPerMonth, 25_000);
-  assert.equal(PLANS.growth.includedOpsPerMonth, 100_000);
-  assert.equal(PLANS.scale.includedOpsPerMonth, 500_000);
-  // Enrichment is bring-your-own-keys: no plan includes a managed allowance.
-  for (const id of ['free', 'starter', 'pro', 'growth', 'scale']) {
-    assert.equal(PLANS[id].enrichmentsPerMonth, 0, `${id} should include 0 enrichments (BYOK)`);
-  }
-  // Pro is single-workspace like Start; Growth=3; Partner base=5 (then per-client).
-  assert.equal(PLANS.starter.workspaceLimit, 1);
-  assert.equal(PLANS.pro.workspaceLimit, 1);
-  assert.equal(PLANS.growth.workspaceLimit, 3);
-  assert.equal(PLANS.scale.workspaceLimit, 5);
-  // Prices: Free $0 / Start $29 / Pro $99 / Growth $249 / Partner $500 base.
-  assert.equal(PLANS.free.monthlyPriceUsd, 0);
-  assert.equal(PLANS.starter.monthlyPriceUsd, 29);
-  assert.equal(PLANS.pro.monthlyPriceUsd, 99);
-  assert.equal(PLANS.growth.monthlyPriceUsd, 249);
-  assert.equal(PLANS.scale.monthlyPriceUsd, 500);
-  // Partner per-client pricing fields.
-  assert.equal(PLANS.scale.perWorkspaceUsd, 100);
-  assert.equal(PLANS.scale.baseWorkspaces, 5);
-  // Display names: internal ids 'starter'/'scale' show as Start/Partner.
-  assert.equal(PLANS.starter.name, 'Start');
-  assert.equal(PLANS.scale.name, 'Partner');
-});
-
-test('hasFeature: team-layer features (crmSync/leadLists/icpScoring) on every cloud plan', { skip: SKIP_LADDER }, async () => {
-  const { hasFeature } = await import('../src/lib/plans.mjs');
-  // Pure-tier model: every feature is on every cloud plan; tiers differ by the ops
-  // + records meters, not feature gates. Self-host is gated separately by
-  // CLOUD_ONLY_FEATURES — see the requireFeature test below.
-  for (const p of ['free', 'starter', 'pro', 'growth', 'scale']) {
-    assert.equal(hasFeature(p, 'contextualization'), true, `${p} contextualization`);
-    assert.equal(hasFeature(p, 'crmSync'), true, `${p} crmSync`);
-    assert.equal(hasFeature(p, 'leadLists'), true, `${p} leadLists`);
-    assert.equal(hasFeature(p, 'icpScoring'), true, `${p} icpScoring`);
-  }
-  // LinkedIn engagement is the one feature that still unlocks at Pro+.
-  assert.equal(hasFeature('free', 'linkedinEngagement'), false);
-  assert.equal(hasFeature('starter', 'linkedinEngagement'), false);
-  for (const p of ['pro', 'growth', 'scale']) {
-    assert.equal(hasFeature(p, 'linkedinEngagement'), true, `${p} linkedinEngagement`);
-  }
-});
 
 test('requireFeature: self-host is the Self-serve plan; only the Workspace layer is blocked (GET-576)', async () => {
   process.env.SELF_HOSTED = 'true';
@@ -94,72 +34,42 @@ test('requireFeature: self-host is the Self-serve plan; only the Workspace layer
   }
 });
 
-test('effectiveWorkspaceLimit: flat plans static; Partner tracks Stripe quantity', { skip: SKIP_LADDER }, async () => {
-  const { PLANS, effectiveWorkspaceLimit } = await import('../src/lib/plans.mjs');
-  // Flat plans ignore quantity.
-  assert.equal(effectiveWorkspaceLimit(PLANS.pro, { quantity: 9 }), 1);
-  assert.equal(effectiveWorkspaceLimit(PLANS.growth, null), 3);
-  // Partner: max(base 5, purchased quantity).
-  assert.equal(effectiveWorkspaceLimit(PLANS.scale, { quantity: 5 }), 5);
-  assert.equal(effectiveWorkspaceLimit(PLANS.scale, { quantity: 8 }), 8);
-  assert.equal(effectiveWorkspaceLimit(PLANS.scale, { quantity: 2 }), 5, 'never below base');
-  assert.equal(effectiveWorkspaceLimit(PLANS.scale, null), 5, 'no sub → base');
-  // Defensive: a synthetic unlimited plan stays unlimited.
-  assert.equal(effectiveWorkspaceLimit({ workspaceLimit: null }, { quantity: 3 }), null);
-});
-
-test('getPlanFromSubscription: nothing, dead or lapsed all land on API', async () => {
+// One plan at levels (GET-1445): every workspace is on a level, the trial, or none.
+test('getPlanFromSubscription: nothing or dead is no plan; a level is itself; custom is level 5', async () => {
   const { getPlanFromSubscription } = await import('../src/lib/plans.mjs');
-  assert.equal(getPlanFromSubscription(null).id, 'api');
-  assert.equal(getPlanFromSubscription({ plan_id: 'custom', status: 'past_due' }).id, 'api');
-  assert.equal(getPlanFromSubscription({ plan_id: 'custom', status: 'canceled' }).id, 'api');
-  // The retired 'workspace' id is the Workspace plan, whose id is 'custom'.
-  assert.equal(getPlanFromSubscription({ plan_id: 'workspace', status: 'active' }).id, 'custom');
-  assert.equal(getPlanFromSubscription({ plan_id: 'custom', status: 'active' }).id, 'custom');
+  assert.equal(getPlanFromSubscription(null).id, 'none');
+  assert.equal(getPlanFromSubscription({ plan_id: 'custom', status: 'canceled' }).id, 'none');
+  assert.equal(getPlanFromSubscription({ plan_id: 'custom', status: 'past_due' }).id, 'level_5', 'liveness in grace is planIsLive\'s');
+  assert.equal(getPlanFromSubscription({ plan_id: 'workspace', status: 'active' }).id, 'level_5');
+  assert.equal(getPlanFromSubscription({ plan_id: 'level_3', status: 'active' }).id, 'level_3');
+  assert.equal(getPlanFromSubscription({ plan_id: 'white_glove', status: 'active' }).id, 'white_glove');
 });
 
-test('getPlanFromSubscription: a live trial keeps its plan, an expired one does not', { skip: 'trial expiry left getPlanFromSubscription with GET-532 (no trials); planIsLive gates reading. Decide whether an expired trial row should fall to api, then rewrite' }, async () => {
-  const { getPlanFromSubscription } = await import('../src/lib/plans.mjs');
-  const inADay = new Date(Date.now() + 86_400_000).toISOString();
-  const yesterday = new Date(Date.now() - 86_400_000).toISOString();
-  assert.equal(getPlanFromSubscription({ plan_id: 'workspace', status: 'trial', trial_ends_at: inADay }).id, 'custom');
-  assert.equal(getPlanFromSubscription({ plan_id: 'workspace', status: 'trial', trial_ends_at: yesterday }).id, 'api');
-  assert.equal(getPlanFromSubscription({ plan_id: 'workspace', status: 'trial', trial_ends_at: 'not-a-date' }).id, 'api');
-});
-
-test('the catalogue is two plans: Self-serve and Workspace', async () => {
+test('the catalogue: five levels on sale, White Glove and Enterprise set up with us', async () => {
   const { PLANS, PLAN_IDS, SELLABLE_PLAN_IDS } = await import('../src/lib/plans.mjs');
-  // Free is a plan id (GET-700's hard stop) but checks out for $0, so it is never sold.
-  assert.deepEqual([...PLAN_IDS].sort(), ['api', 'custom', 'free']);
-  assert.deepEqual([...SELLABLE_PLAN_IDS].sort(), ['api', 'custom']);
-  // Self-serve's floor bundle; the real price and credits come from the Stripe tier.
-  assert.equal(PLANS.api.monthlyPriceUsd, 49);
-  assert.equal(PLANS.api.aiCreditsPerMonth, 960);
-  assert.equal(PLANS.custom.monthlyPriceUsd, null, 'Workspace is quoted');
+  assert.deepEqual([...PLAN_IDS], ['level_1', 'level_2', 'level_3', 'level_4', 'level_5', 'white_glove', 'enterprise', 'trial']);
+  assert.deepEqual([...SELLABLE_PLAN_IDS], ['level_1', 'level_2', 'level_3', 'level_4', 'level_5']);
+  assert.equal(PLANS.enterprise.monthlyPriceUsd, null, 'Enterprise is quoted');
+  assert.equal(PLANS.level_1.memberLimit, null, 'unlimited teammates');
 });
 
-test('Self-serve carries the graph, CRM sync and automations; the Workspace layer is not in it', async () => {
+test('every plan carries the whole product', async () => {
   const { PLANS } = await import('../src/lib/plans.mjs');
-  for (const f of ['insights', 'automations', 'crmSync', 'leadLists', 'webhooks']) {
-    assert.equal(PLANS.api.features[f], true, `api should have ${f}`);
-  }
-  for (const f of ['inAppAgent', 'skills', 'tasks', 'slack']) {
-    assert.equal(PLANS.api.features[f], false, `api should not have ${f}`);
-    assert.equal(PLANS.custom.features[f], true, `custom should have ${f}`);
+  for (const p of Object.values(PLANS)) {
+    for (const f of ['insights', 'automations', 'crmSync', 'leadLists', 'webhooks', 'slack', 'slackReading', 'inAppAgent', 'skills', 'revboxes']) {
+      assert.equal(p.features[f], true, `${p.id} should have ${f}`);
+    }
   }
 });
 
 test('normalizePlanId: every retired id still resolves to what it became', async () => {
   const { normalizePlanId } = await import('../src/lib/plans.mjs');
-  // Live rows still carry these retired ids.
-  for (const id of ['free', 'starter', 'pro', 'scale']) {
-    assert.equal(normalizePlanId(id), 'api', `${id} should resolve to api`);
-  }
-  for (const id of ['growth', 'headless', 'enterprise', 'workspace']) {
-    assert.equal(normalizePlanId(id), 'custom', `${id} should resolve to custom (Workspace)`);
-  }
-  assert.equal(normalizePlanId('lifetime'), 'api', 'an id we never had falls to the entry plan');
-  assert.equal(normalizePlanId(undefined), 'api');
+  for (const id of ['starter', 'pro', 'scale', 'api']) assert.equal(normalizePlanId(id), 'level_1', id);
+  for (const id of ['growth', 'headless', 'workspace', 'custom']) assert.equal(normalizePlanId(id), 'level_5', id);
+  assert.equal(normalizePlanId('enterprise'), 'enterprise');
+  assert.equal(normalizePlanId('free'), 'none', 'Free is gone');
+  assert.equal(normalizePlanId('lifetime'), 'none', 'an id we never had is no plan');
+  assert.equal(normalizePlanId(undefined), 'none');
 });
 
 test('periodStartFor: uses a running Stripe period, else start of month', async () => {
@@ -184,133 +94,7 @@ test('periodStartFor: a frozen hand-assigned period rolls forward monthly on its
   assert.equal(periodStartFor({ current_period_start: '2026-01-31T00:00:00.000Z' }, new Date('2026-03-15T00:00:00.000Z')).toISOString(), '2026-02-28T00:00:00.000Z');
 });
 
-// getTeamOpsUsage sums billable_ops via the team_ops_used RPC. No top-up balance.
-function makeOpsStub(opsUsed) {
-  return {
-    rpc: async (fn, args) => {
-      assert.equal(fn, 'team_ops_used');
-      assert.ok(args.p_team_id && args.p_since, 'rpc args present');
-      return { data: opsUsed, error: null };
-    },
-  };
-}
-
-// Stub for getTeamOpsState: team_ops_used rpc + a team_ops_grace row, recording
-// any upsert writes so we can assert the grace clock is stamped/cleared.
-function makeStateStub(opsUsed, graceStartedAt = null) {
-  const writes = [];
-  return {
-    _writes: writes,
-    rpc: async () => ({ data: opsUsed, error: null }),
-    from: (table) => {
-      assert.equal(table, 'team_ops_grace');
-      return {
-        select: () => ({ eq: () => ({ maybeSingle: async () => ({
-          data: graceStartedAt ? { grace_started_at: graceStartedAt } : null,
-        }) }) }),
-        upsert: async (row) => { writes.push(row); return { data: null, error: null }; },
-      };
-    },
-  };
-}
-const ago = (days) => new Date(Date.now() - days * 86400000).toISOString();
-
-test('getTeamOpsState: under limit → ok, no grace write', { skip: SKIP_OPS }, async () => {
-  const { getTeamOpsState } = await import('../src/lib/plans.mjs');
-  const stub = makeStateStub(200); // free included 1000 → 20%
-  const s = await getTeamOpsState(stub, 't1', null);
-  assert.equal(s.state, 'ok');
-  assert.equal(s.percentUsed, 20);
-  assert.equal(s.graceUntil, null);
-  assert.equal(stub._writes.length, 0);
-});
-
-test('getTeamOpsState: >=80% under limit → warn', { skip: SKIP_OPS }, async () => {
-  const { getTeamOpsState } = await import('../src/lib/plans.mjs');
-  const s = await getTeamOpsState(makeStateStub(850), 't1', null);
-  assert.equal(s.state, 'warn');
-  assert.equal(s.percentUsed, 85);
-});
-
-test('getTeamOpsState: just crossed the limit → grace, stamps the clock', { skip: SKIP_OPS }, async () => {
-  const { getTeamOpsState } = await import('../src/lib/plans.mjs');
-  const stub = makeStateStub(1000); // == included
-  const s = await getTeamOpsState(stub, 't1', null);
-  assert.equal(s.state, 'grace');
-  assert.ok(s.graceUntil, 'graceUntil set');
-  assert.equal(stub._writes.length, 1, 'grace clock stamped on first crossing');
-  assert.ok(stub._writes[0].grace_started_at, 'stamp has a start time');
-});
-
-test('getTeamOpsState: over, grace started 1d ago → grace', { skip: SKIP_OPS }, async () => {
-  const { getTeamOpsState } = await import('../src/lib/plans.mjs');
-  const stub = makeStateStub(1200, ago(1));
-  const s = await getTeamOpsState(stub, 't1', null);
-  assert.equal(s.state, 'grace');
-  assert.equal(stub._writes.length, 0, 'clock already running, no rewrite');
-});
-
-test('getTeamOpsState: over, grace started 5d ago → restricted', { skip: SKIP_OPS }, async () => {
-  const { getTeamOpsState } = await import('../src/lib/plans.mjs');
-  const s = await getTeamOpsState(makeStateStub(1200, ago(5)), 't1', null);
-  assert.equal(s.state, 'restricted');
-});
-
-test('getTeamOpsState: back under with a stale clock → ok + clears the clock', { skip: SKIP_OPS }, async () => {
-  const { getTeamOpsState } = await import('../src/lib/plans.mjs');
-  const stub = makeStateStub(200, ago(10));
-  const s = await getTeamOpsState(stub, 't1', null);
-  assert.equal(s.state, 'ok');
-  assert.equal(stub._writes.length, 1, 'stale clock cleared');
-  assert.equal(stub._writes[0].grace_started_at, null);
-});
-
-test('getTeamOpsUsage: free plan under limit', { skip: SKIP_OPS }, async () => {
-  const { getTeamOpsUsage } = await import('../src/lib/plans.mjs');
-  const ops = await getTeamOpsUsage(makeOpsStub(200), 't1', null);
-  assert.equal(ops.plan.id, 'free');
-  assert.equal(ops.included, 1000);
-  assert.equal(ops.used, 200);
-  assert.equal(ops.remaining, 800);
-});
-
-test('getTeamOpsUsage: exhausted plan reports 0 remaining (no top-up)', { skip: SKIP_OPS }, async () => {
-  const { getTeamOpsUsage } = await import('../src/lib/plans.mjs');
-  const sub = { plan_id: 'pro', status: 'active', current_period_start: '2026-05-01T00:00:00Z' };
-  const ops = await getTeamOpsUsage(makeOpsStub(99999), 't1', sub);
-  assert.equal(ops.included, 25000);
-  assert.equal(ops.remaining, 0);
-  assert.equal(ops.topupBalance, undefined, 'no top-up balance in the pure-tier model');
-});
-
-test('getTeamEnrichmentUsage: counts enrichment_run rows against the plan allowance', async () => {
-  const { getTeamEnrichmentUsage } = await import('../src/lib/plans.mjs');
-  // Stub: workspaces lookup then a count query on workspace_system_log.
-  const stub = {
-    from: (table) => {
-      if (table === 'workspaces') {
-        return { select: () => ({ eq: async () => ({ data: [{ id: 'w1' }] }) }) };
-      }
-      // workspace_system_log count chain
-      return {
-        select: () => ({
-          in: () => ({
-            eq: () => ({
-              gte: async () => ({ count: 40 }),
-            }),
-          }),
-        }),
-      };
-    },
-  };
-  const sub = { plan_id: 'starter', status: 'active', current_period_start: '2026-05-01T00:00:00Z' };
-  const e = await getTeamEnrichmentUsage(stub, 't1', sub);
-  // BYOK: no managed allowance, so included is 0 and remaining clamps to 0.
-  // requireEnrichmentQuota bypasses entirely when included === 0 (see access.mjs).
-  assert.equal(e.included, 0);
-  assert.equal(e.used, 40);
-  assert.equal(e.remaining, 0);
-});
+// Enrichment spends data credits now (GET-1446): the gate is requireDataCredits, tested in meters.test.mjs.
 
 test('isSelfHosted reflects SELF_HOSTED env', async () => {
   const { isSelfHosted } = await import('../src/lib/plans.mjs');

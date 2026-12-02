@@ -1,11 +1,13 @@
 import { Router } from 'express';
-import { getVisibilityScope, memberVisibleAccounts, entityVisibleToMember } from '../../lib/visibility.mjs';
+import { resolveFocusFor, getVisibilityScope, memberVisibleAccounts, entityVisibleToMember, requestHidden, ExceptSet } from '../../lib/visibility.mjs';
 import { requireEnrichmentQuota } from '../../lib/access.mjs';
+import { spendDataCredits } from '../../lib/meters.mjs';
+import { enrichmentCredits } from '@useroothq/core';
 import { hasListRows, listRows } from '../../lib/listRows.mjs';
 import { viewerReadContext } from '../../lib/messagePrivacy.mjs';
 import { icpFit } from '../../lib/icpFit.mjs';
 import { parseDuration, parsePaging } from '../../lib/publicApi.mjs';
-import { collectWindow } from './insights.mjs';
+import { collectWindow } from '../../lib/collectWindow.mjs';
 import {
   enrichContact,
   getApolloEnrichmentKey,
@@ -16,7 +18,6 @@ import {
   getSupabaseClient,
   getOrCreateEntity,
   attachIdentifiers,
-  resolveFocus,
   assertClaims,
   fetchEntityOverlays,
   applyContactOverlay,
@@ -34,7 +35,8 @@ import {
   listActivities,
   normalizeStage,
   crmDealState,
-} from '@nous/core';
+} from '@useroothq/core';
+import { logView } from '../../lib/viewLog.mjs';
 
 // LinkedIn URL variants (with/without trailing slash, with/without www) so
 // the linkedin_url= exact filter matches historical rows that were stored raw
@@ -221,7 +223,7 @@ peopleV2Router.get('/', async (req, res) => {
     // ?account= — the people at one company (entity UUID, domain, or name).
     let accountId = null;
     if (req.query.account) {
-      const r = await resolveFocus(supabase, workspaceId, String(req.query.account));
+      const r = await resolveFocusFor(req, supabase, workspaceId, String(req.query.account));
       const ent = r.status === 'resolved' ? await getEntity(supabase, workspaceId, r.entity_id) : null;
       if (!ent || ent.type !== 'company') return res.status(404).json({ error: 'account_not_found' });
       const viewerId = req.memberUserId ?? req.internalUserId ?? null;
@@ -315,12 +317,26 @@ peopleV2Router.get('/', async (req, res) => {
       const p = parseInt(page, 10);
       if (!Number.isNaN(p) && p > 0) off = (p - 1) * lim;
     }
-    // Fetch one extra row to compute has_more without a second count query.
-    q = q.range(off, off + lim);
-
-    const { data, error } = await q;
-    if (error) throw error;
-    const rows = data ?? [];
+    // A teammate's personal people are out, an admin's and an open workspace's reads too
+    // (GET-1143). Then the list is walked in pages and the paging counts only what may be seen.
+    const hidden = vis.restrict ? new Set() : await requestHidden(supabase, workspaceId, req);
+    let rows;
+    if (!hidden.size) {
+      // Fetch one extra row to compute has_more without a second count query.
+      const { data, error } = await q.range(off, off + lim);
+      if (error) throw error;
+      rows = data ?? [];
+    } else {
+      const seen = [];
+      const PAGE = 500;
+      for (let from = 0, n = 0; n < 20; from += PAGE, n++) {
+        const { data, error } = await q.range(from, from + PAGE - 1);
+        if (error) throw error;
+        for (const r of data ?? []) if (!hidden.has(r.id)) seen.push(r);
+        if ((data ?? []).length < PAGE || seen.length > off + lim) break;
+      }
+      rows = seen.slice(off, off + lim + 1);
+    }
     const has_more = rows.length > lim;
     const people = has_more ? rows.slice(0, lim) : rows;
     return res.json({ people, limit: lim, offset: off, has_more });
@@ -389,6 +405,9 @@ async function listAllPeople(req, res, supabase, workspaceId, accountId) {
     if (!visible.size) return res.json({ people: [], limit, offset, has_more: false });
   } else {
     excludeIds = await notProspectIds(supabase, workspaceId);
+    // A teammate's personal people are out, for an admin and on an open workspace too (GET-1143).
+    const hidden = await requestHidden(supabase, workspaceId, req);
+    if (hidden.size) visible = new ExceptSet(hidden);
   }
   // A member's book goes into the query as an id list while the URL can carry it; past that it is
   // matched in JS while walking the list, so nobody beyond the first few hundred goes missing.
@@ -455,7 +474,7 @@ peopleV2Router.get('/:id', async (req, res) => {
     if (!ident || ident.kind === 'domain') {
       return res.status(400).json({ error: 'invalid_id', detail: ':id must be a person entity UUID, an email, or a LinkedIn URL' });
     }
-    const resolution = await resolveFocus(supabase, workspaceId, raw);
+    const resolution = await resolveFocusFor(req, supabase, workspaceId, raw);
     if (resolution.status !== 'resolved') return res.status(404).json({ error: 'person_not_found' });
     const entityId = resolution.entity_id;
     const entity = await getEntity(supabase, workspaceId, entityId);
@@ -466,6 +485,7 @@ peopleV2Router.get('/:id', async (req, res) => {
     if (!(await entityVisibleToMember(supabase, workspaceId, viewerId, entityId, { isAdmin: req.viewerScope === 'admin' }))) {
       return res.status(404).json({ error: 'person_not_found' });
     }
+    logView(req, 'person', entityId);
 
     const row = await loadPersonRow(supabase, workspaceId, entityId);
     const [icp, activity, account, stakeholderOf] = await Promise.all([
@@ -729,8 +749,13 @@ peopleV2Router.post('/:id/enrich', requireEnrichmentQuota, async (req, res) => {
     const provider = enriched && ranNow ? latest.provider : null;
 
     if (enriched) {
-      // The enrichment allowance counts these rows (getTeamEnrichmentUsage). billable_ops 0: an
-      // enrichment is its own metered unit; the request itself is already metered by logV2Op.
+      // Data credits for what it found (GET-1446). billable_ops 0 on the op-log row: the request
+      // itself is already metered by logV2Op.
+      await spendDataCredits(supabase, {
+        workspaceId, teamId: req.creditTeamId ?? null, category: 'enrichment',
+        credits: enrichmentCredits({ kind: 'person', fieldsAdded: fields_added }),
+        reason: 'enrich_person', ref: `enrich:${entityId}:${startedAt}`,
+      });
       await supabase.from('workspace_system_log').insert({
         workspace_id: workspaceId, source: 'enrichment', event_type: 'enrichment_run',
         summary: `Enriched ${after.first_name || after.email || 'person'}`, contact_id: entityId,
@@ -754,7 +779,7 @@ peopleV2Router.patch('/:id', async (req, res) => {
     const supabase = getSupabaseClient();
     const workspaceId = req.workspaceId;
 
-    const resolution = await resolveFocus(supabase, workspaceId, req.params.id);
+    const resolution = await resolveFocusFor(req, supabase, workspaceId, req.params.id);
     if (resolution.status === 'not_found')  return res.status(404).json({ error: 'entity_not_found' });
     if (resolution.status === 'ambiguous')  return res.json({ status: 'ambiguous', candidates: resolution.candidates });
 

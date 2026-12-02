@@ -15,7 +15,7 @@
  * Idempotent. Read-only without --apply.
  */
 
-import { getSupabaseClient } from '@nous/core';
+import { getSupabaseClient } from '@useroothq/core';
 import { loadComposioConfig, getComposioClient, reconcileComposioTriggers, PROVIDER_MAP } from '../src/providers/composio.mjs';
 
 const APPLY = process.argv.includes('--apply');

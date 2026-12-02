@@ -1,7 +1,7 @@
 // PostHog as a source (GET-751): where a project lives, how a webhook delivery and a usage row
 // are read, how users roll up into accounts, and the "When a PostHog event fires" runner.
 //
-// Run: pnpm --filter @nous/core build && node --test packages/core/test/posthog.test.mjs
+// Run: pnpm --filter @useroothq/core build && node --test packages/core/test/posthog.test.mjs
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -57,7 +57,7 @@ test('the destination is PostHog\'s webhook template, filtered to the chosen eve
   assert.equal(d.template_id, 'template-webhook');
   assert.equal(d.type, 'destination');
   assert.equal(d.inputs.url.value, 'https://api.example/inbound/posthog/ws1');
-  assert.equal(d.inputs.headers.value['X-Nous-Secret'], 's3cret');
+  assert.equal(d.inputs.headers.value['X-Root-Secret'], 's3cret');
   assert.deepEqual(d.filters.events.map(e => e.id), ['signed_up', 'report_created']);
 });
 

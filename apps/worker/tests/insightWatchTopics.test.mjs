@@ -7,7 +7,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { formatWatchTopics } from '@nous/core';
+import { formatWatchTopics } from '@useroothq/core';
 
 const topic = (category, keyword, source = 'external') => ({ id: keyword, source, category, keyword, enabled: true, is_default: false });
 

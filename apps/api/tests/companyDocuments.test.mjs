@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { contextFileVisible, contextFileEditable, readableContextFiles, pushDocument, updateContextFile, createContextFile, listContextVersions, listContextLibrary, loadContextFile } = await import('@nous/core');
+const { sharedWith, accessLabel, contextFileReaders, contextFileVisible, contextFileEditable, readableContextFiles, pushDocument, updateContextFile, createContextFile, listContextVersions, listContextLibrary, loadContextFile, pushOwnPage } = await import('@useroothq/core');
 
 // A small PostgREST-like fake: eq / not-is-null / like filters, insert, update, select, single.
 function db(seed) {
@@ -35,7 +35,7 @@ function db(seed) {
 
 
 const WS = 'ws1';
-const seats = [{ workspace_id: WS, user_id: 'op', role: 'admin' }, { workspace_id: WS, user_id: 'owner', role: 'owner' }, { workspace_id: WS, user_id: 'rep', role: 'member' }];
+const seats = [{ workspace_id: WS, user_id: 'op', role: 'admin' }, { workspace_id: WS, user_id: 'owner', role: 'owner' }, { workspace_id: WS, user_id: 'rep', role: 'member', job_roles: ['sdr'] }, { workspace_id: WS, user_id: 'csm', role: 'member', job_role: 'customer_success' }, { workspace_id: WS, user_id: 'ae', role: 'member' }];
 const base = () => db({ workspace_context_files: [], workspace_members: structuredClone(seats) });
 
 test('an operators file is for owners and admins, even its creator if they are a member', () => {
@@ -110,12 +110,38 @@ test('what an agent reads depends on the person behind the key', async () => {
   assert.deepEqual(await ids({}), ['team']);
 });
 
+test('a member writes their own private page, and the next push is its next version (GET-1252)', async () => {
+  const sb = base();
+  const first = await pushOwnPage(sb, WS, 'rep', { title: 'My email voice', folder: 'Notes', body: 'Short.' });
+  assert.equal(first.created, true);
+  assert.equal(first.file.visibility, 'boxes');
+  assert.equal(first.file.created_by, 'rep');
+  const again = await pushOwnPage(sb, WS, 'rep', { title: 'My email voice', folder: 'Notes', body: 'Shorter.' });
+  assert.equal(again.created, false);
+  assert.equal(again.file.id, first.file.id);
+  assert.equal(sb.tables.workspace_context_files.length, 1);
+  assert.equal(sb.tables.workspace_context_files[0].body, 'Shorter.');
+});
+
+test('a member page never lands on a shared page or a colleague\'s, even with the same name (GET-1252)', async () => {
+  const sb = base();
+  const { file: shared } = await pushDocument(sb, WS, 'op', { title: 'Voice', folder: 'Notes', body: 'team', visibility: 'workspace' });
+  await pushOwnPage(sb, WS, 'csm', { title: 'Voice', folder: 'Notes', body: 'hers' });
+  const { file, created } = await pushOwnPage(sb, WS, 'rep', { title: 'Voice', folder: 'Notes', body: 'mine' });
+  assert.equal(created, true);
+  assert.notEqual(file.id, shared.id);
+  assert.equal(sb.tables.workspace_context_files.find(f => f.id === shared.id).body, 'team');
+  assert.equal(sb.tables.workspace_context_files.find(f => f.created_by === 'csm').body, 'hers');
+  await assert.rejects(pushOwnPage(sb, WS, 'rep', { title: 'x', folder: '', body: 'y' }), /folder/);
+  await assert.rejects(pushOwnPage(sb, WS, 'stranger', { title: 'x', folder: 'Notes', body: 'y' }), /not a member/);
+});
+
 test('the push route refuses anyone who is not an operator with their own key', async () => {
   process.env.SUPABASE_URL ??= 'http://fake-supabase.test';
   process.env.SUPABASE_SERVICE_ROLE_KEY ??= 'service-role-test';
   const { default: express } = await import('express');
   const { companyDocumentsV2Router } = await import('../src/routes/v2/companyDocuments.mjs');
-  const { NO_CONTENT_VIEWER } = await import('@nous/core');
+  const { NO_CONTENT_VIEWER } = await import('@useroothq/core');
   const app = express();
   app.use(express.json());
   app.use((req, _res, next) => { Object.assign(req, JSON.parse(req.get('x-who'))); next(); });
@@ -124,7 +150,9 @@ test('the push route refuses anyone who is not an operator with their own key', 
   const url = `http://127.0.0.1:${server.address().port}/`;
   const push = (who, extra = {}) => fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', 'x-who': JSON.stringify({ workspaceId: WS, ...who }) }, body: JSON.stringify({ title: 't', folder: 'f', markdown: 'm', ...extra }) });
   try {
-    assert.equal((await push({ viewerScope: 'member', memberUserId: 'rep' })).status, 403);
+    assert.equal((await push({ viewerScope: 'member', memberUserId: 'rep' }, { shared_with: 'everyone' })).status, 403, 'a member shares nothing (GET-1252)');
+    assert.equal((await push({ viewerScope: 'member', memberUserId: 'rep' }, { shared_with: 'people', people: ['a@b.example'] })).status, 403);
+    assert.equal((await push({ viewerScope: 'member', memberUserId: 'rep' }, { shared_with: 'only_me', keep_current: { on: ['deal_won'], how: 'x' } })).status, 403, 'a live page is shared, so not a member\'s');
     assert.equal((await push({ viewerScope: 'admin', memberUserId: null, noContent: true })).status, 403, 'a workspace key');
     assert.equal((await push({ viewerScope: 'admin', memberUserId: NO_CONTENT_VIEWER })).status, 403, 'a read-only workspace key');
     assert.equal((await push({ viewerScope: 'admin', memberUserId: 'op' }, { shared_with: 'the world' })).status, 400);
@@ -162,4 +190,67 @@ test('an Intelligence file cannot be closed to operators, and a marked file stay
   await assert.rejects(updateContextFile(sb, WS, 'op', 'l1', { visibility: 'operators' }), /stays shared/);
   const { file } = await pushDocument(sb, WS, 'op', { title: 'A', folder: 'S', body: 'y' });
   await assert.rejects(updateContextFile(sb, WS, 'op', file.id, { kind: 'about', visibility: 'operators' }), /shared with the workspace/);
+});
+
+test('sharing reaches the people and teams it names, and nobody else', async () => {
+  const sb = base();
+  const { file } = await pushDocument(sb, WS, 'op', { title: 'Q1', folder: 'Initiatives', body: 'x', visibility: 'people', shared_user_ids: ['ae'], shared_roles: ['sdr'] });
+  const sees = async (uid) => (await listContextLibrary(sb, WS, uid)).files.length;
+  assert.equal(await sees('ae'), 1, 'named');
+  assert.equal(await sees('rep'), 1, 'on the team');
+  assert.equal(await sees('csm'), 0, 'neither');
+  assert.equal(await sees('owner'), 1, 'admins keep sight of everything shared');
+  await assert.rejects(loadContextFile(sb, WS, 'csm', file.id), /not found/);
+  const docs = await readableContextFiles(sb, WS, { userId: 'rep', roles: ['sdr'] });
+  assert.deepEqual(docs.map(d => d.id), [file.id]);
+  assert.deepEqual(await readableContextFiles(sb, WS, { userId: 'csm', roles: ['customer_success'] }), []);
+  assert.deepEqual(await readableContextFiles(sb, WS, { userId: null, admin: true }), [], 'a workspace key');
+  await assert.rejects(updateContextFile(sb, WS, 'rep', file.id, { body: 'mine' }), /cannot change/);
+});
+
+test('a share must name someone real', async () => {
+  const sb = base();
+  await assert.rejects(pushDocument(sb, WS, 'op', { title: 'Q', folder: 'I', body: 'x', visibility: 'people' }), /Choose who/);
+  await assert.rejects(pushDocument(sb, WS, 'op', { title: 'Q', folder: 'I', body: 'x', visibility: 'people', shared_user_ids: ['stranger'] }), /must be in this workspace/);
+});
+
+test('narrowing a share takes the old people off it', async () => {
+  const sb = base();
+  const { file } = await pushDocument(sb, WS, 'op', { title: 'Q', folder: 'I', body: 'x', visibility: 'people', shared_user_ids: ['ae'] });
+  await updateContextFile(sb, WS, 'op', file.id, { shared_user_ids: ['rep'] });
+  assert.equal((await listContextLibrary(sb, WS, 'ae')).files.length, 0);
+  assert.equal((await listContextLibrary(sb, WS, 'rep')).files.length, 1);
+  await updateContextFile(sb, WS, 'op', file.id, { visibility: 'operators' });
+  assert.equal((await listContextLibrary(sb, WS, 'rep')).files.length, 0);
+});
+
+test('who has access, in words', () => {
+  assert.equal(accessLabel({ visibility: 'workspace' }), 'Everyone');
+  assert.equal(accessLabel({ visibility: 'operators' }), 'Operators');
+  assert.equal(accessLabel({ visibility: 'boxes' }), 'Only me');
+  assert.equal(accessLabel({ visibility: 'people', shared_roles: ['sdr'], shared_user_ids: ['u'] }, { u: 'Mo' }), 'SDRs, Mo');
+  assert.equal(accessLabel({ visibility: 'people', shared_user_ids: ['a', 'b', 'c'] }, { a: 'A', b: 'B', c: 'C' }), 'A, B +1');
+  assert.equal(sharedWith({ shared_roles: ['sdr'] }, 'x', ['ambassador']), true);
+  assert.equal(sharedWith({ shared_roles: [] }, 'x', ['ambassador']), false);
+});
+
+
+test('who can open a document, person by person (GET-1182)', () => {
+  const people = [{ id: 'op', role: 'admin' }, { id: 'owner', role: 'owner' }, { id: 'rep', role: 'member', teams: ['sdr'] }, { id: 'csm', role: 'member', teams: ['customer_success'] }, { id: 'ae', role: 'member' }];
+  assert.deepEqual(contextFileReaders({ visibility: 'workspace', created_by: 'ae' }, people), ['ae', 'op', 'owner', 'rep', 'csm'], 'the creator first');
+  assert.deepEqual(contextFileReaders({ visibility: 'operators', created_by: 'op' }, people), ['op', 'owner']);
+  assert.deepEqual(contextFileReaders({ visibility: 'boxes', created_by: 'rep' }, people), ['rep']);
+  assert.deepEqual(contextFileReaders({ visibility: 'people', created_by: 'op', shared_user_ids: ['ae'], shared_roles: ['sdr'] }, people), ['op', 'owner', 'rep', 'ae']);
+});
+
+test('the library lists who can open each file, with photos', async () => {
+  const sb = base();
+  sb.tables.users = [{ id: 'op', name: 'Olive', profile_picture_url: 'https://img/olive.png' }, { id: 'owner', name: 'Otto' }, { id: 'rep', name: 'Rae' }, { id: 'csm', name: 'Cy' }, { id: 'ae', name: 'Abe' }];
+  await pushDocument(sb, WS, 'op', { title: 'Plan', folder: 'Strategy', body: 'x', visibility: 'people', shared_user_ids: ['ae'] });
+  const lib = await listContextLibrary(sb, WS, 'op');
+  assert.deepEqual(lib.files[0].readers, ['op', 'owner', 'ae']);
+  const olive = lib.members.find(m => m.id === 'op');
+  assert.equal(olive.avatar, 'https://img/olive.png');
+  assert.equal(olive.admin, true);
+  assert.equal('email' in olive, false, 'no emails in the picker');
 });

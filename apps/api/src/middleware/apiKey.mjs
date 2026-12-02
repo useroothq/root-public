@@ -1,13 +1,24 @@
 import crypto from 'crypto';
 import { trialEndedGate } from '../lib/trialEndedGate.mjs';
-import { getSupabaseClient, NO_CONTENT_VIEWER } from '@nous/core';
+import { getSupabaseClient, NO_CONTENT_VIEWER } from '@useroothq/core';
+import { attachBook, refuseWholeWorkspace } from '../lib/visibility.mjs';
 import { trackApiKeyRequest } from '../lib/apiRequestLog.mjs';
 import { refuseForeignWorkspace } from '../lib/requestWorkspace.mjs';
 
 // The only WRITE-side v2 endpoints a read-only key may still call — they read/compute
-// but never mutate the graph, and the MCP invokes them over POST. Everything else that
+// but never mutate the graph, and the MCP invokes them over POST. /v2/verify recomputes the claim, so
+// it isn't one. Everything else that
 // isn't a GET is treated as a write and blocked for a read-only key (fail-closed).
-const READ_ONLY_POST_PATHS = ['/v2/context', '/v2/query', '/v2/score', '/v2/verify', '/v2/company/search', '/v2/notes/search'];
+function accessUnavailable(res) {
+  return res.set('Retry-After', '2').status(503).json({ error: 'access_unavailable', detail: 'We could not check this key\'s access just now. Try again.' });
+}
+
+const READ_ONLY_POST_PATHS = ['/v2/context', '/v2/query', '/v2/score', '/v2/company/search', '/v2/notes/search', '/v2/sql'];
+
+/** The seam for an edition's own read-only POST routes: a route that reads with a body registers its path. */
+export function registerReadOnlyPostPath(path) {
+  if (!READ_ONLY_POST_PATHS.includes(path)) READ_ONLY_POST_PATHS.push(path);
+}
 function readOnlyKeyMayCall(req) {
   const m = req.method;
   if (m === 'GET' || m === 'HEAD' || m === 'OPTIONS') return true;
@@ -89,12 +100,13 @@ async function verify(getClient, req, res, next) {
   let viewerScope = 'admin';
   let ownerRole = null;
   if (keyRow.owner_user_id) {
-    const { data: member } = await supabase
+    const { data: member, error: seatError } = await supabase
       .from('workspace_members')
       .select('role')
       .eq('workspace_id', keyRow.workspace_id)
       .eq('user_id', keyRow.owner_user_id)
       .maybeSingle();
+    if (seatError) return accessUnavailable(res);
     if (!member) {
       return res.status(401).json({ error: 'key_owner_not_member', detail: 'The person this key belongs to is no longer a member of this workspace.' });
     }
@@ -140,10 +152,22 @@ async function verify(getClient, req, res, next) {
   req.noContent = !keyRow.owner_user_id;
   req.memberUserId = keyRow.owner_user_id ?? (readOnlyKeyMayCall(req) ? NO_CONTENT_VIEWER : null);
   req.viewerScope  = viewerScope;
+  req.workspaceRole = ownerRole;
+  req.isOAuth = rawKey.startsWith('nat_');
   // Normalize client identifier: mcp, sdk (sdk-node → sdk), or api
-  const rawClient = (req.headers['x-nous-client'] || '').toLowerCase();
+  const rawClient = (req.headers['x-root-client'] || '').toLowerCase();
   req.clientType = rawClient === 'mcp' ? 'mcp' : rawClient.startsWith('sdk') ? 'sdk' : 'api';
   req.workspaceId ??= keyRow.workspace_id;
-  // A trial that ended stops every key call until they subscribe (GET-1087).
-  return trialEndedGate(req, res, next);
+  // A trial that ended stops every key call until they subscribe (GET-1087). That answer comes
+  // first: a stopped workspace is told to subscribe, not that a read failed or takes an admin.
+  return trialEndedGate(req, res, async () => {
+    // The dial and the book, for every reader built from this request. An admin reads past them.
+    try {
+      await attachBook(supabase, req);
+    } catch {
+      return accessUnavailable(res);
+    }
+    if (refuseWholeWorkspace(req, res)) return undefined;
+    return next();
+  });
 }

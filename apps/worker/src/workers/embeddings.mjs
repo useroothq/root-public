@@ -7,7 +7,7 @@
 // Observations are append-only, but their `embedding` index column is
 // exempt from the immutability guard — see reject_mutation() in the schema.
 
-import { getSupabaseClient, embedBatch, logWorkerRun, lockIsLive, WORKSPACE_WIDE_JOB } from '@nous/core';
+import { getSupabaseClient, embedBatch, logWorkerRun, lockIsLive, WORKSPACE_WIDE_JOB } from '@useroothq/core';
 
 const BATCH = 96;
 

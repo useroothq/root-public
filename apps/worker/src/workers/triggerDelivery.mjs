@@ -6,7 +6,7 @@ import {
   deliverToSubscription,
   recordDeliveryAttempt,
   eventIdOf,
-} from '@nous/core';
+} from '@useroothq/core';
 import { workspaceTrialLapsed } from '../lib/trialGate.mjs';
 import { decrypt } from '../utils/encryption.mjs';
 
@@ -15,11 +15,11 @@ import { decrypt } from '../utils/encryption.mjs';
 // entrypoint.
 //
 // Signing: HMAC-SHA256 of the raw JSON body, hex-encoded, sent as
-//   X-Nous-Signature: sha256=<hex>
+//   X-Root-Signature: sha256=<hex>
 // Receivers verify by recomputing with their stored secret. Plaintext secret
 // stored in trigger_subscriptions.signing_secret — industry standard for
 // webhook signing (Stripe, GitHub, Linear all do the same). The send itself
-// is deliverToSubscription in @nous/core, shared with the API's Resend and test send. A GitHub
+// is deliverToSubscription in @useroothq/core, shared with the API's Resend and test send. A GitHub
 // destination's token is decrypted here, at send time, and never leaves this function.
 //
 // Every attempt, retries included, is also written to webhook_deliveries

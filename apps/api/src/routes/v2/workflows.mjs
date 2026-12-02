@@ -12,14 +12,20 @@
 //     what it creates is theirs. Another member's workflow is a 404, not a 403.
 // The plan's automation limit is per workspace either way (it counts every enabled row).
 //
-// WHAT RUNS TODAY. Steps are stored and validated; the runners execute the first agent step (as
-// the artifact/prompt columns) and the first delivery step (as the destination columns). Deal
-// triggers run in the daily automation poll; clock and before_meeting in the routine tick.
-// Other triggers are saved but nothing fires them yet — GET /v2/workflows/triggers says which.
+// WHAT RUNS TODAY. Every step runs, top to bottom (core's runSteps, GET-543 and GET-1214): each AI
+// step writes its own output ({{steps.<id>.output}}), Only if ends the run when its rules miss (the
+// steps after it are logged as skipped), every delivery step sends, Wait parks the run and the
+// worker picks it up after the duration (waiting for a reply is not built), an Approval holds every
+// send and record write after it. Update record / Create linked record write the workspace's own
+// records (GET-1215). The artifact/prompt and destination columns still mirror the first agent
+// step and first delivery for older readers. Deal triggers run in the daily automation poll; clock
+// and before_meeting in the routine tick; a webhook at the workflow's own address (GET-1212) and a
+// record created or changed (GET-1213) start it at once. GET /v2/workflows/triggers says which
+// triggers fire today.
 
 import { PERSONAL, SHARED, canEditRoutine, canSeeRoutine, createVisibility, readOnlyRefusal, viewerOf, visibilityChange, visibilityFields } from '../../lib/routineVisibility.mjs';
 import { Router } from 'express';
-import { getSupabaseClient, runAutomationsForWorkspace, agentColumnsOf } from '@nous/core';
+import { getSupabaseClient, runAutomationsForWorkspace, agentColumnsOf } from '@useroothq/core';
 import { resolveTeamAndPlan, assertFeature } from '../../lib/access.mjs';
 import { FLOW_TRIGGERS, STEP_TYPES, INTERNAL_STEP_TYPES, scheduleColumns } from '../../lib/flows.mjs';
 import { allowQueryParams, parsePaging } from '../../lib/v2Query.mjs';
@@ -47,21 +53,68 @@ const DEAL_TRIGGERS = new Set(['deal_closed_won', 'deal_closed_lost', 'deal_stag
 const AGENT_RUN_TRIGGERS = new Set(['clock', 'before_meeting', 'manual']);
 
 export const STEP_DESCRIPTIONS = {
-  agent: 'OpenNous writes something. { action } for a built-in: account_summary, call_summary, follow_up, premeeting_brief or deal_handoff ("Account summary" works too), with optional { instructions } added to it. Or { prompt } for your own instruction.',
+  agent: 'Root writes something. { action } for a built-in: account_summary, call_summary, follow_up, premeeting_brief, deal_handoff, win_loss_reason or win_loss_report ("Account summary" works too), with optional { instructions } added to it. Or { prompt } for your own instruction. { model: <id from GET /v2/rev-plays/models>, effort: low | medium | high } picks the model; what the workspace has connected decides the list (GET-1517). On a Claude or Codex subscription it runs on the workflow owner\'s own Claude or Codex (`root runner install`): the run shows "Waiting for your Claude or Codex" until it answers, and fails after 24 hours without one. After a memory step the model gets Root\'s read-only tools and looks up what it needs; without one it has no tools, so what it reads is gathered first: the steps above it, the run\'s account, and { context }: '
+    + '{ account: "{{trigger.account_id}}" or an account id } (its record, deals with the stated won/lost reasons, people, recent conversations and emails, and what memory holds), '
+    + '{ closed_deals: { since: "month" | "quarter" | "year" | "90d" | a date (default quarter), outcome: "won" | "lost" | "both" (default both), limit: 1-20 (default 10) } } (each deal with its stated reason, stages and its account), '
+    + 'and the parts to leave out of the account: { deal: false, people: false, activity: false, intel: false, commitments: false, seller: false }. At most about 40,000 characters are added. { page: true | { key, title } } keeps ONE page current: each run rewrites that page in place (same link, the old text kept as a version) instead of filing a new page. { brain: "objections" } writes the answer to the GTM Brain\'s Objections section instead of a page (the one source for objections; the old page: "objection-playbook" does the same): a workflow an admin owns updates the items, anyone else\'s writes suggested updates to accept in the GTM Brain. A premeeting_brief adds "Likely objections" when memory has them.',
   gmail: 'An email in your Gmail { to, subject?, body?, cc? }: drafted in the account owner\'s Gmail, sent only after someone approves it. No body: the email is what the previous AI step wrote. Use this for any email.',
   email: 'Send from a connected SMTP mailbox { send_from: { id }, to, subject?, body? }; always waits for approval. Without send_from it is made a gmail step.',
   hubspot: 'Write to HubSpot: { action: note | task | update_deal | update_contact | update_company, ... }. A note with no body writes what the AI step wrote.',
   slack: 'Post to a Slack channel { channel, text? }. No text: what the AI step wrote.',
-  webhook: 'POST the result to a URL { url }.',
+  webhook: 'POST the result to a URL { url }. A run on a record sends the record too.',
+  document: 'Add what the AI step wrote to a Wiki page { document_id, text? }, or keep it current { mode: "keep_current", how }. Only on a workflow shared with the team.',
   only_if: 'Continue only when rules match { match, rules[] }.',
-  wait: 'Wait a duration or for a reply { mode, amount, unit }. Saved; not run yet.',
-  approval: 'Hold every send after this for a person to approve in Approvals.',
+  wait: 'Wait a duration { mode: "duration", amount, unit: minutes | hours | days } (at most 90 days), then carry on. { mode: "until_reply" } is saved but not run yet.',
+  approval: 'Hold every send and record write after this for a person to approve in Approvals.',
+  pick_posts: 'After a monitor trigger only: reads every post the pass kept, names the problem each describes and scores solution fit 0-10 (how well what the workspace sells solves it, from its About us and ICP, plus { criteria }), keeps those at { min_score } (default 6) or more, and files them in the Reddit threads table (Stage Suggested) with how we help and a short message to the poster ({ message: false } turns it off; { reply: true } adds a public reply). Leaves {{picked.count}} and {{picked.list}} for a digest step.',
+  update_record: 'Set fields on the record the workflow runs on (record and webhook triggers) { values: [{ field, value }] }. A value may be fixed text or a variable such as {{steps.<id>.output}}. Read-only and computed fields are refused.',
+  create_record: 'Create a record on a custom object and link it to this one { object, name, values?: [{ field, value }], link? }. {{steps.<id>.record_id}} is the new record.',
+  memory: 'Root memory for the AI step after it. Calls, emails, meetings and note-taker notes are already in memory: the AI step gets read-only tools to look up what it needs, and this step hands it a primer and counts what is there ("12 calls, 40 emails, 3 objections", shown on the diagram). Left empty, it reads the run\'s deal and account. { deals: { since: "quarter" | "year" | "365d" | a date, outcome: won | lost | both, limit: 1-20, skip_table: "Win/loss" } } reads the deals closed since then that have no row in that table yet. { table: { name: "Win/loss", since: "quarter" } } reads that table\'s rows of the period (for a report). { tools: false } gives the AI step the primer only. { objections: { since: "quarter" } } reads the period\'s objections from memory, grouped by topic with quotes and sources. { pages: ["<key>"] } reads the current text of pages kept current. { brain: ["objections"] } reads the GTM Brain\'s Objections section (what pages: ["objection-playbook"] reads too).',
+  save_dashboard: 'A live dashboard in Artifacts, made the first time the workflow runs and read live after that { template: "win_loss" (win rate, reasons by count, CRM against the evidence, over the Win/loss table) | "pipeline" (deals by stage and month) | "objections" (top objections, rising and new, accounts, quotes and stuck deals, read live from memory) | "table" (any table: { table, group_by? }), title? }. A dashboard of that title already there is kept. Leaves {{steps.<id>.dashboard_id}}.',
+  // Outside data (GET-1480): Root's own keys, charged as data credits per hit; nothing found costs nothing. Every data step
+  // takes { max } (capped; a test run takes 5) and hands its rows to the next step as JSON ({{steps.<id>.output}}). A step reads
+  // { from: "<step id>" } or { rows: "{{steps.<id>.output}}" }, else the rows of the data step before it.
+  linkedin_posts: 'A LinkedIn creator\'s recent posts (1 credit per post). { creators: ["https://www.linkedin.com/in/<name>/"] (up to 20), posted: "24h" | "week" | "month" (default week), max: posts per creator (default 10, at most 50) }. Rows: post_url, author, posted_at, content, comments, likes. Runs on a schedule, never on every call.',
+  linkedin_engagers: 'The people who commented on (or reacted to) LinkedIn posts (1 credit per person). { posts?: [post URLs] (else the post_url of the rows before it), kinds: ["comments"] | ["comments", "reactions"] (default comments: a comment is a stronger signal than a like), max: people (default 100, at most 500) }. Rows: name, headline, linkedin_url, engaged, comment, post_url. Outside people: an icp_check must come after it.',
+  find_companies: 'Companies that match a description, searched on the web (1 credit per company returned). { query: "B2B SaaS companies with 50-200 people selling to finance teams in Germany", max: companies (default 25, at most 100) }. Rows: name, domain, url, about. Or { like: "customers" } (companies like your closed-won accounts) or { like: "icp" } (companies that match the ICP in the Brain) instead of a query: Root writes the search itself. Outside companies: an icp_check must come after it.',
+  company_signals: 'Fresh news on accounts: hiring for a role, a funding round, a new tool, a leadership change (2 credits per account checked, news or not: keep max to the accounts that matter). { signal: "is hiring a VP of Sales" | "raised a funding round" | "started using Salesforce", accounts: "all" | "closed_lost" | "customers" | "open" (accounts in the CRM, the default) or "rows" (the companies of the rows before it), days: how far back (default 30, at most 180), max: accounts checked (default 50, at most 200) }. Rows (only accounts with a hit): name, domain, account_id, signal, source, published, stage.',
+  find_people: 'The right people at each company of the rows before it, by job title (1 credit per person). { titles: ["VP Sales", "Head of Revenue Operations", "CRO"] (best first), exclude?: ["Assistant"], max: people per company (default 3, at most 10) }. Rows: name, title, linkedin_url, company, domain (and the company\'s why_it_fits and signal, carried over). Outside people: an icp_check must come after it.',
+  find_email: 'A verified work email for each person of the rows before it, from their LinkedIn URL (6 credits per email found). { max: people (default 50, at most 200) }. Adds email to each row (null when none is found). Find emails only for people who passed the icp_check: put it after that step.',
+  icp_check: 'Each row checked against the ICP in the GTM Brain (usage, not credits): adds why_it_fits (one line) and fits, drops the ones that do not fit and the ones already in your CRM (by email, LinkedIn URL or domain). { model: a Root model id from GET /v2/rev-plays/models (required; it always runs on Root models), keep_misfits?: true keeps them, marked "Not a fit", skip_known?: false keeps the ones already in the CRM, max: rows (default 200, at most 500) }. Required after linkedin_engagers, find_companies and find_people, before any table, draft or post. Stops the run when the Brain has no ICP yet.',
+  save_rows: 'Save a list of rows into a workspace table { table: "Target accounts" (its plural name), key?: slug, fields?: [{ key, label, type: text | number | url | email | date | boolean | select, options? }], rows? }. The table and any missing fields are made when absent; nothing is renamed or removed. rows: a JSON array of objects, or a template like {{steps.<id>.output}} whose text holds one; left out, it reads what the AI step before it wrote, so ask that step to answer with a JSON list only. Each object is a row: name (or title/company) names it, every other key is a field. A row whose url (else name) is already in the table is skipped. Leaves {{steps.<id>.count}} and {{steps.<id>.table}}.',
+};
+
+/**
+ * What each live trigger takes, with one example an agent can copy (GET-1370). The one list behind
+ * GET /v2/workflows/triggers and the rev_plays tool's `docs` action.
+ */
+export const TRIGGER_DOCS = {
+  clock: { takes: 'frequency: daily | weekly | monthly | quarterly, at: HH:MM, timezone?: IANA zone, day_of_week?: 0-6 or a name (weekly), day_of_month?: 1-28', example: { type: 'clock', frequency: 'weekly', at: '07:30', timezone: 'Europe/Berlin', day_of_week: 'monday' } },
+  before_meeting: { takes: 'offset: minutes before (15, 30, 60, 180, 720, 1440)', example: { type: 'before_meeting', offset: 60 } },
+  call_ended: { takes: 'tools?: the notetakers it listens to (granola, fireflies, fathom...); none means all', example: { type: 'call_ended', tools: ['granola'] } },
+  deal_closed_won: { takes: 'tools?: the CRM (defaults to the connected one)', example: { type: 'deal_closed_won' } },
+  deal_closed_lost: { takes: 'tools?: the CRM', example: { type: 'deal_closed_lost' } },
+  deal_stage_changed: { takes: 'tools?: the CRM; fires on any stage move', example: { type: 'deal_stage_changed' } },
+  icp_tier_changed: { takes: 'nothing', example: { type: 'icp_tier_changed' } },
+  account_signal: { takes: 'signals?: the kinds that fire it (any one); none means any', example: { type: 'account_signal', signals: ['objection_raised', 'competitor_mentioned'] } },
+  hubspot_field_changed: { takes: 'object: deals | contacts | companies, property, to?, from?', example: { type: 'hubspot_field_changed', object: 'deals', property: 'dealstage', to: 'contractsent' } },
+  posthog_event: { takes: 'event: the PostHog event name', example: { type: 'posthog_event', event: 'trial_started' } },
+  webhook_in: { takes: 'object, mapping: [{ field, path }], key?: the field that finds an existing record; the workflow gets its own URL', example: { type: 'webhook_in', object: 'person', mapping: [{ field: 'email', path: 'email' }, { field: 'name', path: 'full_name' }] } },
+  record_created: { takes: 'object: the object key', example: { type: 'record_created', object: 'target_account' } },
+  record_field_changed: { takes: 'object, field, to?, from?', example: { type: 'record_field_changed', object: 'deal', field: 'next_step' } },
+  manual: { takes: 'nothing; it runs when the user presses Run now on its page in the app, and saves for real', example: { type: 'manual' } },
+  monitor: { takes: 'source: reddit, keywords[], subreddits?[], accounts?: all | pipeline | customers | icp, every: hourly | daily | weekly | times, times?: [HH:MM], timezone?', example: { type: 'monitor', source: 'reddit', keywords: ['crm cleanup'], subreddits: ['sales'], every: 'times', times: ['07:00', '15:00'], timezone: 'Europe/Berlin' } },
 };
 
 /** The trigger as the API shows it: { type, ...settings }, legacy columns folded in as the editor does. */
-function triggerOut(r) {
+export function triggerOut(r) {
   const tc = { ...(r.trigger_config ?? {}) };
-  if (r.trigger_kind === 'clock') { tc.frequency ??= r.frequency ?? 'daily'; tc.at ??= String(r.at_time ?? '08:00').slice(0, 5); }
+  if (r.trigger_kind === 'clock') {
+    tc.frequency ??= r.frequency ?? 'daily'; tc.at ??= String(r.at_time ?? '08:00').slice(0, 5);
+    if (r.timezone && r.timezone !== 'UTC') tc.timezone ??= r.timezone;
+    if (r.day_of_week != null && tc.frequency === 'weekly') tc.day_of_week ??= r.day_of_week;
+    if (r.day_of_month != null && ['monthly', 'quarterly'].includes(tc.frequency)) tc.day_of_month ??= r.day_of_month;
+  }
   if (r.trigger_kind === 'before_meeting') tc.offset ??= r.offset_minutes ?? 30;
   if (Array.isArray(r.tools) && r.tools.length) tc.tools ??= r.tools;
   return { type: r.trigger_kind, ...tc };
@@ -81,13 +134,14 @@ function legacySteps(r) {
   return steps;
 }
 
-const storedSteps = (r) => (Array.isArray(r.steps) && r.steps.length ? r.steps : legacySteps(r));
+export const storedSteps = (r) => (Array.isArray(r.steps) && r.steps.length ? r.steps : legacySteps(r));
 const stepOut = (s) => ({ id: s.id, type: s.type, ...(s.config ?? {}) });
 
 export function workflowSummary(r) {
   return {
     id: r.id,
     name: r.name,
+    description: r.description ?? null,
     enabled: !!r.enabled,
     trigger: triggerOut(r),
     steps_count: storedSteps(r).length,
@@ -111,7 +165,7 @@ export function workflowOut(r) {
   };
 }
 
-const runOut = (r) => ({
+export const runOut = (r) => ({
   id: r.id, status: r.status, started_at: r.started_at, error: r.error,
   document_id: r.document_id, document_title: r.document_title, version: r.version ?? null,
 });
@@ -140,13 +194,16 @@ export function stepsIn(steps) {
 // body; the editor read them as "Pick an action" and an SMTP send with nothing to say. The API now
 // writes the same shapes the editor does, so what an agent builds opens ready.
 
-const JOB_IDS = ['account_summary', 'call_summary', 'follow_up', 'premeeting_brief', 'deal_handoff'];
+const JOB_IDS = ['account_summary', 'call_summary', 'follow_up', 'premeeting_brief', 'deal_handoff', 'win_loss_reason', 'win_loss_report'];
 const JOB_ALIASES = {
   account_summary: 'account_summary', summary_of_the_account: 'account_summary',
   call_summary: 'call_summary', summarize_the_call: 'call_summary', call_recap: 'call_summary',
   follow_up: 'follow_up', followup: 'follow_up', draft_follow_up: 'follow_up', follow_up_email: 'follow_up', follow_up_draft: 'follow_up',
   premeeting_brief: 'premeeting_brief', pre_meeting_brief: 'premeeting_brief', meeting_brief: 'premeeting_brief', brief: 'premeeting_brief',
   deal_handoff: 'deal_handoff', handoff: 'deal_handoff', cs_handoff: 'deal_handoff',
+  // Win/loss (GET-1375).
+  win_loss_reason: 'win_loss_reason', win_loss: 'win_loss_reason', win_loss_reasons: 'win_loss_reason', find_the_real_reason: 'win_loss_reason', real_reason: 'win_loss_reason',
+  win_loss_report: 'win_loss_report', win_loss_analysis: 'win_loss_report',
 };
 const JOB_ARTIFACT = { account_summary: 'account_summary', call_summary: 'call_summary' };
 
@@ -169,10 +226,15 @@ export function normalizeSteps(steps) {
     if (s.type === 'agent') {
       const job = jobOf(c.action ?? c.job ?? c.artifact);
       const extra = text(c.instructions ?? c.extra).trim();
+      // What it reads (GET-1374 context pack, GET-791 inputs, a fixed account) is kept as sent.
+      // The model and effort a step asks its runner for, and a report's period (GET-1375), likewise.
+      // A page kept current (GET-1383): `page` and its title, likewise. A GTM Brain section the step
+      // writes to (GET-1409): `brain`, likewise.
+      const reads = Object.fromEntries(['context', 'account_id', 'inputs', 'inputs_off', 'effort', 'since', 'label', 'page', 'page_title', 'brain'].filter(k => c[k] != null).map(k => [k, c[k]]));
       const cfg = job
-        ? { mode: 'pick', job, extra, model: c.model ?? 'opennous', ...(JOB_ARTIFACT[job] ? { artifact: JOB_ARTIFACT[job] } : {}) }
+        ? { mode: 'pick', job, extra, model: c.model ?? 'root', ...(JOB_ARTIFACT[job] ? { artifact: JOB_ARTIFACT[job] } : {}), ...reads }
         : text(c.prompt).trim()
-          ? { mode: 'write', job: null, prompt: text(c.prompt).trim(), extra: '', model: c.model ?? 'opennous' }
+          ? { mode: 'write', job: null, prompt: text(c.prompt).trim(), extra: '', model: c.model ?? 'root', ...reads }
           : { ...c };
       out.push({ ...s, config: cfg });
       lastAgent = s.id;
@@ -285,6 +347,7 @@ workflowsV2Router.get('/triggers', allowQueryParams([]), (_req, res) => {
       ...t,
       live: LIVE_TRIGGERS.has(t.key),
       runs_now: DEAL_TRIGGERS.has(t.key) || AGENT_RUN_TRIGGERS.has(t.key),
+      ...(TRIGGER_DOCS[t.key] ? { takes: TRIGGER_DOCS[t.key].takes, example: TRIGGER_DOCS[t.key].example } : {}),
     })),
     step_types: [...STEP_TYPES].filter(type => !INTERNAL_STEP_TYPES.has(type)).map(type => ({ type, description: STEP_DESCRIPTIONS[type] ?? '' })),
   });
@@ -477,9 +540,11 @@ workflowsV2Router.post('/:id/run', allowQueryParams([]), wrap('POST /v2/workflow
   if (DEAL_TRIGGERS.has(row.trigger_kind)) {
     const since = new Date(Date.now() - 90 * 24 * 3600_000).toISOString();
     const out = await runAutomationsForWorkspace(supabase, req.workspaceId, since, { onlyAutomation: row.id, max: 1, startedByKey: req.apiKeyId ?? null });
-    if (!out?.document) {
+    if (!out?.document && !out?.run_id) {
       return res.json({ run_id: null, status: 'nothing_to_run_on', detail: 'No account has hit this trigger in the last 90 days, so there is nothing to run it on yet.' });
     }
+    // Waiting on the owner's Claude or Codex (GET-1374): the run is there, its write-up not yet.
+    if (!out.document) return res.json({ run_id: out.run_id, status: out.status ?? 'waiting', document_id: null });
     const { data: run } = await supabase.from('agent_routine_runs')
       .select('id, status').eq('routine_id', row.id).eq('document_id', out.document.id)
       .order('started_at', { ascending: false }).limit(1).maybeSingle();

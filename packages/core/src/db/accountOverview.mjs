@@ -47,11 +47,61 @@ export async function personalAccountIds(sb, ws, ids = null) {
   return out;
 }
 
+/**
+ * The accounts whose current relationship is no sale (GET-1174): the group on the newest call with
+ * one of their people (or set on one of them by hand) is Network, an investor, a partner. Their
+ * deal signals came from a call read before we knew, or from a peer telling us what they spend; the
+ * list shows none. A later call that reads them as a buyer brings the signal back. Pure.
+ * `peopleOf` Map accountId -> [contactId]; `verdicts` call_relationships rows, newest first;
+ * `setRels` Map contactId -> { group, set_at }; `selling(key)` true for a group we sell to.
+ */
+export function notSelling(peopleOf, verdicts, setRels, selling) {
+  const out = new Set();
+  for (const [account, people] of peopleOf) {
+    const ids = new Set(people.map(String));
+    const set = people.map(id => setRels.get(String(id))).filter(Boolean).sort((a, b) => String(b.set_at ?? '').localeCompare(String(a.set_at ?? '')))[0];
+    let group = set?.group ?? null;
+    for (const r of group ? [] : verdicts) {
+      const at = (r.contact_ids ?? []).findIndex(c => ids.has(String(c)));
+      if (at >= 0) { group = (Array.isArray(r.people) ? r.people[at] : null) ?? r.group_key; break; }
+    }
+    if (group && !selling(group)) out.add(account);
+  }
+  return out;
+}
+
+/** An open deal outranks the newest call: a customer's friendly catch-up read as Network keeps its signals. Pure. */
+export const hasOpenDeal = (a) => (Number(a?.deal_count) || 0) - (Number(a?.won_deals) || 0) - (Number(a?.lost_deals) || 0) > 0;
+
+async function notSellingAccountIds(sb, ws, ids) {
+  // Loaded here, not at the top: this module is also imported straight from src (tests).
+  const { loadExtractionGroups, loadSetRelationships, sellsTo, mergeGroups } = await import('../extraction/relationshipGroups.mjs');
+  const people = await rows(sb.from('contacts').select('id,company_id').eq('workspace_id', ws).in('company_id', ids).limit(5000));
+  if (!people.length) return new Set();
+  const peopleOf = new Map();
+  for (const p of people) peopleOf.set(p.company_id, [...(peopleOf.get(p.company_id) ?? []), p.id]);
+  const contactIds = people.map(p => p.id);
+  const verdicts = [];
+  for (let i = 0; i < contactIds.length; i += 100) {
+    const { data, error } = await sb.from('call_relationships').select('group_key,people,contact_ids,occurred_at')
+      .eq('workspace_id', ws).overlaps('contact_ids', contactIds.slice(i, i + 100)).order('occurred_at', { ascending: false, nullsFirst: false }).limit(2000);
+    if (error) return new Set();
+    verdicts.push(...(data ?? []));
+  }
+  verdicts.sort((a, b) => String(b.occurred_at ?? '').localeCompare(String(a.occurred_at ?? '')));
+  const [groups, setRels] = await Promise.all([loadExtractionGroups(sb, ws).catch(() => mergeGroups([])), loadSetRelationships(sb, ws, contactIds)]);
+  const byKey = new Map(groups.map(g => [g.key, g]));
+  // A group we no longer know (archived) leaves the account as it was.
+  return notSelling(peopleOf, verdicts, setRels, (k) => !byKey.has(k) || byKey.get(k).team || sellsTo(byKey.get(k)));
+}
+
 /** [{ id, deal_count, latest_signal, is_personal }] for these account ids, in the RPC's order. */
 export async function accountOverview(sb, ws, ids) {
   if (!ids.length) return [];
-  const [raw, personal] = await Promise.all([overviewRows(sb, ws, ids), personalAccountIds(sb, ws, ids)]);
-  const accounts = raw.map(a => personal.has(a.id) ? { ...a, is_personal: true, latest_signal: null } : { ...a, is_personal: false });
+  const [raw, personal, offSale] = await Promise.all([overviewRows(sb, ws, ids), personalAccountIds(sb, ws, ids),
+    notSellingAccountIds(sb, ws, ids).catch(() => new Set())]);
+  const accounts = raw.map(a => personal.has(a.id) ? { ...a, is_personal: true, latest_signal: null }
+    : offSale.has(a.id) && !hasOpenDeal(a) ? { ...a, is_personal: false, latest_signal: null } : { ...a, is_personal: false });
   const signals = accounts.map(a => a.latest_signal).filter(Boolean);
   if (!signals.length) return accounts;
   // Loaded here, not at the top: this module is also imported straight from src (tests), where the

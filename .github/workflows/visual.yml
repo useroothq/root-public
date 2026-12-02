@@ -43,6 +43,8 @@ jobs:
           cache: pnpm
 
       - run: pnpm install --frozen-lockfile
+      # The preview API imports the workspace package through its compiled entry point.
+      - run: pnpm --filter ./packages/core build
 
       - name: Playwright version
         id: pw

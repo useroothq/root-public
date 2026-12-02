@@ -1,9 +1,10 @@
+import { requestBook, inBook } from '../../lib/visibility.mjs';
 import { Router } from 'express';
-import { getSupabaseClient, listCrmAgentQueue, answerCrmAgentDecision, dismissCrmAgentDecision } from '@nous/core';
+import { getSupabaseClient, listCrmAgentQueue, answerCrmAgentDecision, dismissCrmAgentDecision } from '@useroothq/core';
 
 // /v2/crm-agent — the human-in-the-loop queue for deal attribution.
 //
-// After a call, email or message Nous ingested itself lands on an account with open deals,
+// After a call, email or message Root ingested itself lands on an account with open deals,
 // the CRM agent (core/services/crmAgent) proposes which deal it was about, or asks when it
 // cannot tell. This is where a rep (or an agent acting for one) answers. The answer records
 // a verdict in the decision loop, files the attribution (observation_deals), and puts
@@ -20,7 +21,9 @@ crmAgentV2Router.get('/', async (req, res) => {
       entityId: req.query.entity ? String(req.query.entity) : null,
       includeAnswered: req.query.all === '1' || req.query.all === 'true',
     });
-    res.json({ decisions: rows, count: rows.length });
+    const book = await requestBook(supabase, req.workspaceId, req);
+    const visible = rows.filter(r => inBook(book, r.entity_id));
+    res.json({ decisions: visible, count: visible.length });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }

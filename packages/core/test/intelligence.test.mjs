@@ -58,6 +58,11 @@ function world({ claims = [], icpBody = null } = {}) {
       ...(icpBody ? [{ workspace_id: WS, id: 'f-icp', kind: 'icp', body: icpBody }] : []),
     ],
     relationships: [{ workspace_id: WS, type: 'works_at', from_entity_id: 'p1', to_entity_id: ACME, valid_to: null }],
+    // The handbook is the Objection playbook page (GET-1384); the old file above is never read.
+    documents: [{ id: 'pg', workspace_id: WS, series: 'page:objection-playbook', status: 'live', title: 'Objection playbook', version: 2, sections: [
+      { label: 'EU data hosting', body: 'Raised by 4 accounts. Our answer: Frankfurt region, signed DPA. Moved 2 deals.' },
+      { label: 'Price too high', body: 'Answered with the per-seat breakdown; worked when the champion owned budget.' },
+    ] }],
     claims,
     market_entities: [],
   });
@@ -68,10 +73,12 @@ const objection = (content, status = 'open', entity = 'p1') =>
 test('an account gets the playbook sections for its open objections, with their ids', async () => {
   const out = await readIntelligence(world({ claims: [objection('They need EU data hosting before security signs off')] }), WS, { companyId: ACME });
   assert.match(out.text, /EU data hosting/);
-  assert.match(out.text, /\[objections:b11111111\]/);
+  assert.match(out.text, /Frankfurt region, signed DPA\. Moved 2 deals\. \[objections:h[0-9a-f]{8}\]/);
   assert.doesNotMatch(out.text, /Price too high/, 'a section nothing on the account raised is left out');
   assert.match(out.text, /Why we win/, 'win/loss is read from the top for every account');
-  assert.deepEqual(out.used.find(u => u.key === 'objections'), { key: 'objections', section: 'eu-data-hosting', blocks: ['b11111111'] });
+  const used = out.used.find(u => u.key === 'objections');
+  assert.equal(used.section, 'eu-data-hosting');
+  assert.match(used.blocks[0], /^h[0-9a-f]{8}$/, 'a page paragraph is a block, its id its content hash');
 });
 
 test('a resolved objection and our own side pick nothing', async () => {
@@ -87,10 +94,10 @@ test('a file that is off is never read', async () => {
 });
 
 test('the learned ICP block comes with it, without its markers', async () => {
-  const icpBody = 'Our buyers are founders.\n\n<!-- nous:icp start -->\nA CRM owner on their side predicts a win.\n<!-- nous:icp end -->\n';
+  const icpBody = 'Our buyers are founders.\n\n<!-- root:icp start -->\nA CRM owner on their side predicts a win.\n<!-- root:icp end -->\n';
   const out = await readIntelligence(world({ icpBody }), WS, {});
   assert.match(out.text, /CRM owner on their side predicts a win/);
-  assert.doesNotMatch(out.text, /nous:icp/);
+  assert.doesNotMatch(out.text, /root:icp/);
   assert.doesNotMatch(out.text, /Our buyers are founders/, 'the ICP prose is the workspace\'s own words, read elsewhere');
 });
 

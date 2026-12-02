@@ -2,7 +2,7 @@ import { PIPELINE_LADDER } from '../pipeline.js';
 import { survivalAt, type SurvivalStep } from './funnelTimeline.js';
 
 // Forecast, layer 1 — base-rate weighted pipeline. This file is the per-deal half (P(win) and
-// timing, which the deal outlook uses too); the roll-up into a revenue forecast is Nous Cloud's
+// timing, which the deal outlook uses too); the roll-up into a revenue forecast is Root Cloud's
 // (cloud/forecast.ts, GET-843).
 //
 // A forecast is two probabilities multiplied, and they come from different data:
@@ -106,6 +106,7 @@ export function buildConversionRates(
     out.push({
       from, to,
       rate: smoothRate(wins, trials, prior, strength),
+      // metric-ok: the observed rate a stage prior is updated with, a model statistic
       observed: trials > 0 ? wins / trials : null,
       sample: trials,
       // Share of the posterior still coming from the prior rather than from data.
@@ -169,7 +170,7 @@ export function probCloseWithin(
 //
 // The per-deal half of the forecast, which the deal outlook (forecastRun.ts) reads on its own:
 // how likely a deal is to be won, and to be won inside a window. The revenue roll-up on top of
-// it (amounts, the period total, the simulated band, the weekly snapshot) is Nous Cloud's
+// it (amounts, the period total, the simulated band, the weekly snapshot) is Root Cloud's
 // (packages/core/src/cloud/forecast.ts, GET-843).
 
 export interface ForecastDealInput {

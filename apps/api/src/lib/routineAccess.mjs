@@ -1,12 +1,12 @@
 // Routines another surface owns (GET-868, GET-910). The automation engine also runs routines on behalf
-// of a Nous Cloud surface, kept as agent_routines rows like any automation. Such a row is managed only
+// of a Root Cloud surface, kept as agent_routines rows like any automation. Such a row is managed only
 // through its surface, which checks the caller's access to it: /api/automations and /v2/workflows
 // neither list it nor open it by id, and its runs (and their approvals) are seen and acted on only by
 // whom the surface allows. Cloud registers that rule at boot (registerRoutineAccess, from
 // cloud/index.mjs); without one every routine is an ordinary automation and every check here lets the
 // request through. Each check reads the rule when it runs, so the order of imports does not matter.
 
-import { getSupabaseClient } from '@nous/core';
+import { getSupabaseClient } from '@useroothq/core';
 
 let rule = null;
 
@@ -29,7 +29,7 @@ export const ownsRoutine = (supabase, workspaceId, id) => (rule ? rule.ownsRouti
 /**
  * What the caller may do with each owned routine on this workspace: Map routineId -> a role, or null
  * when it is not theirs to see. A routine not in the map is an ordinary automation. Someone else's
- * personal RevPlay (GET-1087) is in it as false: not theirs to see, and not a surface's either.
+ * personal workflow (GET-1087) is in it as false: not theirs to see, and not a surface's either.
  */
 export async function routineAccess(supabase, workspaceId, userId, opts = {}) {
   const access = rule ? await rule.access(supabase, workspaceId, userId, opts) : new Map();
@@ -67,6 +67,6 @@ export function foldHiddenRoutines(rows, access) {
   const shown = theirs.size ? rows.filter(r => !theirs.has(r.routine_id)) : rows;
   const out = rule?.fold ? rule.fold(shown, new Map([...access].filter(([, a]) => a !== false))) : shown;
   if (!folded.length) return out;
-  const line = { routine_id: null, name: "Teammates' personal RevPlays", runs: null, credits: folded.reduce((n, r) => n + (Number(r.credits) || 0), 0) };
+  const line = { routine_id: null, name: "Teammates' personal workflows", runs: null, credits: folded.reduce((n, r) => n + (Number(r.credits) || 0), 0) };
   return [...out, line].sort((a, b) => b.credits - a.credits);
 }

@@ -23,7 +23,7 @@ export function ConnectApiDialog({ open, onOpenChange }: { open: boolean; onOpen
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent hideCloseButton className="max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-[560px] grid-cols-[minmax(0,1fr)] gap-0 overflow-y-auto rounded-[14px] p-0">
         <ConnectHead icon={Code2} title="Connect with the REST API" />
-        <DialogDescription className="sr-only">Call the Nous REST API with an API key.</DialogDescription>
+        <DialogDescription className="sr-only">Call the Root REST API with an API key.</DialogDescription>
         <div className="flex flex-col gap-4 px-5 pb-5 pt-[18px] text-[13px]">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div className="min-w-0">

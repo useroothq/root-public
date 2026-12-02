@@ -2,7 +2,7 @@
 // real account: "Grok" and "GrokBot" were two tools; "pushed the NDA through" was a buying signal;
 // "gave us access to the dialer" was a blocker).
 //
-// Run: pnpm --filter @nous/core build && node --test packages/core/test/toolNamesAndBars.test.mjs
+// Run: pnpm --filter @useroothq/core build && node --test packages/core/test/toolNamesAndBars.test.mjs
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

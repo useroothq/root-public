@@ -13,7 +13,7 @@
 // human-readable trail of what the agent did. This one is per key, structured, and aggregated.
 
 import { isIP } from 'node:net';
-import { getSupabaseClient } from '@nous/core';
+import { getSupabaseClient } from '@useroothq/core';
 
 const FLUSH_MS = 2_000;
 const FLUSH_ROWS = 100;
@@ -36,7 +36,7 @@ const KNOWN_CLIENTS = [
 
 /**
  * A readable client name from a User-Agent, or from the end client's name that the MCP server
- * forwards (X-Nous-Agent: its MCP clientInfo name in stdio, the caller's User-Agent when hosted).
+ * forwards (X-Root-Agent: its MCP clientInfo name in stdio, the caller's User-Agent when hosted).
  * The forwarded name wins: for an MCP call the API's own User-Agent is the MCP process's fetch.
  * Unknown → the raw string cut to 80 characters; nothing → null.
  */
@@ -120,8 +120,8 @@ function header(req, name) {
 
 /** One api_request_log row for a finished request. */
 export function buildRow(req, res, latencyMs) {
-  const isMcp = String(header(req, 'X-Nous-Client') || '').toLowerCase() === 'mcp';
-  const tool = String(header(req, 'X-Nous-Tool') || '').trim();
+  const isMcp = String(header(req, 'X-Root-Client') || '').toLowerCase() === 'mcp';
+  const tool = String(header(req, 'X-Root-Tool') || '').trim();
   const credits = Number(res.locals?.apiCredits);
   return {
     workspace_id: req.apiKeyWorkspaceId ?? req.workspaceId,
@@ -132,7 +132,7 @@ export function buildRow(req, res, latencyMs) {
     target: targetOf(req),
     status: res.statusCode,
     latency_ms: Math.max(0, Math.round(latencyMs)),
-    client: detectClient(header(req, 'User-Agent'), header(req, 'X-Nous-Agent')),
+    client: detectClient(header(req, 'User-Agent'), header(req, 'X-Root-Agent')),
     ip_prefix: ipPrefix(req.ip),
     credits: Number.isFinite(credits) && credits > 0 ? Math.round(credits) : 0,
   };
@@ -153,6 +153,8 @@ export function createRequestLogBuffer({
   flushRows = FLUSH_ROWS,
   maxBuffered = MAX_BUFFERED,
   logger = console,
+  // The Views log (GET-1220) shares this writer; the label says whose insert failed.
+  label = 'apiRequestLog',
 } = {}) {
   let rows = [];
   let timer = null;
@@ -164,7 +166,7 @@ export function createRequestLogBuffer({
       if (Date.now() - lastMissingWarn < 10 * 60_000) return;
       lastMissingWarn = Date.now();
     }
-    logger.error('[apiRequestLog] insert failed:', msg?.message ?? msg);
+    logger.error(`[${label}] insert failed:`, msg?.message ?? msg);
   };
 
   async function flush() {
@@ -192,7 +194,7 @@ export function createRequestLogBuffer({
         timer.unref?.();
       }
     } catch (err) {
-      logger.error('[apiRequestLog] enqueue failed:', err?.message ?? err);
+      logger.error(`[${label}] enqueue failed:`, err?.message ?? err);
     }
   }
 
@@ -219,9 +221,18 @@ export function flushApiRequestLog() {
  * row. Skips a request with no api key (session auth) and a request already being tracked (a
  * route that runs key auth twice). Never throws.
  */
+/**
+ * Machine polling, not agent activity (GET-1306): `root runner` checks in every few seconds and
+ * `root backfill` asks for calls just as often. Logged, they were a tenth of Agent activity. Pure.
+ */
+export function isMachinePolling(req) {
+  const path = String(req?.originalUrl ?? req?.url ?? '').split('?')[0];
+  return /^\/v2\/runner\//.test(path) || /^\/v2\/backfill\/own\/(calls\/[^/]+|[^/]+\/calls)$/.test(path);
+}
+
 export function trackApiKeyRequest(req, res, { enqueue, now = () => performance.now() } = {}) {
   try {
-    if (!req?.apiKeyId || req._apiRequestLogTracked) return false;
+    if (!req?.apiKeyId || req._apiRequestLogTracked || isMachinePolling(req)) return false;
     req._apiRequestLogTracked = true;
     const start = now();
     const sink = enqueue ?? ((row) => getDefaultBuffer().enqueue(row));

@@ -267,10 +267,10 @@ async function runNetNew(supabase: SupabaseClient, cfg: HygieneConfigRow, deps: 
     rows.push({
       workspaceId: cfg.workspace_id, runId: null, provider, entityId: c.id, crmRecordId: c[idCol],
       kind: 'net_new',
-      reason: `Record added to ${provider} outside Nous — enriched and scored. Propose pushing the result back.`,
+      reason: `Record added to ${provider} outside Root — enriched and scored. Propose pushing the result back.`,
       proposedValue: {
         job_title: f.job_title ?? null, company: f.company ?? null, seniority: f.seniority ?? null,
-        nous_icp_score: f.icp_score ?? null, nous_icp_fit: f.icp_fit ?? null,
+        root_icp_score: f.icp_score ?? null, root_icp_fit: f.icp_fit ?? null,
       },
       confidence: typeof f.icp_score === 'number' ? f.icp_score / 100 : null,
     });
@@ -298,11 +298,11 @@ async function runIcpRescore(supabase: SupabaseClient, cfg: HygieneConfigRow, ex
   const rows: HygieneProposalInput[] = [];
   for (const c of scored as Record<string, any>[]) {
     if (exclude.has(c.id)) continue;
-    if (await hasOpenProposal(supabase, cfg.workspace_id, c.id, 'icp_rescore', 'nous_icp_score')) continue;
+    if (await hasOpenProposal(supabase, cfg.workspace_id, c.id, 'icp_rescore', 'root_icp_score')) continue;
     rows.push({
       workspaceId: cfg.workspace_id, runId: null, provider, entityId: c.id, crmRecordId: c[idCol],
-      kind: 'icp_rescore', field: 'nous_icp_score', currentValue: null,
-      proposedValue: { nous_icp_score: c.icp_score, nous_icp_fit: c.icp_fit, nous_icp_reason: c.icp_reasoning ?? null },
+      kind: 'icp_rescore', field: 'root_icp_score', currentValue: null,
+      proposedValue: { root_icp_score: c.icp_score, root_icp_fit: c.icp_fit, root_icp_reason: c.icp_reasoning ?? null },
       confidence: typeof c.icp_score === 'number' ? c.icp_score / 100 : null,
       reason: `ICP fit ${c.icp_score} — propose writing to ${provider}.`,
     });

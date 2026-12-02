@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { externalEvidence } from '../src/noema/externalEvidence.mjs';
 import { prepareSlackConversation, extractSlackConversation } from '../src/signals/slack.mjs';
+import { withOwnModel } from '@useroothq/core';
 
 const source = { workspace_id: 'workspace', slack_team_id: 'T1', slack_channel_id: 'C1' };
 const authors = new Map([
@@ -208,4 +209,51 @@ test("a teammate's group DM is filed as theirs like a DM, but never guesses a ta
   assert.equal(activity.type, 'slack_dm');
   assert.equal(activity.ownerUserId, 'member-1');
   assert.equal(calls.find(([n]) => n === 'tasks')[1].twoParty, false);
+});
+
+test('read on the person\'s own plan, the read marker is not a credit (GET-1087)', async () => {
+  const reads = [];
+  const deps = {
+    activity: async () => ({ id: 'observation-2' }),
+    observation: async (_db, p) => { if (p.property === 'noema.read') reads.push(p.value); return { id: 'x' }; },
+    signals: async () => [], insights: async p => { p.onResult({ ok: true }); return 0; }, actionItems: async () => [],
+  };
+  await extractSlackConversation({ supabase: {}, source, messages, authors }, deps);
+  await withOwnModel(async () => ({ text: '' }), () => extractSlackConversation({ supabase: {}, source, messages, authors }, deps));
+  assert.equal(reads[0].own_model, undefined);
+  assert.equal(reads[1].own_model, true);
+});
+
+// Who the conversation is with (GET-1147): one read before extraction, one group per person.
+const twoOutside = [...messages, message('5', 'U3', 'Happy to walk you through my design portfolio before the interview on Friday.')];
+const quietDeps = (calls, verdict) => ({
+  activity: async () => ({ id: 'observation-2' }),
+  observation: async () => ({ id: 'snapshot' }),
+  signals: async p => { calls.push(['signals', p]); return []; },
+  insights: async p => { calls.push(['insights', p]); p.onResult({ ok: true }); return 0; },
+  actionItems: async () => [],
+  route: async (args) => { calls.push(['route', args]); return verdict; },
+});
+
+test('Slack reads who each person is first: a teammate is not read as a buyer, a candidate gets no insights', async () => {
+  const { mergeGroups } = await import('@useroothq/core');
+  const groups = mergeGroups([]);
+  const calls = [];
+  await extractSlackConversation({ supabase: {}, source, messages: twoOutside, authors },
+    quietDeps(calls, { groups, verdict: { group: 'candidate', people: ['teammate', 'candidate'] } }));
+  const route = calls.find(([n]) => n === 'route')[1];
+  assert.deepEqual(route.ourNames, ['Morgan']);
+  assert.deepEqual(route.participants.map(p => p.contactId), ['person-2', 'person-3']);
+  const read = calls.filter(([n]) => n === 'signals').map(([, p]) => p);
+  assert.deepEqual(read.map(p => p.contactId), ['person-3'], 'the teammate on a personal address is not read');
+  assert.equal(read[0].group.key, 'candidate');
+  assert.equal(calls.some(([n]) => n === 'insights'), false, 'a candidate gets no insights');
+});
+
+test('no verdict (paused, filing only, a failed read) reads everyone as before', async () => {
+  const calls = [];
+  await extractSlackConversation({ supabase: {}, source, messages: twoOutside, authors }, quietDeps(calls, null));
+  const read = calls.filter(([n]) => n === 'signals').map(([, p]) => p);
+  assert.deepEqual(read.map(p => p.contactId), ['person-2', 'person-3']);
+  assert.equal(read[0].group, undefined);
 });

@@ -1,7 +1,7 @@
 -- Playground threads — the per-user chat history for the /playground page.
 --
 -- The Playground is a chat-with-your-context demo: the user types a question
--- ("What do we know about Theo Bramwell?"), the agent picks the right Nous verbs to
+-- ("What do we know about Theo Bramwell?"), the agent picks the right Northstar verbs to
 -- call, and the right-hand panel surfaces every API call it made. Threads
 -- persist across sessions so the user can come back to past experiments.
 --

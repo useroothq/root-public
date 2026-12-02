@@ -1,17 +1,17 @@
-# Nous self-host, batteries included: the app plus its own database and auth.
+# Root self-host, batteries included: the app plus its own database and auth.
 # No Supabase account needed. Layered on top of docker-compose.yaml, which stays the
-# file for running against an external Supabase project (Nous Cloud runs that one).
+# file for running against an external Supabase project (Root Cloud runs that one).
 #
-#   cp nous.env.example nous.env              # set APP_DOMAIN, API_DOMAIN, MCP_DOMAIN, OPENROUTER_API_KEY
-#   node scripts/selfhost-keys.mjs nous.env   # writes secrets + COMPOSE_FILE into nous.env
-#   docker compose --env-file nous.env up -d --build
+#   cp root.env.example root.env              # set APP_DOMAIN, API_DOMAIN, MCP_DOMAIN, OPENROUTER_API_KEY
+#   node scripts/selfhost-keys.mjs root.env   # writes secrets + COMPOSE_FILE into root.env
+#   docker compose --env-file root.env up -d --build
 #
 # The keys script sets COMPOSE_FILE=docker-compose.yaml:docker-compose.selfhost.yaml
-# in nous.env, so that plain command (and ./update.sh) layers this file on. Without
+# in root.env, so that plain command (and ./update.sh) layers this file on. Without
 # it, pass both files: -f docker-compose.yaml -f docker-compose.selfhost.yaml.
 #
 # Adds:
-#   db         Postgres 17 + pgvector (data in the nous_pgdata volume)
+#   db         Postgres 17 + pgvector (data in the root_pgdata volume)
 #   auth       GoTrue, Supabase's auth server (sign-up, sign-in, email links)
 #   db-schema  one-shot on every start: applies supabase/schema.sql on a fresh database,
 #              then any supabase/migrations files not yet in the ledger, then grants
@@ -28,7 +28,7 @@ services:
       POSTGRES_DB: postgres
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run scripts/selfhost-keys.mjs first}
     volumes:
-      - nous_pgdata:/var/lib/postgresql/data
+      - root_pgdata:/var/lib/postgresql/data
       - ./deploy/selfhost/db/00-supabase-roles.sh:/docker-entrypoint-initdb.d/00-supabase-roles.sh:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d postgres"]
@@ -76,7 +76,7 @@ services:
       GOTRUE_SMTP_USER: ${SMTP_USER:-}
       GOTRUE_SMTP_PASS: ${SMTP_PASS:-}
       GOTRUE_SMTP_ADMIN_EMAIL: ${SMTP_ADMIN_EMAIL:-}
-      GOTRUE_SMTP_SENDER_NAME: ${SMTP_SENDER_NAME:-Nous}
+      GOTRUE_SMTP_SENDER_NAME: ${SMTP_SENDER_NAME:-Root}
       GOTRUE_MAILER_URLPATHS_INVITE: /auth/v1/verify
       GOTRUE_MAILER_URLPATHS_CONFIRMATION: /auth/v1/verify
       GOTRUE_MAILER_URLPATHS_RECOVERY: /auth/v1/verify
@@ -159,9 +159,9 @@ services:
         VITE_API_URL: ""
         # On by default: company favicons come from Google and people photos from Gravatar,
         # which tells those services which domains and (hashed) emails are in your workspace.
-        # Set VITE_EXTERNAL_IMAGES=false in nous.env to keep every image request on your host.
+        # Set VITE_EXTERNAL_IMAGES=false in root.env to keep every image request on your host.
         VITE_EXTERNAL_IMAGES: ${VITE_EXTERNAL_IMAGES:-true}
-        # Your own MCP server, so the Connect agent dialogs never quote Nous Cloud's.
+        # Your own MCP server, so the Connect agent dialogs never quote Root Cloud's.
         VITE_MCP_URL: https://${MCP_DOMAIN}/mcp
 
   caddy:
@@ -176,4 +176,4 @@ services:
       - postgrest
 
 volumes:
-  nous_pgdata:
+  root_pgdata:

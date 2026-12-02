@@ -5,8 +5,8 @@
 -- its recent requests. Written by the API (apps/api/src/lib/apiRequestLog.mjs), batched, after
 -- the response has gone out. A session (browser) call is never logged here: no key, no row.
 --
--- An MCP tool call reaches the API as one or more /v2 calls carrying X-Nous-Client: mcp and
--- X-Nous-Tool: <tool name>; those rows have surface 'mcp' and the tool name as `route`.
+-- An MCP tool call reaches the API as one or more /v2 calls carrying X-Northstar-Client: mcp and
+-- X-Northstar-Tool: <tool name>; those rows have surface 'mcp' and the tool name as `route`.
 --
 -- Privacy: `ip_prefix` is the first two IPv4 octets or the first three IPv6 groups, never the
 -- full address. `client` is a known agent name or the raw User-Agent cut to 80 characters.

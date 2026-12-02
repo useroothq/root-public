@@ -1,4 +1,4 @@
--- CRM hygiene echo suppression (Phase 2, Task C). Records what Nous WROTE to a
+-- CRM hygiene echo suppression (Phase 2, Task C). Records what Northstar WROTE to a
 -- CRM so the next pull recognizes its own write and doesn't re-ingest it as a
 -- fresh CRM-sourced observation (oscillation + noisy logs). One row per
 -- (provider, record, field), upserted with the latest value; consumed (deleted)

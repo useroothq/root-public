@@ -1,4 +1,4 @@
--- Nous Billing v2
+-- Northstar Billing v2
 -- ============================================================================
 -- Pricing model: monthly subscription (Free/Pro/Scale) + included ops + one-time
 -- top-up packs. Idempotent — safe to run on fresh or existing installs.

@@ -82,12 +82,17 @@ export function useMeLoader({
         return isCompleted;
       }
 
+      // The server answered but could not load this person (database down, quota block):
+      // say so, rather than letting the app render as if they had no account at all.
+      if (response.status >= 500) setMeError('unavailable');
+
       if (response.status === 429) {
         console.warn('[AUTH] Rate limit hit for /me endpoint, will retry later');
       }
       return false;
     } catch (error) {
       console.error('Error fetching user data:', error);
+      setMeError('unavailable');
       return false;
     } finally {
       fetchingUserDataRef.current = false;

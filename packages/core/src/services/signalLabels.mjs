@@ -11,10 +11,12 @@ export const SIGNAL_LABEL = {
   // Read by the PostHog usage pull (GET-751, usageSignals.mjs).
   usage_dropped: 'Usage dropped', account_inactive: 'Account inactive', feature_adopted: 'Feature adopted', seat_dropped: 'Seat dropped',
   product_qualified: 'Product-qualified', seats_growing: 'Seats growing', account_activated: 'Account activated',
+  // Written by a monitor workflow (GET-1261, monitors.mjs): the account named in a post outside.
+  market_mention: 'Mentioned outside',
 };
 
 /** The kinds a periodic pass writes rather than the claims trigger (GET-954). */
-export const DETECTED_SIGNAL_KINDS = Object.freeze(['next_step_missed', 'next_step_slipped', 'usage_dropped', 'account_inactive', 'feature_adopted', 'seat_dropped', 'product_qualified', 'seats_growing', 'account_activated']);
+export const DETECTED_SIGNAL_KINDS = Object.freeze(['next_step_missed', 'next_step_slipped', 'usage_dropped', 'account_inactive', 'feature_adopted', 'seat_dropped', 'product_qualified', 'seats_growing', 'account_activated', 'market_mention']);
 
 /**
  * Kinds that are tasks, not signals (GET-954): a next step agreed is what someone already said they

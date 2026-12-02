@@ -5,8 +5,8 @@
 //   - Re-running a failed nightly job mid-day.
 //
 // Usage:
-//   pnpm --filter @nous/worker run once               # runs everything
-//   pnpm --filter @nous/worker run once mind_outcomes # runs one worker
+//   pnpm --filter @useroothq/worker run once               # runs everything
+//   pnpm --filter @useroothq/worker run once mind_outcomes # runs one worker
 //
 // (Or directly: node --env-file=../../.env src/runOnce.mjs [worker_name])
 
@@ -15,7 +15,7 @@ import { processEmbeddings } from './workers/embeddings.mjs';
 import { resolveOutcomes } from './workers/mindOutcomes.mjs';
 import { processLeadReplies } from './workers/leadReplies.mjs';
 import { runCrmAutoSync } from './workers/crmSync.mjs';
-import { getSupabaseClient, logWorkerRun } from '@nous/core';
+import { getSupabaseClient, logWorkerRun } from '@useroothq/core';
 import { loadCloud } from './lib/cloud.mjs';
 
 // Cloud's jobs, when this build has the Workspace layer (GET-754): linkedin_engagement, and the

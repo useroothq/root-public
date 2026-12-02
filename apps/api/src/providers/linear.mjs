@@ -1,7 +1,7 @@
 /**
  * Linear (GET-825): the workspace's connection, and a GraphQL caller built from it.
  *
- * Installed as the app (actor=app), so issues show up as created by OpenNous rather than by
+ * Installed as the app (actor=app), so issues show up as created by Root rather than by
  * whoever connected it, and the app is not a billable Linear seat. A company tool: one connection
  * per workspace, connected by an owner or admin (sourceScope.mjs).
  *
@@ -31,7 +31,7 @@ const trim = (v) => String(v ?? '').trim();
 
 export function linearRedirectUri(env = env0()) {
   if (trim(env.LINEAR_REDIRECT_URI)) return trim(env.LINEAR_REDIRECT_URI);
-  const api = trim(env.API_URL) || (env.API_DOMAIN ? `https://${env.API_DOMAIN}` : 'https://api.opennous.cloud');
+  const api = trim(env.API_URL) || (env.API_DOMAIN ? `https://${env.API_DOMAIN}` : 'https://api.useroothq.com');
   return `${api.replace(/\/+$/, '')}/api/workflow-providers/linear/oauth/callback`;
 }
 

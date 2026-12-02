@@ -9,9 +9,9 @@
 // Pure functions, no I/O — the fetch lives in handlers/gmailBody.mjs.
 
 import { createHash } from 'node:crypto';
-import { machineSenderReason, isRoleInbox } from '@nous/core';
+import { machineSenderReason, isRoleInbox } from '@useroothq/core';
 
-// In @nous/core since GET-1087, beside the thread rules that use them.
+// In @useroothq/core since GET-1087, beside the thread rules that use them.
 export { machineSenderReason, isRoleInbox };
 
 const EMAIL_RE = /[^\s<>"',;()]+@[^\s<>"',;()]+\.[^\s<>"',;()]+/g;

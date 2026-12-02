@@ -1,7 +1,7 @@
 // The funnel, for the browser.
 //
 // MIRROR of packages/core/src/pipeline.ts. The frontend does not import
-// @nous/core (it never touches the DB and has no build dependency on it), so the
+// @useroothq/core (it never touches the DB and has no build dependency on it), so the
 // ladder is duplicated here exactly once — the same arrangement as
 // config/plans.ts mirroring apps/api/src/lib/plans.mjs. The server is the source
 // of truth; if these two ever disagree, core wins.

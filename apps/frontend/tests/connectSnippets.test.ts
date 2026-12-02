@@ -8,18 +8,18 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { COMMON_CALLS, keyStatus, mcpSteps, restLookup } from "../src/lib/connectSnippets.ts";
 
-const URL_ = "https://mcp.opennous.cloud/mcp";
+const URL_ = "https://mcp.useroothq.com/mcp";
 
 test("every MCP client carries a Bearer pk_ key and the real URL", () => {
   for (const c of ["claude", "cursor", "other"] as const) {
     const all = mcpSteps(c, URL_).map((s) => s.code ?? "").join("\n");
-    assert.match(all, /Authorization"?: "?Bearer pk_|Bearer \$NOUS_API_KEY/);
+    assert.match(all, /Authorization"?: "?Bearer pk_|Bearer \$ROOT_API_KEY/);
     assert.ok(all.includes(URL_), c);
   }
-  // Codex runs the stdio package, which reads NOUS_API_KEY.
+  // Codex runs the stdio package, which reads ROOT_API_KEY.
   const codex = mcpSteps("codex", URL_)[0].code!;
-  assert.match(codex, /NOUS_API_KEY=pk_/);
-  assert.match(codex, /npx -y @opennous\/mcp/);
+  assert.match(codex, /ROOT_API_KEY=pk_/);
+  assert.match(codex, /npx -y @useroothq\/mcp/);
 });
 
 test("each client has exactly two steps", () => {
@@ -28,15 +28,19 @@ test("each client has exactly two steps", () => {
 
 test("cursor's config is valid JSON with url + headers", () => {
   const j = JSON.parse(mcpSteps("cursor", URL_)[0].code!);
-  assert.equal(j.mcpServers.opennous.url, URL_);
-  assert.equal(j.mcpServers.opennous.headers.Authorization, "Bearer pk_…");
+  assert.equal(j.mcpServers.root.url, URL_);
+  assert.equal(j.mcpServers.root.headers.Authorization, "Bearer pk_…");
 });
 
-test("the hosted server really takes the key as a Bearer header, and has no OAuth", () => {
+test("the hosted server really takes the key as a Bearer header; OAuth is only for OAuth tokens", () => {
+  // The dialogs paste a pk_ key as a Bearer header. The server also signs clients in with OAuth
+  // (GET-762), but only a token that IS an OAuth token goes down that path; a pk_ key never does.
   const http = readFileSync(fileURLToPath(new URL("../../mcp/src/http.js", import.meta.url)), "utf8");
   assert.match(http, /auth\.startsWith\("Bearer "\)/);
   assert.match(http, /const MCP_PATH = "\/mcp"/);
-  assert.doesNotMatch(http, /oauth/i);
+  assert.match(http, /if \(isOAuthToken\(apiKey\)\)/);
+  const oauth = readFileSync(fileURLToPath(new URL("../../mcp/src/oauth.js", import.meta.url)), "utf8");
+  assert.match(oauth, /export const isOAuthToken = \(token\) => [^;]*startsWith\("nat_"\)/);
 });
 
 test("key status: waiting until the key is used, then when", () => {
@@ -47,12 +51,12 @@ test("key status: waiting until the key is used, then when", () => {
 });
 
 test("REST lookup snippets hit GET /v2/accounts/:id with a Bearer key", () => {
-  const base = "https://api.opennous.cloud";
+  const base = "https://api.useroothq.com";
   for (const lang of ["curl", "js", "py"] as const) {
     const s = restLookup(lang, base);
     assert.ok(s.includes(`${base}/v2/accounts/acme.com`), lang);
     assert.match(s, /Bearer/);
-    assert.match(s, /NOUS_API_KEY/);
+    assert.match(s, /ROOT_API_KEY/);
   }
 });
 

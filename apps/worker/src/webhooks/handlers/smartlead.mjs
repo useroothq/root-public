@@ -7,7 +7,7 @@
 // association_type in the body (per-campaign). We keep registration manual in the
 // Smartlead UI since both modes need user input on which campaigns + which events.
 
-import { getSupabaseClient, upsertCampaignMessage } from '@nous/core';
+import { getSupabaseClient, upsertCampaignMessage } from '@useroothq/core';
 import { logActivity } from '../../utils/activity.mjs';
 import { resolveContact } from '../../utils/resolveContact.mjs';
 import { enqueueForRetry } from '../../utils/webhookInbox.mjs';

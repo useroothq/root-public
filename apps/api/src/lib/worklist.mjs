@@ -2,7 +2,7 @@
 // attention flags). Read once per workspace, then scoped to one person by relationship_owner.
 // Used by POST /v2/query (scope.attention = "mine") and by the daily digest email.
 
-import { listFlags } from '@nous/core';
+import { listFlags } from '@useroothq/core';
 import { getMeetings } from './calendar.mjs';
 
 /** Every name we know for these entities: a person's full name, else the name, else the company. */

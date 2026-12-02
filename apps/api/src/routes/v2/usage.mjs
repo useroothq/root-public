@@ -7,7 +7,7 @@
 //   GET /v2/usage/breakdown?by=source|workflow|day&from&to   where the ops went
 
 import { Router } from 'express';
-import { getSupabaseClient } from '@nous/core';
+import { getSupabaseClient } from '@useroothq/core';
 import { resolveRequestTeam } from '../../lib/access.mjs';
 import { RETRIEVAL_EVENT_TYPES } from '../../lib/plans.mjs';
 import { loadTeamUsage, publicUsage } from '../../lib/usageSummary.mjs';
@@ -98,7 +98,7 @@ usageV2Router.get('/breakdown', allowQueryParams(['by', 'from', 'to']), async (r
     let from = f.value;
     if (!from) {
       const u = await loadTeamUsage(supabase, team);
-      from = new Date(u.ops.periodStart);
+      from = new Date(u.periodStart);
     }
     const to = t.value ?? new Date();
     if (from.getTime() > to.getTime()) return res.status(400).json({ error: 'invalid_range', detail: 'from is after to.' });

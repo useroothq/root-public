@@ -34,7 +34,7 @@ const REGISTRY = {
   //
   // The real token lever turned out to be payload size, not model choice: cache writes are
   // 75% of a turn's cost and output only 10%, so trimming what the tools return saves more
-  // than downgrading the brain, and keeps the brain. See compressClaims in @nous/core.
+  // than downgrading the brain, and keeps the brain. See compressClaims in @useroothq/core.
   //
   // Still reachable by the `draft` and `cheap` TIERS below (which do not go through the
   // picker) and by an org policy that names it explicitly.
@@ -87,7 +87,7 @@ const REGISTRY = {
   'kimi-k2.6':     { provider: 'openai-compatible', modelId: 'moonshotai/kimi-k2.6',        baseURL: 'https://openrouter.ai/api/v1', apiKeyEnv: 'OPENROUTER_API_KEY', effort: null, class: 'open', label: 'Kimi K2.6',      vendor: 'Moonshot AI', context: 262144,  hidden: true },
   'deepseek-v4':   { provider: 'openai-compatible', modelId: 'deepseek/deepseek-v4-pro',    baseURL: 'https://openrouter.ai/api/v1', apiKeyEnv: 'OPENROUTER_API_KEY', effort: null, class: 'open', label: 'DeepSeek V4 Pro', vendor: 'DeepSeek',   context: 1048576, hidden: true },
   'qwen3-coder':   { provider: 'openai-compatible', modelId: 'qwen/qwen3-coder',            baseURL: 'https://openrouter.ai/api/v1', apiKeyEnv: 'OPENROUTER_API_KEY', effort: null, class: 'open', label: 'Qwen3 Coder',    vendor: 'Alibaba',     context: 262144,  hidden: true },
-  'local':         { provider: 'openai-compatible', modelId: process.env.NOUS_LOCAL_MODEL || 'qwen2.5:32b', baseURL: process.env.NOUS_LOCAL_BASE_URL || 'http://localhost:11434/v1', apiKeyEnv: null, effort: null, class: 'open', label: 'Local model', vendor: 'Your infra', context: Number(process.env.NOUS_LOCAL_CONTEXT) || 32768 , hidden: true },
+  'local':         { provider: 'openai-compatible', modelId: process.env.ROOT_LOCAL_MODEL || 'qwen2.5:32b', baseURL: process.env.ROOT_LOCAL_BASE_URL || 'http://localhost:11434/v1', apiKeyEnv: null, effort: null, class: 'open', label: 'Local model', vendor: 'Your infra', context: Number(process.env.ROOT_LOCAL_CONTEXT) || 32768 , hidden: true },
 };
 
 /** A model key the picker/route can trust. */
@@ -153,22 +153,22 @@ export function listLevels() {
 const DEFAULT = 'claude-sonnet-5';
 
 /**
- * The OpenNous agent's standard model: GLM 5.2, through OpenRouter. Every agent turn that does
+ * The Root agent's standard model: GLM 5.2, through OpenRouter. Every agent turn that does
  * not ask for a model runs it — scheduled automations, onboarding reports, plays a watch starts,
  * the Slack bot. Until 2026-09-30 an unnamed turn fell to the reason tier (Claude, on our own
  * Anthropic key), so when that account ran out of credit every scheduled automation failed while
  * chat, which names its level, kept answering on GLM. A chat level or tier that names Claude
- * still gets Claude; NOUS_AGENT_MODEL still overrides.
+ * still gets Claude; ROOT_AGENT_MODEL still overrides.
  */
 export const STANDARD_AGENT_MODEL = 'glm-5.2';
 
 // Tiers — the tiering pattern. A caller asks for a job class, not a model, so we can point
 // each class at the right cost/quality tier and change it in one place (or by env) without
-// touching call sites. Defaults are conservative (all Claude); set NOUS_MODEL_CHEAP to an
+// touching call sites. Defaults are conservative (all Claude); set ROOT_MODEL_CHEAP to an
 // open or local model (e.g. 'llama-3.3-70b' or 'local') to run the high-volume path cheaply
 // or on your own infra, while hard reasoning stays on Claude.
 const TIERS = {
-  reason: process.env.NOUS_MODEL_REASON || DEFAULT,             // hard reasoning: planning, judgment
+  reason: process.env.ROOT_MODEL_REASON || DEFAULT,             // hard reasoning: planning, judgment
   // Haiku stays here on purpose. It is off the chat picker because it is not good enough to
   // be the agent; it is excellent at the passes nobody reads the prose of, and it is ~3x
   // cheaper per token than Sonnet, which is where that cheapness belongs.
@@ -180,20 +180,20 @@ const TIERS = {
   // NOT set in production today. `resolveAgentModel` refuses a model whose key is missing
   // and falls back rather than failing the call — so until that key is set this tier quietly
   // stays on Claude instead of erroring on first use.
-  draft:  process.env.NOUS_MODEL_DRAFT  || 'glm-5.2',           // medium: drafting outreach, summaries
-  cheap:  process.env.NOUS_MODEL_CHEAP  || 'claude-haiku-4-5',  // high-volume mechanical: classify, extract
+  draft:  process.env.ROOT_MODEL_DRAFT  || 'glm-5.2',           // medium: drafting outreach, summaries
+  cheap:  process.env.ROOT_MODEL_CHEAP  || 'claude-haiku-4-5',  // high-volume mechanical: classify, extract
 };
 
 /**
  * Resolve the model to run. `pref` may be a TIER name ('reason'|'draft'|'cheap'), a concrete
- * registry key, or undefined. Undefined uses NOUS_AGENT_MODEL (the global override) or the
+ * registry key, or undefined. Undefined uses ROOT_AGENT_MODEL (the global override) or the
  * reason tier. Unknown values fall back to the default rather than failing a turn on a typo.
  */
 export function resolveAgentModel(pref) {
   let key;
   if (pref && TIERS[pref]) key = TIERS[pref];
   else if (pref && REGISTRY[pref]) key = pref;
-  else key = process.env.NOUS_AGENT_MODEL || STANDARD_AGENT_MODEL;
+  else key = process.env.ROOT_AGENT_MODEL || STANDARD_AGENT_MODEL;
   const chosen = REGISTRY[key] ?? REGISTRY[DEFAULT];
 
   // A model nobody can authenticate to is not a choice, it is an outage.

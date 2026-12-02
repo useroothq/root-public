@@ -201,7 +201,7 @@ function actionItem(a: InboxAction): InboxItem {
     title: a.account?.name ?? a.recipient ?? a.account?.person ?? "Draft",
     sub: signal ? signalLine(a.origin?.signal, what) : [by, what].filter(Boolean).join(" · ") || null,
     domain: a.account?.domain ?? null, at: a.created_at ?? null,
-    href: accountId ? `/accounts/${accountId}` : null,
+    href: accountId ? `/companies/${accountId}` : null,
     by, why: a.origin?.why ?? null, done: DONE[a.status] ?? null, action: a,
   };
 }
@@ -212,7 +212,7 @@ function runItem(r: InboxRun): InboxItem {
     title: r.account?.name ?? r.automation.name,
     sub: [r.automation.name, r.what].filter(Boolean).join(" · ") || null,
     domain: r.account?.domain ?? null, at: r.requested_at ?? null,
-    href: r.account?.id ? `/accounts/${r.account.id}` : null,
+    href: r.account?.id ? `/companies/${r.account.id}` : null,
     by: r.automation.name, why: r.why ?? null, run: r,
   };
 }
@@ -221,7 +221,7 @@ function outcomeItem(o: InboxOutcome): InboxItem {
   return {
     key: `out:${o.id}`, kind: "outcome", title: o.automation,
     sub: o.document_title, domain: null, at: o.started_at,
-    href: o.document_id ? `/pages/${o.document_id}` : o.routine_id ? `/rev-plays/${o.routine_id}?tab=runs` : null,
+    href: o.document_id ? `/artifacts/pages/${o.document_id}` : o.routine_id ? `/workflows/${o.routine_id}?tab=runs` : null,
     by: o.automation, outcome: o,
   };
 }

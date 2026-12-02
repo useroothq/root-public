@@ -13,12 +13,12 @@
 // plan — which is a sentence a customer can act on, and a number they already understand.
 //
 // Unit costs come from one customer's metered work; the derivation and the queries that
-// reproduce it are in `docs/unit-economics.md`. Re-derive both together: a change to the
+// reproduce it were in `docs/unit-economics.md` (removed in GET-1444; see git history). Re-derive both together: a change to the
 // extraction prompt, the claim schema or the model moves these numbers, and a stale
 // ceiling either blocks customers we want or waves through the one that empties the
 // account.
 
-import { CREDIT_SCALE } from '@nous/core';
+import { CREDIT_SCALE } from '@useroothq/core';
 
 import { normalizePlanId } from './plans.mjs';
 
@@ -95,8 +95,16 @@ export const BACKFILL_CREDITS = {
 };
 
 /** The backfill allowance for a plan, in credits, or null when there is no limit. */
-export function backfillAllowanceForPlan(planId) {
+// One plan at levels (GET-1445): the two tables below still key on the old split. Enterprise (and
+// self-host, priced as Enterprise) reads as 'custom', no limit; every level, the trial and none as 'api'.
+// SHIM until GET-1446 prices a backfill in usage dollars.
+const budgetKey = (planId) => {
   const id = normalizePlanId(planId);
+  return id === 'enterprise' ? 'custom' : 'api';
+};
+
+export function backfillAllowanceForPlan(planId) {
+  const id = budgetKey(planId);
   return Object.hasOwn(BACKFILL_CREDITS, id) ? BACKFILL_CREDITS[id] : BACKFILL_CREDITS.api;
 }
 
@@ -108,7 +116,7 @@ export function backfillAllowanceForPlan(planId) {
  * someone's money on.
  */
 export function ceilingUsdForPlan(planId) {
-  const id = normalizePlanId(planId);
+  const id = budgetKey(planId);
   // `null` is a value here, not an absence: it means no limit. `??` would quietly give
   // Custom a $25 ceiling, the opposite of what it says.
   return Object.hasOwn(BACKFILL_CEILING_USD, id) ? BACKFILL_CEILING_USD[id] : BACKFILL_CEILING_USD.api;

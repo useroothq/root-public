@@ -4,13 +4,14 @@
 // that step.
 import {
   CalendarClock, ChevronRight, Clock, Home, Mail, Webhook, Zap, Filter, Hourglass,
-  UserCheck, Radar, Sparkles, MessageSquareReply, MessageSquareDashed,
-  Hand, Handshake, Mic,
-} from "lucide-react";
+  UserCheck, Radar, Activity, Sparkles, MessageSquareReply, MessageSquareDashed,
+  Hand, Handshake, Mic, FileText, Database, FilePlus2, ListChecks } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { t } from "@/i18n";
 import { EntityAvatar } from "@/components/EntityAvatar";
 import { LOCAL_LOGO, MODEL_LABEL, MODEL_LOGO, TOOL_DOMAIN, type Tool } from "@/lib/automations";
 import type { Step, StepType } from "@/lib/flows";
+import { stepMarkModel } from "@/lib/agentStep";
 
 type Size = "sm" | "lg";
 const box = (size: Size) => size === "sm" ? "h-[22px] w-[22px] rounded-[6px]" : "h-[34px] w-[34px] rounded-[10px]";
@@ -65,29 +66,32 @@ function ToolStack({ tools, size }: { tools: Tool[]; size: Size }) {
 
 const TRIGGER_GLYPH: Record<string, typeof Zap> = {
   call_ended: Mic, before_meeting: CalendarClock, clock: Clock, thread_quiet: MessageSquareDashed, email_received: Mail,
-  // Account signals share one mark, so the family reads as one thing wherever it shows.
-  reply_owed: MessageSquareReply, health_changed: Radar, champion_quiet: Radar, account_signal: Radar,
-  committee_joined: Radar, icp_tier_changed: Radar, expansion_signal: Radar,
-  promise_overdue: Radar,
+  // Signals share one mark, and so do Changes (GET-1179), so each group reads as one thing wherever it shows.
+  reply_owed: MessageSquareReply, account_signal: Radar,
+  health_changed: Activity, champion_quiet: Activity, committee_joined: Activity, icp_tier_changed: Activity,
+  expansion_signal: Activity, promise_overdue: Activity,
   // Deals with no CRM connected: a deal, not a logo for a CRM you do not have.
   deal_stage_changed: Handshake, deal_closed_won: Handshake, deal_closed_lost: Handshake,
   deal_stalled: Handshake, deal_created: Handshake, webhook_in: Webhook, manual: Hand,
+  // The workspace's own records (GET-1213).
+  record_created: Database, record_field_changed: Database,
 };
 
 export function TriggerMark({ when, tools = [], size = "sm" }: { when: string; tools?: Tool[]; size?: Size }) {
   if (when === "posthog_event") return <ToolMark tool={{ slug: "posthog", label: "PostHog" }} size={size} />;
+  if (when === "monitor") return <ToolMark tool={{ slug: "reddit", label: "Reddit" }} size={size} />;
   if (tools.length > 1) return <ToolStack tools={tools} size={size} />;
   if (tools.length === 1) return <ToolMark tool={tools[0]} size={size} />;
   if (!when) return <Glyph icon={Zap} size={size} className="border border-dashed border-foreground/20 bg-transparent text-foreground/30" />;
   return <Glyph icon={TRIGGER_GLYPH[when] ?? Zap} size={size} />;
 }
 
-/** The agent on OpenNous's own models (our credits): our mark. On your own key, the step
+/** The agent on Root's own models (our credits): our mark. On your own key, the step
  *  shows that provider's logo instead (ModelMark) — the logo says whose bill it runs on. */
 export function AgentMark({ size = "sm" }: { size?: Size }) {
   return (
-    <span title="Runs on OpenNous" className={cn("flex flex-shrink-0 items-center justify-center border border-border/70 bg-white", box(size))}>
-      <img src="/nous-logo.svg" alt="OpenNous" className={size === "sm" ? "h-[15px] w-[15px]" : "h-[24px] w-[24px]"} />
+    <span title={t("workflows.marks.runsOnOwnable")} className={cn("flex flex-shrink-0 items-center justify-center border border-border/70 bg-white", box(size))}>
+      <img src="/root-mark.svg" alt="Root" className={size === "sm" ? "h-[15px] w-[15px]" : "h-[24px] w-[24px]"} />
     </span>
   );
 }
@@ -107,7 +111,7 @@ export function AiMark({ size = "sm" }: { size?: Size }) {
 }
 
 /** One step's mark, by its type. An AI step shows its model's logo: ChatGPT, Claude, or
- *  OpenNous on the defaults. */
+ *  Root on the defaults. */
 export function StepMark({ type, model, size = "sm" }: { type: StepType; model?: string | null; size?: Size }) {
   switch (type) {
     case "agent": return model && MODEL_LOGO[model] ? <ModelMark model={model} size={size} /> : <AiMark size={size} />;
@@ -116,6 +120,10 @@ export function StepMark({ type, model, size = "sm" }: { type: StepType; model?:
     case "slack": return <ToolMark tool={{ slug: "slack", label: "Slack" }} size={size} />;
     case "email": return <Glyph icon={Mail} size={size} />;
     case "webhook": return <Glyph icon={Webhook} size={size} />;
+    case "document": return <Glyph icon={FileText} size={size} />;
+    case "update_record": return <Glyph icon={Database} size={size} />;
+    case "create_record": return <Glyph icon={FilePlus2} size={size} />;
+    case "pick_posts": return <Glyph icon={ListChecks} size={size} />;
     case "only_if": return <Glyph icon={Filter} size={size} />;
     case "wait": return <Glyph icon={Hourglass} size={size} />;
     case "approval": return <Glyph icon={UserCheck} size={size} />;
@@ -135,7 +143,7 @@ export function MiniFlow({ when, tools, steps }: { when: string; tools: Tool[]; 
   return (
     <span className="flex flex-shrink-0 items-center gap-1">
       <TriggerMark when={when} tools={tools} />
-      {shown.map(s => <span key={s.id} className="flex items-center gap-1">{sep}<StepMark type={s.type} model={s.config.model} /></span>)}
+      {shown.map(s => <span key={s.id} className="flex items-center gap-1">{sep}<StepMark type={s.type} model={stepMarkModel(s)} /></span>)}
     </span>
   );
 }
@@ -165,15 +173,15 @@ export function FlowPreview({ when, tools, steps }: { when: string; tools: Tool[
   const more = steps.length - nodes.length;
   return (
     <span className="flex items-center">
-      <Node trigger title="Trigger">
+      <Node trigger title={t("workflows.runs.trigger")}>
         {tools.length > 1 ? <ToolStack tools={tools} size="sm" /> : <TriggerMark when={when} tools={tools} />}
       </Node>
       {nodes.map(s => (
         <span key={s.id} className="flex items-center">
           {line}
           {s.type === "only_if" || s.type === "wait" || s.type === "approval"
-            ? <span title={s.type === "only_if" ? "Only if" : s.type === "wait" ? "Wait" : "Approval"} className="h-[7px] w-[7px] flex-shrink-0 rounded-full border border-foreground/30 bg-background" />
-            : <Node title={s.type}><StepMark type={s.type} model={s.config.model} /></Node>}
+            ? <span title={s.type === "only_if" ? t("workflows.marks.onlyIf") : s.type === "wait" ? t("workflows.marks.wait") : t("workflows.marks.approval")} className="h-[7px] w-[7px] flex-shrink-0 rounded-full border border-foreground/30 bg-background" />
+            : <Node title={s.type}><StepMark type={s.type} model={stepMarkModel(s)} /></Node>}
         </span>
       ))}
       {more > 0 && <>{line}<span className="text-[11px] text-muted-foreground">+{more}</span></>}

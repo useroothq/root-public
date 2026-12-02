@@ -4,7 +4,7 @@
 // came from: the source with its date and link, the sentence it was said in, who it is for.
 // The footer closes it or ticks it off.
 import { SlackText } from "@/components/record/SlackText";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { ChevronRight, ExternalLink, Loader2, X } from "lucide-react";
 import { format } from "date-fns";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
@@ -17,6 +17,7 @@ import { cn } from "@/lib/utils";
 import { resolveDue } from "@/components/reporting/shared";
 import { CHIP, ChipMenu, MENU_ITEM } from "./NewTaskDialog";
 import { parseDay, snoozeDays } from "./taskModel";
+import { MemberAvatar } from "@/components/ui/member-avatar";
 
 const apiUrl = import.meta.env.VITE_API_URL ?? "";
 
@@ -108,8 +109,8 @@ export function TaskDialog({ task, open, onOpenChange, recordName, recordDomain,
 
         <div className="flex flex-wrap gap-1.5 px-4 pb-3.5 pt-1.5">
           <span className={CHIP}>
-            <EntityAvatar kind="person" name={owner ?? "Unassigned"} photoUrl={ownerAvatar} className="h-4 w-4 flex-shrink-0 rounded-full" textClassName="text-[7px] font-medium" />
-            <span className="truncate">{owner ?? "Unassigned"}</span>
+            <MemberAvatar id={task.assignee?.id} name={owner} src={ownerAvatar} size={16} />
+            <span className="truncate">{owner ?? "Unassigned"}{task.owner_left ? " · left" : ""}</span>
           </span>
           <ChipMenu label="Due date" open={menu === "due"} onOpenChange={(o) => setMenu(o ? "due" : null)} width="w-[230px]"
             trigger={<>
@@ -180,4 +181,16 @@ export function TaskDialog({ task, open, onOpenChange, recordName, recordDomain,
       </DialogContent>
     </Dialog>
   );
+}
+
+/** A task opened in place (2026-11-17: there is no Tasks page): `open(task)` shows it in this dialog.
+ *  Render `dialog` once next to the list that opens it. */
+export function useTaskDialog(opts: { recordName?: string | null; recordDomain?: string | null; onDue?: (t: any, dueAt: string | null) => void } = {}): { open: (t: any) => void; dialog: ReactNode } {
+  const [task, setTask] = useState<any | null>(null);
+  const dialog = (
+    <TaskDialog task={task} open={!!task} onOpenChange={(o) => { if (!o) setTask(null); }}
+      recordName={opts.recordName ?? task?.company ?? task?.account ?? null} recordDomain={opts.recordDomain}
+      onDue={opts.onDue} />
+  );
+  return { open: setTask, dialog };
 }

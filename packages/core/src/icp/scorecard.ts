@@ -29,6 +29,8 @@ function ruleFires(rule: ScorecardSignalRule | null | undefined, features: Recor
     case '>':      return typeof v === 'number' && v > (rule.value as number);
     case '<':      return typeof v === 'number' && v < (rule.value as number);
     case 'in':     return Array.isArray(rule.value) && rule.value.map(cmpKey).includes(cmpKey(v));
+    // Known, and none of these (GET-1549): an unknown value never fires it.
+    case 'not_in': return v !== undefined && v !== null && v !== '' && Array.isArray(rule.value) && !rule.value.map(cmpKey).includes(cmpKey(v));
     case 'contains_any': {
       // Keyword/substring match against descriptive enrichment text (a string, or
       // an array like the company's `keywords`). Joined on newlines so a term
@@ -118,6 +120,55 @@ export function scoreLead(
   return { score: Math.max(0, Math.min(100, score)), raw, fired, excluded };
 }
 
+// ── Segments: an ICP is several groups of companies, each scored on its own (GET-1551) ──
+//
+// A rule tagged with a segment (rule.segment, its slug; rule.segment_label, its name) applies only
+// inside that segment; an untagged rule applies to every segment. A lead is scored against each
+// segment (its own rules plus the shared ones) and the best one wins, so one segment's knockout
+// ("over 80 people is out" for founder-led) never knocks a lead out of another (enterprise). A
+// scorecard with no tagged rule scores exactly as before: one profile.
+
+/** The segments a scorecard holds, in first-seen order: [{ slug, label }]. Pure. */
+export function scorecardSegments(signals: ScorecardSignal[]): { slug: string; label: string }[] {
+  const out = new Map<string, string>();
+  for (const s of signals) {
+    const seg = s.rule?.segment;
+    if (typeof seg === 'string' && seg && !out.has(seg)) {
+      const label = s.rule?.segment_label;
+      out.set(seg, typeof label === 'string' && label ? label : seg);
+    }
+  }
+  return [...out].map(([slug, label]) => ({ slug, label }));
+}
+
+/** A segment's rules: its own and the untagged ones every segment shares. Pure. */
+export function segmentSignals(signals: ScorecardSignal[], slug: string | null): ScorecardSignal[] {
+  return signals.filter(s => {
+    const seg = s.rule?.segment;
+    return !seg || seg === slug;
+  });
+}
+
+/**
+ * The segment a lead fits best, and its score there: { segment, label, result }. The highest score
+ * wins; a tie goes to the segment where more of its own rules fired, then to the first. With no
+ * segments, the whole scorecard and segment null. Pure.
+ */
+export function bestSegment(
+  features: Record<string, unknown> | null | undefined,
+  signals: ScorecardSignal[],
+): { segment: string | null; label: string | null; result: ScoreResult } {
+  const segs = scorecardSegments(signals);
+  if (!segs.length) return { segment: null, label: null, result: scoreLead(features, signals) };
+  let best: { segment: string; label: string; result: ScoreResult; own: number } | null = null;
+  for (const seg of segs) {
+    const result = scoreLead(features, segmentSignals(signals, seg.slug));
+    const own = result.fired.filter(f => signals.some(s => s.key === f.key && s.rule?.segment === seg.slug && f.weight > 0)).length;
+    if (!best || result.score > best.result.score || (result.score === best.result.score && own > best.own)) best = { segment: seg.slug, label: seg.label, result, own };
+  }
+  return { segment: best!.segment, label: best!.label, result: best!.result };
+}
+
 // A short, stable fingerprint of the active scoring model — the set of active
 // signals with their weights and rules. Two scorecards with the same
 // fingerprint score identically, so a prediction stamped with an older
@@ -126,7 +177,8 @@ export function scoreLead(
 export function modelVersion(signals: ScorecardSignal[]): string {
   const active = signals
     .filter(s => s.active)
-    .map(s => `${s.key}:${s.weight}:${s.rule?.feature ?? ''}:${s.rule?.op ?? ''}:${JSON.stringify(s.rule?.value ?? null)}:${s.rule?.disqualify ? 'x' : ''}`)
+    // A segment joins the fingerprint only when a rule has one, so a one-profile scorecard keeps its version.
+    .map(s => `${s.key}:${s.weight}:${s.rule?.feature ?? ''}:${s.rule?.op ?? ''}:${JSON.stringify(s.rule?.value ?? null)}:${s.rule?.disqualify ? 'x' : ''}${s.rule?.segment ? `:${s.rule.segment}` : ''}`)
     .sort();
   let h = 5381;
   const str = `v${SCORER_VERSION}|` + active.join('|');
@@ -156,9 +208,13 @@ export function scoreToPrediction(
    * you draw is decoration.
    */
   firedSignals: { key: string; weight: number }[];
+  /** The segment the lead fits best (its slug and name), or null when the ICP is one profile. */
+  segment: string | null; segmentLabel: string | null;
 } {
-  // ICP is fit only (GET-689): timing and engagement rules are left to priority.
-  const { score, fired, excluded } = scoreLead(features, icpSignals(signals));
+  // ICP is fit only (GET-689): timing and engagement rules are left to priority. Scored in the
+  // segment the lead fits best, when the ICP has segments.
+  const best = bestSegment(features, icpSignals(signals));
+  const { score, fired, excluded } = best.result;
   const fit = score >= thresholds.tier_2;
   const tier = scoreTier(score, thresholds)!;
   // An excluded account leads with WHY it's out — the exclusion is the headline,
@@ -169,7 +225,10 @@ export function scoreToPrediction(
       ? `Scorecard: ${fired.length} signal${fired.length === 1 ? '' : 's'} fired — ` +
         fired.slice(0, 4).map(f => f.key).join(', ')
       : 'Scorecard: no signals matched this profile';
-  return { score, fit, reason, fired: fired.length, tier, firedSignals: fired };
+  // Out of every segment: it fits none, so it names none ("Not ICP", not "Founder-led · Not ICP").
+  const seg = excluded.length ? null : best;
+  return { score, fit, tier, fired: fired.length, firedSignals: fired, segment: seg?.segment ?? null, segmentLabel: seg?.label ?? null,
+    reason: seg?.label ? `${seg.label} · ${reason}` : reason };
 }
 
 // ── Layered scoring (Fit · Pain · Intent · Ability) ─────────────────────────────
@@ -213,7 +272,10 @@ export function scoreByLayer(
   signals: ScorecardSignal[],
 ): LayeredScoreResult {
   const f = features || {};
-  const active = signals.filter(s => s.active);
+  // With segments: the layers read the segment the lead fits best, the same one its ICP score names.
+  const all = signals.filter(s => s.active);
+  const seg = scorecardSegments(all).length ? bestSegment(f, icpSignals(all)).segment : null;
+  const active = seg ? segmentSignals(all, seg) : all;
 
   const layers = {} as Record<ScoreLayer, LayerScore>;
   const knownFractions: number[] = [];

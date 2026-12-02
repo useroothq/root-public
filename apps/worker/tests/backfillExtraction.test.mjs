@@ -78,6 +78,6 @@ test('extractionSkipReason is the live gate', () => {
 });
 
 test('demo seed records are never backfilled', () => {
-  assert.equal(isSeedRecord('[nous-seed] Tomas Seed4'), true);
-  assert.equal(isSeedRecord('Tomas Nousseed'), false);
+  assert.equal(isSeedRecord('[root-seed] Tomas Seed4'), true);
+  assert.equal(isSeedRecord('Tomas Rootseed'), false);
 });

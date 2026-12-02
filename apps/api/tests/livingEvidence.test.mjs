@@ -174,14 +174,14 @@ const priceBlock = (sb) => sb.tables.workspace_living_files[0].doc.sections.find
 
 test('the card: behind by N new items since the watermark, and the points resting on a retired fact', async () => {
   const sb = db(objSeed());
-  assert.deepEqual((await listLivingFiles(sb, WS)).find(f => f.key === 'objections').behind, { new: 0, retracted: 0, points: 0 });
+  assert.deepEqual(await behindOf(sb, WS, sb.tables.workspace_living_files[0]), { new: 0, retracted: 0, points: 0 });
   sb.tables.claims.push(claim('c3', { valid_from: ago(2), value: { content: 'Brindle again: too pricey.' } }), claim('c4', { valid_from: ago(1), value: { content: 'Atlas: no budget.' } }),
     { ...claim('c5', { valid_from: ago(1), value: { content: 'not an objection' } }), value: { category: 'pain', content: 'x' } });
   Object.assign(sb.tables.claims[1], { invalid_at: ago(0.1), value: { ...sb.tables.claims[1].value, metadata: { superseded_reason: 'misread' } } });
+  // The objection file is retired from the list (GET-1384); the engine still reads how far behind a file is.
+  assert.deepEqual(await behindOf(sb, WS, sb.tables.workspace_living_files[0]), { new: 2, retracted: 1, points: 1 }, 'two objections newer than the watermark; one cited claim since retired, under one point');
   const list = await listLivingFiles(sb, WS);
-  const f = list.find(x => x.key === 'objections');
-  assert.deepEqual(f.behind, { new: 2, retracted: 1, points: 1 }, 'two objections newer than the watermark; one cited claim since retired, under one point');
-  assert.deepEqual(Object.keys(f).sort(), ['about', 'behind', 'cursor_at', 'enabled', 'file_id', 'key', 'last_error', 'last_run_at', 'title'], 'the doc is not sent to the card');
+  assert.deepEqual(list.map(f => f.key), ['win_loss'], 'the old objection file is not listed');
   assert.equal(list.find(x => x.key === 'win_loss').behind, undefined, 'a file that is off says nothing about being behind');
   assert.deepEqual(await behindOf(sb, WS, { key: 'win_loss', cursor_at: ago(30), doc: null }), { new: 0, retracted: 0, points: 0 });
 });
@@ -234,14 +234,14 @@ test('a cited claim retired as a misread: the retraction pass runs first, remove
   assert.deepEqual(sb.tables.workspace_living_files[0].doc.cleared, ['c2']);
   // Handled once: the next pass has nothing to do and makes no call.
   assert.equal((await runLivingFile(sb, sb.tables.workspace_living_files[0], { model: async () => { throw new Error('no call'); }, now: NOW })).status, 'nothing_new');
-  assert.deepEqual((await listLivingFiles(sb, WS)).find(f => f.key === 'objections').behind, { new: 0, retracted: 0, points: 0 });
+  assert.deepEqual(await behindOf(sb, WS, sb.tables.workspace_living_files[0]), { new: 0, retracted: 0, points: 0 });
 });
 
 test('a retired claim restated by a live one is not retracted: no retraction pass, the cite moves', async () => {
   const sb = db(objSeed());
   Object.assign(sb.tables.claims[1], { invalid_at: ago(0.1), value: { ...sb.tables.claims[1].value, metadata: { superseded_reason: 'updated', superseded_by: 'c9' } } });
   sb.tables.claims.push(claim('c9', { valid_from: ago(10), value: { content: 'Atlas says the price is too high for the team.' } }));
-  assert.deepEqual((await listLivingFiles(sb, WS)).find(f => f.key === 'objections').behind, { new: 0, retracted: 0, points: 0 });
+  assert.deepEqual(await behindOf(sb, WS, sb.tables.workspace_living_files[0]), { new: 0, retracted: 0, points: 0 });
   assert.equal((await runLivingFile(sb, sb.tables.workspace_living_files[0], { model: async () => { throw new Error('no call'); }, now: NOW })).status, 'nothing_new');
 });
 

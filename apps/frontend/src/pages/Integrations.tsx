@@ -2,21 +2,24 @@ import { useState, useEffect, useRef, Suspense, type ReactNode } from "react";
 import { ArrowLeft, Check, RefreshCw, Plus, ExternalLink, Copy, Lock, Loader2 } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { usePlan } from "@/hooks/usePlan";
+import { GATED_INTEGRATIONS } from "@/config/plans";
 import { toast } from "@/components/ui/sonner";
 import { watchOAuthPopup } from "@/lib/oauthPopup";
 import { IntegrationConn, AvailableProvider, IntegrationLogo } from "@/components/mind/entities";
 import { PageHeader } from "@/components/ui/page-header";
 import { useApiTopBar, useOpenConnect } from "@/components/shell/apiTopBarContext";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { NousInstallTabs } from "@/components/integrations/TrackYourSignupsCard";
+import { RootInstallTabs } from "@/components/integrations/TrackYourSignupsCard";
 import { ComposioConfigCard } from "@/components/integrations/ComposioConfigCard";
 import { roleOf } from "@/lib/roles";
 import { fetchGoogleNative, connectNativeGoogle, isGoogleProduct } from "@/lib/googleConnect";
 import { useTopBarCrumbs } from "@/components/shell/topBar";
 import { SourcesToolbar, SourceCard, AddSourceCard, SourceGrid, type ManageAction } from "@/components/integrations/SourceCards";
 import { PostHogEventsDialog } from "@/components/integrations/PostHogEventsDialog";
-import { accountLine, anySyncing, sourceStatus, syncedLabel, type CardConn, type SyncProgress } from "@/components/integrations/sourceCardModel";
+import { backfillCommand } from "@/lib/getStarted";
+import { accountLine, anySyncing, backfillLabel, backfillLeft, sourceStatus, syncedLabel, type CardConn, type ReadProgress, type SyncProgress } from "@/components/integrations/sourceCardModel";
 import { AddIntegrationDialog, type TileState } from "@/components/integrations/AddIntegrationDialog";
+import { forTab, offeredInCatalog } from "@/components/integrations/integrationCatalog";
 import { Button } from "@/components/ui/button";
 
 // Gmail + Google Calendar connect through Composio, not our own OAuth app. The connect flow
@@ -27,8 +30,10 @@ const isComposio = (p: AvailableProvider | null) =>
   !!p && (COMPOSIO_PROVIDERS.has(p.name) || (p as any).managed_by === "composio");
 
 import { cloud } from "@/lib/cloud";
+import { appLocale } from "@/i18n/languages";
 
 const IntegrationSetup = cloud.integrationSetup;
+const IntegrationCards = cloud.integrationCards;
 const apiUrl = import.meta.env.VITE_API_URL ?? "";
 
 // Shown for providers whose API can't create a webhook for us (Fireflies, HubSpot).
@@ -54,7 +59,7 @@ function WebhookManualPanel({ displayName, url, settingsUrl, intro }: { displayN
         <div className="text-muted-foreground/60">Your webhook URL appears on the Webhooks settings page once connected.</div>
       )}
       {settingsUrl && (
-        <a href={settingsUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-primary hover:underline font-medium">
+        <a href={settingsUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-brand-ink hover:underline font-medium">
           Open {displayName} webhook settings <ExternalLink className="h-3 w-3" />
         </a>
       )}
@@ -63,10 +68,10 @@ function WebhookManualPanel({ displayName, url, settingsUrl, intro }: { displayN
 }
 
 // Hardcoded providers (API key based) — mirrors the real Integrations page.
-// "nous" is the self-integration: drop the CLI into your product and your own
-// signups/sub events flow into your Nous workspace. Pinned to the top.
+// "root" is the self-integration: drop the CLI into your product and your own
+// signups/sub events flow into your Root workspace. Pinned to the top.
 const HARDCODED_PROVIDERS: AvailableProvider[] = [
-  { id:"nous",       name:"nous",       display_name:"Nous",       logo_url:"/nous-logo.svg",                  category:"self"         },
+  { id:"root",       name:"root",       display_name:"Root",       logo_url:"/root-mark.svg",                  category:"self"         },
   { id:"instantly",  name:"instantly",  display_name:"Instantly",  logo_url:"/provider-logos/instantly.svg",  category:"outbound"     },
   { id:"lemlist",    name:"lemlist",    display_name:"Lemlist",    logo_url:"/provider-logos/lemlist.svg",    category:"outbound"     },
   { id:"emailbison", name:"emailbison", display_name:"EmailBison", logo_url:"/provider-logos/emailbison.png", category:"outbound"     },
@@ -107,14 +112,7 @@ const HARDCODED_PROVIDERS: AvailableProvider[] = [
   },
 ];
 
-// Slack is the one Workspace-plan integration — the backend blocks connecting it off-plan and
-// on self-host (assertIntegrationAllowed in workflowProviders.mjs). Mirror that here so other
-// plans see it locked rather than getting an error on connect. Must match
-// CUSTOM_ONLY_INTEGRATIONS in apps/api/src/lib/plans.mjs.
-// CRMs are open to every plan (GET-517); Slack stays a team integration.
-const CUSTOM_ONLY_INTEGRATIONS = new Set(["slack", "slack_personal"]);
-
-// A few hardcoded cards are NOT active rows in the workflow_providers catalogue: "nous"
+// A few hardcoded cards are NOT active rows in the workflow_providers catalogue: "root"
 // is the self-integration, "linkedin" connects natively via Unipile, and "stripe" is a
 // manual-webhook billing card. They will never appear in `dbMeta` (the API's is_active
 // list), so keep them unconditionally. EVERY OTHER hardcoded card is gated on being
@@ -122,18 +120,20 @@ const CUSTOM_ONLY_INTEGRATIONS = new Set(["slack", "slack_personal"]);
 // removes its card here, instead of it lingering because the name is baked into
 // HARDCODED_PROVIDERS below. (This was the bug: hidden providers like Apollo/Blitz kept
 // rendering because the hardcoded array was spread in unconditionally.)
-const HARDCODED_ONLY = new Set(["nous", "linkedin", "stripe"]);
+// LinkedIn is hidden for now (2026-11-17): left out of this set, so its card drops off the
+// catalog. Accounts already connected still show their row under Personal integrations.
+const HARDCODED_ONLY = new Set(["root", "stripe"]);
 
 // Personal vs company is decided by the API (providers/sourceScope.mjs) and arrives as
 // `scope` on every catalogue provider and connection. The cards the catalogue doesn't hold
-// (Nous, Stripe) are shared tools; LinkedIn has its own row under Personal integrations.
+// (Root, Stripe) are shared tools; LinkedIn has its own row under Personal integrations.
 export type SourceScope = "personal" | "company";
 const scopeOfProvider = (p: AvailableProvider): SourceScope => p.scope ?? "company";
 const scopeOfConn = (c: IntegrationConn): SourceScope => c.scope ?? "company";
 
 const CATEGORY_ORDER = ["self","crm","outbound","enrichment","verification","scraping","meetings","communication","billing","database","ai","analytics","productivity","other"] as const;
 const CATEGORY_LABEL: Record<string,string> = {
-  self:"Nous", crm:"CRM", outbound:"Outbound", enrichment:"Enrichment", verification:"Email verification", scraping:"Scraping", meetings:"Meetings",
+  self:"Root", crm:"CRM", outbound:"Outbound", enrichment:"Enrichment", verification:"Email verification", scraping:"Scraping", meetings:"Meetings",
   communication:"Communication", billing:"Billing", database:"Database", ai:"AI models", analytics:"Analytics",
   productivity:"Productivity", other:"Other",
 };
@@ -152,7 +152,7 @@ function groupByCategory<T extends { category?: string }>(items: T[]): Array<[st
 // Rendered as its own page at /integrations, and embedded as a tab inside Settings.
 // When embedded, the outer page shell (full-height scroll + padding) is dropped so it
 // flows inside the Settings scroll container instead of nesting a second one.
-export default function Integrations({ embedded = false, connectProvider, chromeless = false, onClose, scope, onWrongScope }: {
+export default function Integrations({ embedded = false, connectProvider, chromeless = false, onClose, onConnected, scope, onWrongScope }: {
   embedded?: boolean;
   /** Render ONE side as its own page: "personal" = Personal integrations, "company" = Shared integrations.
    *  Omitted, both sections render on one page (the old Sources layout). */
@@ -172,10 +172,13 @@ export default function Integrations({ embedded = false, connectProvider, chrome
    *  provider again — for a tool they had just clicked Configure on. */
   chromeless?: boolean;
   onClose?: () => void;
+  /** A connection really succeeded (called just before onClose). onClose alone also runs when the
+   *  person closes the dialog, so the first run uses this to chain Gmail into Calendar (GET-1204). */
+  onConnected?: () => void;
 } = {}) {
   const { session, userData } = useAuth();
-  const { can, loading: planLoading, selfHosted } = usePlan();
-  // Self-host: tools whose OAuth app nous.env does not have yet (Gmail and Calendar share Google's).
+  const { can, plan, loading: planLoading, selfHosted } = usePlan();
+  // Self-host: tools whose OAuth app root.env does not have yet (Gmail and Calendar share Google's).
   const setupIds = new Set<string>(((userData as { integrations_needing_setup?: string[] } | null)?.integrations_needing_setup) ?? []);
   const needsSetup = (name: string) => selfHosted && (setupIds.has(name) || (isGoogleProduct(name) && setupIds.has("gmail_oauth")));
   // The Integrations pages are a card grid (GET-631), on every plan since GET-660: as the two
@@ -184,10 +187,15 @@ export default function Integrations({ embedded = false, connectProvider, chrome
   const apiCards = !!scope && !chromeless;
   // Outside the API plan's own bar, the app's top bar names the side the way that bar does.
   useTopBarCrumbs(apiCards && !embedded ? [{ label: "Integrations", href: "/integrations" }, { label: scope === "company" ? "Shared" : "Personal" }] : null);
-  // Slack is on the Workspace plan; self-host is Self-serve, so it stays locked there too
-  // (GET-576). While the plan is still loading, don't lock — usePlan warns that gating before
-  // the first response flickers items away from a Workspace customer on every cold load.
-  const canEnterprise = planLoading || can("slack");
+  // The backend refuses a gated integration off-plan and on self-host (assertIntegrationAllowed in
+  // workflowProviders.mjs). This mirrors it, so a plan sees it locked rather than failing on connect.
+  // The raw plan, not can() alone: this is product shape, and can() is open while the paywall is off.
+  // While the plan is still loading, don't lock: usePlan warns that gating before the first
+  // response flickers items away from a customer on every cold load.
+  const integrationLocked = (name: string) => {
+    const feature = GATED_INTEGRATIONS[name];
+    return !!feature && !planLoading && !(can(feature) && !!plan?.features?.[feature]);
+  };
   const token = session?.access_token ?? "";
   const workspaceId = userData?.workspace?.id ?? "";
   // Clerk rotates `token` every ~30s and on window focus. The connections fetch below must
@@ -263,7 +271,7 @@ export default function Integrations({ embedded = false, connectProvider, chrome
   // The cards also show when each source last brought something in, and how far a running
   // backfill has got (sync_progress); only they ask for it.
   const connectionsUrl = () =>
-    `${apiUrl}/api/workflow-providers/connections?workspace_id=${workspaceId}${apiCards ? "&include=last_synced,progress" : ""}`;
+    `${apiUrl}/api/workflow-providers/connections?workspace_id=${workspaceId}${apiCards ? "&include=last_synced,progress,read_progress" : ""}`;
 
   useEffect(() => {
     const t = tokenRef.current;
@@ -299,19 +307,20 @@ export default function Integrations({ embedded = false, connectProvider, chrome
     fetch(connectionsUrl(), { headers:{ Authorization:`Bearer ${t}` } })
       .then(r=>r.ok?r.json():({} as any)).then(d=>setLiveConns(d.connections??[])).catch(()=>{});
   };
-  // While any card is mid-sync, re-read every 10s so its percent moves; stop once none is.
+  // The cards keep themselves current (GET-1087): every few seconds while a card is mid-sync, so its
+  // percent moves, and every 15s otherwise, so a sync that starts after a connect shows without a reload.
   const syncing = apiCards && anySyncing(liveConns as Pick<CardConn, "is_verified" | "sync_progress">[]);
   useEffect(() => {
-    if (!syncing) return;
-    const id = window.setInterval(() => { if (document.visibilityState === "visible") refreshConnections(); }, 10_000);
+    if (!apiCards) return;
+    const id = window.setInterval(() => { if (document.visibilityState === "visible") refreshConnections(); }, syncing ? 3_000 : 15_000);
     return () => window.clearInterval(id);
-  }, [syncing, workspaceId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [syncing, apiCards, workspaceId]); // eslint-disable-line react-hooks/exhaustive-deps
   // The API plan's top bar refresh (GET-621) — only as its own page, never embedded in a dialog.
   useApiTopBar({ onRefresh: refreshConnections, enabled: !embedded && !chromeless });
   // "Your own data → API" in the Add integration dialog opens the shell's REST connect dialog.
   const openConnect = useOpenConnect();
 
-  // Hardcoded cards carry the logos and the special "nous" self-integration; the DB
+  // Hardcoded cards carry the logos and the special "root" self-integration; the DB
   // carries how each one connects and where its key lives. Merge so a hardcoded card
   // still gets its key_url / key_hint / webhook_mode.
   const allProviders: AvailableProvider[] = [
@@ -341,7 +350,8 @@ export default function Integrations({ embedded = false, connectProvider, chrome
     if (n) connCountByProvider.set(n, (connCountByProvider.get(n) ?? 0) + 1);
   }
   const catalogProviders = allProviders.filter(p =>
-    (p.name === "linkedin" ? linkedinAccountCount === 0 : true)
+    offeredInCatalog(p, connCountByProvider.get(p.name) ?? 0)
+    && (p.name === "linkedin" ? linkedinAccountCount === 0 : true)
     && (!addScope || (p.name === "linkedin" ? addScope === "personal" : scopeOfProvider(p) === addScope))
   );
   const isManager = roleOf(userData) === "manager";
@@ -369,6 +379,7 @@ export default function Integrations({ embedded = false, connectProvider, chrome
     setConnecting(null);
     setConnSuccess(null);
     setAddOpen(false);
+    onConnected?.();
     // Chromeless has an owner above it, and closing means telling them.
     if (chromeless) onClose?.();
   };
@@ -452,7 +463,7 @@ export default function Integrations({ embedded = false, connectProvider, chrome
   useEffect(() => {
     // Wait for the CATALOGUE, not for `allProviders`.
     //
-    // `allProviders` is never empty: three providers (nous, linkedin, stripe) are hardcoded-only
+    // `allProviders` is never empty: three providers (root, linkedin, stripe) are hardcoded-only
     // and present from the first render. So this fired before the fetch resolved, failed to find
     // hubspot, showed "open the catalog below" and latched the ref — leaving the chat's connect
     // dialog on "Loading the connect form" forever, because `connecting` was never set.
@@ -633,7 +644,9 @@ export default function Integrations({ embedded = false, connectProvider, chrome
           refreshConnections();
           setTimeout(finishConnect, 1500);
         } else {
-          setConnTestResult({ verified: false, message: "Google didn't approve the connection. If the app isn't verified yet, add this Google account as a test user (or finish verification) and try again." });
+          setConnTestResult({ verified: false, message: isGoogleProduct(provider.name)
+            ? "Google didn't approve the connection. If the app isn't verified yet, add this Google account as a test user (or finish verification) and try again."
+            : `${provider.display_name} didn't connect. Try again.` });
         }
       };
       window.addEventListener("message", onMessage);
@@ -825,7 +838,7 @@ export default function Integrations({ embedded = false, connectProvider, chrome
   // nothing else — mounting the whole page inside a dialog nested this one and dropped
   // the operator on the catalog for a provider they had already chosen.
   // The connect form for the provider being connected — key form, OAuth button, Stripe's
-  // webhook panel, the Nous install tabs. One form, shown by both the list's dialog and the
+  // webhook panel, the Root install tabs. One form, shown by both the list's dialog and the
   // API plan's two-pane one (GET-638).
   const connectForm = !connecting ? null : (
     connSuccess ? (
@@ -833,9 +846,9 @@ export default function Integrations({ embedded = false, connectProvider, chrome
         <Check className="h-9 w-9 text-emerald-600 mx-auto mb-2"/>
         <div className="text-[14px] font-semibold text-emerald-700">{connSuccess} connected</div>
       </div>
-    ) : connecting.name === "nous" ? (
+    ) : connecting.name === "root" ? (
       <div className="rounded-xl border border-border p-5">
-        <NousInstallTabs />
+        <RootInstallTabs />
       </div>
     ) : connecting.name === "stripe" ? (
       <div className="rounded-xl border border-border p-5 space-y-4">
@@ -870,7 +883,7 @@ export default function Integrations({ embedded = false, connectProvider, chrome
               {stripeBackfill.busy && stripeBackfill.mode === "preview" ? "Checking…" : "Preview"}
             </button>
           </div>
-          <a href="https://dashboard.stripe.com/apikeys/create?name=Nous%20import" target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-primary hover:underline text-[11px] font-medium">
+          <a href="https://dashboard.stripe.com/apikeys/create?name=Root%20import" target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-brand-ink hover:underline text-[11px] font-medium">
             Create a restricted key <ExternalLink className="h-3 w-3" />
           </a>
           <span className="text-[11px] text-muted-foreground/70"> — grant Read on Charges + Customers.</span>
@@ -897,7 +910,7 @@ export default function Integrations({ embedded = false, connectProvider, chrome
                     const sum = dvs.reduce((s, d) => s + (d.total || 0), 0);
                     return mixed
                       ? <>Deal value will be set per account (multiple currencies — summed per payer).</>
-                      : <>Deal value to set: <span className="font-medium text-foreground">{cur} {sum.toLocaleString()}</span> across {dvs.length} account(s) — each payer’s total of their invoices.</>;
+                      : <>Deal value to set: <span className="font-medium text-foreground">{cur} {sum.toLocaleString(appLocale())}</span> across {dvs.length} account(s) — each payer’s total of their invoices.</>;
                   })()}
                 </div>
               )}
@@ -968,7 +981,7 @@ export default function Integrations({ embedded = false, connectProvider, chrome
               <div className="text-[11px] font-medium text-muted-foreground/70 min-w-0 truncate">API key</div>
               {connecting?.key_url && (
                 <a href={connecting.key_url} target="_blank" rel="noreferrer"
-                  className="inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline shrink-0 whitespace-nowrap">
+                  className="inline-flex items-center gap-1 text-[11px] font-medium text-brand-ink hover:underline shrink-0 whitespace-nowrap">
                   Get your API key <ExternalLink className="h-3 w-3" />
                 </a>
               )}
@@ -1066,7 +1079,7 @@ export default function Integrations({ embedded = false, connectProvider, chrome
                   {items.map(p => {
                     const isSoon = (p as any).coming_soon;
                     const isSetup = !isSoon && needsSetup(p.name);
-                    const isLocked = CUSTOM_ONLY_INTEGRATIONS.has(p.name) && !canEnterprise;
+                    const isLocked = integrationLocked(p.name);
                     const adminOnly = scope === "company" && !isManager;
                     const already = connCountByProvider.get(p.name) ?? 0;
                     return (
@@ -1195,7 +1208,7 @@ export default function Integrations({ embedded = false, connectProvider, chrome
     const tileState = (p: AvailableProvider): TileState =>
       (p as AvailableProvider & { coming_soon?: boolean }).coming_soon ? "soon"
         : needsSetup(p.name) ? "setup"
-        : CUSTOM_ONLY_INTEGRATIONS.has(p.name) && !canEnterprise ? "locked" : "open";
+        : integrationLocked(p.name) ? "locked" : "open";
     const p = connecting;
     let form: ReactNode = null;
     let cta: ReactNode = null;
@@ -1227,7 +1240,7 @@ export default function Integrations({ embedded = false, connectProvider, chrome
           </Button>
         );
       } else {
-        // Key forms, Stripe's webhook panel and the Nous install steps carry their own actions.
+        // Key forms, Stripe's webhook panel and the Root install steps carry their own actions.
         form = connectForm;
       }
     }
@@ -1235,7 +1248,8 @@ export default function Integrations({ embedded = false, connectProvider, chrome
       <AddIntegrationDialog
         open={addOpen}
         onOpenChange={(o) => { setAddOpen(o); if (!o) setConnecting(null); }}
-        providers={allProviders}
+        // The Personal tab offers personal tools, the Shared tab the team's (GET-1141).
+        providers={forTab(allProviders.filter(t => offeredInCatalog(t, connCountByProvider.get(t.name) ?? 0)), scope ?? null, scopeOfTool)}
         isConnected={(t) => (t.name === "linkedin" ? linkedinAccountCount > 0 : (connCountByProvider.get(t.name) ?? 0) > 0)}
         tileState={tileState}
         selected={connecting}
@@ -1261,7 +1275,11 @@ export default function Integrations({ embedded = false, connectProvider, chrome
     // One dialog for every tool (GET-638); each tool's detail step says whether it is personal
     // or shared and who may connect it.
     const addFromHere = () => { setConnecting(null); setConnTestResult(null); setAddScope(null); setAddOpen(true); };
-    const connCard = (conn: IntegrationConn & { webhook_registered?: boolean; last_synced_at?: string | null; created_at?: string | null; sync_progress?: SyncProgress | null }) => {
+    const copyBackfill = async () => {
+      try { await navigator.clipboard.writeText(backfillCommand(workspaceId)); toast.success("Command copied. Run it in your terminal."); }
+      catch { toast.error("Couldn't copy. Try again."); }
+    };
+    const connCard = (conn: IntegrationConn & { webhook_registered?: boolean; last_synced_at?: string | null; created_at?: string | null; read_progress?: ReadProgress | null; sync_progress?: SyncProgress | null }) => {
       const canManage = conn.can_manage !== false;
       const name = conn.provider?.display_name ?? conn.name;
       const oauthish = conn.provider?.auth_type === "oauth2" || !conn.is_verified;
@@ -1280,6 +1298,8 @@ export default function Integrations({ embedded = false, connectProvider, chrome
           status={conn.provider?.name === "slack" && conn.is_verified ? { kind: "live", label: "Connected" } : sourceStatus(conn)}
           progress={conn.sync_progress}
           synced={syncedLabel(conn.last_synced_at, conn.created_at)}
+          backfill={backfillLabel(conn.read_progress)}
+          onBackfill={backfillLeft(conn.read_progress) ? () => void copyBackfill() : undefined}
           actions={actions}
           manageHint="Owners and admins manage shared integrations.">
           {IntegrationSetup && conn.provider?.name === "slack" && <Suspense fallback={null}><IntegrationSetup provider="slack" token={token} workspaceId={workspaceId} canManage={canManage && isManager} /></Suspense>}
@@ -1311,6 +1331,10 @@ export default function Integrations({ embedded = false, connectProvider, chrome
         })
       : [];
     const conns = side === "personal" ? personalConns : companyConns;
+    // Built-in cards from the Workspace layer (the Meeting bot, GET-1413); none on self-host.
+    const builtinCards = IntegrationCards && workspaceId
+      ? <Suspense fallback={null}><IntegrationCards token={token} workspaceId={workspaceId} side={side} /></Suspense>
+      : null;
     // In Settings the section already has its Personal / Shared tabs and its own scroll: just the
     // grid, with the + card to add one.
     if (embedded) return (
@@ -1324,6 +1348,7 @@ export default function Integrations({ embedded = false, connectProvider, chrome
           <SourceGrid>
             {linkedinCards}
             {conns.map(connCard)}
+            {builtinCards}
             <AddSourceCard onClick={addFromHere} />
           </SourceGrid>
         )}
@@ -1346,6 +1371,7 @@ export default function Integrations({ embedded = false, connectProvider, chrome
             <SourceGrid>
               {linkedinCards}
               {conns.map(connCard)}
+              {builtinCards}
               <AddSourceCard onClick={addFromHere} />
             </SourceGrid>
           )}
@@ -1503,9 +1529,9 @@ function SourceSection({ title, blurb, onAdd, addLabel, empty, emptyText, childr
       </div>
       )}
       {loading ? null : empty ? (
-        <div className="rounded-2xl border border-dashed border-border/70 py-8 px-4 text-center text-[13px] text-muted-foreground/60">{emptyText}</div>
+        <div className="rounded-xl border border-dashed border-border/70 py-8 px-4 text-center text-[13px] text-muted-foreground/60">{emptyText}</div>
       ) : (
-        <div className="rounded-2xl border border-border/70 bg-card p-2 overflow-hidden">{children}</div>
+        <div className="rounded-xl border border-border/70 bg-card p-2 overflow-hidden">{children}</div>
       )}
     </section>
   );

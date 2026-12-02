@@ -1,6 +1,6 @@
 -- The Mind — prediction/outcome ledger (Phase 1).
 --
--- Background: Nous's memory layer is passive — `scoreICP()` reads ICP memories
+-- Background: Northstar's memory layer is passive — `scoreICP()` reads ICP memories
 -- and writes a score, but nothing ever records what the system predicted so it
 -- can later be compared to what actually happened. Without that join there is
 -- nothing for a judge to learn from.

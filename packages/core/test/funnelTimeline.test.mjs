@@ -6,7 +6,7 @@
 // interactions themselves have always carried the provider's real event time. Replaying
 // them chronologically recovers the ladder.
 //
-// Run: pnpm --filter @nous/core build && node --test packages/core/test/funnelTimeline.test.mjs
+// Run: pnpm --filter @useroothq/core build && node --test packages/core/test/funnelTimeline.test.mjs
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

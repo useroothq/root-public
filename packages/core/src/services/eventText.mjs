@@ -141,12 +141,12 @@ export function claudeFireText(eventType, payload) {
   const id = str(account?.entity_id);
   const summary = eventSummary(e);
   const lines = [
-    `OpenNous event: ${label}${name ? ` · ${name}` : ''} (${eventType})`,
+    `Root event: ${label}${name ? ` · ${name}` : ''} (${eventType})`,
     summary ? `What happened: ${summary}` : null,
     str(e.occurred_at) ? `When: ${e.occurred_at}` : null,
-    id ? `The full account record: OpenNous MCP get_account with id "${id}", or GET https://api.opennous.cloud/v2/accounts/${id}.` : null,
+    id ? `The full account record: Root MCP get_account with id "${id}", or GET https://api.useroothq.com/v2/accounts/${id}.` : null,
     // GET-1042: get_context carries the Intelligence for the account, so the task acts on what has worked.
-    id ? `Before you act: OpenNous MCP get_context with focus "${id}" and the intent of what you are about to do. It includes what this workspace has learned that bears on this account (objection answers that worked, battlecards, win/loss).` : null,
+    id ? `Before you act: Root MCP get_context with focus "${id}" and the intent of what you are about to do. It includes what this workspace has learned that bears on this account (objection answers that worked, battlecards, win/loss).` : null,
     e.source?.id ? `Source: ${e.source.name} ${e.source.id}${e.source.url ? ` (${e.source.url})` : ''}${e.source.how ? `. To read it: ${e.source.how}.` : '.'}` : null,
     Array.isArray(e.data?.attendees) && e.data.attendees.length ? `Attendees: ${e.data.attendees.map(a => [a?.name, a?.email ? `<${a.email}>` : null].filter(Boolean).join(' ')).join(', ')}` : null,
     'The event as JSON:',
@@ -169,10 +169,11 @@ export function claudeFireText(eventType, payload) {
 // how an agent reads it. Pure.
 
 const SOURCE_TOOLS = {
+  wispr: { name: 'Wispr Flow', how: 'Wispr Flow MCP: get_meeting with this meeting id and view_transcript' },
   granola: { name: 'Granola', how: 'Granola MCP: get_meeting_transcript (or get_meetings) with this meeting id' },
   fireflies: { name: 'Fireflies', how: 'Fireflies MCP: fireflies_get_transcript with this transcript id' },
   fathom: { name: 'Fathom', how: 'Fathom API: the call with this id' },
-  recall: { name: 'OpenNous', how: 'OpenNous: the meeting_notes document with this source_ref' },
+  recall: { name: 'Root', how: 'Root: the meeting_notes document with this source_ref' },
   fellow: { name: 'Fellow', how: 'Fellow: the note with this id' },
   ringcentral: { name: 'RingCentral', how: 'RingCentral: the recording with this id' },
   gmail: { name: 'Gmail', how: 'Gmail: the thread or message with this id' },

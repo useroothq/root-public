@@ -130,7 +130,7 @@ async function signIn(base, { redirect = REDIRECT } = {}) {
   const { verifier, challenge } = pkcePair();
   const qs = new URLSearchParams({
     response_type: 'code', client_id, redirect_uri: redirect, code_challenge: challenge,
-    code_challenge_method: 'S256', state: 'xyz', resource: 'https://mcp.opennous.cloud/mcp',
+    code_challenge_method: 'S256', state: 'xyz', resource: 'https://mcp.useroothq.com/mcp',
   });
   const auth = await fetch(`${base}/oauth/authorize?${qs}`, { redirect: 'manual' });
   assert.equal(auth.status, 302);

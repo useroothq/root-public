@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { getSupabaseClient } from '@nous/core';
+import { getSupabaseClient } from '@useroothq/core';
 
 // Granola-style editable notes on an account/person (entity_notes table). One note per
 // (workspace, entity, user) — the member's own working note, autosaved in place. Distinct

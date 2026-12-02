@@ -1,6 +1,6 @@
-// A change Nous proposes to a CRM record, waiting for you (standard 7, GET-617).
+// A change Root proposes to a CRM record, waiting for you (standard 7, GET-617).
 //
-// Nous never changes a deal on its own. This is the one way it asks: the change on one row,
+// Root never changes a deal on its own. This is the one way it asks: the change on one row,
 // Skip or Approve, and after approving a toast that says what changed in which CRM, with Undo
 // when the caller can reverse it. If the write fails, the row says nothing changed and stays.
 import { useState } from "react";
@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/sonner";
 import { useCrm } from "@/hooks/useCrm";
 import { ChangeRow } from "@/components/approval/ChangeRow";
+import { getAppLanguage, useT } from "@/i18n";
 
 export type ProposedChange = {
   /** What changes, in words: "Close date", "Stage", "Amount". */
@@ -29,9 +30,12 @@ export function ChangeApproval({ change, onApprove, onSkip, onUndo }: {
   onUndo?: () => Promise<void>;
 }) {
   const crm = useCrm();
+  const t = useT();
   const [state, setState] = useState<"pending" | "busy" | "done" | "skipped">("pending");
   const [error, setError] = useState<string | null>(null);
-  const crmName = crm.provider ? crm.label : "your CRM";
+  const crmName = crm.provider ? crm.label : t("workflows.approval.yourCrm");
+  // English writes the field lower-case mid-sentence ("Update close date"); German keeps the noun.
+  const fieldInline = getAppLanguage() === "de" ? change.field : change.field.toLowerCase();
 
   const approve = async () => {
     setState("busy");
@@ -39,19 +43,19 @@ export function ChangeApproval({ change, onApprove, onSkip, onUndo }: {
     try {
       await onApprove();
       setState("done");
-      toast(`${change.field} updated in ${crmName}`, {
-        description: `${change.record} · ${change.from ?? "nothing"} → ${change.to ?? "nothing"}`,
+      toast(t("workflows.approval.updatedIn", { field: change.field, crm: crmName }), {
+        description: `${change.record} · ${change.from ?? t("workflows.approval.nothing")} → ${change.to ?? t("workflows.approval.nothing")}`,
         action: onUndo ? {
-          label: "Undo",
+          label: t("workflows.approval.undo"),
           onClick: () => {
             onUndo().then(() => setState("pending")).catch(() =>
-              toast.error("Couldn't undo that", { description: `The change is still in ${crmName}.` }));
+              toast.error(t("workflows.approval.couldNotUndo"), { description: t("workflows.approval.stillIn", { crm: crmName }) }));
           },
         } : undefined,
       });
     } catch (e) {
       setState("pending");
-      setError(`Nothing changed in ${crmName}. ${e instanceof Error ? e.message : "Try again."}`);
+      setError(`${t("workflows.approval.nothingChangedIn", { crm: crmName })} ${e instanceof Error ? e.message : t("workflows.approval.tryAgainDot")}`);
     }
   };
 
@@ -61,7 +65,7 @@ export function ChangeApproval({ change, onApprove, onSkip, onUndo }: {
     <ChangeRow
       icon={state === "done" ? <Check /> : icon}
       tone={state === "done" ? "neutral" : "warning"}
-      title={state === "done" ? `${change.field} updated in ${crmName}` : `Update ${change.field.toLowerCase()} in ${crmName}`}
+      title={state === "done" ? t("workflows.approval.updatedIn", { field: change.field, crm: crmName }) : t("workflows.approval.updateIn", { field: fieldInline, crm: crmName })}
       record={change.record}
       from={change.from ?? undefined}
       to={change.to ?? undefined}
@@ -69,9 +73,9 @@ export function ChangeApproval({ change, onApprove, onSkip, onUndo }: {
       error={error}
       actions={state === "done" ? null : (
         <>
-          {onSkip && <Button variant="ghost" size="sm" disabled={state === "busy"} onClick={() => { setState("skipped"); onSkip(); }}>Skip</Button>}
+          {onSkip && <Button variant="ghost" size="sm" disabled={state === "busy"} onClick={() => { setState("skipped"); onSkip(); }}>{t("workflows.approval.skip")}</Button>}
           <Button variant="outline" size="sm" disabled={state === "busy"} onClick={() => void approve()}>
-            {state === "busy" ? "Updating…" : "Approve"}
+            {state === "busy" ? t("workflows.approval.updating") : t("workflows.approval.approve")}
           </Button>
         </>
       )}

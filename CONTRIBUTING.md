@@ -1,4 +1,4 @@
-# Contributing to OpenNous
+# Contributing to Root
 
 Thanks for your interest in contributing! Before you start, please read this.
 
@@ -10,12 +10,12 @@ Thanks for your interest in contributing! Before you start, please read this.
 
 ## Development setup
 
-See the [development environment guide](https://docs.opennous.cloud/installation/development-environment) for full setup instructions.
+See the [development environment guide](https://docs.useroothq.com/installation/development-environment) for full setup instructions.
 
 **Short version:**
 ```bash
-git clone https://github.com/NousC/opennous.git
-cd opennous
+git clone https://github.com/useroothq/root-public.git
+cd root
 cp .env.example .env
 pnpm install
 pnpm dev

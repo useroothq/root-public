@@ -3,6 +3,7 @@ import { Check, ChevronDown } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { useT } from "@/i18n";
 
 /**
  * The owner filter used on every list (GET-594). It replaces "My book / Whole team" and
@@ -66,6 +67,7 @@ export interface OwnerFilterProps {
 }
 
 export function OwnerFilter({ people, meId, value, onChange, unassignedCount, className }: OwnerFilterProps) {
+  const t = useT();
   const me = people.find((p) => p.id === meId);
   const others = people.filter((p) => p.id !== meId);
   const total = people.reduce((n, p) => n + (p.count ?? 0), 0) + (unassignedCount ?? 0);
@@ -79,14 +81,14 @@ export function OwnerFilter({ people, meId, value, onChange, unassignedCount, cl
 
   const label =
     value.length === 0
-      ? "Everyone"
+      ? t("logs.components.everyone")
       : value.length === 1 && value[0] === meId
-        ? "Assigned to me"
+        ? t("logs.components.assignedToMe")
         : value.length === 1
           ? value[0] === UNASSIGNED
-            ? "Unassigned"
-            : (people.find((p) => p.id === value[0])?.name.split(" ")[0] ?? "1 person")
-          : `${value.length} people`;
+            ? t("logs.components.unassigned")
+            : (people.find((p) => p.id === value[0])?.name.split(" ")[0] ?? t("logs.components.people", { count: 1 }))
+          : t("logs.components.people", { count: value.length });
   const faces = (value.length ? people.filter((p) => selected.has(p.id)) : people).slice(0, 3);
 
   const row = (key: string, on: boolean, onSelect: () => void, content: React.ReactNode, count?: number) => (
@@ -130,18 +132,18 @@ export function OwnerFilter({ people, meId, value, onChange, unassignedCount, cl
           <ChevronDown className="size-3 text-muted-foreground" />
         </button>
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-60 p-1.5" role="menu" aria-label="Owner">
-        <p className="px-2 pb-1.5 pt-1 text-[11.5px] text-muted-foreground">Owner</p>
-        {row("everyone", value.length === 0, () => onChange([]), <span className="font-medium">Everyone</span>, total || undefined)}
+      <PopoverContent align="end" className="w-60 p-1.5" role="menu" aria-label={t("logs.components.owner")}>
+        <p className="px-2 pb-1.5 pt-1 text-[11.5px] text-muted-foreground">{t("logs.components.owner")}</p>
+        {row("everyone", value.length === 0, () => onChange([]), <span className="font-medium">{t("logs.components.everyone")}</span>, total || undefined)}
         <div className="mx-0.5 my-1 h-px bg-hairline" />
-        {me && row(me.id, selected.has(me.id), () => toggle(me.id), <><PersonAvatar person={me} />Assigned to me</>, me.count)}
+        {me && row(me.id, selected.has(me.id), () => toggle(me.id), <><PersonAvatar person={me} />{t("logs.components.assignedToMe")}</>, me.count)}
         {others.map((p) => row(p.id, selected.has(p.id), () => toggle(p.id), <><PersonAvatar person={p} /><span className="truncate">{p.name}</span></>, p.count))}
         {unassignedCount !== undefined &&
           row(
             UNASSIGNED,
             selected.has(UNASSIGNED),
             () => toggle(UNASSIGNED),
-            <><span className="inline-flex size-[18px] items-center justify-center rounded-full bg-muted text-[9px] text-muted-foreground">–</span>Unassigned</>,
+            <><span className="inline-flex size-[18px] items-center justify-center rounded-full bg-muted text-[9px] text-muted-foreground">–</span>{t("logs.components.unassigned")}</>,
             unassignedCount,
           )}
       </PopoverContent>

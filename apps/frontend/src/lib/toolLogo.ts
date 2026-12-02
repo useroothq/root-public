@@ -2,9 +2,9 @@
 // Instantly on a cold-email reply, Fellow on a call summary. Null when the source is not a tool we
 // have a logo for, so the caller keeps its plain kind icon.
 
-const PNG = new Set(["fellow", "linkedin", "smartlead", "emailbison", "heyreach", "leadmagic", "rb2b", "aiark"]);
+const PNG = new Set(["wispr", "fellow", "linkedin", "smartlead", "emailbison", "heyreach", "leadmagic", "rb2b", "aiark"]);
 const KNOWN = new Set([
-  "fellow", "fireflies", "fathom", "granola", "recall", "gmail", "google-calendar", "hubspot", "salesforce", "pipedrive",
+  "fellow", "fireflies", "fathom", "granola", "wispr", "recall", "gmail", "google-calendar", "hubspot", "salesforce", "pipedrive",
   "attio", "close", "instantly", "smartlead", "emailbison", "lemlist", "heyreach", "linkedin", "slack", "stripe",
   "calendly", "cal_com", "notion", "apollo", "leadmagic", "rb2b", "ringcentral", "posthog",
 ]);

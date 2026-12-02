@@ -3,7 +3,7 @@ node_modules
 **/dist
 **/.env
 **/.env.*
-nous.env
+root.env
 .git
 .gitignore
 *.md

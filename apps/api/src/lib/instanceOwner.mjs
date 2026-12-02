@@ -2,8 +2,8 @@
 //
 // Nobody, except the one person who sets the instance up. On the bundled stack
 // (docker-compose.selfhost.yaml) that person proves it with SELFHOST_SETUP_TOKEN, a
-// one-time secret scripts/selfhost-keys.mjs writes into nous.env and db-schema prints in
-// its log. The sign-up page sends it as Supabase user_metadata.nous_setup_token, so it
+// one-time secret scripts/selfhost-keys.mjs writes into root.env and db-schema prints in
+// its log. The sign-up page sends it as Supabase user_metadata.root_setup_token, so it
 // reaches the API with whichever request provisions the account first.
 //
 // The claim is a single row in public.selfhost_instance_owner (id is a boolean primary
@@ -18,7 +18,7 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 
 export const OWNER_TABLE = 'selfhost_instance_owner';
-export const SETUP_TOKEN_METADATA_KEY = 'nous_setup_token';
+export const SETUP_TOKEN_METADATA_KEY = 'root_setup_token';
 
 export function configuredSetupToken(env = process.env) {
   const t = String(env.SELFHOST_SETUP_TOKEN || '').trim();

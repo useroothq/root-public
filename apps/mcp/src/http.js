@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 /**
- * Nous MCP Server — hosted, multi-tenant HTTP entrypoint (mcp.opennous.cloud).
+ * Root MCP Server — hosted, multi-tenant HTTP entrypoint (mcp.useroothq.com).
  *
  * Serves the same tool set (server.js) over the MCP Streamable HTTP transport,
  * so cloud clients that cannot launch a local process — n8n cloud above all —
@@ -21,13 +21,13 @@
  *
  * Env:
  *   PORT           — listen port (default 3002)
- *   NOUS_API_URL   — API base URL (default https://api.opennous.cloud; in-cluster: http://api:3000)
+ *   ROOT_API_URL   — API base URL (default https://api.useroothq.com; in-cluster: http://api:3000)
  */
 
 import http from "node:http";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { runWithApiKey, get } from "./client.js";
-import { keyProfile, wantsToolList } from "./toolHints.js";
+import { allowedTools, wantsPrompts, wantsToolList, withCurrentToolNames } from "./toolHints.js";
 import { createServer, SERVER_VERSION } from "./server.js";
 import {
   PROTECTED_RESOURCE_PATHS, protectedResourceMetadata, wwwAuthenticate, isOAuthToken, checkOAuthToken,
@@ -35,7 +35,7 @@ import {
 
 const PORT = Number(process.env.PORT) || 3002;
 const MCP_PATH = "/mcp";
-const API_URL = process.env.NOUS_API_URL || "https://api.opennous.cloud";
+const API_URL = process.env.ROOT_API_URL || "https://api.useroothq.com";
 
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
@@ -87,7 +87,7 @@ const httpServer = http.createServer(async (req, res) => {
   }
 
   if (url.pathname === "/health" || url.pathname === "/") {
-    return sendJson(res, 200, { status: "ok", server: "nous-mcp", version: SERVER_VERSION });
+    return sendJson(res, 200, { status: "ok", server: "root-mcp", version: SERVER_VERSION });
   }
 
   if (PROTECTED_RESOURCE_PATHS.includes(url.pathname)) {
@@ -111,7 +111,7 @@ const httpServer = http.createServer(async (req, res) => {
 
   const apiKey = extractApiKey(req, url);
   if (!apiKey) {
-    return rpcError(res, 401, "Sign in with OpenNous, or send Authorization: Bearer <your Nous API key>.", null,
+    return rpcError(res, 401, "Sign in with Root, or send Authorization: Bearer <your Root API key>.", null,
       { "WWW-Authenticate": wwwAuthenticate(req) });
   }
   if (isOAuthToken(apiKey)) {
@@ -125,7 +125,7 @@ const httpServer = http.createServer(async (req, res) => {
 
   let body;
   try {
-    body = req.method === "POST" ? await readBody(req) : undefined;
+    body = req.method === "POST" ? withCurrentToolNames(await readBody(req)) : undefined;
   } catch {
     return rpcError(res, 400, "Invalid JSON body.");
   }
@@ -138,9 +138,13 @@ const httpServer = http.createServer(async (req, res) => {
   await runWithApiKey(apiKey, async () => {
     // One surface: the 6-primitive revenue plugin. createServer() exposes only those.
     // A read-only grant isn't offered tools the API would refuse (GET-1061).
-    // A member isn't offered operator tools either (GET-1121).
-    const key = wantsToolList(body) ? await keyProfile(() => get("/v2/workspace/whoami", { capability_check: 1 })) : { readOnly: false, member: false };
-    const server = createServer({ hideWrites: key.readOnly, hideOperator: key.member });
+    const tools = wantsToolList(body) ? await allowedTools(() => get("/v2/workspace/whoami", { capability_check: 1 })) : null;
+    // A person's skills are their slash commands. A key with no person has no desk, so none.
+    const skills = wantsPrompts(body) ? (await get("/v2/desk", { peek: 1 }).catch(() => null))?.skills ?? [] : [];
+    // ?toolset=all lists every tool; by default the everyday core (GET-1287).
+    // ?toolset=read (GET-1375): a workflow's AI step on its owner's runner, read-only tools only.
+    const ts = url.searchParams.get("toolset");
+    const server = createServer({ tools, skills, toolset: ts === "all" ? "all" : ts === "read" ? "read" : "core" });
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
     res.on("close", () => {
       transport.close();
@@ -158,5 +162,5 @@ const httpServer = http.createServer(async (req, res) => {
 });
 
 httpServer.listen(PORT, () => {
-  console.log(`Nous MCP (HTTP) v${SERVER_VERSION} listening on :${PORT}${MCP_PATH}`);
+  console.log(`Root MCP (HTTP) v${SERVER_VERSION} listening on :${PORT}${MCP_PATH}`);
 });

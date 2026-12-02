@@ -3,16 +3,21 @@
 // kind in the workspace's ladder, so a CRM's own stage names ("Contract Out (Draft)") land in the
 // right group without a list of names here.
 import { sameStageLabel, type WsStage } from "@/lib/stageStrip";
+import { t } from "@/i18n/i18n";
 
 export type StageGroup = { key: "lead" | "qualification" | "negotiation" | "won" | "lost" | "open"; label: string; color: string };
 
+// The label is read when it is shown, so it is in the reader's language (GET-1216).
+const group = (key: StageGroup["key"], color: string): StageGroup => ({
+  key, color, get label() { return t(`recordPage.stageGroup.${key}`); },
+});
 export const STAGE_GROUPS: Record<StageGroup["key"], StageGroup> = {
-  lead: { key: "lead", label: "Lead", color: "#8C96C4" },
-  qualification: { key: "qualification", label: "Qualification", color: "#C08A3E" },
-  negotiation: { key: "negotiation", label: "Negotiation & follow-ups", color: "#4F8F6A" },
-  won: { key: "won", label: "Closed won", color: "#2E7A4E" },
-  lost: { key: "lost", label: "Closed lost", color: "#B0412E" },
-  open: { key: "open", label: "Open", color: "#8A8984" },
+  lead: group("lead", "#8C96C4"),
+  qualification: group("qualification", "#C08A3E"),
+  negotiation: group("negotiation", "#4F8F6A"),
+  won: group("won", "#2E7A4E"),
+  lost: group("lost", "#B0412E"),
+  open: group("open", "#8A8984"),
 };
 
 const BY_CANONICAL: Record<string, StageGroup["key"]> = {

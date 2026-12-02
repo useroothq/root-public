@@ -2,18 +2,12 @@
 // (GET /api/usage), the public API (GET /v2/usage) and the budget line on
 // GET /v2/workspace/whoami, so an agent and the person paying can never see two numbers.
 //
-// It calls exactly the meters GET /api/usage always called: getTeamOpsUsage (not
-// getTeamOpsState, which stamps the ops grace clock), and getTeamAccountsState, which keeps the
-// active-accounts grace clock in step just as the billing panel's read always has.
+// The retrieval and active-account meters are gone (GET-1444). The two meters that can pause work
+// (GET-1446) come from lib/meters.mjs: usage in dollars at list price (our models) and data credits
+// (providers).
 
-import {
-  getPlanFromSubscription,
-  getTeamOpsUsage,
-  getTeamAccountsState,
-  getTeamEnrichmentUsage,
-  getTeamAiCredits,
-  isSelfHosted,
-} from './plans.mjs';
+import { getPlanFromSubscription, isSelfHosted } from './plans.mjs';
+import { teamMeters } from './meters.mjs';
 
 /** The raw meters, as the billing panel reads them. */
 export async function loadTeamUsage(supabase, team) {
@@ -24,86 +18,58 @@ export async function loadTeamUsage(supabase, team) {
     .maybeSingle();
 
   const plan = getPlanFromSubscription(subscription);
-  const [ops, enrichments, accounts, aiCredits] = await Promise.all([
-    getTeamOpsUsage(supabase, team.id, subscription),
-    getTeamEnrichmentUsage(supabase, team.id, subscription),
-    // The only meter that bills. Everything above it is display-only now.
-    getTeamAccountsState(supabase, team.id, subscription),
-    // Revenue-agent credits — model spend for the current period.
-    getTeamAiCredits(supabase, team.id, subscription),
-  ]);
-  return { subscription, plan, ops, enrichments, accounts, aiCredits };
+  const meters = await teamMeters(supabase, team.id, { subscription });
+  return { subscription, plan, periodStart: meters.period.start, meters };
 }
 
-/**
- * When the current period ends. The subscription's own end when it is still ahead; otherwise one
- * calendar month after the period start (the same month-step periodStartFor walks), clamping the
- * day for short months.
- */
-export function usagePeriodEnd(subscription, periodStartIso, now = new Date()) {
-  const end = subscription?.current_period_end ? new Date(subscription.current_period_end) : null;
-  const start = new Date(periodStartIso);
-  if (end && !Number.isNaN(end.getTime()) && end.getTime() > now.getTime() && end.getTime() > start.getTime()) {
-    return end.toISOString();
-  }
-  const y = start.getUTCFullYear();
-  const m = start.getUTCMonth() + 1;
-  const lastDay = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
-  const d = new Date(start);
-  d.setUTCFullYear(y, m, Math.min(start.getUTCDate(), lastDay));
-  return d.toISOString();
-}
-
-const finite = (n) => (n === Infinity || n === undefined ? null : n);
+const r2 = (n) => (n == null ? null : Math.round(Number(n) * 100) / 100);
 
 /** GET /v2/usage — snake_case, nulls for "unlimited". */
 export function publicUsage(u) {
-  const { subscription, plan, ops, enrichments, accounts, aiCredits } = u;
-  const periodStart = ops.periodStart;
+  const { subscription, plan, meters: m } = u;
   return {
     plan: { id: plan.id, name: plan.name },
+    level: m.resolved.kind === 'level' ? { id: m.resolved.level.id, name: m.resolved.level.name } : null,
+    trial: m.resolved.kind === 'trial' ? { active: !m.resolved.ended, ends_at: m.resolved.endsAt ?? null } : null,
     self_hosted: isSelfHosted(),
     subscription_status: subscription?.status ?? null,
-    period: { start: periodStart, end: usagePeriodEnd(subscription, periodStart) },
-    // Retrievals. Display-only on every plan today (limit null = unlimited); kept as a stat.
-    ops: {
-      used: ops.used,
-      limit: ops.included ?? null,
-      left: finite(ops.remaining),
+    period: { start: m.period.start, end: m.period.end },
+    // Our model work, in dollars at list price. Paused at zero: reading, backfill on our models,
+    // workflow AI steps, brain research and signal analysis wait; MCP and the app keep working.
+    usage: {
+      included_usd: r2(m.usage.included),
+      topup_usd: r2(m.usage.topup),
+      used_usd: r2(m.usage.used),
+      left_usd: r2(m.usage.remaining),
+      expires_at: m.usage.expiresAt ?? null,
+      paused: !m.unlimited && !!m.usage.paused,
+      unlimited: !!m.usage.unlimited,
+      by_category: m.usage.byCategory,
     },
-    // Revenue-agent credits — the meter that can stop an action.
+    // Data credits (work emails, phone numbers, research, signals on tracked accounts).
     credits: {
-      used: aiCredits.used,
-      limit: aiCredits.included ?? null,
-      left: finite(aiCredits.remaining),
-      percent_used: aiCredits.percentUsed,
-      state: aiCredits.state,
-      unlimited: !!aiCredits.unlimited,
-    },
-    enrichments: {
-      used: enrichments.used,
-      limit: enrichments.included ?? null,
-      left: finite(enrichments.remaining),
-    },
-    active_accounts: {
-      used: accounts.used,
-      limit: accounts.included ?? null,
-      left: finite(accounts.remaining),
-      state: accounts.state,
+      included: m.credits.included,
+      topup: m.credits.topup,
+      used: m.credits.used,
+      left: m.credits.remaining,
+      expires_at: m.credits.expiresAt ?? null,
+      paused: !m.unlimited && !!m.credits.paused,
+      unlimited: !!m.credits.unlimited,
+      by_category: m.credits.byCategory,
     },
   };
 }
 
-/** The budget line on whoami — what an agent needs before it spends. */
+/** The budget line on whoami — what an agent needs before it spends. Null = unlimited. */
 export function usageBudget(u) {
   const full = publicUsage(u);
   return {
-    plan: full.plan.id,
+    plan: full.level?.id ?? (full.trial ? 'trial' : full.plan.id),
     period_start: full.period.start,
     period_end: full.period.end,
-    ops_used: full.ops.used,
-    ops_limit: full.ops.limit,
-    ops_left: full.ops.left,
+    usage_left_usd: full.usage.unlimited ? null : full.usage.left_usd,
+    usage_paused: full.usage.paused,
     credits_left: full.credits.unlimited ? null : full.credits.left,
+    credits_paused: full.credits.paused,
   };
 }

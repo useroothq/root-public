@@ -12,7 +12,7 @@ DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'observations_immutable' AND tgenabled <> 'D') THEN
     EXECUTE 'ALTER TABLE public.observations DISABLE TRIGGER observations_immutable';
-    PERFORM set_config('nous.demo_reenable_trigger', 'on', true);
+    PERFORM set_config('root.demo_reenable_trigger', 'on', true);
   END IF;
 END $$;
 
@@ -25,7 +25,7 @@ DELETE FROM auth.users WHERE id IN ('df1541c7-5f75-4c5e-a745-a6c1b2fd42be', 'b68
 
 DO $$
 BEGIN
-  IF current_setting('nous.demo_reenable_trigger', true) = 'on' THEN
+  IF current_setting('root.demo_reenable_trigger', true) = 'on' THEN
     EXECUTE 'ALTER TABLE public.observations ENABLE TRIGGER observations_immutable';
   END IF;
 END $$;

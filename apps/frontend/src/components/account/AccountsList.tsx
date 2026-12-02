@@ -1,12 +1,14 @@
-import { useState, useMemo, useRef, useEffect } from "react";
+import { useState, useMemo, useRef, useEffect, useCallback } from "react";
+import { OwnerPicker } from "@/components/table/OwnerPicker";
+import { MemberAvatar } from "@/components/ui/member-avatar";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Search, X, MoreHorizontal, Check, MapPin, Network } from "lucide-react";
-import { FilterMenu } from "@/components/ui/filter-menu";
+import { Search, X, MoreHorizontal, Check } from "lucide-react";
 import { PageToolbar } from "@/components/ui/page-top-bar";
 import { ViewTabs } from "@/components/ui/view-tabs";
-import { OwnerFilter, UNASSIGNED, avatarTint, initialsOf, type Person } from "@/components/ui/owner-filter";
+import { UNASSIGNED, avatarTint, initialsOf, type Person } from "@/components/ui/owner-filter";
 import { DataTable, type Column } from "@/components/ui/data-table";
+import { ShareSelectionBar } from "@/components/ShareSelectionBar";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Button } from "@/components/ui/button";
 import { AccountTile, OwnerAvatar } from "@/components/pipeline/DealBits";
@@ -15,13 +17,10 @@ import { RowMenu } from "@/components/RowMenu";
 import { accountPath, dealPath as recordDealPath, recordNavState, uniquePaths } from "@/components/record/listOrder";
 import { money, when } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { LocationFilter } from "@/components/LocationFilter";
 import { useInApiShell } from "@/components/shell/ApiTopBar";
-import { ToolbarFilter } from "@/components/ui/toolbar-filter";
 import { useResolvedAvatar } from "@/components/EntityAvatar";
 import { useAuth } from "@/contexts/AuthContext";
-import { usePlan } from "@/hooks/usePlan";
-import { isApiTier } from "@/config/plans";
+import { toast } from "sonner";
 import { buildCompanies, stageColor, mapContact, type ContactInfo } from "@/components/mind/entities";
 import { tierFromScore, TIER_UI, relTime } from "@/components/mind/shared";
 import { stageLabel, normalizeStage } from "@/config/pipeline";
@@ -35,6 +34,19 @@ import { buildStageChips, sameStageLabel, type WsStage as StripStage } from "@/l
 import { faviconUrl } from "@/lib/externalImages";
 import { signalTag, type LatestSignal } from "@/lib/signalTags";
 import { cloud } from "@/lib/cloud";
+import { useFields, useFieldValues } from "@/hooks/useFields";
+import { AddFieldDialog, ColumnPicker, useCustomFieldColumns, useHiddenColumns } from "@/components/table/RecordColumns";
+import { EditableCell } from "@/components/table/EditableCell";
+import { HeaderLabel } from "@/components/table/fieldIcons";
+import { Building2, Calendar, DollarSign, Gauge, Globe, Handshake, Radio, Tag, User, Users } from "lucide-react";
+import { FilterButton, FilterChips, SelectedBar, selectionOutcome, useRecordFilters, type FilterField } from "@/components/table/RecordFilter";
+import { canActOn } from "@/lib/selectionActions";
+import { ViewPicker } from "@/components/table/SavedViews";
+import { ImportAccountsButton } from "@/components/account/ImportAccounts";
+import { useListViews } from "@/hooks/useSavedViews";
+import { applyFilters, type FieldType } from "@/lib/fieldsModel";
+import { appLocale } from "@/i18n/languages";
+import { useT } from "@/i18n";
 
 // A stage the workspace defined for itself — pulled from their CRM on connect, or agreed
 // with the agent in chat, and stored in workspace_stages.
@@ -169,8 +181,9 @@ function IcpScore({ score }: { score: number | null | undefined }) {
 
 // The tier in words. The ICP column beside it already draws the score as a bar, so no second mark.
 function TierMark({ score }: { score: number | null | undefined }) {
+  const tr = useT();
   const t = tierFromScore(score);
-  if (!t) return <span className="text-[12px] text-muted-foreground/60">Not scored</span>;
+  if (!t) return <span className="text-[12px] text-muted-foreground/60">{tr("records.accounts.notScored")}</span>;
   return (
     <span title={TIER_UI[t].play} className={cn("text-[12.5px]", t === "not_icp" ? "text-muted-foreground/60" : "text-ink-2")}>
       {TIER_UI[t].label}
@@ -244,20 +257,25 @@ function useDebounced<T>(value: T, ms: number): T {
 const shortDay = (iso: string | null) => {
   if (!iso) return null;
   const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? null : d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: d.getFullYear() === new Date().getFullYear() ? undefined : "numeric" });
+  return Number.isNaN(d.getTime()) ? null : d.toLocaleDateString(appLocale("en-US"), { month: "short", day: "numeric", year: d.getFullYear() === new Date().getFullYear() ? undefined : "numeric" });
 };
 
 // Accounts — the companies list, the sibling of the People list, plus the two deal views an
 // account travels through: Sales Pipeline (its open deals) and Handoff (its won deals). The
 // chips are the same chips as before; only what the second and third show changed (GET-267).
 type AccountsView = "accounts" | "sales_pipeline" | "handoff" | "customer_success";
-export default function AccountsList({ onOpen, only, defaultView = "accounts" }: {
+export default function AccountsList({ onOpen, only, defaultView = "accounts", personal = false, company = false }: {
+  /** Company Brain's list: in the CRM, or shared (GET-1139). */
+  company?: boolean;
+  /** Home's list (GET-1137): who you deal with, without deals, pipeline or ICP. */
+  personal?: boolean;
   /** `order`: the record paths as the list shows them, for the record's previous / next (GET-650). */
   onOpen: (companyId: string, name?: string, order?: string[]) => void;
   /** Restrict the view chips (the redesign gives Pipeline and Customers their own pages). */
   only?: AccountsView[];
   defaultView?: AccountsView;
 }) {
+  const tr = useT();
   const navigate = useNavigate();
   // A deal opens as its page only on the workspace plans on Cloud; elsewhere its account (GET-1008).
   const dealPages = useDealPages();
@@ -270,12 +288,9 @@ export default function AccountsList({ onOpen, only, defaultView = "accounts" }:
   const [q, setQ] = useState("");
   // The chip lives in the URL, so Back from a deal returns to the Sales Pipeline, not Accounts.
   const [params, setParams] = useSearchParams();
-  // The API plan sells the graph and the pipeline on it, not the lifecycle after the sale:
-  // Handoff and Customer success are the operated surfaces, and on API they were two chips
-  // reading 0 next to the two that matter.
-  const { plan } = usePlan();
-  const api = isApiTier(plan);
-  const planViews: AccountsView[] = api ? ["accounts", "sales_pipeline"] : ["accounts", "sales_pipeline", "handoff", "customer_success"];
+  // One plan (GET-1446): Accounts and the Sales Pipeline. The Handoff and Customer success views
+  // were the old operated plan's and no longer open.
+  const planViews: AccountsView[] = ["accounts", "sales_pipeline"];
   const VIEWS: string[] = only ? planViews.filter((v) => only.includes(v)) : planViews;
   const home: AccountsView = VIEWS.includes(defaultView) ? defaultView : (VIEWS[0] as AccountsView) ?? "accounts";
   // A URL naming a view this page does not have falls back to its default rather than
@@ -306,7 +321,7 @@ export default function AccountsList({ onOpen, only, defaultView = "accounts" }:
   // Which market this list is showing. Remembered per workspace, so a reload keeps the filter the
   // user set — "undefined" means "not chosen here yet", and the server then applies the workspace's
   // own focus (e.g. one country). An explicit "all" is a choice and is remembered like any other.
-  const countryKey = `nous.accounts.country.${workspaceId}`;
+  const countryKey = `root.accounts.country.${workspaceId}`;
   const [country, setCountry] = useState<string | undefined>(() => {
     try { return localStorage.getItem(countryKey) ?? undefined; } catch { return undefined; }
   });
@@ -339,7 +354,7 @@ export default function AccountsList({ onOpen, only, defaultView = "accounts" }:
   const clearScope = () => { if (!accountScope) return; const next = new URLSearchParams(params); next.delete(accountScope.param); setParams(next, { replace: true }); setPages(1); };
   // Network accounts (someone we know, not a deal) are hidden by default; the filter can show them (GET-1019).
   // Remembered per workspace, like the market (GET-1020).
-  const networkKey = `nous.accounts.network.${workspaceId}`;
+  const networkKey = `root.accounts.network.${workspaceId}`;
   const [showNetwork, setShowNetworkState] = useState<boolean>(() => {
     try { return localStorage.getItem(networkKey) === "show"; } catch { return false; }
   });
@@ -351,12 +366,13 @@ export default function AccountsList({ onOpen, only, defaultView = "accounts" }:
     try { if (on) localStorage.setItem(networkKey, "show"); else localStorage.removeItem(networkKey); } catch { /* a filter that forgets is still a filter */ }
   };
   const { data: companiesPage, isPending: loadingCo } = useQuery<{ companies: any[]; total: number; applied: string | null; countries: { country: string; accounts: number }[]; scope: { id: string; name: string } | null }>({
-    queryKey: ["companies-list", workspaceId, debouncedQ, pages, country ?? "__ws_default__", mineOnly ? "mine" : "all", scopeId, showNetwork ? "network" : ""],
+    queryKey: ["companies-list", workspaceId, company ? "company" : "", debouncedQ, pages, country ?? "__ws_default__", mineOnly ? "mine" : "all", scopeId, showNetwork ? "network" : ""],
     enabled: !!token && !!workspaceId,
     placeholderData: (prev) => prev,
     queryFn: async () => {
       const url = `${apiUrl}/api/companies/list?workspaceId=${workspaceId}&limit=${PAGE * pages}`
         + (debouncedQ ? `&q=${encodeURIComponent(debouncedQ)}` : "")
+        + (company ? "&space=company" : "")
         + (showNetwork ? "&network=show" : "")
         + (scopeId && accountScope ? `&${accountScope.param}=${encodeURIComponent(scopeId)}` : (mineOnly ? "&scope=mine" : "") + (country ? `&country=${encodeURIComponent(country)}` : ""));
       const r = await fetch(url, { headers: auth });
@@ -379,7 +395,7 @@ export default function AccountsList({ onOpen, only, defaultView = "accounts" }:
       const accounts = [];
       for (let i = 0; i < rawCompanies.length; i += 200) {
         const res = await fetch(`${apiUrl}/api/account-overview?workspaceId=${encodeURIComponent(workspaceId)}`, { method: 'POST', headers: { ...auth, 'Content-Type': 'application/json' }, body: JSON.stringify({ ids: rawCompanies.slice(i, i + 200).map(c => c.id) }) });
-        if (!res.ok) throw new Error('Could not load account signals.');
+        if (!res.ok) throw new Error(tr("records.accounts.couldNotLoadSignals"));
         accounts.push(...(await res.json()).accounts);
       }
       return { accounts };
@@ -399,12 +415,12 @@ export default function AccountsList({ onOpen, only, defaultView = "accounts" }:
   // plus the CRM's id for the workspace's primary pipeline (null = unknown, so nothing is marked).
   // Empty for a workspace with no CRM deals, which then lists its accounts' implied deals.
   const { data: dealsData, isPending: loadingDeals } = useQuery<{ deals: WorkspaceDeal[]; primary_pipeline_ref: string | null; customers: number | null }>({
-    queryKey: ["workspace-deals", workspaceId, country ?? "__ws_default__"],
+    queryKey: ["workspace-deals", workspaceId, company ? "company" : "", country ?? "__ws_default__"],
     enabled: !!token && !!workspaceId,
     staleTime: 60_000,
     queryFn: async () => {
       const r = await fetch(`${apiUrl}/api/companies/deals?workspaceId=${workspaceId}&status=all`
-        + (country ? `&country=${encodeURIComponent(country)}` : ""), { headers: auth });
+        + (company ? "&space=company" : "") + (country ? `&country=${encodeURIComponent(country)}` : ""), { headers: auth });
       const d = r.ok ? await r.json() : {};
       return {
         deals: Array.isArray(d.deals) ? d.deals : [],
@@ -490,11 +506,15 @@ export default function AccountsList({ onOpen, only, defaultView = "accounts" }:
   // What the CRM says about each account beyond the substrate: whether it is a customer, what it
   // pays a month, and who owns it. All three are newer fields on /list, so an older server sends
   // none of them and every control that reads them stays out of the way.
-  const metaById = useMemo(() => new Map<string, { status: string | null; mrr: number | null; owner: string | null }>(
+  const metaById = useMemo(() => new Map<string, { status: string | null; mrr: number | null; owner: string | null; ownerId: string | null; ownerAvatar: string | null }>(
     (rawCompanies as any[]).map((r) => [r.id, {
       status: typeof r.customer_status === "string" ? r.customer_status : null,
       mrr: r.mrr == null || Number.isNaN(Number(r.mrr)) ? null : Number(r.mrr),
       owner: typeof r.owner_name === "string" && r.owner_name.trim() ? r.owner_name.trim() : null,
+      // Who that owner is and their stored picture (a photo or "character:..."), so the column
+      // shows their own face, not a guess from the name (GET-1209).
+      ownerId: typeof r.owner_user_id === "string" ? r.owner_user_id : null,
+      ownerAvatar: typeof r.owner_avatar === "string" ? r.owner_avatar : null,
     }]),
   ), [rawCompanies]);
   const hasCustomerStatus = useMemo(() => (rawCompanies as any[]).some((r) => r && "customer_status" in r), [rawCompanies]);
@@ -506,13 +526,8 @@ export default function AccountsList({ onOpen, only, defaultView = "accounts" }:
   };
   // All / Prospects / Customers. In the URL like the view, so Back from an account keeps it.
   type Segment = "all" | "prospects" | "customers";
-  const segment: Segment = !api && hasCustomerStatus && (params.get("type") === "prospects" || params.get("type") === "customers")
-    ? (params.get("type") as Segment) : "all";
-  const setSegment = (s: Segment) => {
-    const next = new URLSearchParams(params);
-    if (s === "all") next.delete("type"); else next.set("type", s);
-    setParams(next, { replace: true });
-  };
+  // The Prospects / Customers split was the old operated plan's; one plan shows them all (GET-1446).
+  const segment = "all" as Segment;
 
   // The owner menu: the account owners on the accounts loaded so far, with how many each owns.
   // Kept from the last unscoped page, so "Assigned to me" does not empty the menu of everyone else.
@@ -528,13 +543,6 @@ export default function AccountsList({ onOpen, only, defaultView = "accounts" }:
     setOwnerCounts({ people: [...m.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])), unassigned });
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [companiesPage, mineOnly]);
-  const ownerPeople = useMemo<Person[]>(() => {
-    const mine = ownerCounts.people.find(([n]) => n.toLowerCase() === myName.toLowerCase());
-    return [
-      { id: meId, name: myName || "Me", count: mine?.[1] },
-      ...ownerCounts.people.filter(([n]) => n.toLowerCase() !== myName.toLowerCase()).map(([name, count]) => ({ id: name, name, count })),
-    ];
-  }, [ownerCounts, myName, meId]);
   const ownerMatch = (owner: string | null) => {
     if (owners.length === 0) return true;
     if (!owner) return owners.includes(UNASSIGNED);
@@ -551,14 +559,49 @@ export default function AccountsList({ onOpen, only, defaultView = "accounts" }:
     .sort((a, b) => (b.lastActivityAt ?? "").localeCompare(a.lastActivityAt ?? "")),
   // eslint-disable-next-line react-hooks/exhaustive-deps
   [withLifecycle, q, segment, metaById, owners, mineOnly]);
-  // The segment counts are over the accounts loaded so far (the list arrives a page at a time and
-  // the server does not count by status), so a page with more to load says so with a "+".
-  const segmentCounts = useMemo(() => {
-    let customers = 0;
-    for (const c of withLifecycle) if (isCustomer(c.id)) customers++;
-    return { all: accountsTotal || withLifecycle.length, customers, prospects: withLifecycle.length - customers };
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [withLifecycle, metaById, accountsTotal]);
+  // ── Fields (GET-1113): the workspace's own fields as columns, edited in place, and the columns a
+  // person hid. Values are read for the rows on screen only.
+  const fieldsState = useFields();
+  const companyFields = fieldsState.data?.objects.company ?? [];
+  const accountIds = useMemo(() => accountRows.map((c) => c.id), [accountRows]);
+  const fieldValues = useFieldValues(accountIds, companyFields.some((f) => !f.standard));
+  const accountIdOf = useCallback((c: { id: string }) => c.id, []);
+  const customAccountColumns = useCustomFieldColumns<(typeof accountRows)[number]>({ fields: companyFields, values: fieldValues.data, idOf: accountIdOf });
+  // What the list calls its rows (GET-1357): Companies on the personal list, Organizations in
+  // Relationships (?space=company), Accounts only where neither is set.
+  const L = personal ? {
+    title: "records.accounts.companies", all: "records.accounts.allCompanies", search: "records.accounts.searchCompanies",
+    noMatch: "records.accounts.noCompaniesMatch", noActive: "records.accounts.noActiveCompanies",
+    showsOnce: "records.accounts.showsOnceDealCompany", showingOf: "records.accounts.showingOfCompanies", counted: "records.accounts.countedSoFarCompanies",
+  } as const : company ? {
+    title: "records.accounts.organizations", all: "records.accounts.allOrganizations", search: "records.accounts.searchOrganizations",
+    noMatch: "records.accounts.noOrganizationsMatch", noActive: "records.accounts.noActiveOrganizations",
+    showsOnce: "records.accounts.showsOnceDealOrganization", showingOf: "records.accounts.showingOfOrganizations", counted: "records.accounts.countedSoFarOrganizations",
+  } as const : {
+    title: "records.accounts.accounts", all: "records.accounts.allAccounts", search: "records.accounts.searchAccounts",
+    noMatch: "records.accounts.noAccountsMatch", noActive: "records.accounts.noActiveAccounts",
+    showsOnce: "records.accounts.showsOnceDeal", showingOf: "records.accounts.showingOfAccounts", counted: "records.accounts.countedSoFar",
+  } as const;
+
+  const [hiddenAccountCols, toggleAccountCol, replaceAccountCols] = useHiddenColumns(`accounts.${personal ? "home" : company ? "company" : "all"}`, ["industry"]);
+  const [addingField, setAddingField] = useState(false);
+  const [accountFilters, setAccountFilters] = useRecordFilters(`accounts.${personal ? "home" : company ? "company" : "all"}`);
+  // Saved views (GET-1167), like Twenty's: the filters and the columns under a name, for the team or just you.
+  const accountViews = useListViews(`accounts.${personal ? "home" : company ? "company" : "all"}`, {
+    filters: accountFilters, setFilters: setAccountFilters, hidden: hiddenAccountCols, replaceHidden: replaceAccountCols, defaultHidden: ["industry"],
+  });
+  const [industryEdits, setIndustryEdits] = useState<Record<string, string | null>>({});
+  // An owner picked in the list shows at once, before the next read.
+  const [ownerEdits, setOwnerEdits] = useState<Record<string, string | null>>({});
+  const ownerOf = (id: string) => (id in ownerEdits ? ownerEdits[id] : metaById.get(id)?.owner ?? null);
+  const patchIndustry = useCallback(async (id: string, value: unknown) => {
+    const res = await fetch(`${apiUrl}/api/companies/${id}?workspaceId=${encodeURIComponent(workspaceId)}`, {
+      method: "PATCH", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ workspaceId, industry: value ?? null }),
+    });
+    if (!res.ok) throw new Error(res.status === 403 ? tr("records.accounts.viewOnly") : tr("records.accounts.couldNotSave"));
+    setIndustryEdits((prev) => ({ ...prev, [id]: (value as string | null) ?? null }));
+  }, [token, workspaceId]);
 
   // ── Deals ──
   const contactById = useMemo(() => new Map(contacts.map(c => [c.id, c])), [contacts]);
@@ -580,9 +623,9 @@ export default function AccountsList({ onOpen, only, defaultView = "accounts" }:
     return {
       key: d.id, dealId: d.id, companyId: d.company_id, companyName: d.company_name ?? co?.name ?? "—",
       companyDomain: d.company_domain ?? co?.domain ?? null, name: d.name, implied: false,
-      stageLabel: d.status === "won" ? (d.stage || "Closed Won")
-        : d.status === "lost" ? (d.stage || "Closed Lost")
-        : (d.stage || "Open"),
+      stageLabel: d.status === "won" ? (d.stage || tr("records.accounts.closedWon"))
+        : d.status === "lost" ? (d.stage || tr("records.accounts.closedLost"))
+        : (d.stage || tr("records.accounts.open")),
       stageColor: d.status === "won" ? WON_COLOR
         : d.status === "lost" ? LOST_COLOR
         : crmStageColor(d.stage),
@@ -600,10 +643,10 @@ export default function AccountsList({ onOpen, only, defaultView = "accounts" }:
     };
   };
   const fromAccount = (c: (typeof withLifecycle)[number], won: boolean): DealRow => {
-    const sd = won ? { label: "Closed Won", color: WON_COLOR } : stageDisplay("sales_pipeline", c.sub, stageLabel(c.stage), c.stage, activeLadder);
+    const sd = won ? { label: tr("records.accounts.closedWon"), color: WON_COLOR } : stageDisplay("sales_pipeline", c.sub, stageLabel(c.stage), c.stage, activeLadder);
     return {
       key: `account:${c.id}`, dealId: "account", companyId: c.id, companyName: c.name, companyDomain: c.domain ?? null,
-      name: `${c.name} deal`, implied: true, stageLabel: sd.label, stageColor: sd.color,
+      name: tr("records.accounts.dealOf", { name: c.name || c.domain || tr("records.accounts.unnamedAccount") }), implied: true, stageLabel: sd.label, stageColor: sd.color,
       value: c.dealValue, closeDate: null, people: c.contacts ?? [], peopleTotal: c.contactCount ?? (c.contacts?.length ?? 0),
       lastActivityAt: c.lastActivityAt,
       // An implied deal is an account with no CRM deal behind it. There is no close date to pass
@@ -727,9 +770,68 @@ export default function AccountsList({ onOpen, only, defaultView = "accounts" }:
     queryClient.invalidateQueries({ queryKey: ["companies-list", workspaceId] });
     queryClient.invalidateQueries({ queryKey: ["account-overview", workspaceId] });
   };
+  const shareAccount = async (companyId: string, on: boolean) => {
+    await post(companyId, "share", { shared: on });
+    queryClient.invalidateQueries({ queryKey: ["companies-list", workspaceId] });
+    queryClient.invalidateQueries({ queryKey: ["contacts"] });
+  };
+  // A selection on Home's list, shared or taken back in one call (GET-1143). An account takes its
+  // people you can see with it.
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [sharing, setSharing] = useState(false);
+  const shareSelection = async (on: boolean) => {
+    const ids = [...picked];
+    if (!ids.length) return;
+    setSharing(true);
+    await fetch(`${apiUrl}/api/companies/share`, {
+      method: "POST", headers: { ...auth, "Content-Type": "application/json" },
+      body: JSON.stringify({ workspaceId, ids, shared: on }),
+    }).catch(() => {});
+    setPicked(new Set());
+    setSharing(false);
+    queryClient.invalidateQueries({ queryKey: ["companies-list", workspaceId] });
+    queryClient.invalidateQueries({ queryKey: ["contacts"] });
+  };
   const deleteCompany = async (companyId: string) => {
+    const res = await fetch(`${apiUrl}/api/companies/${companyId}?workspaceId=${workspaceId}`, { method: "DELETE", headers: auth }).catch(() => null);
+    // Refused (not yours, GET-1233) or failed: say so, and keep the row.
+    if (!res?.ok) {
+      const e = await res?.json().catch(() => ({})) ?? {};
+      toast.error(e.error === "not_yours" ? tr("records.selection.notYours", { count: 1 }) : tr("records.selection.failed"));
+      return;
+    }
     queryClient.setQueryData(["companies-list", workspaceId], (prev: any[] = []) => prev.filter((c) => c.id !== companyId));
-    await fetch(`${apiUrl}/api/companies/${companyId}?workspaceId=${workspaceId}`, { method: "DELETE", headers: auth }).catch(() => {});
+  };
+
+  // Company Brain's selection (GET-1233): take back what is yours, or delete it. The server says
+  // per account what it did; the buttons are greyed out ahead of it when the selection isn't yours.
+  const myUserId = (userData as { user?: { id?: string } } | null)?.user?.id ?? null;
+  const myRole = String((userData as { workspace_role?: string } | null)?.workspace_role ?? "").toLowerCase();
+  const isWsAdmin = !!(userData as { is_founder?: boolean } | null)?.is_founder || ["founder", "owner", "admin"].includes(myRole);
+  const ownersOfAccount = (id: string) => { const o = metaById.get(id)?.ownerId; return o ? [o] : []; };
+  const pickedIds = [...picked];
+  const canTakeBack = canActOn(pickedIds, ownersOfAccount, myUserId, isWsAdmin, "takeBack");
+  const canDelete = canActOn(pickedIds, ownersOfAccount, myUserId, isWsAdmin, "delete");
+  const [acting, setActing] = useState(false);
+  const runOnSelection = async (path: string, body: Record<string, unknown>, verb: "takenBack" | "deleted") => {
+    if (!pickedIds.length) return;
+    setActing(true);
+    try {
+      const res = await fetch(`${apiUrl}${path}`, {
+        method: "POST", headers: { ...auth, "Content-Type": "application/json" },
+        body: JSON.stringify({ workspaceId, ids: pickedIds, ...body }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !Array.isArray(data.results)) { toast.error(tr("records.selection.failed")); return; }
+      const line = selectionOutcome(tr, verb, data.results);
+      if (data.results.every((r: { ok?: boolean }) => r.ok)) toast.success(line); else toast.warning(line);
+      setPicked(new Set());
+      queryClient.invalidateQueries({ queryKey: ["companies-list", workspaceId] });
+      queryClient.invalidateQueries({ queryKey: ["account-overview", workspaceId] });
+      queryClient.invalidateQueries({ queryKey: ["contacts"] });
+    } catch {
+      toast.error(tr("records.selection.failed"));
+    } finally { setActing(false); }
   };
 
   const HdrCell = ({ label, w }: { label: string; w: number }) => (
@@ -809,9 +911,9 @@ export default function AccountsList({ onOpen, only, defaultView = "accounts" }:
   }, [csData, q, csBucket, expansionSet, riskSet]);
 
   const CS_BUCKETS: { key: CsBucket; label: string; count: (c: CsPayload | undefined) => number | null }[] = [
-    { key: "active",    label: "Active customers",       count: c => c?.counts.active ?? null },
-    { key: "expansion", label: "Expansion opportunities", count: c => c?.counts.expansion ?? null },
-    { key: "at_risk",   label: "At risk",                 count: c => c?.counts.atRisk ?? null },
+    { key: "active",    label: tr("records.accounts.activeCustomers"),       count: c => c?.counts.active ?? null },
+    { key: "expansion", label: tr("records.accounts.expansionOpportunities"), count: c => c?.counts.expansion ?? null },
+    { key: "at_risk",   label: tr("records.accounts.atRisk"),                 count: c => c?.counts.atRisk ?? null },
   ];
 
   // Saying no. Scoped per product, so turning down one suggestion never silences the others —
@@ -832,13 +934,13 @@ export default function AccountsList({ onOpen, only, defaultView = "accounts" }:
 
   // The same chips as before, in the same style; Sales Pipeline and Handoff now list deals.
   const filterChips: { key: string; label: string; color?: string; count: number | null }[] = [
-    { key: "accounts", label: "Accounts", count: accountsTotal || withLifecycle.length },
-    { key: "sales_pipeline", label: phaseLabelOf("sales_pipeline") ?? "Pipeline", color: LIFECYCLE_COLOR.sales_pipeline, count: scopedPipelineRows.length },
+    { key: "accounts", label: tr(L.title), count: accountsTotal || withLifecycle.length },
+    { key: "sales_pipeline", label: phaseLabelOf("sales_pipeline") ?? tr("records.accounts.pipeline"), color: LIFECYCLE_COLOR.sales_pipeline, count: scopedPipelineRows.length },
     { key: "handoff", label: phaseLabelOf("handoff") ?? LIFECYCLE_LABEL.handoff, color: LIFECYCLE_COLOR.handoff, count: handoffRows.length },
     // The count comes from the deals payload, which is always loaded; the tab's own (expensive)
     // payload stays lazy. Once it HAS been opened its filtered length wins, so the number agrees
     // with the rows on screen when a search or state filter is on.
-    { key: "customer_success", label: "Customer success", color: LIFECYCLE_COLOR.active_customer,
+    { key: "customer_success", label: tr("records.accounts.customerSuccess"), color: LIFECYCLE_COLOR.active_customer,
       count: csData ? csRows.length : (dealsData?.customers ?? null) },
   ].filter((c) => VIEWS.includes(c.key));
   const openDeal = (r: DealRow) => {
@@ -857,7 +959,7 @@ export default function AccountsList({ onOpen, only, defaultView = "accounts" }:
   const plainPage = segment === "all" && (owners.length === 0 || mineOnly);
   const workspaceAccountColumns: Column<AccountRow>[] = [
     {
-      key: "company", header: "Company", width: "24%",
+      key: "company", header: tr("records.accounts.company"), width: "24%",
       cell: (c) => {
         const meta = metaById.get(c.id);
         return (
@@ -866,17 +968,16 @@ export default function AccountsList({ onOpen, only, defaultView = "accounts" }:
             <AccountTile name={c.name} domain={c.domain ?? null} />
             {/* The palette's row: the name at 13px regular, what it is in the quiet tone on the same line. */}
             <span className="flex min-w-0 items-baseline gap-2">
-              <span className="truncate text-foreground">{c.name}</span>
+              <span className="truncate font-medium text-foreground">{c.name?.trim() || c.domain}</span>
               {isPersonal(c.id) && (
-                <span title="Someone you know, not a deal" className="flex-shrink-0 text-[11.5px] text-ink-2">Network</span>
+                <span title={tr("records.accounts.networkHint")} className="flex-shrink-0 text-[11.5px] text-ink-2">{tr("records.accounts.network")}</span>
               )}
               {segment === "all" && meta?.status === "client" && (
-                <span className="flex-shrink-0 text-[11.5px] text-ink-2">Customer</span>
+                <span className="flex-shrink-0 text-[11.5px] text-ink-2">{tr("records.accounts.customer")}</span>
               )}
               {meta?.status === "cancelled" && (
-                <span title="A customer who cancelled" className="flex-shrink-0 text-[11.5px] text-muted-foreground/70">Cancelled</span>
+                <span title={tr("records.accounts.cancelledHint")} className="flex-shrink-0 text-[11.5px] text-muted-foreground/70">{tr("records.accounts.cancelled")}</span>
               )}
-              {c.domain && <span className="min-w-0 truncate text-[11.5px] text-muted-foreground/60">{c.domain}</span>}
             </span>
           </span>
           </RecordPreview>
@@ -884,89 +985,170 @@ export default function AccountsList({ onOpen, only, defaultView = "accounts" }:
       },
     },
     {
-      key: "people", header: "People",
+      key: "people", header: tr("records.accounts.people"),
       cell: (c) => <PeopleStack contacts={c.contacts ?? []} total={c.contactCount ?? (c.contacts?.length ?? 0)} onOpenPerson={(id) => navigate(`/contacts/${id}`)} />,
     },
-    { key: "icp", header: "ICP", cell: (c) => <IcpScore score={c.icpScore} /> },
-    { key: "tier", header: "Tier", cell: (c) => <TierMark score={c.icpScore} /> },
+    { key: "icp", header: tr("records.accounts.icp"), cell: (c) => <IcpScore score={c.icpScore} /> },
+    { key: "tier", header: tr("records.accounts.tier"), cell: (c) => <TierMark score={c.icpScore} /> },
     {
-      key: "open", header: "Open deals", align: "right",
-      cell: (c) => { const pl = pipelineByCompany.get(c.id); return pl?.count ? pl.count.toLocaleString() : dash; },
+      key: "open", header: tr("records.accounts.openDeals"), align: "right",
+      cell: (c) => { const pl = pipelineByCompany.get(c.id); return pl?.count ? pl.count.toLocaleString(appLocale()) : dash; },
     },
     {
-      key: "pipeline", header: "Pipeline", align: "right",
+      key: "pipeline", header: tr("records.accounts.pipeline"), align: "right",
       cell: (c) => { const pl = pipelineByCompany.get(c.id); return pl && pl.value > 0 && !isPersonal(c.id) ? money(pl.value) : dash; },
     },
     {
-      key: "won", header: "Closed revenue", align: "right",
+      key: "won", header: tr("records.accounts.closedRevenue"), align: "right",
       cell: (c) => {
         const won = wonByCompany.get(c.id);
         return won && won.value > 0
-          ? <span title={`${won.count} won deal${won.count === 1 ? "" : "s"}`}>{money(won.value)}</span>
-          : won?.count ? <span className="text-muted-foreground/70">{won.count} won</span> : dash;
+          ? <span title={tr("records.accounts.wonDeals", { count: won.count })}>{money(won.value)}</span>
+          : won?.count ? <span className="text-muted-foreground/70">{tr("records.accounts.wonCount", { count: won.count })}</span> : dash;
       },
     },
     // MRR is a customer's number; a prospect has none to show.
     ...(segment !== "prospects" ? [{
-      key: "mrr", header: "MRR", align: "right" as const,
+      key: "mrr", header: tr("records.accounts.mrr"), align: "right" as const,
       cell: (c: AccountRow) => { const m = metaById.get(c.id)?.mrr; return m != null && m > 0 ? money(m) : dash; },
     }] : []),
     {
-      key: "owner", header: "Owner",
+      key: "owner", header: tr("records.accounts.owner"),
       cell: (c) => {
         const o = metaById.get(c.id)?.owner;
         return o ? <span className="flex min-w-0 max-w-[150px] items-center gap-2" title={o}><OwnerAvatar name={o} /><span className="truncate text-ink-2">{o}</span></span> : dash;
       },
     },
     {
-      key: "activity", header: "Last activity",
+      key: "activity", header: tr("records.accounts.lastActivity"),
       cell: (c) => c.lastActivityAt ? <span className="text-[12px] text-muted-foreground/70">{when(c.lastActivityAt)}</span> : dash,
     },
     {
-      key: "menu", header: <span className="sr-only">Actions</span>, width: "44px", className: "pl-0 pr-3",
-      cell: (c) => <RowMenu onMarkClient={() => markClient(c.id)} onMarkPersonal={() => markPersonal(c.id)} onDelete={() => deleteCompany(c.id)} />,
+      key: "menu", header: <span className="sr-only">{tr("records.accounts.actions")}</span>, width: "44px", className: "pl-0 pr-3",
+      cell: (c) => {
+        // Company Brain is read-only (GET-1087): what is in it is managed where it came from.
+        if (company) return null;
+        const raw = personal ? rawCompanies.find((x) => x.id === c.id) : null;
+        return <RowMenu share={raw ? { shared: raw.is_shared === true, inCrm: raw.in_crm === true, onChange: (on) => shareAccount(c.id, on) } : undefined}
+          onMarkClient={() => markClient(c.id)} onMarkPersonal={() => markPersonal(c.id)} onDelete={() => deleteCompany(c.id)} />;
+      },
     },
   ];
 
   const col = (key: string) => workspaceAccountColumns.find(c => c.key === key)!;
-  const dealsColumn: Column<AccountRow> = { key: 'deals', header: 'Deals', cell: c => {
+  const dealsColumn: Column<AccountRow> = { key: 'deals', header: tr("records.accounts.deals"), cell: c => {
     const total = overviewById.get(c.id)?.deal_count;
-    if (total === undefined) return accountOverview.error ? 'Unavailable' : accountOverview.isLoading ? '…' : dash;
+    if (total === undefined) return accountOverview.error ? tr("records.accounts.unavailable") : accountOverview.isLoading ? '…' : dash;
     if (isPersonal(c.id)) return dash;
-    // Workspace shows how many are still open beside the total; the API plan, the total alone.
-    const open = api ? 0 : (pipelineByCompany.get(c.id)?.count ?? 0);
-    return total ? <span className="tabular-nums">{total}{open ? <span className="text-muted-foreground"> · {open} open</span> : null}</span> : dash;
+    return total ? <span className="tabular-nums">{total}</span> : dash;
   } };
   // The latest signal (GET-894): a tinted pill for the kind, then what was said; the full line on hover.
-  const signalColumn: Column<AccountRow> = { key: 'signal', header: 'Latest signal', cell: c => {
+  const signalColumn: Column<AccountRow> = { key: 'signal', header: tr("records.accounts.latestSignal"), cell: c => {
     const signal = overviewById.get(c.id)?.latest_signal;
-    if (!signal) return accountOverview.error ? <span className="text-[11px] text-risk">Unavailable</span> : accountOverview.isLoading ? '…' : dash;
+    if (!signal) return accountOverview.error ? <span className="text-[11px] text-risk">{tr("records.accounts.unavailable")}</span> : accountOverview.isLoading ? '…' : dash;
     const tag = signalTag(signal);
     return <span className="flex max-w-[340px] items-center gap-1.5 text-[12px]" title={tag.tooltip}>
       <span className={`shrink-0 whitespace-nowrap rounded-full px-1.5 py-px text-[11px] font-medium ${tag.className}`}>{tag.label}</span>
       {tag.text && <span className="min-w-0 truncate text-ink-2">{tag.text}</span>}
     </span>;
   } };
-  const accountColumns: Column<AccountRow>[] = api ? [
-    col('company'), { ...col('people'), header: 'Contacts' }, dealsColumn, signalColumn,
-    { ...col('activity'), header: 'Last activity' }, col('icp'),
+  // The website as a chip that opens the site (GET-1113).
+  const websiteColumn: Column<AccountRow> = { key: 'website', header: tr("records.accounts.website"), width: '170px', className: 'max-w-[170px]', cell: c => c.domain ? (
+    <EditableCell field={{ type: 'url', label: tr("records.accounts.website") }} value={c.domain} copyText={`https://${c.domain}`}>
+      <a href={`https://${c.domain}`} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()}
+        title={tr("records.accounts.openNamed", { name: c.domain })}
+        className="inline-flex h-6 max-w-full items-center gap-1.5 text-[13px] text-link underline-offset-2 hover:underline">
+        {faviconUrl(c.domain) ? <img src={faviconUrl(c.domain)!} alt="" className="h-3.5 w-3.5 flex-shrink-0 rounded-sm" loading="lazy" /> : <Globe className="h-3.5 w-3.5 flex-shrink-0 text-muted-foreground" />}
+        <span className="truncate">{c.domain}</span>
+      </a>
+    </EditableCell>
+  ) : dash };
+  // Click to change who owns it (GET-1174), not to open the account.
+  const ownerColumn: Column<AccountRow> = { ...col('owner'), header: tr("records.accounts.accountOwner"), cell: c => {
+    const name = ownerOf(c.id);
+    const edited = c.id in ownerEdits;
+    const meta = metaById.get(c.id);
+    return (
+      <OwnerPicker accountId={c.id} current={name} onChanged={(m) => setOwnerEdits((e) => ({ ...e, [c.id]: m?.name ?? null }))}>
+        {name ? <span className="flex min-w-0 items-center gap-1.5"><MemberAvatar name={name} id={edited ? null : meta?.ownerId} src={edited ? null : meta?.ownerAvatar} size={18} /><span className="truncate text-foreground/85">{name}</span></span> : dash}
+      </OwnerPicker>
+    );
+  } };
+  // No Account owner and no ICP column (GET-1258): the owner is the person looking at their own
+  // records, and the score is not something a rep works the list by. ownerColumn stays defined for
+  // when a team needs it back.
+  void ownerColumn;
+  const accountColumns: Column<AccountRow>[] = personal ? [
+    col('company'), websiteColumn, { ...col('people'), header: tr("records.accounts.contacts") }, signalColumn, col('activity'), col('menu'),
   ] : [
-    // Workspace (GET-864): the API plan's columns plus what sales works from, Pipeline and Owner.
-    // Tier is the ICP bar's colour already; Closed revenue and MRR belong to the Customers tab.
-    col('company'), { ...col('people'), header: 'Contacts' }, dealsColumn, signalColumn,
-    col('pipeline'), col('owner'), col('activity'), col('icp'),
-    ...(segment === 'customers' ? [col('won'), col('mrr')] : []),
-    col('menu'),
+    col('company'), websiteColumn, { ...col('people'), header: tr("records.accounts.contacts") }, dealsColumn, signalColumn,
+    { ...col('activity'), header: tr("records.accounts.lastActivity") },
   ];
 
-  const segmentOptions = ([["all", "All"], ["prospects", "Prospects"], ["customers", "Customers"]] as const).map(([k, label]) => {
-    const n = segmentCounts[k];
-    const more = k !== "all" && hasMore;
-    // Counted over the accounts loaded so far, so a page with more to load says so with a "+".
-    return more
-      ? { value: k, label: <>{label}<span className="font-normal tabular-nums text-muted-foreground" title="Counted over the accounts loaded so far">{n.toLocaleString()}+</span></> }
-      : { value: k, label, count: n };
+  // Records table (GET-1113): an icon on every header, a value the footer can count, the
+  // workspace's own fields after the standard ones, and the columns this person hid left out.
+  const ACCOUNT_COLUMN_META: Record<string, { label: string; icon?: typeof Building2; value?: (c: AccountRow) => unknown; numeric?: boolean; aggregate?: "count" }> = {
+    company: { label: tr("records.accounts.company"), icon: Building2, value: (c) => c.name, aggregate: "count" },
+    people: { label: tr("records.accounts.contacts"), icon: Users, value: (c) => c.contactCount ?? c.contacts?.length ?? 0, numeric: true },
+    deals: { label: tr("records.accounts.deals"), icon: Handshake, value: (c) => overviewById.get(c.id)?.deal_count, numeric: true },
+    signal: { label: tr("records.accounts.latestSignal"), icon: Radio, value: (c) => overviewById.get(c.id)?.latest_signal ? signalTag(overviewById.get(c.id)!.latest_signal!).label : null },
+    pipeline: { label: tr("records.accounts.pipeline"), icon: DollarSign, value: (c) => { const v = pipelineByCompany.get(c.id)?.value; return v && !isPersonal(c.id) ? v : null; }, numeric: true },
+    open: { label: tr("records.accounts.openDeals"), icon: Handshake, value: (c) => pipelineByCompany.get(c.id)?.count || null, numeric: true },
+    won: { label: tr("records.accounts.closedRevenue"), icon: DollarSign, value: (c) => wonByCompany.get(c.id)?.value || null, numeric: true },
+    mrr: { label: tr("records.accounts.mrr"), icon: DollarSign, value: (c) => metaById.get(c.id)?.mrr || null, numeric: true },
+    owner: { label: tr("records.accounts.accountOwner"), icon: User, value: (c) => ownerOf(c.id) },
+    website: { label: tr("records.accounts.website"), icon: Globe, value: (c) => c.domain ?? null },
+    activity: { label: tr("records.accounts.lastActivity"), icon: Calendar, value: (c) => c.lastActivityAt },
+    icp: { label: tr("records.accounts.icp"), icon: Gauge, value: (c) => c.icpScore, numeric: true },
+    tier: { label: tr("records.accounts.tier"), icon: Gauge, value: (c) => c.icpScore, numeric: true },
+    industry: { label: tr("records.accounts.industry"), icon: Tag, value: (c) => (c.id in industryEdits ? industryEdits[c.id] : (c as { industry?: string | null }).industry) ?? null },
+  };
+  const industryColumn: Column<AccountRow> = {
+    key: "industry", header: tr("records.accounts.industry"), width: "160px",
+    cell: (c) => (
+      <EditableCell field={{ type: "text", label: tr("records.accounts.industry") }}
+        value={c.id in industryEdits ? industryEdits[c.id] : (c as { industry?: string | null }).industry ?? null}
+        onSave={(v) => patchIndustry(c.id, v)} />
+    ),
+  };
+  const baseAccountColumns = view === "accounts"
+    // The workspace's own fields show only on the Relationships list (GET-1259), not on your own
+    // Companies at the top.
+    ? [...accountColumns.filter((c) => c.key !== "menu"), industryColumn, ...(personal ? [] : customAccountColumns), ...accountColumns.filter((c) => c.key === "menu")]
+    : accountColumns;
+  const decoratedAccountColumns: Column<AccountRow>[] = baseAccountColumns.map((c) => {
+    const m = ACCOUNT_COLUMN_META[c.key];
+    if (!m) return c;
+    const label = typeof c.header === "string" ? c.header : m.label;
+    return { ...c, header: <HeaderLabel icon={m.icon}>{label}</HeaderLabel>, value: m.value, numeric: m.numeric, aggregate: m.aggregate };
   });
+  const LOCKED_ACCOUNT_COLS = new Set(["company", "menu", "pick"]);
+  const pickableAccountColumns = decoratedAccountColumns
+    .filter((c) => !LOCKED_ACCOUNT_COLS.has(c.key))
+    .map((c) => ({ key: c.key, label: ACCOUNT_COLUMN_META[c.key]?.label ?? companyFields.find((f) => `field.${f.key}` === c.key)?.label ?? c.key }));
+  const shownAccountColumns = decoratedAccountColumns.filter((c) => LOCKED_ACCOUNT_COLS.has(c.key) || !hiddenAccountCols.has(c.key));
+  // Columns are not added from the list (GET-1258): fields are added in Settings › Data model.
+  const canAddField = false;
+  void fieldsState;
+  // Filter (GET-1113): any column, shown or hidden, by what its footer counts.
+  const ACCOUNT_FILTER_TYPE: Record<string, FieldType> = {
+    people: "number", deals: "number", pipeline: "currency", open: "number", won: "currency", mrr: "currency",
+    icp: "number", tier: "number", activity: "date",
+  };
+  const accountFilterFields: FilterField[] = decoratedAccountColumns.filter((c) => c.value && c.key !== "pick" && c.key !== "menu").map((c) => {
+    const custom = companyFields.find((f) => `field.${f.key}` === c.key);
+    return {
+      key: c.key,
+      label: ACCOUNT_COLUMN_META[c.key]?.label ?? custom?.label ?? c.key,
+      icon: ACCOUNT_COLUMN_META[c.key]?.icon,
+      type: custom?.type ?? ACCOUNT_FILTER_TYPE[c.key] ?? "text",
+      options: custom?.options,
+      hidden: hiddenAccountCols.has(c.key),
+    };
+  });
+  const accountValueOf = (key: string, row: AccountRow) => decoratedAccountColumns.find((c) => c.key === key)?.value?.(row);
+  const filteredAccountRows = applyFilters(accountRows, accountFilters, accountValueOf);
+
   const hasStrip = (view === "sales_pipeline" && (pipelineOptions.length > 1 || stageChips.length > 0)) || view === "customer_success";
 
   // The API plan's shared top bar (GET-621) carries the title; the network and location filters
@@ -976,18 +1158,14 @@ export default function AccountsList({ onOpen, only, defaultView = "accounts" }:
   return (
     <div className="flex h-full flex-col overflow-hidden bg-background">
       <PageToolbar>
+        {view === "accounts" && <ViewPicker icon={Building2} allLabel={tr(L.all)} count={accountsTotal} canShare {...accountViews} />}
         {/* One view is not a choice: on the workspace plan this page is the account list alone,
             so the view tabs only appear when there is a second view to switch to. */}
         {filterChips.length > 1 && (
-          <ViewTabs aria-label="Account views" value={view} onChange={(v) => setView(v)}
+          <ViewTabs aria-label={tr("records.accounts.accountViews")} value={view} onChange={(v) => setView(v)}
             options={filterChips.map((f) => ({ value: f.key, label: f.label, count: f.count ?? undefined }))} />
         )}
         {filterChips.length > 1 && view === "accounts" && hasCustomerStatus && <span aria-hidden className="mx-1 hidden h-4 w-px bg-border sm:block" />}
-        {/* Prospect or customer, from the CRM's own customer status. Hidden until the server
-            sends that status, because a filter that sorts everything into one bucket lies. */}
-        {!api && view === "accounts" && hasCustomerStatus && (
-          <ViewTabs<Segment> aria-label="Account type" value={segment} onChange={setSegment} options={segmentOptions} />
-        )}
         {scopeId && accountScope && (
           <span className="inline-flex h-7 max-w-[260px] items-center gap-1 rounded-lg border border-border bg-card pl-2.5 pr-1 text-[12px] text-foreground">
             <span className="truncate" title={accountScope.title}>{accountScope.chip(companiesPage?.scope?.name ?? "…")}</span>
@@ -1000,49 +1178,24 @@ export default function AccountsList({ onOpen, only, defaultView = "accounts" }:
         <label className="inline-flex h-7 w-full items-center gap-[7px] rounded-lg border border-border bg-card px-[9px] text-muted-foreground focus-within:border-foreground/30 sm:w-[200px]">
           <Search className="size-3.5 flex-shrink-0" />
           <input value={q} onChange={e => setQ(e.target.value)}
-            placeholder={view === "accounts" ? "Search accounts" : view === "customer_success" ? "Search customers" : "Search deals"}
-            aria-label={view === "accounts" ? "Search accounts" : view === "customer_success" ? "Search customers" : "Search deals"}
+            placeholder={view === "accounts" ? tr(L.search) : view === "customer_success" ? tr("records.accounts.searchCustomers") : tr("records.accounts.searchDeals")}
+            aria-label={view === "accounts" ? tr(L.search) : view === "customer_success" ? tr("records.accounts.searchCustomers") : tr("records.accounts.searchDeals")}
             className="h-full w-full min-w-0 bg-transparent text-[12.5px] text-foreground outline-none placeholder:text-muted-foreground" />
           {q && (
-            <button type="button" onClick={() => setQ("")} aria-label="Clear search" className="flex-shrink-0 hover:text-foreground">
+            <button type="button" onClick={() => setQ("")} aria-label={tr("records.accounts.clearSearch")} className="flex-shrink-0 hover:text-foreground">
               <X className="size-3.5" />
             </button>
           )}
         </label>
-        {inShell && !scopeId && (
-          <ToolbarFilter active={(appliedCountry ? 1 : 0) + (showNetwork ? 0 : 1)} className="w-[290px]">
-            <FilterMenu groups={[
-              {
-                key: "network", label: "Network", icon: Network, defaultValue: "shown",
-                options: [{ value: "hidden", label: "Hidden" }, { value: "shown", label: "Shown" }],
-                selected: [showNetwork ? "shown" : "hidden"],
-                onChange: ([v]) => { setShowNetwork(v === "shown"); setPages(1); },
-              },
-              {
-                key: "location", label: "Location", icon: MapPin, defaultValue: "all",
-                options: countryOptions.length ? [{ value: "all", label: "All locations" }, ...countryOptions.map((o) => ({ value: o.country, label: o.country, count: o.accounts }))] : [],
-                selected: [appliedCountry ?? "all"],
-                onChange: ([v]) => chooseCountry(v),
-              },
-            ]} />
-          </ToolbarFilter>
+        {view === "accounts" && <FilterButton fields={accountFilterFields} filters={accountFilters} onChange={setAccountFilters} />}
+        {view === "accounts" && (
+          <ColumnPicker columns={pickableAccountColumns} hidden={hiddenAccountCols} onToggle={toggleAccountCol}
+            onAddField={canAddField ? () => setAddingField(true) : undefined} />
         )}
-        {view === "accounts" && !scopeId && (
-          <OwnerFilter people={ownerPeople} meId={meId} value={owners} onChange={setOwners}
-            unassignedCount={ownerCounts.unassigned || undefined} />
-        )}
-        {/* Which market. Accounts, the pipeline tabs and the counts all follow it, and it
-            survives a reload. The focus country also keeps accounts whose country the CRM never
-            recorded — they are unrecorded, not foreign. */}
-        {!inShell && !scopeId && (
-          <select value={showNetwork ? "show" : "hide"} onChange={e => { setShowNetwork(e.target.value === "show"); setPages(1); }} aria-label="Network accounts"
-            className="h-7 rounded-lg border border-border bg-card px-2 text-[12.5px] font-medium text-foreground">
-            <option value="hide">Network hidden</option>
-            <option value="show">Network shown</option>
-          </select>
-        )}
-        {!inShell && !scopeId && <LocationFilter quiet applied={appliedCountry} options={countryOptions} onChange={chooseCountry} />}
+        {/* Import (GET-1190): the CRM or a CSV, on the company's accounts, for an admin. */}
+        {view === "accounts" && company && canAddField && <ImportAccountsButton onImported={() => void queryClient.invalidateQueries({ queryKey: ["companies-list", workspaceId] })} />}
       </PageToolbar>
+      {canAddField && <AddFieldDialog object="company" open={addingField} onOpenChange={setAddingField} />}
 
       {hasStrip && (
       <div className="flex-shrink-0 px-4 pt-2.5">
@@ -1052,7 +1205,7 @@ export default function AccountsList({ onOpen, only, defaultView = "accounts" }:
           <div className="flex items-center gap-1.5 overflow-x-auto pb-2 pl-0.5">
             {pipelineOptions.map((p) => (
               <button key={p.id} onClick={() => setPipelineId(p.id)} className={stripChip(pipelineId === p.id)}
-                title={p.is_primary ? "The workspace's own pipeline" : undefined}>
+                title={p.is_primary ? tr("records.accounts.ownPipeline") : undefined}>
                 {(p.name ?? p.id).trim()}
                 {/* Counted off the rows on screen, so the button agrees with its own strip. */}
                 <span className="tabular-nums text-muted-foreground/50"> {dealsByPipeline.get(p.id) ?? 0}</span>
@@ -1091,23 +1244,23 @@ export default function AccountsList({ onOpen, only, defaultView = "accounts" }:
               {csData && (
                 <span className="tabular-nums">
                   {csBucket === "expansion"
-                    ? `${fmtMoney(csData.totals.expansionValue)}/mo CRM-priced upside on these`
+                    ? tr("records.accounts.upside", { amount: fmtMoney(csData.totals.expansionValue) })
                     : csBucket === "at_risk"
-                    ? `${fmtMoney(csData.totals.atRiskMrr)}/mo at risk`
-                    : `${fmtMoney(csData.totals.mrr)}/mo recurring`}
+                    ? tr("records.accounts.atRiskAmount", { amount: fmtMoney(csData.totals.atRiskMrr) })
+                    : tr("records.accounts.recurring", { amount: fmtMoney(csData.totals.mrr) })}
                 </span>
               )}
               {/* Where the numbers come from. A CS lead will ask, and the honest answer changes
                   what they trust: before the health sync has run we are guessing from deals. */}
               {csData && !csData.healthReady && (
-                <span className="rounded bg-amber-500/10 px-1.5 py-0.5 text-amber-600">from deals only</span>
+                <span className="rounded bg-amber-500/10 px-1.5 py-0.5 text-amber-600">{tr("records.accounts.fromDealsOnly")}</span>
               )}
               {/* What reading the conversations actually bought. Without this the page looks the
                   same as any CRM view; with it, a number says how many of these rows exist only
                   because somebody's call got read. */}
               {csData?.minedReady && csData.fromConversation && csBucket !== "active" && (
                 <span className="rounded bg-muted px-1.5 py-0.5 tabular-nums">
-                  {csBucket === "expansion" ? csData.fromConversation.expansion : csData.fromConversation.atRisk} from conversations
+                  {tr("records.accounts.fromConversations", { count: csBucket === "expansion" ? csData.fromConversation.expansion : csData.fromConversation.atRisk })}
                 </span>
               )}
             </div>
@@ -1116,23 +1269,34 @@ export default function AccountsList({ onOpen, only, defaultView = "accounts" }:
       </div>
       )}
 
+      {view === "accounts" && <FilterChips fields={accountFilterFields} filters={accountFilters} onChange={setAccountFilters} />}
+      {view === "accounts" && !personal && picked.size > 0 && (
+        <SelectedBar count={picked.size} onClear={() => setPicked(new Set())} busy={acting}
+          takeBack={{ onRun: () => runOnSelection("/api/companies/share", { shared: false }, "takenBack"), disabledReason: canTakeBack ? null : tr("records.selection.onlyYours") }}
+          onDelete={{ onRun: () => runOnSelection("/api/companies/bulk-delete", {}, "deleted"), disabledReason: canDelete ? null : tr("records.selection.onlyYoursOrAdmin") }} />
+      )}
+      {view === "accounts" && personal && <ShareSelectionBar count={picked.size} busy={sharing} onShare={shareSelection} onClear={() => setPicked(new Set())} />}
       {view === "accounts" ? (
       <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">
         <DataTable
-          aria-label="Accounts"
-          columns={accountColumns}
-          rows={accountRows}
+          aria-label={tr(L.title)}
+          selection={{ selected: picked, onChange: setPicked, label: (c) => tr("records.accounts.selectNamed", { name: c.name }) }}
+          columns={shownAccountColumns}
+          grid
+          summaryId={`accounts.${personal ? "home" : company ? "company" : "all"}`}
+          onAddColumn={canAddField ? () => setAddingField(true) : undefined}
+          rows={filteredAccountRows}
           rowKey={(c) => c.id}
           onRowClick={(c) => onOpen(c.id, c.name, uniquePaths(accountRows.map((x) => accountPath(x.id))))}
           keyboard
-          minWidth={segment === "customers" ? 1120 : 980}
+          minWidth={(segment === "customers" ? 1120 : 980) + 180 * customAccountColumns.length}
           loading={loadingCo && companies.length === 0}
           empty={
             <EmptyState className="mx-4 mt-4"
-              title={segment === "customers" ? (hasMore ? "No customers among the accounts loaded so far." : "No customers.")
-                : segment === "prospects" ? (hasMore ? "No prospects among the accounts loaded so far." : "No prospects.")
-                : debouncedQ ? "No accounts match." : "No active accounts yet."}
-              body={segment === "all" && !debouncedQ ? "An account shows here once it has a deal or is in a conversation with you. Search finds every account." : undefined} />
+              title={segment === "customers" ? (hasMore ? tr("records.accounts.noCustomersSoFar") : tr("records.accounts.noCustomers"))
+                : segment === "prospects" ? (hasMore ? tr("records.accounts.noProspectsSoFar") : tr("records.accounts.noProspects"))
+                : debouncedQ ? tr(L.noMatch) : tr(L.noActive)}
+              body={segment === "all" && !debouncedQ ? tr(L.showsOnce) : undefined} />
           }
         />
         {accountRows.length > 0 && (
@@ -1140,9 +1304,9 @@ export default function AccountsList({ onOpen, only, defaultView = "accounts" }:
             {/* Under a segment or a person the loaded count is the honest one: the rows shown are
                 a filter over the accounts loaded, not a page of the segment. */}
             <span className="text-[11.5px] tabular-nums text-muted-foreground/70">
-              Showing {(plainPage ? accountRows.length : rawCompanies.length).toLocaleString()} of {accountsTotal.toLocaleString()}{plainPage ? "" : " accounts"}
+              {tr(plainPage ? "records.accounts.showingOf" : L.showingOf, { shown: (plainPage ? accountRows.length : rawCompanies.length).toLocaleString(appLocale()), total: accountsTotal.toLocaleString(appLocale()) })}
             </span>
-            {hasMore && <Button variant="outline" size="sm" onClick={() => setPages(p => p + 1)}>Load more</Button>}
+            {hasMore && <Button variant="outline" size="sm" onClick={() => setPages(p => p + 1)}>{tr("records.accounts.loadMore")}</Button>}
           </div>
         )}
       </div>
@@ -1157,23 +1321,23 @@ export default function AccountsList({ onOpen, only, defaultView = "accounts" }:
                 reason, and the number that reason is worth. Everything else about a customer is
                 the same fact whichever question you came here to ask. */}
             <div className="sticky top-0 z-20 flex items-center border-b border-border/60 bg-card px-4 py-2.5">
-              <span className="min-w-0 flex-1 truncate pr-3 text-[12px] font-medium text-muted-foreground/70">Customer</span>
-              <HdrCell label="MRR" w={90} />
-              <HdrCell label="Users" w={80} />
-              <HdrCell label="CS owner" w={110} />
-              <HdrCell label={csBucket === "expansion" ? "Why now — the opening" : csBucket === "at_risk" ? "Why now — the risk" : "Products"} w={300} />
-              <HdrCell label={csBucket === "expansion" ? "CRM upside" : "Last contact"} w={110} />
+              <span className="min-w-0 flex-1 truncate pr-3 text-[12px] font-medium text-muted-foreground/70">{tr("records.accounts.customer")}</span>
+              <HdrCell label={tr("records.accounts.mrr")} w={90} />
+              <HdrCell label={tr("records.accounts.users")} w={80} />
+              <HdrCell label={tr("records.accounts.csOwner")} w={110} />
+              <HdrCell label={csBucket === "expansion" ? tr("records.accounts.whyOpening") : csBucket === "at_risk" ? tr("records.accounts.whyRisk") : tr("records.accounts.products")} w={300} />
+              <HdrCell label={csBucket === "expansion" ? tr("records.accounts.crmUpside") : tr("records.accounts.lastContact")} w={110} />
             </div>
 
-            {loadingCs && <div className="py-12 text-center text-[13px] text-muted-foreground/70">Loading…</div>}
+            {loadingCs && <div className="py-12 text-center text-[13px] text-muted-foreground/70">{tr("records.accounts.loading")}</div>}
 
             {!loadingCs && csRows.length === 0 && (
               <div className="py-12 text-center text-[13px] text-muted-foreground/70">
                 {csBucket === "active"
-                  ? "No customers yet. An account appears here once your CRM marks it a customer."
+                  ? tr("records.accounts.noCustomersYet")
                   : csBucket === "expansion"
-                  ? "No expansion openings. One appears when a customer asks for something they do not have yet, on a call or in an email."
-                  : "Nobody is flagged at risk. A customer appears here when they say they are leaving, a churn flag opens, nobody is logging in, or two warning signs line up."}
+                  ? tr("records.accounts.noExpansion")
+                  : tr("records.accounts.noRisk")}
               </div>
             )}
 
@@ -1205,14 +1369,14 @@ export default function AccountsList({ onOpen, only, defaultView = "accounts" }:
                     {users ?? <span className="text-muted-foreground/40">—</span>}
                   </div>
                   <div className="flex-shrink-0 truncate pr-2 text-[12px] text-muted-foreground" style={{ width: 110 }}>
-                    {a.csOwner ?? <span className="text-muted-foreground/40">unassigned</span>}
+                    {a.csOwner ?? <span className="text-muted-foreground/40">{tr("records.accounts.unassigned")}</span>}
                   </div>
                   {/* The reason, and where it came from. A rep who cannot tell a CRM field from
                       something a customer said on a call cannot judge how hard to lean on it. */}
                   <div className="flex-shrink-0 pr-3" style={{ width: 300 }}>
                     {csBucket === "active" ? (
                       <span className="truncate text-[12px] text-muted-foreground/70">
-                        {a.products.length ? a.products.slice(0, 3).join(", ") : "not itemised"}
+                        {a.products.length ? a.products.slice(0, 3).join(", ") : tr("records.accounts.notItemised")}
                       </span>
                     ) : !top ? (
                       <span className="text-[12px] text-muted-foreground/50">—</span>
@@ -1244,19 +1408,19 @@ export default function AccountsList({ onOpen, only, defaultView = "accounts" }:
                           <div className="flex items-center gap-1.5 pl-3">
                             {top.detail && <span className="truncate text-[11px] text-muted-foreground/70">{top.detail}</span>}
                             {top.evidence === "said" && (
-                              <span className="flex-shrink-0 rounded bg-muted px-1 text-[10px] text-muted-foreground/80">on a call</span>
+                              <span className="flex-shrink-0 rounded bg-muted px-1 text-[10px] text-muted-foreground/80">{tr("records.accounts.onACall")}</span>
                             )}
                           </div>
                         )}
                         {reasons.length > 1 && (
-                          <div className="pl-3 text-[11px] text-muted-foreground/50">+{reasons.length - 1} more</div>
+                          <div className="pl-3 text-[11px] text-muted-foreground/50">{tr("records.accounts.moreCount", { count: reasons.length - 1 })}</div>
                         )}
                       </div>
                     )}
                   </div>
                   <div className="flex-shrink-0 pr-2 text-[13px] tabular-nums" style={{ width: 110 }}>
                     {csBucket === "expansion"
-                      ? (a.upgradeValue ? <span className="text-muted-foreground">{fmtMoney(a.upgradeValue)}/mo</span> : <span className="text-muted-foreground/40">—</span>)
+                      ? (a.upgradeValue ? <span className="text-muted-foreground">{tr("records.accounts.perMonth", { amount: fmtMoney(a.upgradeValue) })}</span> : <span className="text-muted-foreground/40">—</span>)
                       : <span className={a.daysQuiet == null || a.daysQuiet > 90 ? "text-foreground" : "text-muted-foreground"}>{relTime(a.lastActivityAt)}</span>}
                   </div>
                 </div>
@@ -1266,16 +1430,16 @@ export default function AccountsList({ onOpen, only, defaultView = "accounts" }:
           ) : (
           <div className="min-w-[1120px]">
             <div className="sticky top-0 z-20 flex items-center border-b border-border/60 bg-card px-4 py-2.5">
-              <span className="min-w-0 flex-1 truncate pr-3 text-[12px] font-medium text-muted-foreground/70">Deal</span>
-              <HdrCell label="Account" w={200} />
-              <HdrCell label="People" w={110} />
-              <HdrCell label="Owner" w={130} />
-              <HdrCell label="Value" w={100} />
-              <HdrCell label="Stage" w={170} />
-              <HdrCell label={view === "handoff" ? "Won" : "Close date"} w={100} />
-              <HdrCell label="Last activity" w={110} />
+              <span className="min-w-0 flex-1 truncate pr-3 text-[12px] font-medium text-muted-foreground/70">{tr("records.accounts.deal")}</span>
+              <HdrCell label={tr("records.accounts.account")} w={200} />
+              <HdrCell label={tr("records.accounts.people")} w={110} />
+              <HdrCell label={tr("records.accounts.owner")} w={130} />
+              <HdrCell label={tr("records.accounts.value")} w={100} />
+              <HdrCell label={tr("records.accounts.stage")} w={170} />
+              <HdrCell label={view === "handoff" ? tr("records.accounts.won") : tr("records.accounts.closeDate")} w={100} />
+              <HdrCell label={tr("records.accounts.lastActivity")} w={110} />
             </div>
-            {(loadingCo || loadingDeals) && dealRows.length === 0 && <div className="py-12 text-center text-[13px] text-muted-foreground/70">Loading…</div>}
+            {(loadingCo || loadingDeals) && dealRows.length === 0 && <div className="py-12 text-center text-[13px] text-muted-foreground/70">{tr("records.accounts.loading")}</div>}
             {dealRows.map(r => {
               const overdue = view === "sales_pipeline" && !!r.closeDate && Date.parse(r.closeDate) < Date.now();
               return (
@@ -1287,7 +1451,7 @@ export default function AccountsList({ onOpen, only, defaultView = "accounts" }:
                     </RecordPreview>
                     {/* A deal from another pipeline says which one. Deals in the primary pipeline stay quiet. */}
                     {!r.isPrimaryPipeline && r.pipeline && (
-                      <span className="flex-shrink-0 rounded border border-border/60 bg-muted/40 px-1.5 py-px text-[10.5px] font-medium text-muted-foreground/70" title={`${r.pipeline} pipeline`}>
+                      <span className="flex-shrink-0 rounded border border-border/60 bg-muted/40 px-1.5 py-px text-[10.5px] font-medium text-muted-foreground/70" title={tr("records.accounts.pipelineNamed", { name: r.pipeline })}>
                         {r.pipeline}
                       </span>
                     )}
@@ -1332,7 +1496,7 @@ export default function AccountsList({ onOpen, only, defaultView = "accounts" }:
               );
             })}
             {!(loadingCo || loadingDeals) && dealRows.length === 0 && (
-              <div className="py-12 text-center text-[13px] text-muted-foreground/70">{view === "handoff" ? "No won deals yet." : "No open deals."}</div>
+              <div className="py-12 text-center text-[13px] text-muted-foreground/70">{view === "handoff" ? tr("records.accounts.noWonDeals") : tr("records.accounts.noOpenDeals")}</div>
             )}
           </div>
           )}

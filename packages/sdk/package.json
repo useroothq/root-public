@@ -1,0 +1,49 @@
+{
+  "name": "@useroothq/sdk",
+  "version": "0.1.0",
+  "description": "A typed client for the Root Context API (/v2): accounts, people, deals, context, attention and record.",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/useroothq/root.git",
+    "directory": "packages/sdk"
+  },
+  "homepage": "https://useroothq.com",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "sideEffects": false,
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json",
+    "gen": "node scripts/gen-types.mjs",
+    "check:gen": "node scripts/gen-types.mjs --check",
+    "test": "tsc -p tsconfig.json && node --test test/"
+  },
+  "keywords": [
+    "root",
+    "gtm",
+    "crm",
+    "agents",
+    "context",
+    "sdk"
+  ],
+  "devDependencies": {
+    "typescript": "^5.4.0"
+  }
+}

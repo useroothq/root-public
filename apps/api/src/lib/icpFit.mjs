@@ -1,4 +1,4 @@
-import { scoreTier, SCORE_LAYERS, intentBandOr } from '@nous/core';
+import { scoreTier, SCORE_LAYERS, intentBandOr } from '@useroothq/core';
 
 // Batch ICP overlay for LIST endpoints: the latest icp_fit prediction per entity
 // → { score, tier }. This is the ONE source the lead list and the people list both

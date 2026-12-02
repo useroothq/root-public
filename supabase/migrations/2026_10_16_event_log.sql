@@ -5,7 +5,7 @@
 -- sent somewhere. This is the event itself, once, the way Stripe keeps its Events: the Events page
 -- and GET /v2/events read it, and a webhook that subscribes later is sent the same body (same id).
 --
--- `id` is the envelope id (the payload's `id`, X-Nous-Event-Id). `external_id` is the event's
+-- `id` is the envelope id (the payload's `id`, X-Northstar-Event-Id). `external_id` is the event's
 -- identity (`<type>:<dedupeKey>`, as on outbound_events), so a re-sync or a second detector never
 -- logs it twice. The payload is the body a webhook would receive, read as the whole team (see
 -- services/events.mjs), so every member may read every row.

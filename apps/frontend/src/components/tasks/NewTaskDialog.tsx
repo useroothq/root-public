@@ -16,7 +16,7 @@ import { format } from "date-fns";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Button } from "@/components/ui/button";
-import { PersonAvatar } from "@/components/ui/owner-filter";
+import { UserAvatar } from "@/components/ui/character-avatar";
 import { EntityAvatar } from "@/components/EntityAvatar";
 import { day } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -368,11 +368,11 @@ export function NewTaskDialog({
             )}
 
             <ChipMenu label="Owner" open={menu === "owner"} onOpenChange={(o) => setMenu(o ? "owner" : null)}
-              trigger={<><PersonAvatar person={{ id: owner?.id ?? "me", name: owner?.name ?? "Me" }} /><span className="truncate">{owner?.name?.split(/\s+/)[0] ?? "Me"}</span></>}>
+              trigger={<><UserAvatar id={owner?.id ?? meId ?? "me"} name={owner?.name ?? "Me"} src={owner?.avatar} /><span className="truncate">{owner?.name?.split(/\s+/)[0] ?? "Me"}</span></>}>
               <p className="px-2 pb-1 pt-1.5 text-[11px] text-muted-foreground">Owner</p>
               {[{ key: "", m: me }, ...others.map((m) => ({ key: m.id, m }))].map(({ key, m }) => (
                 <button type="button" key={key || "me"} onClick={() => { setOwnerId(key); setMenu(null); }} className={MENU_ITEM}>
-                  <PersonAvatar person={{ id: m.id, name: m.name }} />
+                  <UserAvatar id={m.id} name={m.name} src={m.avatar} />
                   <span className="min-w-0 flex-1 truncate">{key ? m.name : "Me"}</span>
                   {ownerId === key && <Check className="size-3.5 flex-shrink-0" strokeWidth={2.4} />}
                 </button>

@@ -1,11 +1,11 @@
 // The automation engine's extension seam (GET-910).
 //
-// The engine (automationRun.mjs) is public. Some routines belong to a surface only Nous Cloud has:
+// The engine (automationRun.mjs) is public. Some routines belong to a surface only Root Cloud has:
 // their runs read a scope (context their AI steps read, destinations, tables) and use step types of
 // their own. That surface lives in src/cloud/, which the open-source export drops, so the engine
 // never names it: it asks the extension registered here. With the cloud folder present, the
 // extension is loaded from it on first use (and registered as soon as anything imports
-// '@nous/core/cloud'); without it there is none, and every routine runs as an ordinary automation.
+// '@useroothq/core/cloud'); without it there is none, and every routine runs as an ordinary automation.
 //
 // Like services/icpScorer.ts, this checks the folder exists before reaching in, and loads lazily so
 // nothing here runs at import time.

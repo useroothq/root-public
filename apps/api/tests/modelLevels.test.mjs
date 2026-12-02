@@ -77,13 +77,13 @@ test('missing OPENROUTER_API_KEY falls back to Sonnet and says so as an error, o
 });
 
 test('an agent turn that names no model runs GLM 5.2, the standard (2026-09-30)', async () => {
-  const prev = process.env.NOUS_AGENT_MODEL;
-  delete process.env.NOUS_AGENT_MODEL;
+  const prev = process.env.ROOT_AGENT_MODEL;
+  delete process.env.ROOT_AGENT_MODEL;
   process.env.OPENROUTER_API_KEY ||= 'test-key';
   const { resolveAgentModel, STANDARD_AGENT_MODEL } = await import('../src/lib/model.mjs');
   assert.equal(STANDARD_AGENT_MODEL, 'glm-5.2');
   assert.equal(resolveAgentModel().modelId, 'z-ai/glm-5.2');
   // A level that names Claude still gets Claude.
   assert.equal(resolveAgentModel('claude-sonnet-5').provider, 'anthropic');
-  if (prev !== undefined) process.env.NOUS_AGENT_MODEL = prev;
+  if (prev !== undefined) process.env.ROOT_AGENT_MODEL = prev;
 });

@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { getSupabaseClient, syncCampaigns, getCampaignStats, getInternalEntityIds, getPersonalEntityIds, normalizeStage, OPEN_STAGES, STAGE_RANK } from '@nous/core';
+import { getSupabaseClient, syncCampaigns, getCampaignStats, getInternalEntityIds, getPersonalEntityIds, normalizeStage, OPEN_STAGES, STAGE_RANK } from '@useroothq/core';
 import { fetchIcpByEntity } from '../../lib/icpFit.mjs';
 import { decrypt } from '../../providers/crypto.mjs';
 

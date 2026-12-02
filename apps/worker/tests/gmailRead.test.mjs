@@ -15,7 +15,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { threadId, threadSourceRef, threadTreatment, groundCommitmentQuote, statedSideOf } from '../src/noema/gmailRead.mjs';
-import { ARCHIVAL_AFTER_DAYS } from '@nous/core';
+import { ARCHIVAL_AFTER_DAYS } from '@useroothq/core';
 
 const DAY = 86_400_000;
 const NOW = Date.parse('2026-09-18T00:00:00Z');

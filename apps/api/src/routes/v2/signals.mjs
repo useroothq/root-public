@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { getSupabaseClient, getOrCreateEntity, detectIdentifier } from '@nous/core';
+import { getSupabaseClient, getOrCreateEntity, detectIdentifier } from '@useroothq/core';
 import { extractAndRecordWebsiteSignals } from '../../services/websiteSignals.mjs';
 
 export const signalsV2Router = Router();

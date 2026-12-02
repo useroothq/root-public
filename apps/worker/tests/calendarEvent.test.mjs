@@ -1,6 +1,6 @@
 // Calendar event rules — who a meeting is with, and what it counts as (GET-221).
 //
-// The fixture is the invite that exposed the bug: "Harborline.example x OpenNous", organised by a
+// The fixture is the invite that exposed the bug: "Harborline.example x Root", organised by a
 // teammate on a personal Gmail (the gmail.com addresses below are obviously fake local parts —
 // the test needs real gmail.com semantics for a personal-mailbox organiser), with the calendar owner and two Harborline guests. It never
 // reached the graph. These pin the parts of that decision that need no database.
@@ -10,6 +10,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  discoverableGuest, MAX_DISCOVERY_GUESTS,
   normalizeCalendarEvent, meetingLink, externalAttendees, meetingKind, isNonHumanEmail, emailDomainOf, likeEscape, calendarListArgs,
 } from '../src/utils/calendarEvent.mjs';
 
@@ -17,7 +18,7 @@ const HARBORLINE = {
   kind: 'calendar#event',
   id: '5r0v2k9harborline',
   status: 'confirmed',
-  summary: 'Harborline.example x OpenNous',
+  summary: 'Harborline.example x Root',
   start: { dateTime: '2026-09-14T13:00:00-04:00' },
   end: { dateTime: '2026-09-14T14:00:00-04:00' },
   organizer: { email: 'test.teammate.0001@gmail.com' },
@@ -32,7 +33,7 @@ const HARBORLINE = {
 test('normalizes the Google event shape the Composio list action returns', () => {
   const e = normalizeCalendarEvent(HARBORLINE);
   assert.equal(e.id, '5r0v2k9harborline');
-  assert.equal(e.summary, 'Harborline.example x OpenNous');
+  assert.equal(e.summary, 'Harborline.example x Root');
   assert.equal(e.start, '2026-09-14T17:00:00.000Z');
   assert.equal(e.allDay, false);
   assert.equal(e.selfEmail, 'test.owner.0002@gmail.com', 'the calendar owner comes from self:true, lowercased');
@@ -73,8 +74,8 @@ test('externals exclude the owner (self), our team, and machines', () => {
 
 test('a colleague on our work domain is ours even before they are seated', () => {
   const e = normalizeCalendarEvent({ id: 'w', start: { dateTime: '2026-09-20T10:00:00Z' },
-    attendees: [{ email: 'new.hire@opennous.example' }, { email: 'buyer@acme.example' }] });
-  const people = externalAttendees(e, { internalDomains: new Set(['opennous.example']) });
+    attendees: [{ email: 'new.hire@root.example' }, { email: 'buyer@acme.example' }] });
+  const people = externalAttendees(e, { internalDomains: new Set(['root.example']) });
   assert.deepEqual(people.map(p => p.email), ['buyer@acme.example']);
 });
 
@@ -149,4 +150,19 @@ test('meetingLink: none, and a link that is not a call', () => {
 test('normalizeCalendarEvent keeps the link', () => {
   assert.equal(normalizeCalendarEvent({ ...HARBORLINE, hangoutLink: 'https://meet.google.com/abc-defg-hij' }).meetingUrl, 'https://meet.google.com/abc-defg-hij');
   assert.equal(normalizeCalendarEvent(HARBORLINE).meetingUrl, null);
+});
+
+test('a sync finds who you really meet: small rooms, they said yes or organised it, you did not decline', () => {
+  const event = { attendees: [{ self: true, responseStatus: 'accepted' }] };
+  assert.equal(discoverableGuest(event, { organizer: true }, 1), true);
+  assert.equal(discoverableGuest(event, { responseStatus: 'accepted' }, 3), true);
+  assert.equal(discoverableGuest(event, { responseStatus: 'needsAction' }, 3), false);
+  assert.equal(discoverableGuest(event, { organizer: true }, MAX_DISCOVERY_GUESTS + 1), false);
+  assert.equal(discoverableGuest({ attendees: [{ self: true, responseStatus: 'declined' }] }, { organizer: true }, 1), false);
+});
+
+test('a guest under your own name is your other address, and a Luma address is a machine', () => {
+  const event = { attendees: [{ self: true, name: 'Ines Holt', responseStatus: 'accepted' }] };
+  assert.equal(discoverableGuest(event, { name: 'Ines Holt', organizer: true }, 1), false);
+  assert.equal(isNonHumanEmail('someone@calendar.luma-mail.com'), true);
 });

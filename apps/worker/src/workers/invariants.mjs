@@ -14,7 +14,7 @@
 // "2,500 last week, 2,520 today" says a write path is still bleeding, and that is
 // the thing worth waking someone for.
 
-import { getSupabaseClient, logWorkerRun } from '@nous/core';
+import { getSupabaseClient, logWorkerRun } from '@useroothq/core';
 import { SIGNAL_WORTHY_TYPES } from '../signals/index.mjs';
 
 /** Run every invariant for one workspace. Returns the rows; writes unless dryRun. */

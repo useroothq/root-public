@@ -6,7 +6,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
-import { NO_CONTENT_VIEWER } from '@nous/core';
+import { NO_CONTENT_VIEWER } from '@useroothq/core';
 import { createVerifyApiKey } from '../src/middleware/apiKey.mjs';
 import { verifyAuth } from '../src/middleware/supabaseAuth.mjs';
 import { viewerReadContext } from '../src/lib/messagePrivacy.mjs';

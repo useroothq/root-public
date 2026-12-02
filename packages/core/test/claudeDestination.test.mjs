@@ -14,16 +14,16 @@ const meeting = {
 
 test('the fire text says what happened, where, how to read the record, then the event', () => {
   const t = claudeFireText('conversation.call_ended', meeting);
-  assert.match(t, /^OpenNous event: Meeting ended · Atlas Freight \(conversation\.call_ended\)\n/);
+  assert.match(t, /^Root event: Meeting ended · Atlas Freight \(conversation\.call_ended\)\n/);
   assert.match(t, /When: 2026-10-26T15:00:00Z/);
-  assert.match(t, /OpenNous MCP get_account with id "acc-1", or GET https:\/\/api\.opennous\.cloud\/v2\/accounts\/acc-1/);
+  assert.match(t, /Root MCP get_account with id "acc-1", or GET https:\/\/api\.useroothq\.com\/v2\/accounts\/acc-1/);
   assert.match(t, /The event as JSON:\n\{/);
   assert.ok(t.includes('"summary": "Walked through the rollout."'));
 });
 
 test('the fire text tells the task to read get_context for the account first, for what the workspace has learned (GET-1042)', () => {
   const t = claudeFireText('conversation.call_ended', meeting);
-  assert.match(t, /Before you act: OpenNous MCP get_context with focus "acc-1"[^\n]*what this workspace has learned/);
+  assert.match(t, /Before you act: Root MCP get_context with focus "acc-1"[^\n]*what this workspace has learned/);
   assert.ok(t.indexOf('get_context') < t.indexOf('The event as JSON:'));
   const noAccount = claudeFireText('deal.stalled', { ...meeting, account: null });
   assert.ok(!noAccount.includes('get_context'), 'no account, no line');
@@ -55,7 +55,7 @@ test('the fire sends the token and the text; a revoked token is permanent, the r
   assert.equal(sent.url, FIRE);
   assert.equal(sent.init.headers.Authorization, 'Bearer sk-ant-oat01-x');
   assert.equal(sent.init.headers['anthropic-version'], '2023-06-01');
-  assert.match(JSON.parse(sent.init.body).text, /^OpenNous event: Stale deal detected · Atlas Freight/);
+  assert.match(JSON.parse(sent.init.body).text, /^Root event: Stale deal detected · Atlas Freight/);
   const gone = await sendClaudeFire({ url: FIRE, token: 't', eventType: 'deal.won', payload: {}, fetchImpl: async () => new Response('', { status: 401 }) });
   assert.equal(gone.permanent, true);
   const busy = await sendClaudeFire({ url: FIRE, token: 't', eventType: 'deal.won', payload: {}, fetchImpl: async () => new Response('', { status: 429 }) });

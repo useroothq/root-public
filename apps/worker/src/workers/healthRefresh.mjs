@@ -14,7 +14,7 @@
 // The same pass stores the day's ACCOUNT health snapshot (GET-804), which the account page's
 // trend reads alongside its backfilled points.
 
-import { getSupabaseClient, computeDealHealth, loadHealthInputs, loadAccountHealthTrend } from '@nous/core';
+import { getSupabaseClient, computeDealHealth, loadHealthInputs, loadAccountHealthTrend } from '@useroothq/core';
 
 const CONCURRENCY = 4;
 

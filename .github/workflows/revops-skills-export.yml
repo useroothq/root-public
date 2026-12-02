@@ -1,0 +1,56 @@
+name: RevOps skills export
+
+# GET-1700: the RevOps skills are written in apps/api/src/systemSkills and published, as they are, to
+# the public useroothq/revops-skills repo on every merge that touches them. Nobody edits that repo by
+# hand. The export scans its own output with forbidden_in_tree and refuses to push on a hit.
+#
+# Secret REVOPS_SKILLS_TOKEN: a fine-grained token with contents read and write on
+# useroothq/revops-skills only. Variable REVOPS_SKILLS_EXPORT_ENABLED must be 'true'.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - apps/api/src/systemSkills/**
+      - apps/api/src/lib/systemSkills.mjs
+      - scripts/export-revops-skills.mjs
+  workflow_dispatch:
+
+concurrency:
+  group: revops-skills-export
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  export:
+    if: vars.REVOPS_SKILLS_EXPORT_ENABLED == 'true' && github.repository == 'useroothq/root'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Check out the skills repo
+        uses: actions/checkout@v4
+        with:
+          repository: useroothq/revops-skills
+          token: ${{ secrets.REVOPS_SKILLS_TOKEN }}
+          path: revops-skills
+
+      - name: Export and scan
+        run: node scripts/export-revops-skills.mjs --out revops-skills
+
+      - name: Push when something changed
+        working-directory: revops-skills
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then echo "No change."; exit 0; fi
+          git commit -m "Sync from useroothq/root@${GITHUB_SHA::7}"
+          git push

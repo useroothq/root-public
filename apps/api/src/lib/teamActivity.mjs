@@ -2,18 +2,32 @@
 // last did anything, from api_request_log (one row per API-key call, GET-623). Usage only: who, which
 // client, when and how much. Never what was asked, never an IP. A workspace key has no person, so it
 // counts for no one here.
-import { readableContextFiles } from '@nous/core';
+import { readableContextFiles, rolesOf, accessLabel, listAssignments, skillCounts } from '@useroothq/core';
 import { loadCalls } from './apiActivity.mjs';
 
 const DAY = 86_400_000;
 const WINDOW = 30 * DAY;
 const SAMPLE = 500;   // a key's latest calls: enough to name the agents behind it
 
-/** An agent's name from its client string: "claude-code/2.1.0" -> "claude-code". Pure. */
-export const agentOf = (client) => String(client ?? '').split('/')[0].trim();
+// Agents people use, as the request log's client names them. Anything else (Python, curl, node, a
+// webhook tool) is a script, which counts as calls but isn't an agent.
+const AGENTS = [[/claude[ -]?code/i, 'Claude Code'], [/claude/i, 'Claude'], [/cursor/i, 'Cursor'], [/codex/i, 'Codex'], [/chatgpt|openai/i, 'ChatGPT'], [/grok/i, 'Grok Bot'], [/gemini/i, 'Gemini'], [/windsurf/i, 'Windsurf']];
+
+/** The app a person connected over OAuth, from the name its key was given. Pure. */
+export const connectedApp = (keyName) => /^(.+?) \(connected app\)/.exec(String(keyName ?? ''))?.[1]?.trim() || null;
 
 /**
- * One person's row. `rows`: [{ at, client }], any order, over any of their keys. Pure.
+ * What to call the connection behind a call, or null for a script. A connected app's name was verified
+ * when it was approved, so it wins over a client string anyone can send. Pure.
+ */
+export function agentOf({ client, surface, keyName = null }) {
+  const app = connectedApp(keyName);
+  const name = app ?? AGENTS.find(([re]) => re.test(String(client ?? '')))?.[1] ?? null;
+  return name && (surface === 'mcp' ? `${name} MCP` : name);
+}
+
+/**
+ * One person's row. `rows`: [{ at, agent }], any order, over any of their keys. Pure.
  * -> { last_active_at, calls_7d, agents: [{ name, last_at }] }, agents newest first.
  */
 export function summarize(rows, now) {
@@ -24,7 +38,7 @@ export function summarize(rows, now) {
     if (!Number.isFinite(at)) continue;
     if (now - at <= 7 * DAY) week++;
     if (last === null || at > last) last = at;
-    const name = agentOf(r.client);
+    const name = r.agent;
     if (name && at > (latest.get(name) ?? 0)) latest.set(name, at);
   }
   return {
@@ -36,17 +50,21 @@ export function summarize(rows, now) {
 
 /** -> { members: { [userId]: summary } }. A person with no key or no calls isn't in it. */
 export async function loadTeamActivity(sb, { workspaceId, now = Date.now() }) {
-  const { data: keys, error } = await sb.from('api_keys').select('id, owner_user_id').eq('workspace_id', workspaceId).not('owner_user_id', 'is', null);
+  const { data: keys, error } = await sb.from('api_keys').select('id, name, owner_user_id').eq('workspace_id', workspaceId).not('owner_user_id', 'is', null);
   if (error) throw error;
   const since = new Date(now - WINDOW).toISOString();
   const byPerson = new Map();
   await Promise.all((keys ?? []).map(async (k) => {
-    const { data, error: e } = await sb.from('api_request_log').select('at, client').eq('workspace_id', workspaceId).eq('api_key_id', k.id)
+    const { data, error: e } = await sb.from('api_request_log').select('at, client, surface').eq('workspace_id', workspaceId).eq('api_key_id', k.id)
       .gte('at', since).order('at', { ascending: false }).limit(SAMPLE);
     if (e) throw e;
-    byPerson.set(k.owner_user_id, [...(byPerson.get(k.owner_user_id) ?? []), ...(data ?? [])]);
+    const named = (data ?? []).map(r => ({ at: r.at, agent: agentOf({ ...r, keyName: k.name }) }));
+    byPerson.set(k.owner_user_id, [...(byPerson.get(k.owner_user_id) ?? []), ...named]);
   }));
-  return { members: Object.fromEntries([...byPerson].filter(([, rows]) => rows.length).map(([id, rows]) => [id, summarize(rows, now)])) };
+  const { data: seats } = await sb.from('workspace_members').select('user_id, job_roles, job_role').eq('workspace_id', workspaceId);
+  const people = (seats ?? []).map(m => ({ userId: m.user_id, roles: Array.isArray(m.job_roles) && m.job_roles.length ? m.job_roles : m.job_role ? [m.job_role] : [] }));
+  const skills = skillCounts(await listAssignments(sb, workspaceId), people);
+  return { skills, members: Object.fromEntries([...byPerson].filter(([, rows]) => rows.length).map(([id, rows]) => [id, summarize(rows, now)])) };
 }
 
 /** What someone's agents do most: routes by calls this period, biggest first. Pure. */
@@ -74,18 +92,19 @@ export async function loadTeamMember(sb, { workspaceId, userId, now = Date.now()
   if (error) throw error;
   const since = new Date(now - WINDOW).toISOString();
   const rows = (await Promise.all((keys ?? []).map(async (k) => {
-    const { data, error: e } = await sb.from('api_request_log').select('at, client, route').eq('workspace_id', workspaceId).eq('api_key_id', k.id)
+    const { data, error: e } = await sb.from('api_request_log').select('at, client, route, surface').eq('workspace_id', workspaceId).eq('api_key_id', k.id)
       .gte('at', since).order('at', { ascending: false }).limit(SAMPLE);
     if (e) throw e;
-    return data ?? [];
+    return (data ?? []).map(r => ({ ...r, agent: agentOf({ ...r, keyName: k.name }) }));
   }))).flat();
   const pages = await Promise.all((keys ?? []).map(k => loadCalls(sb, { workspaceId, window: '30d', limit: 20, keyId: k.id, now })));
-  const calls = pages.flatMap(p => p.calls).sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, 20);
+  const nameOf = new Map((keys ?? []).map(k => [k.id, k.name]));
+  const calls = pages.flatMap(p => p.calls).map(c => ({ ...c, client: agentOf({ client: c.client, surface: c.surface, keyName: nameOf.get(c.key?.id) }) })).sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, 20);
   const admin = seat.role === 'owner' || seat.role === 'admin';
-  const documents = (await readableContextFiles(sb, workspaceId, { userId, admin })).filter(f => f.folder)
-    .map(f => ({ id: f.id, title: f.title, folder: f.folder, shared: f.visibility, updated_at: f.updated_at }));
+  const documents = (await readableContextFiles(sb, workspaceId, { userId, admin, roles: await rolesOf(sb, workspaceId, userId) })).filter(f => f.folder)
+    .map(f => ({ id: f.id, title: f.title, folder: f.folder, shared: accessLabel(f), updated_at: f.updated_at }));
   return {
     ...summarize(rows, now), calls_30d: rows.length, tools: topTools(rows), accounts: touched(calls), calls, documents,
-    keys: (keys ?? []).map(k => ({ id: k.id, name: k.name, created_at: k.created_at, revoked: !!k.revoked_at, expires_at: k.expires_at ?? null })),
+    keys: (keys ?? []).map(k => ({ id: k.id, name: connectedApp(k.name) ?? k.name, created_at: k.created_at, revoked: !!k.revoked_at, expires_at: k.expires_at ?? null })),
   };
 }

@@ -22,37 +22,33 @@ const FE = join(here, '..', '..', '..', 'apps', 'frontend', 'src', 'components')
 const COMPANY = readFileSync(join(FE, 'CompanyDetailView.tsx'), 'utf8');
 const PARTS = readFileSync(join(FE, 'record', 'RecordParts.tsx'), 'utf8');
 
-test('the company page has an Intel tab carrying every fact', () => {
+const PROFILE = readFileSync(join(FE, 'record', 'Profile.tsx'), 'utf8');
+
+test('the company page has a Profile tab carrying every fact', () => {
+  // The Intel tab became the Profile tab (GET-1170, GET-1275): the same one document on every
+  // record. It must get the FULL fact set, never a capped slice.
   assert.match(COMPANY, /type Tab = [^;]*"intel"/, 'intel must be a tab');
-  // Since GET-498 the count is the chips the tab shows — one per topic, plus any fact no topic
-  // covers yet — computed over the full fact set, never a capped slice.
-  assert.match(COMPANY, /id: "intel"[^}]*count: intelChips\(intel, /,
-    'the tab count must be the chips shown over the FULL fact set, not a capped slice');
-  assert.match(COMPANY, /tab === "intel" \? <CompanyIntelPanel/, 'the tab must render the panel');
+  assert.match(COMPANY, /tab === "intel" \? \([\s\S]*?<Profile [^>]*facts=\{intel\}/,
+    'the tab must render the Profile over the whole `intel` list');
+  assert.doesNotMatch(COMPANY, /intel\.slice\(/, 'the fact list must not be truncated before it reaches the tab');
 });
 
-test('the Intel panel caps nothing', () => {
-  const panel = COMPANY.match(/function CompanyIntelPanel[\s\S]*?\n\}/);
-  assert.ok(panel, 'could not find CompanyIntelPanel');
-  assert.doesNotMatch(panel[0], /\.slice\(0,/,
-    'the one screen that exists to show everything must not truncate');
-});
-
-test('an unknown category sorts to the tail instead of disappearing', () => {
-  // The person page lost six categories this way: an allow-list that only held the taxonomy of
-  // the day it was written. The `|| 99` fallback is what keeps a new category visible. The order
-  // and the renderer moved to RecordParts (IntelGroups) in GET-404 so the deal page reads the
-  // same way; the company panel renders through it.
+test('an unknown category lands under Notes instead of disappearing', () => {
+  // The person page once lost six categories to an allow-list that only held the taxonomy of the
+  // day it was written. On the Profile a category no section takes falls through to Notes.
+  assert.match(PROFILE, /SECTION_OF\[intelCatOf\(n\.category\)\] \?\? "notes"/,
+    'an unlisted category must fall through to Notes, not vanish');
+  const keys = [...PROFILE.match(/const SECTIONS[\s\S]*?\n\];/)[0].matchAll(/key: "([a-z_]+)"/g)].map(m => m[1]);
+  assert.equal(keys[keys.length - 1], 'notes', 'Notes, the leftovers, must be the last section');
+  // The shared reading order on the deal page still keeps a new category visible.
   const order = PARTS.match(/INTEL_ORDER = \[[\s\S]*?\]/);
   assert.ok(order, 'could not find INTEL_ORDER');
   for (const cat of ['firmographic', 'performance', 'adoption', 'proficiency', 'seasonality', 'staff_change', 'risk_signal', 'expansion_signal']) {
     assert.match(order[0], new RegExp(`"${cat}"`), `${cat} must have a place in the reading order`);
   }
   assert.match(PARTS, /\|\| 99\)/, 'an unlisted category must sort to the tail, not vanish');
-  assert.match(COMPANY, /<IntelGroups /, 'the company panel must render through the shared IntelGroups');
-  // `general` is the leftovers drawer and belongs last wherever it appears.
-  const keys = [...order[0].matchAll(/"([a-z_]+)"/g)].map(m => m[1]);
-  assert.equal(keys[keys.length - 1], 'general', '`general` must sort last');
+  const k = [...order[0].matchAll(/"([a-z_]+)"/g)].map(m => m[1]);
+  assert.equal(k[k.length - 1], 'general', '`general` must sort last');
 });
 
 // The shipped expression, with its TypeScript annotations removed so it can be evaluated. The

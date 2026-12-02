@@ -10,7 +10,7 @@ import {
   listNotes,
   getNote,
   assembleContext,
-} from '@nous/core';
+} from '@useroothq/core';
 import { findSupersedable } from '../src/routes/v2/workspaceFacts.mjs';
 
 // End-to-end check of the GTM-context evolution work (Phases 1 + 2): facts carry
@@ -40,6 +40,7 @@ before(async () => {
 });
 
 after(async () => {
+  if (!hasSupabase) return;
   const supabase = getSupabaseClient();
   // Deleting the workspace cascades to its entity + claims; then drop the team.
   if (workspaceId) await supabase.from('workspaces').delete().eq('id', workspaceId);

@@ -1,6 +1,6 @@
 -- The company repo behind Settings > Context (GET-1037). A workspace connects one GitHub repo; every
 -- context file shared with the workspace syncs both ways as <base_path>/<file>.md. An edit in the app
--- is committed (message: the version's change note, author: who wrote it, a person or OpenNous); an
+-- is committed (message: the version's change note, author: who wrote it, a person or Northstar); an
 -- edit in the repo is pulled back as a new version (author: the commit's). When both sides changed,
 -- the latest edit wins and the other is kept as a version (Bennet, 2026-10-26).
 -- The token is a fine-grained PAT with Contents read/write, encrypted by the API; never returned.

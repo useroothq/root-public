@@ -1,4 +1,4 @@
-// Push Nous activity into connected CRMs as native engagement objects.
+// Push Root activity into connected CRMs as native engagement objects.
 // Called fire-and-forget from logActivity (db/activities.ts).
 //
 // Per-provider mapping:
@@ -75,7 +75,7 @@ export interface CrmPushEvent {
   activityType: string;
   /**
    * Where the activity came from ('hubspot', 'gmail', …). An activity is never pushed back
-   * to the CRM it was read from: without this, syncing a HubSpot email into Nous would
+   * to the CRM it was read from: without this, syncing a HubSpot email into Root would
    * create a NEW email engagement in HubSpot, and every backfill would duplicate the
    * customer's own history inside their own CRM.
    */
@@ -86,7 +86,7 @@ export interface CrmPushEvent {
   description?: string | null;
   rawData?: Record<string, unknown> | null;
   /**
-   * Nous deal entity ids the activity was about. Resolved to the provider's own deal ids in
+   * Root deal entity ids the activity was about. Resolved to the provider's own deal ids in
    * pushOne and attached as associations, so the engagement lands on the deal in the CRM,
    * not only on the contact. Empty means "account level".
    */
@@ -149,8 +149,10 @@ const MEETING_INTENT_TYPES = new Set(['meeting_scheduled', 'meeting_held']);
 // you never want to drop a signed proposal because the trigger was "meeting only".
 const STRONG_INTENT_TYPES  = new Set(['proposal_sent', 'proposal_viewed', 'proposal_signed', 'deal_won', 'deal_created', 'trial_started']);
 
-function evaluateCreateGate(policy: CreatePolicy, evt: CrmPushEvent, contact: ContactRow): { allow: boolean; reason: string } {
-  if (policy.create_in_crm === false) return { allow: false, reason: 'record creation is off for this CRM' };
+export function evaluateCreateGate(policy: CreatePolicy, evt: CrmPushEvent, contact: ContactRow): { allow: boolean; reason: string } {
+  // Off unless a person turned it on (2026-11-17): a row from before the default changed, or one read
+  // without the column, never creates CRM records by accident.
+  if (policy.create_in_crm !== true) return { allow: false, reason: 'record creation is off for this CRM' };
 
   const type = evt.activityType;
   const trigger = policy.create_trigger || 'positive_reply_or_meeting';
@@ -197,7 +199,7 @@ function evaluateCreateGate(policy: CreatePolicy, evt: CrmPushEvent, contact: Co
   return { allow: true, reason: 'ok' };
 }
 
-/** Nous deal entity ids → the provider's deal ids, via entity_identifiers (`deal_<provider>`). */
+/** Root deal entity ids → the provider's deal ids, via entity_identifiers (`deal_<provider>`). */
 async function resolveDealCrmIds(supabase: any, workspaceId: string, provider: string, dealEntityIds: string[]): Promise<string[]> {
   if (!dealEntityIds.length) return [];
   const { data } = await supabase.from('entity_identifiers').select('value')
@@ -224,12 +226,12 @@ export async function pushActivityToAllCrms(evt: CrmPushEvent): Promise<void> {
     .eq('workspace_id', evt.workspaceId);
 
   const enabled = (configs || []).filter((c: any) =>
-    c.push_activities && ID_COLUMN[c.provider] && c.connection_id
+    c.push_activities === true && ID_COLUMN[c.provider] && c.connection_id
     && c.provider !== evt.source   // never boomerang a CRM's own history back into it
   );
   if (!enabled.length) return;
 
-  // With the CRM agent on, a Nous-ingested activity is not pushed until it has been
+  // With the CRM agent on, a Root-ingested activity is not pushed until it has been
   // attributed: the deal is not known at log time on a multi-deal account, and a note
   // filed on the contact alone would hand the rep the admin work back. The answer path
   // (answerCrmAgentDecision) pushes it once the deal is known. An activity already
@@ -631,7 +633,7 @@ async function pushAttioNote(creds: Record<string, string | null>, crmId: string
   if (evt.summary)     lines.push(evt.summary);
   if (evt.description) lines.push(`_${evt.description}_`);
   lines.push('');
-  lines.push(`— Logged by Nous on ${new Date(evt.occurredAt || Date.now()).toLocaleString()}`);
+  lines.push(`— Logged by Root on ${new Date(evt.occurredAt || Date.now()).toLocaleString()}`);
 
   // Attio requires a valid RFC-3339 created_at and rejects future dates, so
   // normalize occurredAt through Date and clamp to now (a "meeting scheduled"
@@ -643,7 +645,7 @@ async function pushAttioNote(creds: Record<string, string | null>, crmId: string
     body: JSON.stringify({ data: {
       parent_object:    'people',
       parent_record_id: crmId,
-      title:            `[Nous] ${activityTitle(evt)}`,
+      title:            `[Root] ${activityTitle(evt)}`,
       format:           'markdown',
       content:          lines.join('\n'),
       created_at:       createdAt,

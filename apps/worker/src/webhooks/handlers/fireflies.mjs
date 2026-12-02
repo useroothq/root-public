@@ -8,10 +8,11 @@
 // (The previous version read participants straight out of req.body, so every
 // real webhook AND every test event short-circuited to a silent no-op.)
 
-import { getSupabaseClient, saveDocument, resolveMeetingOwner, attributeRelationship, isEntityInternal } from '@nous/core';
+import { getSupabaseClient, saveDocument, resolveMeetingOwner, attributeRelationship, isEntityInternal } from '@useroothq/core';
 import { logActivity, filedUnreadMeeting } from '../../utils/activity.mjs';
-import { isSyncOnly } from '@nous/core';
+import { isSyncOnly } from '@useroothq/core';
 import { extractMeetingSignals } from '../../signals/index.mjs';
+import { routeCall } from '../../signals/relationship.mjs';
 import { summarizeInternalMeeting } from '../../signals/meetingSummary.mjs';
 import { scoreCall, recordSecondRecording } from '../../signals/callScore.mjs';
 import { resolveMeetingContacts, sameMeetingAlreadyLogged } from '../../utils/resolveMeeting.mjs';
@@ -29,7 +30,7 @@ async function extractMeetingFacts(title, participants) {
 
 // Pull the workspace's Fireflies API key (BYOK), mirroring getProviderApiKey in
 // utils/verifyLead.mjs. Returns null when Fireflies isn't connected here.
-async function getFirefliesApiKey(supabase, workspaceId) {
+export async function getFirefliesApiKey(supabase, workspaceId) {
   const { data: provider } = await supabase
     .from('workflow_providers').select('id').eq('name', 'fireflies').maybeSingle();
   if (!provider?.id) return null;
@@ -44,7 +45,7 @@ async function getFirefliesApiKey(supabase, workspaceId) {
 
 // Fetch a single transcript by id. Returns the transcript object, or null when
 // Fireflies has no transcript for that id (e.g. a test-event ping with a fake id).
-async function fetchFirefliesTranscript(meetingId, apiKey) {
+export async function fetchFirefliesTranscript(meetingId, apiKey) {
   const query = `query Transcript($id: String!) {
     transcript(id: $id) {
       id title date duration transcript_url
@@ -129,7 +130,7 @@ function buildCues(sentences) {
   return out.length ? out : null;
 }
 
-function buildTranscriptText(sentences) {
+export function buildTranscriptText(sentences) {
   if (!Array.isArray(sentences) || !sentences.length) return null;
   const lines = [];
   for (const s of sentences) {
@@ -424,7 +425,8 @@ export async function reprocessFireflies(supabase, workspaceId, body, { onceOnly
           type:     'meeting_notes',
           title:    `Meeting notes — ${title || 'Untitled'}`,
           content:  notesContent,
-          date:     new Date().toISOString(),
+          // The meeting's own time, never the sync's: a backfill replays months of calls at once.
+          date:     occurredAt,
           source:   'fireflies',
           // The transcript is raw content — scope it to the hosting rep + admins.
           // ⭐ source_ref is THE join key: the same pointer every citation carries, so a
@@ -442,7 +444,7 @@ export async function reprocessFireflies(supabase, workspaceId, body, { onceOnly
           await writeEvidenceFile(supabase, {
             workspaceId, ownerUserId: meetingOwnerUserId, entityId: contact.id, companyId: contact.company_id || null,
             type: 'meeting', source: 'fireflies', dedupKey: `ff:${id}`, sourceRef: `source://fireflies/${id}`,
-            occurredAt: new Date().toISOString(), title: ev.title, markdown: ev.markdown,
+            occurredAt, title: ev.title, markdown: ev.markdown,
           });
         }
       }
@@ -463,9 +465,15 @@ export async function reprocessFireflies(supabase, workspaceId, body, { onceOnly
   // One extraction pass over the whole room. Cheaper than one-per-attendee, and
   // it can finally see relationships that only exist BETWEEN the people on the
   // call — who defers to whom, who actually holds the budget.
+  // Who the call is with, read once before extraction and scoring run beside each other (GET-1147):
+  // the extraction reads this verdict, and scoreCall skips a call with no one we sell to.
+  if (externals.length && extractionText) {
+    await routeCall({ supabase, workspaceId, participants: externals, transcript: extractionText, title, occurredAt, sourceRef: `source://fireflies/${id}`,
+      ourNames: [...contacts.filter(c => internals.includes(c.id)).map(c => [c.first_name, c.last_name].filter(Boolean).join(' '))].filter(Boolean) });
+  }
   if (externals.length) {
     extractMeetingSignals({
-      onceOnly,
+      onceOnly, title,
       sourceRef:    `source://fireflies/${id}`,
       supabase,
       workspaceId,
@@ -555,6 +563,7 @@ export async function reprocessFireflies(supabase, workspaceId, body, { onceOnly
   // that cries wolf on every retry is worse than no queue: the real misses drown.
   if (contacts.length === 0 && !resolveToEntityId && externalExpected) {
     await recordUnresolved(supabase, {
+      ownerUserId: meetingOwnerUserId ?? null,
       workspaceId, source: 'fireflies', kind: 'meeting', externalId: id,
       title, occurredAt, detectedNames: nonHostNames, detectedEmails: nonHostEmails,
       summary: digest || transcriptSummary || null, raw: { meeting_id: id },

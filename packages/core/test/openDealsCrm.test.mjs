@@ -5,7 +5,7 @@
 // "in discovery" for a year. Now: if the CRM holds deals for an account, it's open only
 // when one of them is open. No CRM deal at all keeps the old implied behaviour.
 //
-// Run: pnpm --filter @nous/core build && node --test packages/core/test/openDealsCrm.test.mjs
+// Run: pnpm --filter @useroothq/core build && node --test packages/core/test/openDealsCrm.test.mjs
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

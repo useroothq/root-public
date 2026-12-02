@@ -1,8 +1,8 @@
+import { resolveFocusFor } from '../../lib/visibility.mjs';
 import { roleTags, THEME_ROLES, objectionReaches } from '../../lib/roleProfiles.mjs';
 import { Router } from 'express';
-import { getSupabaseClient, runQuery, readContextFromReq, resolveFocus } from '@nous/core';
+import { getSupabaseClient, runQuery, readContextFromReq } from '@useroothq/core';
 import { readIcp } from '../../lib/icp.mjs';
-import { getVisibilityScope } from '../../lib/visibility.mjs';
 import { expandRoles } from '../../lib/agentDirectives.mjs';
 import { loadWorklist, scopeWorklist } from '../../lib/worklist.mjs';
 
@@ -160,17 +160,12 @@ queryV2Router.post('/', async (req, res) => {
     // of silently matching nothing. An ambiguous name returns its candidates rather
     // than picking one arbitrarily.
     if (scope?.entity_id && !UUID_RE.test(String(scope.entity_id))) {
-      const r = await resolveFocus(supabase, req.workspaceId, String(scope.entity_id)).catch(() => null);
+      const r = await resolveFocusFor(req, supabase, req.workspaceId, String(scope.entity_id)).catch(() => null);
       if (r?.status === 'ambiguous') {
         return res.json({ status: 'ambiguous', candidates: r.candidates, question: question ?? null });
       }
       if (r?.entity_id) scope = { ...scope, entity_id: r.entity_id };
     }
-
-    // Open workspace (default) → claims are team-readable. Honour an explicit close by
-    // passing the resolved flag into the read context.
-    const { open } = await getVisibilityScope(supabase, req.workspaceId, req);
-    req.openVisibility = open;
 
     const result = await runQuery(supabase, req.workspaceId, scope, question, {
       return: returnMode,

@@ -23,7 +23,7 @@ Object.assign(process.env, ENV);
 const g = await import('../src/providers/googleNative.mjs');
 const { parkGoogleCallback, completeGoogleConnection, handoffPage } = await import('../src/routes/api/oauthGoogle.mjs');
 const { decrypt } = await import('../src/providers/crypto.mjs');
-const core = await import('@nous/core');
+const core = await import('@useroothq/core');
 
 const WS = 'ws-1';
 const USER = 'u-1';
@@ -32,7 +32,7 @@ const seed = () => ({
   workflow_provider_connections: [],
 });
 
-function fakeGoogle({ tokens, email = 'Theo@OpenNous.example', tokenStatus = 200 } = {}) {
+function fakeGoogle({ tokens, email = 'Theo@Root.example', tokenStatus = 200 } = {}) {
   const calls = [];
   const impl = async (url, init = {}) => {
     calls.push({ url: String(url), body: init.body ? String(init.body) : null, auth: init.headers?.Authorization ?? null });
@@ -272,8 +272,8 @@ test('the code is exchanged with the PKCE verifier and the tokens are stored enc
   assert.equal(row.provider_id, 'p-gmail');
   assert.equal(row.managed_by, 'google_oauth');
   assert.equal(row.owner_user_id, USER);
-  assert.equal(row.account_email, 'theo@opennous.example');
-  assert.equal(row.name, 'theo@opennous.example');
+  assert.equal(row.account_email, 'theo@root.example');
+  assert.equal(row.name, 'theo@root.example');
   assert.equal(row.is_verified, true);
   assert.equal(row.composio_connection_id, null);
 
@@ -283,11 +283,11 @@ test('the code is exchanged with the PKCE verifier and the tokens are stored enc
   assert.match(c.access_token, /^[0-9a-f]{32}:[0-9a-f]+:[0-9a-f]{32}$/, 'AES-256-GCM iv:data:tag');
   assert.equal(decrypt(c.access_token), 'ya29.access');
   assert.equal(decrypt(c.refresh_token), '1//refresh');
-  assert.equal(c.email, 'theo@opennous.example');
+  assert.equal(c.email, 'theo@root.example');
   assert.ok(c.scope.includes('gmail.readonly'));
   assert.ok(c.expiry_date > Date.now() + 3000_000);
 
-  // The worker's refresher (@nous/core) reads exactly this shape back.
+  // The worker's refresher (@useroothq/core) reads exactly this shape back.
   const back = await core.refreshGoogleToken(c);
   assert.equal(back.needsUpdate, false);
   assert.equal(back.credentials.access_token, 'ya29.access');
@@ -344,7 +344,7 @@ test('two members completing the same mailbox at once: exactly one wins, the oth
 
 test('a row with no recorded owner is not claimable through this path', async () => {
   const db = fakeDb(seed());
-  db.tables.workflow_provider_connections.push({ id: 'legacy', workspace_id: WS, provider_id: 'p-gmail', name: 'theo@opennous.example', owner_user_id: null, encrypted_credentials: { x: 1 } });
+  db.tables.workflow_provider_connections.push({ id: 'legacy', workspace_id: WS, provider_id: 'p-gmail', name: 'theo@root.example', owner_user_id: null, encrypted_credentials: { x: 1 } });
   const r = await complete(db, startFlow().completion);
   assert.equal(r.status, 409);
   assert.equal(db.tables.workflow_provider_connections[0].owner_user_id, null);

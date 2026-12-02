@@ -3,7 +3,7 @@ import { STAGE_RANK, DONE_STAGES, isTerminalStage, stageRank } from '../pipeline
 import { resolveEntityPredictions, OUTCOME_RESOLVING_TYPES } from '../services/outcomes.js';
 import { WON_TYPES, CHURN_TYPES, type ActivityHook } from './activities.js';
 
-// Pipeline stage engine — PRODUCT (context-graph decouple #1). This is Nous's specific sales
+// Pipeline stage engine — PRODUCT (context-graph decouple #1). This is Root's specific sales
 // funnel (a fixed ladder + auto-advance rules) and belongs to the product, not the substrate.
 // The open context graph is stage-agnostic: it imposes no ladder. This engine registers itself
 // onto the substrate's activity-hook seam (registerActivityHook) at api + worker boot, so
@@ -264,7 +264,7 @@ export async function moveToStage(
   return writeStage(targetStage);
 }
 
-// The hook Nous registers onto the substrate at boot: advance the funnel stage, then resolve
+// The hook Root registers onto the substrate at boot: advance the funnel stage, then resolve
 // any open ICP prediction the moment a won/lost activity lands. Registered via
 // registerActivityHook(pipelineStageHook) in apps/api + apps/worker boot.
 export const pipelineStageHook: ActivityHook = async ({ supabase, workspaceId, entityId, contactId, type, rawData, skipStageAdvance, occurredAt }) => {

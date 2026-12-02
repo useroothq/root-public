@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { getSupabaseClient, isUUID } from '@nous/core';
+import { getSupabaseClient, isUUID } from '@useroothq/core';
 import {
   loadKey, canSeeKey, loadKeyUsage, loadKeyRequests, parseRequestsQuery,
   loadUsageByKey, parseDays, rotatedFrom,

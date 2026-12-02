@@ -10,14 +10,14 @@
 //     when their account changes, or on the nightly scorecard loop for workspaces it runs for.
 // On an open-source build there is no learned model; the file is kept and the answer says so.
 //
-// Who scores (GET-878, decided 2026-10-14): a workspace with a marked ICP file is scored by Nous from
-// it (workspaces.icp_scorer = 'nous'); External applies only when there is no ICP file. Marking a
+// Who scores (GET-878, decided 2026-10-14): a workspace with a marked ICP file is scored by Root from
+// it (workspaces.icp_scorer = 'root'); External applies only when there is no ICP file. Marking a
 // file (or rebuilding from it) on a workspace whose scorer is 'external' is confirmed first
 // (markIcpFile: 409 icp_scorer_switch_required, nothing written), then switches the workspace to
-// 'nous' and builds the scorecard from the file (force: the old scorecard was not in use). Scores
+// 'root' and builds the scorecard from the file (force: the old scorecard was not in use). Scores
 // already posted from outside (ext:) stay until they resolve. Unmarking never switches back; going
 // to External is the separate PUT /v2/icp/scorer. An open-source build never switches.
-import { getIcpScorer, setIcpScorer, workspaceIcpContext } from '@nous/core';
+import { getIcpScorer, setIcpScorer, workspaceIcpContext } from '@useroothq/core';
 import { learnedIcpModel } from './icpScorer.mjs';
 import { writeIcp } from './icp.mjs';
 
@@ -38,7 +38,7 @@ export async function mirrorIcpFile(sb, ws, { icp = workspaceIcpContext, write =
     if (!text) return { status: 'no_icp_file' };
     const { data: current } = await sb.from('foundations').select('body_md, source, file_path').eq('workspace_id', ws).eq('kind', 'icp').maybeSingle();
     if (String(current?.body_md ?? '').trim() === text) return { status: 'unchanged' };
-    await write(sb, ws, { body_md: text, source: current?.source ?? 'nous', file_path: current?.file_path ?? null });
+    await write(sb, ws, { body_md: text, source: current?.source ?? 'root', file_path: current?.file_path ?? null });
     return { status: 'mirrored' };
   } catch (e) {
     console.error('[icp-context-file] ICP foundation mirror failed:', e?.message || e);
@@ -63,8 +63,8 @@ export async function icpScoringFromFile(sb, ws, { rebuild = false, model = unde
 }
 
 export const ICP_SCORER_SWITCH_CODE = 'icp_scorer_switch_required';
-export const ICP_SCORER_SWITCH_MESSAGE = "Nous will score this workspace's accounts from this file from now on. Scores already posted from outside stay until they resolve.";
-export const ICP_NOT_AVAILABLE_MESSAGE = "The file is saved. Nous's learned ICP scorer is available on Nous Cloud only, so this workspace scores its own accounts: post them to POST /v2/scores.";
+export const ICP_SCORER_SWITCH_MESSAGE = "Root will score this workspace's accounts from this file from now on. Scores already posted from outside stay until they resolve.";
+export const ICP_NOT_AVAILABLE_MESSAGE = "The file is saved. Root's learned ICP scorer is available on Root Cloud only, so this workspace scores its own accounts: post them to POST /v2/scores.";
 
 /**
  * Mark a file ICP, or rebuild scoring from the ICP file, with the scorer switch (GET-878).
@@ -72,8 +72,8 @@ export const ICP_NOT_AVAILABLE_MESSAGE = "The file is saved. Nous's learned ICP 
  * only after the confirmation check, so a refused request writes nothing. `admin`: the caller is a
  * workspace owner/admin; anyone else is not asked to confirm and `write` refuses them.
  *   - scorer 'external' (with a learned scorer) and no `confirm`: 409 { code: icp_scorer_switch_required }.
- *   - 'external' with `confirm`: write, setIcpScorer('nous'), mirror, scorecard from the file (force).
- *   - 'nous': write, mirror, scorecard (force only for a rebuild): today's behaviour.
+ *   - 'external' with `confirm`: write, setIcpScorer('root'), mirror, scorecard from the file (force).
+ *   - 'root': write, mirror, scorecard (force only for a rebuild): today's behaviour.
  *   - no learned scorer (open-source): write, mirror, { status: 'not_available', message }; no switch.
  * -> { result: <write's result>, icp: { status, signals?, message?, foundation, scorer_switched? } }
  */
@@ -85,8 +85,46 @@ export async function markIcpFile(sb, ws, { confirm = false, rebuild = false, ad
     throw Object.assign(new Error(ICP_SCORER_SWITCH_MESSAGE), { status: 409, reply: { code: ICP_SCORER_SWITCH_CODE, scorer: 'external' } });
   }
   const result = await write();
-  if (switching) await setScorer(sb, ws, 'nous');
+  if (switching) await setScorer(sb, ws, 'root');
   const foundation = (await mirror(sb, ws)).status;
   const scoring = await icpScoringFromFile(sb, ws, { rebuild: rebuild || switching, model });
-  return { result, icp: { ...scoring, foundation, ...(switching ? { scorer: 'nous', scorer_switched: true } : {}) } };
+  return { result, icp: { ...scoring, foundation, ...(switching ? { scorer: 'root', scorer_switched: true } : {}) } };
+}
+
+/**
+ * Has the scorecard learned anything a rebuild would lose (GET-1531)? A learning run tuned its
+ * weights against outcomes, or a person set a rule by hand. Either is worth keeping; a scorecard
+ * seeded from prose and never touched since is not, and is only ever as good as the prose it came
+ * from. A database without the tables has nothing to lose. -> { learned, runs, manual }
+ */
+export async function scorecardHasLearned(sb, ws) {
+  try {
+    const [runs, manual] = await Promise.all([
+      sb.from('scorecard_runs').select('id', { count: 'exact', head: true }).eq('workspace_id', ws),
+      sb.from('scorecard_signals').select('id', { count: 'exact', head: true }).eq('workspace_id', ws).eq('manual', true),
+    ]);
+    const r = runs?.count ?? 0, m = manual?.count ?? 0;
+    return { learned: r > 0 || m > 0, runs: r, manual: m };
+  } catch {
+    return { learned: false, runs: 0, manual: 0 };
+  }
+}
+
+/**
+ * The ICP file changed: rebuild the scorecard from it, unless the scorecard has learned something
+ * (GET-1531). The file is the source of truth and the scorecard is that file compiled into weights,
+ * so a compiled thing that has learned nothing is recompiled when its source changes. One that has
+ * learned is left alone and says so; rebuilding it stays a person's call ("Rebuild scoring from this
+ * ICP"). Called after the file is saved, so the rebuild reads the new text.
+ * -> { status: 'rebuilt' | 'kept_learned' | <icpScoringFromFile's status>, runs?, manual? }
+ */
+export async function rebuildScoringIfUnlearned(sb, ws, { learned = scorecardHasLearned, build = icpScoringFromFile } = {}) {
+  const l = await learned(sb, ws);
+  if (l.learned) {
+    console.log(`[icp] ${ws}: ICP changed; scorecard kept (learned from ${l.runs} run(s), ${l.manual} rule(s) set by hand)`);
+    return { status: 'kept_learned', runs: l.runs, manual: l.manual };
+  }
+  const out = await build(sb, ws, { rebuild: true });
+  console.log(`[icp] ${ws}: ICP changed; scorecard rebuilt from it (${out.status}, ${out.signals ?? 0} rules)`);
+  return out.status === 'created' || out.status === 'exists' ? { ...out, status: 'rebuilt' } : out;
 }

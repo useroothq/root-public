@@ -74,7 +74,7 @@ export interface DocumentPreview {
   snippet: string;
   /** Pass to read_document to open it. */
   document_id?: string;
-  /** Present on documents the agent wrote (nous://doc/…), so one can be cited. */
+  /** Present on documents the agent wrote (root://doc/…), so one can be cited. */
   source_ref?: string;
   mentioned_in?: boolean;
 }

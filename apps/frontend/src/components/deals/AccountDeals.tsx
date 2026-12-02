@@ -15,6 +15,7 @@ import { dealRowHref } from "@/lib/dealPages";
 import { useDealPages } from "@/hooks/useDealPages";
 import { stageLabel } from "@/config/pipeline";
 import { type DealHealth, type Note, type IntelTopic } from "@/components/record/RecordParts";
+import { appLocale } from "@/i18n/languages";
 
 const apiUrl = import.meta.env.VITE_API_URL ?? "";
 
@@ -106,12 +107,12 @@ export function useAccountDeal(companyId: string | null | undefined, dealId: str
 export const money = (n: number | null | undefined, currency?: string | null) => {
   if (n == null) return null;
   const sym = !currency || currency === "USD" ? "$" : `${currency} `;
-  return n >= 1000 ? `${sym}${(n / 1000).toFixed(n % 1000 === 0 ? 0 : 1)}k` : `${sym}${n.toLocaleString()}`;
+  return n >= 1000 ? `${sym}${(n / 1000).toFixed(n % 1000 === 0 ? 0 : 1)}k` : `${sym}${n.toLocaleString(appLocale())}`;
 };
 export const shortDate = (iso: string | null | undefined) => {
   if (!iso) return null;
   const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? null : d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: d.getFullYear() === new Date().getFullYear() ? undefined : "numeric" });
+  return Number.isNaN(d.getTime()) ? null : d.toLocaleDateString(appLocale("en-US"), { month: "short", day: "numeric", year: d.getFullYear() === new Date().getFullYear() ? undefined : "numeric" });
 };
 export const STATUS_UI: Record<string, { label: string; color: string }> = {
   open: { label: "Open", color: "#0ea5e9" },

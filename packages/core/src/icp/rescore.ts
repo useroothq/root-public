@@ -136,7 +136,7 @@ export async function rescoreOpenPredictions(
     if (isExternalModelVersion(p.model_version)) continue;
 
     const features = featuresFromSnapshot(p.feature_snapshot);
-    const { score, fit, reason, tier, firedSignals } = scoreToPrediction(features, signals, bands);
+    const { score, fit, reason, tier, firedSignals, segmentLabel } = scoreToPrediction(features, signals, bands);
     const prev = (p.predicted_value as Record<string, any>) || {};
 
     // Model changed → refresh the layered score too (from the frozen snapshot, the
@@ -172,7 +172,7 @@ export async function rescoreOpenPredictions(
     await supabase
       .from('predictions')
       .update({
-        predicted_value: { score, fit, reason, tier, rescored_at: nowIso, history: [priorEntry, ...priorHistory] },
+        predicted_value: { score, fit, reason, tier, segment_label: segmentLabel ?? null, rescored_at: nowIso, history: [priorEntry, ...priorHistory] },
         predicted_confidence: score / 100,
         model_version: version,
         fired_signals: firedSignals,
@@ -231,7 +231,7 @@ export async function rescoreEntityFromClaims(
 
   const version = modelVersion(signals);
   const nowIso = new Date(opts.now ?? Date.now()).toISOString();
-  const { score, fit, reason, tier } = scoreToPrediction(built.features, signals, await getTierThresholds(supabase, workspaceId));
+  const { score, fit, reason, tier, segmentLabel } = scoreToPrediction(built.features, signals, await getTierThresholds(supabase, workspaceId));
   const prev = (open.predicted_value as Record<string, any>) || {};
 
   // Refresh the layered score from the entity's CURRENT features — this is the
@@ -263,7 +263,7 @@ export async function rescoreEntityFromClaims(
   await supabase
     .from('predictions')
     .update({
-      predicted_value: { score, fit, reason, tier, rescored_at: nowIso, history: [priorEntry, ...priorHistory] },
+      predicted_value: { score, fit, reason, tier, segment_label: segmentLabel ?? null, rescored_at: nowIso, history: [priorEntry, ...priorHistory] },
       predicted_confidence: score / 100,
       feature_snapshot: built.snapshot,
       model_version: version,

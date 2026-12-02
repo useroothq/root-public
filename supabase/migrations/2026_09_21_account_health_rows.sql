@@ -45,7 +45,7 @@ alter table entity_list_rows add column if not exists cs jsonb;
 comment on column entity_list_rows.cs is
   'Account-health facts as the CRM keeps them, keyed without the cs. prefix (status, mrr, '
   'active_users_30d, upgrade_value, owner_email, ...). Projected from cs.* claims by '
-  'refresh_list_chunk. NULL for any account that is not a customer. Never written by Nous: every '
+  'refresh_list_chunk. NULL for any account that is not a customer. Never written by Northstar: every '
   'key here is a field in the customer''s own CRM.';
 
 -- Only customers have a bag, so the index only indexes customers.

@@ -12,7 +12,7 @@ import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   getSupabaseClient, recordObservation, recomputeClaim, logActivity, createTrigger,
-} from '@nous/core';
+} from '@useroothq/core';
 
 // Load repo-root .env if present (mirrors apps/api/tests/helpers.mjs).
 const __dir = dirname(fileURLToPath(import.meta.url));

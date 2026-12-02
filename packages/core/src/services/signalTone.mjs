@@ -20,7 +20,7 @@ export const SIGNAL_TONE = {
   churn_risk: 'red', expansion_declined: 'red', stakeholder_left: 'red', next_step_missed: 'red',
   usage_dropped: 'red', account_inactive: 'red',
   buying_signal: 'green', expansion_signal: 'green', objection_resolved: 'green', feature_adopted: 'green',
-  product_qualified: 'green', seats_growing: 'green', account_activated: 'green',
+  product_qualified: 'green', seats_growing: 'green', account_activated: 'green', market_mention: 'green',
   stakeholder_identified: 'blue', stakeholder_joined: 'blue',
   competitor_mentioned: 'amber', competitor_evaluating: 'amber',
   objection_raised: 'orange', next_step_slipped: 'orange', seat_dropped: 'orange',

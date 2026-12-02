@@ -6,6 +6,7 @@
 // disagreeing with the one next to it, which is exactly the thing a founder notices.
 import { useLayoutEffect, useRef, useState } from "react";
 import { format } from "date-fns";
+import { appLocale } from "@/i18n/languages";
 
 /**
  * Round an axis up to a number a person would actually choose (10, 25, 50, 100…) and step
@@ -135,7 +136,7 @@ export function CreditsChart({ daily, height = 200 }: { daily: CreditDay[]; heig
           <p className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
             <span className="h-2 w-2 rounded-[2px]" style={{ background: fill }} />
             Credits
-            <span className="ml-3 tabular-nums text-foreground/80">{daily[hover].credits.toLocaleString()}</span>
+            <span className="ml-3 tabular-nums text-foreground/80">{daily[hover].credits.toLocaleString(appLocale())}</span>
           </p>
           {/* Credits, never dollars. What a day cost US is our margin, not the customer's
               bill — they bought credits, and a raw model cost sitting under the number they

@@ -1,7 +1,7 @@
 // Every model call goes through the model door (GET-242).
 //
 // On 2026-09-12 the Anthropic credit ran out. The extraction pipeline had just moved behind
-// @nous/core's createMessage and kept working; about forty calls that built their own
+// @useroothq/core's createMessage and kept working; about forty calls that built their own
 // `new Anthropic()` failed silently for days — reply labels, the action-item judge, coaching,
 // thread titles, Studio drafts, the Slack agent. A door only helps if nothing walks around it,
 // so this test fails the moment a new direct call appears.
@@ -68,7 +68,7 @@ test('no model call bypasses the door', () => {
       }
     }
   }
-  assert.deepEqual(offenders, [], `Model calls must go through createMessage (lib/llm.mjs → @nous/core):\n  ${offenders.join('\n  ')}`);
+  assert.deepEqual(offenders, [], `Model calls must go through createMessage (lib/llm.mjs → @useroothq/core):\n  ${offenders.join('\n  ')}`);
 });
 
 // An open-source build has no src/cloud/ (GET-754): a Cloud exception is stale only when its

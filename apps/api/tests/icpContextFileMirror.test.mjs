@@ -33,7 +33,7 @@ function database(tables) {
 const icpFile = (text) => async () => (text == null ? null : { id: 'f1', title: 'ICP', text, updated_at: 't' });
 
 test('marking a file ICP writes its text to the ICP foundation, the ICP note and the cache', async () => {
-  const sb = database({ foundations: [{ workspace_id: WS, kind: 'icp', body_md: 'Old ICP.', version: 3, source: 'nous', file_path: null }], workspaces: [{ id: WS }], entities: [{ id: 'ws-entity', workspace_id: WS, kind: 'workspace' }] });
+  const sb = database({ foundations: [{ workspace_id: WS, kind: 'icp', body_md: 'Old ICP.', version: 3, source: 'root', file_path: null }], workspaces: [{ id: WS }], entities: [{ id: 'ws-entity', workspace_id: WS, kind: 'workspace' }] });
   const out = await mirrorIcpFile(sb, WS, { icp: icpFile('Logistics firms, 200+ staff.') });
   assert.equal(out.status, 'mirrored');
   assert.equal((await readIcp(sb, WS)).body_md, 'Logistics firms, 200+ staff.');
@@ -51,7 +51,7 @@ test('the same text again writes nothing; a repo-sourced ICP keeps its source an
 });
 
 test('no ICP file (unmarked) leaves the foundation as it was', async () => {
-  const sb = database({ foundations: [{ workspace_id: WS, kind: 'icp', body_md: 'Last text.', version: 2, source: 'nous' }] });
+  const sb = database({ foundations: [{ workspace_id: WS, kind: 'icp', body_md: 'Last text.', version: 2, source: 'root' }] });
   assert.equal((await mirrorIcpFile(sb, WS, { icp: icpFile(null) })).status, 'no_icp_file');
   assert.equal(sb.writes.length, 0);
   assert.equal((await readIcp(sb, WS)).body_md, 'Last text.');

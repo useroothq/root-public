@@ -3,7 +3,7 @@
 // owner's mailbox (never sends), Slack posts through the registered handler, and a step that does
 // not run yet stops the run there rather than letting later steps run out of order.
 //
-// Run: pnpm --filter @nous/core build && node --test packages/core/test/stepRunner.test.mjs
+// Run: pnpm --filter @useroothq/core build && node --test packages/core/test/stepRunner.test.mjs
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -57,13 +57,13 @@ test('an only-if miss ends the run before anything is sent', async () => {
 
 test('Gmail makes a real draft in the owner\'s mailbox and never sends', async () => {
   const calls = [];
-  registerStepHandler('gmail_draft', async (a) => { calls.push(a); return { status: 'created', mailbox: 'theo@opennous.example' }; });
+  registerStepHandler('gmail_draft', async (a) => { calls.push(a); return { status: 'created', mailbox: 'theo@root.example' }; });
   const db = fakeDb();
   const r = await runSteps(auto([
     { id: 'a', type: 'agent', config: {} },
     { id: 'g', type: 'gmail', config: { mode: 'draft', to: 'sarah@acme.example', subject: 'After {{call.title}}', body: '' } },
   ]), doc, { stage: 'call_ended', ctx: ctxOf(db) });
-  assert.equal(r.delivered, 'gmail_draft:theo@opennous.example');
+  assert.equal(r.delivered, 'gmail_draft:theo@root.example');
   assert.equal(calls[0].userId, 'u1');
   assert.equal(calls[0].to, 'sarah@acme.example');
   assert.equal(calls[0].subject, 'After Pricing review');
@@ -127,13 +127,14 @@ test('Slack posts the filled message through the registered handler', async () =
 });
 
 test('a step that does not run yet stops the run there; nothing after it runs', async () => {
+  // A Wait for a duration runs since GET-1214 (it parks the run); waiting for a reply does not yet.
   let posted = 0;
   registerStepHandler('slack', async () => { posted++; return { ok: true }; });
   const r = await runSteps(auto([
-    { id: 'w', type: 'wait', config: { mode: 'duration', amount: 1, unit: 'days' } },
+    { id: 'w', type: 'wait', config: { mode: 'until_reply', amount: 1, unit: 'days' } },
     { id: 's', type: 'slack', config: { channel: '#sales', text: 'hi' } },
   ]), doc, { stage: 'call_ended', ctx: ctxOf(fakeDb()) });
-  assert.equal(r.reason, 'wait_not_running_yet');
+  assert.equal(r.reason, 'wait_for_reply_not_running_yet');
   assert.equal(posted, 0);
 });
 
@@ -158,12 +159,12 @@ test('the HubSpot writer may only create notes and tasks and update deals, conta
   assert.equal(isAutomationHubspotWrite('PATCH', '/crm/v3/owners/1'), false);
 });
 
-test('OpenNous Draft follow-up always waits for approval, then drafts in Gmail to the people on the call (GET-739)', async () => {
+test('Root Draft follow-up always waits for approval, then drafts in Gmail to the people on the call (GET-739)', async () => {
   const calls = [];
   registerStepHandler('gmail_draft', async (a) => { calls.push(a); return { status: 'created' }; });
   const ctx = ctxOf(fakeDb(), { call: { title: 'Pricing review', attendees: [{ email: 'sarah@acme.example' }, { email: 'tom@acme.example' }] } });
   // No approval switch on the step, and still it waits.
-  const steps = [{ id: 'a', type: 'agent', config: { mode: 'pick', job: 'follow_up', model: 'opennous', extra: 'Keep it short' } }];
+  const steps = [{ id: 'a', type: 'agent', config: { mode: 'pick', job: 'follow_up', model: 'root', extra: 'Keep it short' } }];
   const waiting = await runSteps(auto(steps), doc, { stage: 'call_ended', ctx });
   assert.equal(waiting.paused, true);
   assert.equal(calls.length, 0);
@@ -178,11 +179,11 @@ test('Draft follow-up does not draft twice when the flow has its own Gmail step,
   const calls = [];
   registerStepHandler('gmail_draft', async (a) => { calls.push(a); return { status: 'created' }; });
   await runSteps(auto([
-    { id: 'a', type: 'agent', config: { mode: 'pick', job: 'follow_up', model: 'opennous' } },
+    { id: 'a', type: 'agent', config: { mode: 'pick', job: 'follow_up', model: 'root' } },
     { id: 'g', type: 'gmail', config: { to: 'sarah@acme.example', subject: 'Hi', body: '' } },
   ]), doc, { stage: 'call_ended', ctx: ctxOf(fakeDb()) });
   assert.equal(calls.length, 1);
-  const off = await runSteps(auto([{ id: 'a', type: 'agent', config: { mode: 'pick', job: 'follow_up', model: 'opennous', draft_in: 'none' } }]), doc, { stage: 'call_ended', ctx: ctxOf(fakeDb()) });
+  const off = await runSteps(auto([{ id: 'a', type: 'agent', config: { mode: 'pick', job: 'follow_up', model: 'root', draft_in: 'none' } }]), doc, { stage: 'call_ended', ctx: ctxOf(fakeDb()) });
   assert.equal(off.delivered, null);
   assert.equal(calls.length, 1);
 });
@@ -245,17 +246,17 @@ test('reading HubSpot does not wait', async () => {
 
 test('an email from an SMTP mailbox always waits for approval, then sends from that mailbox', async () => {
   const sent = [];
-  registerStepHandler('smtp_send', async (a) => { sent.push(a); return { ok: true, from: 'theo@opennous.example' }; });
+  registerStepHandler('smtp_send', async (a) => { sent.push(a); return { ok: true, from: 'theo@root.example' }; });
   const steps = [
-    { id: 'a', type: 'agent', config: { mode: 'pick', job: 'follow_up', model: 'opennous', send_from: { id: 'conn-smtp', kind: 'smtp', email: 'theo@opennous.example' } } },
+    { id: 'a', type: 'agent', config: { mode: 'pick', job: 'follow_up', model: 'root', send_from: { id: 'conn-smtp', kind: 'smtp', email: 'theo@root.example' } } },
   ];
   const ctx = ctxOf(fakeDb(), { call: { title: 'Pricing review', attendees: [{ email: 'sarah@acme.example' }] } });
   const r = await runSteps(auto(steps), doc, { stage: 'call_ended', ctx });
   assert.equal(r.paused, true);
-  assert.equal(r.preview.rows[0].value, 'theo@opennous.example');   // From
+  assert.equal(r.preview.rows[0].value, 'theo@root.example');   // From
   assert.equal(sent.length, 0);
   const done = await runSteps(auto(steps), doc, { stage: 'call_ended', ctx }, { startAt: r.index, approvedIndex: r.index });
-  assert.equal(done.delivered, 'smtp_sent:theo@opennous.example');
+  assert.equal(done.delivered, 'smtp_sent:theo@root.example');
   assert.equal(sent[0].connectionId, 'conn-smtp');
   assert.equal(sent[0].to, 'sarah@acme.example');
 });
@@ -278,7 +279,7 @@ test('one review holds the email and the tasks together; each task is decided on
   const drafted = [];
   registerStepHandler('gmail_draft', async (a) => { drafted.push(a); return { status: 'created' }; });
   const steps = [
-    { id: 'f', type: 'agent', config: { mode: 'pick', job: 'follow_up', model: 'opennous', approval: true } },
+    { id: 'f', type: 'agent', config: { mode: 'pick', job: 'follow_up', model: 'root', approval: true } },
     { id: 'h', type: 'hubspot', config: { action: 'task', task_from: 'call', approval: true } },
   ];
   const call = { title: 'Pricing review', attendees: [{ email: 'sarah@acme.example' }],
@@ -304,7 +305,7 @@ test('a step skipped in review does nothing and the run goes on', async () => {
   const drafted = [];
   registerStepHandler('gmail_draft', async (a) => { drafted.push(a); return { status: 'created' }; });
   const steps = [
-    { id: 'f', type: 'agent', config: { mode: 'pick', job: 'follow_up', model: 'opennous', approval: true } },
+    { id: 'f', type: 'agent', config: { mode: 'pick', job: 'follow_up', model: 'root', approval: true } },
   ];
   const ctx = ctxOf(fakeDb(), { call: { title: 'x', attendees: [{ email: 'a@b.example' }] } });
   const r = await runSteps(auto(steps), doc, { stage: 'call_ended', ctx });
@@ -313,16 +314,16 @@ test('a step skipped in review does nothing and the run goes on', async () => {
   assert.equal(done.log.find(x => x.status === 'skipped')?.detail, 'Skipped in review');
 });
 
-test('OpenNous steps are named by their action', async () => {
+test('Root steps are named by their action', async () => {
   const { describeStop } = await import('../dist/services/automationRun.mjs');
-  assert.match(describeStop({ type: 'agent', config: { mode: 'pick', job: 'call_summary' } }, 0, 'x'), /^Step 1 · OpenNous · Call summary/);
+  assert.match(describeStop({ type: 'agent', config: { mode: 'pick', job: 'call_summary' } }, 0, 'x'), /^Step 1 · Root · Call summary/);
 });
 
 test('the reviewer\'s edits are what goes out; Send sends from the same Gmail instead of drafting', async () => {
   const drafted = []; const sent = [];
   registerStepHandler('gmail_draft', async (a) => { drafted.push(a); return { status: 'created', id: 'd1', mailbox: 'me@x.example' }; });
   registerStepHandler('gmail_send', async (a) => { sent.push(a); return { status: 'sent', mailbox: 'me@x.example' }; });
-  const steps = [{ id: 'f', type: 'agent', config: { mode: 'pick', job: 'follow_up', model: 'opennous', approval: true } }];
+  const steps = [{ id: 'f', type: 'agent', config: { mode: 'pick', job: 'follow_up', model: 'root', approval: true } }];
   const ctx = ctxOf(fakeDb(), { call: { title: 'x', attendees: [{ email: 'a@b.example' }] } });
   const d = { ...doc, sections: [{ label: 'Email', body: 'Hi' }], headline: 'Recap' };
   const r = await runSteps(auto(steps), d, { stage: 'call_ended', ctx });
@@ -346,7 +347,7 @@ test('sending a drafted email from the review replaces the draft and marks the s
   registerStepHandler('gmail_send', async (a) => { sent.push(a); return { status: 'sent', mailbox: 'me@x.example' }; });
   registerStepHandler('gmail_delete_draft', async (a) => { removed.push(a.draftId); return { status: 'deleted' }; });
   let saved = null;
-  const run = { id: 'run1', routine_id: 'r1', step_log: [{ step: 1, name: 'OpenNous · Draft follow-up', status: 'ok', detail: 'Wrote the email · Draft in Gmail (me@x.example)', mail: { kind: 'draft', draft_id: 'd9', connection_id: 'c1', user_id: 'u1' } }] };
+  const run = { id: 'run1', routine_id: 'r1', step_log: [{ step: 1, name: 'Root · Draft follow-up', status: 'ok', detail: 'Wrote the email · Draft in Gmail (me@x.example)', mail: { kind: 'draft', draft_id: 'd9', connection_id: 'c1', user_id: 'u1' } }] };
   const db = { from: (t) => {
     const q = { select: () => q, eq: () => q, update: (r) => { saved = r; return q; },
       maybeSingle: async () => ({ data: t === 'agent_routine_runs' ? run : { user_id: 'u1' } }), then: (ok) => Promise.resolve({ data: null }).then(ok) };
@@ -365,7 +366,7 @@ test('sending a drafted email from the review replaces the draft and marks the s
 test('the mailbox picked in review is the one it goes out from (GET-745)', async () => {
   const sent = [];
   registerStepHandler('gmail_send', async (a) => { sent.push(a); return { status: 'sent', mailbox: 'b@x.example' }; });
-  const steps = [{ id: 'f', type: 'agent', config: { mode: 'pick', job: 'follow_up', model: 'opennous' } }];
+  const steps = [{ id: 'f', type: 'agent', config: { mode: 'pick', job: 'follow_up', model: 'root' } }];
   const ctx = ctxOf(fakeDb(), { call: { title: 'x', attendees: [{ email: 'a@b.example' }] } });
   const d = { ...doc, sections: [{ label: 'Email', body: 'Hi' }], headline: 'Recap' };
   const r = await runSteps(auto(steps), d, { stage: 'call_ended', ctx });
@@ -389,14 +390,14 @@ test('Slack posts to the picked channel by id, or as a direct message to a perso
 test('a Slack failure says what to do in words', async () => {
   registerStepHandler('slack', async () => ({ ok: false, reason: 'slack_not_in_channel' }));
   const r = await runSteps(auto([{ id: 's', type: 'slack', config: { channel: 'general', channel_id: 'C1' } }]), doc, { stage: 'x', ctx: ctxOf(fakeDb()) });
-  assert.match(r.message, /\/invite @Nous in it$/);
+  assert.match(r.message, /\/invite @Root in it$/);
 });
 
 test('a Slack channel it cannot see says to invite the app when the channel is private (GET-879)', async () => {
   registerStepHandler('slack', async () => ({ ok: false, reason: 'slack_channel_not_found' }));
   const r = await runSteps(auto([{ id: 's', type: 'slack', config: { channel: 'deals-private', channel_id: 'C1' } }]), doc, { stage: 'x', ctx: ctxOf(fakeDb()) });
   assert.equal(r.failed, true);
-  assert.match(r.message, /Slack: Slack can't see that channel\. If it's private, invite the Nous app: type \/invite @Nous in the channel$/);
+  assert.match(r.message, /Slack: Slack can't see that channel\. If it's private, invite the Root app: type \/invite @Root in the channel$/);
   assert.match(r.log.at(-1).detail, /^Slack can't see that channel/);
 });
 
@@ -443,6 +444,8 @@ test('what an AI step writes from data reaches the step after it, not the raw da
     assert.match(r.log.find(x => x.id === 'summary').detail, /^Wrote/);
     // The saved document keeps the summary too (a section with no heading is dropped on save).
     assert.deepEqual(db.inserted.find(x => x.table === 'documents').row.sections.map(x => x.body), ['Acme Corp led with 7.']);
+    // A digest is about the workspace: saved as a report, never "Account summary" (GET-1382).
+    assert.equal(db.inserted.find(x => x.table === 'documents').row.kind, 'report');
   } finally {
     if (before === undefined) delete process.env.WRITING_MODEL; else process.env.WRITING_MODEL = before;
     registerAnthropicClient(null);

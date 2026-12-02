@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { createHmac, timingSafeEqual } from 'crypto';
 import { verifySupabaseAuth } from '../../middleware/supabaseAuth.mjs';
-import { getSupabaseClient, logActivity, hasActivityWithExternalId } from '@nous/core';
+import { getSupabaseClient, logActivity, hasActivityWithExternalId } from '@useroothq/core';
 import { resolveContact } from '../../services/enrichment.mjs';
 
 export const signalsRouter = Router();

@@ -3,6 +3,7 @@
 // number moves: is engagement RISING or COOLING (trend), are we MULTI-THREADED (breadth),
 // and how fast does the buyer RESPOND. All derived from the activity log. See
 // docs/revenue-layer-gap-analysis.md (P3 engagement layer).
+import { definitionsFor } from '../metrics/index.mjs';
 const DAY = 86_400_000;
 
 // ── What an activity row is (GET-976) ───────────────────────────────────────
@@ -158,8 +159,5 @@ export function windowedCounts(activities, now = Date.now()) {
   return { recent, prior };
 }
 
-export const ENGAGEMENT_DEFS = {
-  engagement_trend: 'rising|steady|cooling|cold — activity in the last 30d vs the prior 30d',
-  multi_threading: 'people who took part in a conversation in 45 days (meeting, call, or wrote to us) / people on the account; product users and people only identified are counted apart; single_threaded = one or none in conversation (a risk)',
-  response_time_days: 'median days the buyer takes to reply to our outreach (lower = warmer)',
-};
+// The definitions live in the semantic layer (GET-1660).
+export const ENGAGEMENT_DEFS = definitionsFor(['engagement_trend', 'multi_threading', 'response_time_days']);

@@ -20,6 +20,10 @@ listed here with that project's license. One section per project.
   density ratios (`reflect/observations.py` `compute_trend`), and the retraction rules in the
   retraction prompt (`prompts.py` `STRUCTURED_RETRACTION_SYSTEM_PROMPT`). Both were Cloud-only until
   2026-10-29.
+  `apps/api/src/lib/memoryTopics.mjs` (GET-1275): the consolidation step (new facts against existing
+  observations, creates / updates / merges with source fact ids and a reason, `newer_than_input_facts`
+  computed in code) and its TIME and processing rules, adapted from `engine/consolidation/prompts.py`
+  and `consolidator.py`.
 - License: MIT
 
 ```

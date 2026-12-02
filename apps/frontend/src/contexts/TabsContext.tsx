@@ -42,7 +42,7 @@ type TabsContextValue = {
 };
 
 const TabsContext = createContext<TabsContextValue | null>(null);
-const STORAGE_KEY = "nous.tabs.v1";
+const STORAGE_KEY = "root.tabs.v1";
 
 export function TabsProvider({ children }: { children: ReactNode }) {
   const [page, setPage] = useState<{ tabs: PageTab[]; ownsPath: string | null; action: PageAction | null }>(

@@ -4,7 +4,7 @@ import {
   insertLeads,
   updateLead,
   getLeadList,
-} from '@nous/core';
+} from '@useroothq/core';
 import { fetchIcpByEntity, fetchIntentByEntity } from '../../lib/icpFit.mjs';
 
 export const leadsV2Router = Router();

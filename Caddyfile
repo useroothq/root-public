@@ -21,17 +21,38 @@
     }
 }
 
-{$APP_DOMAIN} {
+# *_DOMAIN_ALIASES (optional, space-separated): extra hostnames served exactly like the main
+# one, e.g. the old address after a domain move. Empty means just the main domain.
+# APP_REDIRECT_DOMAINS (optional, space-separated): old app hostnames that only send the browser
+# on to https://$APP_DOMAIN, same path and query. Use it when sign-in works on the main domain
+# only (a production Clerk instance serves its own domain). Empty means none.
+{$APP_DOMAIN} {$APP_DOMAIN_ALIASES} {$APP_REDIRECT_DOMAINS} {
     import security_headers
+    # redirect.invalid keeps the matcher non-empty when APP_REDIRECT_DOMAINS is unset (an empty host
+    # matcher would match every request and loop the main domain).
+    @moved host redirect.invalid {$APP_REDIRECT_DOMAINS}
+    redir @moved https://{$APP_DOMAIN}{uri} 308
     header {
         X-Frame-Options "DENY"
         Permissions-Policy "geolocation=(), microphone=(), camera=(), payment=()"
     }
+    # The app's files went out uncompressed: 2.8 MB of JavaScript on first load (GET-1478).
+    encode zstd gzip
     reverse_proxy frontend:80
 }
 
-{$API_DOMAIN} {
+{$API_DOMAIN} {$API_DOMAIN_ALIASES} {
     import security_headers
+    # Which API routes are still called (2026-11-17, before removing routes of retired pages).
+    # JSON lines in the caddy_data volume, kept 14 days. Caddy leaves Authorization and cookies out.
+    log {
+        output file /data/logs/api-access.log {
+            roll_size 50MiB
+            roll_keep 10
+            roll_keep_for 336h
+        }
+        format json
+    }
     handle /inbound/* {
         reverse_proxy worker:3001
     }
@@ -42,7 +63,7 @@
     }
 }
 
-{$MCP_DOMAIN} {
+{$MCP_DOMAIN} {$MCP_DOMAIN_ALIASES} {
     import security_headers
     reverse_proxy mcp:3002
 }

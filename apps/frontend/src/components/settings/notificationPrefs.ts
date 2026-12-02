@@ -9,16 +9,23 @@
 
 export const NOTIF_ROWS: { key: string; label: string; desc: string }[] = [
   { key: "revenue_report",   label: "Weekly Revenue Report", desc: "The accounts you should reach out to this week." },
-  { key: "account_signals",  label: "Account signals",       desc: "A tracked account shows buying intent or goes quiet." },
+  { key: "account_signals",  label: "Signals",               desc: "A tracked account shows buying intent or goes quiet." },
   { key: "mentions",         label: "Mentions & replies",    desc: "Someone @mentions you, or replies to your comment." },
   { key: "task_assignments", label: "Task assignments",      desc: "You're assigned a task." },
   { key: "sync_failures",    label: "Sync failures",         desc: "A connected integration stops syncing." },
 ];
 
-// Only on the API plan: it is the plan with keys, webhooks and a credit allowance.
+// The two balances (GET-1447): usage (our models) and credits (data), each its own alert at 80%.
+// On every billed plan.
+export const BALANCE_ALERT_ROWS: { key: string; label: string; desc: string }[] = [
+  { key: "usage_low",        label: "Usage running low",     desc: "You've used 80% of this month's usage." },
+  { key: "credits_low",      label: "Credits running low",   desc: "You've used 80% of this month's credits." },
+];
+
+// Only on the API plan: it is the plan with keys and webhooks.
 export const API_ALERT_ROWS: { key: string; label: string; desc: string }[] = [
   { key: "webhook_failures", label: "Webhook failures",      desc: "Your endpoint keeps returning errors." },
-  { key: "credits_low",      label: "Credits running low",   desc: "You've used 80% of this month's credits." },
+  ...BALANCE_ALERT_ROWS,
 ];
 const API_ALERT_KEYS = API_ALERT_ROWS.map((r) => r.key);
 
@@ -31,11 +38,11 @@ export type NotifPrefs = { daily_digest: boolean } & Record<string, boolean | No
 /** Rows off for a member who never saved anything (the api sends nothing for them unset). */
 const OFF_BY_DEFAULT = ["account_signals"];
 /** Alerts on for every member who never saved anything, not just owners and admins. */
-const ON_FOR_EVERYONE = ["credits_low"];
+const ON_FOR_EVERYONE = ["usage_low", "credits_low"];
 
 /**
  * What a member who never saved anything sees. Webhook failures are on for owners and admins and
- * off for everyone else; credits running low is on for everyone. That is what the api sends to a
+ * off for everyone else; usage and credits running low are on for everyone. That is what the api sends to a
  * member with nothing stored.
  */
 export function defaultNotifPrefs({ admin = true }: { admin?: boolean } = {}): NotifPrefs {
@@ -58,10 +65,9 @@ export function effectiveNotifPrefs(stored: Partial<NotifPrefs> | null | undefin
   return { ...defaultNotifPrefs({ admin }), ...(stored ?? {}) } as NotifPrefs;
 }
 
-export function notifRowsFor(apiPlan: boolean) {
-  return apiPlan
-    ? [...NOTIF_ROWS, ...API_ALERT_ROWS].filter((r) => API_NOTIF_KEYS.includes(r.key))
-    : NOTIF_ROWS;
+/** The rows the Notifications section shows. One plan (GET-1446): the same five for everyone. */
+export function notifRowsFor() {
+  return [...NOTIF_ROWS, ...API_ALERT_ROWS].filter((r) => API_NOTIF_KEYS.includes(r.key));
 }
 
 export type ChannelMode = "both" | "email" | "app";

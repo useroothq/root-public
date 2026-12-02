@@ -4,6 +4,7 @@
 // The snake_case ones are the Phase 2 contract additions; an older server or a preview fixture
 // will not send them, so every reader falls back to the camelCase twin or renders a dash.
 
+import { appLocale } from "../../i18n/languages.ts";
 export type CsReason = {
   tier: number;
   kind: string;
@@ -141,7 +142,7 @@ export const fmtMoney =(n: number | null | undefined): string => {
   const v = Number(n) || 0;
   if (v >= 1_000_000) return `$${(v / 1_000_000).toFixed(v % 1_000_000 === 0 ? 0 : 1)}M`;
   if (v >= 10_000) return `$${Math.round(v / 1_000)}k`;
-  return `$${Math.round(v).toLocaleString()}`;
+  return `$${Math.round(v).toLocaleString(appLocale())}`;
 };
 
 /** "Nov 30" this year, "Mar 2027" beyond it. A renewal date is a month decision, not a timestamp. */
@@ -150,6 +151,6 @@ export function fmtDate(date: string | null | undefined): string | null {
   const d = new Date(date);
   if (Number.isNaN(d.getTime())) return null;
   return d.getFullYear() === new Date().getFullYear()
-    ? d.toLocaleDateString("en-US", { month: "short", day: "numeric" })
-    : d.toLocaleDateString("en-US", { month: "short", year: "numeric" });
+    ? d.toLocaleDateString(appLocale("en-US"), { month: "short", day: "numeric" })
+    : d.toLocaleDateString(appLocale("en-US"), { month: "short", year: "numeric" });
 }

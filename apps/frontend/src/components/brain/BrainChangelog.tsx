@@ -1,0 +1,168 @@
+// The Brain's changelog (GET-1423). Our own table, as the Inbox (logdrawer Grid: icon headings,
+// sticky header, each day a quiet group row), with Swan's hover (GET-1466): hovering a row shows the
+// file as it reads now. Since GET-1467 account updates are in it too: an account's memory written or
+// rewritten, one row per account per run, its logo, its points in the hover. A click opens the file
+// at that version, or the account. Since GET-1602 the learning loops are tagged: accepted suggestions born from
+// evidence and account updates read "Learning loops", and one chip shows only those.
+import { useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
+import { ArrowUpRight, Clock, FileText, Folder, GitCommitHorizontal, RefreshCw, User } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
+import { Prose } from "@/components/AgentMarkdown";
+import { FileName } from "@/components/brain/BrainPanel";
+import { AccountTile } from "@/components/pipeline/DealBits";
+import { useApi } from "@/components/logdrawer/LogsDrawer";
+import { Grid, td } from "@/components/logdrawer/table";
+import { accountPath } from "@/components/record/listOrder";
+import { time } from "@/lib/format";
+import { cn } from "@/lib/utils";
+import { brainVersionHref, byDay, changeStat, changeWhat, changeWhere, changeWho, isLearningLoop, type BrainFile, type BrainFolder, type BrainLogEntry } from "@/lib/brain";
+import { readableBody } from "@/lib/brainResearch";
+
+/** An account's facts changing in the Context Graph (GET-1467). */
+export type AccountLogEntry = {
+  id: string; kind: "account"; entity_id: string; name: string; domain: string | null;
+  created_at: string; edits: number; created: boolean; points: { topic: string | null; text: string }[];
+};
+type Entry = (BrainLogEntry & { kind?: "file" }) | AccountLogEntry;
+const isAccount = (c: Entry): c is AccountLogEntry => c.kind === "account";
+
+/** What an account row says changed. Pure. */
+export function accountWhat(c: Pick<AccountLogEntry, "edits" | "created">): string {
+  const n = c.edits;
+  return c.created ? `${n} new fact${n === 1 ? "" : "s"}` : `Updated ${n} point${n === 1 ? "" : "s"}`;
+}
+
+export function BrainChangelog({ folders }: { folders: BrainFolder[] }) {
+  const { ws, call } = useApi();
+  const navigate = useNavigate();
+  const [limit, setLimit] = useState(100);
+  const q = useQuery({ queryKey: ["brain-changelog", ws, limit], enabled: !!ws, refetchInterval: 15_000, placeholderData: (prev) => prev,
+    queryFn: () => call<{ changes: Entry[] }>(`/api/brain/changelog?limit=${limit}`).then((r) => r.changes ?? []) });
+  const [loopsOnly, setLoopsOnly] = useState(false);
+  const all = q.data ?? [];
+  const rows = loopsOnly ? all.filter(isLearningLoop) : all;
+  const open = (c: Entry) => navigate(isAccount(c) ? accountPath(c.entity_id) : brainVersionHref(c.path, c.id));
+  return (
+    <div className="h-full min-w-0 overflow-auto">
+      <div className="flex items-center gap-2 px-3 py-2">
+        <button type="button" aria-pressed={loopsOnly} onClick={() => setLoopsOnly((v) => !v)}
+          className={cn("inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-[12px] transition-colors",
+            loopsOnly ? "border-foreground/30 bg-hover text-foreground" : "border-border/70 text-muted-foreground hover:bg-hover hover:text-foreground")}>
+          <RefreshCw className="size-3.5" />Learning loops
+        </button>
+        {loopsOnly && <span className="text-[12px] text-muted-foreground">What the Brain learned from calls, emails, deals and campaigns</span>}
+      </div>
+      <Grid cols={[
+        { label: "When", icon: Clock, w: 90 }, { label: "File", icon: FileText, w: 260 }, { label: "Change", icon: GitCommitHorizontal },
+        { label: "By", icon: User, w: 150 }, { label: "Where", icon: Folder, w: 170 },
+      ]} minWidth={760} resizeKey="brain-changelog" loading={q.isLoading}
+        empty={q.error ? "Could not load the changelog." : loopsOnly ? "Nothing learned yet." : "No changes yet."}>
+        {byDay(rows).flatMap((g) => [
+          <tr key={`day-${g.day}`} aria-label={g.day}>
+            <td colSpan={5} className="h-[30px] border-b border-hairline bg-muted/30 px-3 text-[11.5px] font-medium text-muted-foreground">{g.day}</td>
+          </tr>,
+          ...g.rows.map((c) => <Row key={c.id} c={c} folders={folders} onOpen={() => open(c)} />),
+        ])}
+      </Grid>
+      {all.length >= limit && limit < 500 && (
+        <div className="flex justify-center py-3"><Button size="sm" variant="ghost" onClick={() => setLimit((n) => Math.min(500, n + 100))}>Show more</Button></div>
+      )}
+    </div>
+  );
+}
+
+function Row({ c, folders, onOpen }: { c: Entry; folders: BrainFolder[]; onOpen: () => void }) {
+  const account = isAccount(c);
+  const what = account ? accountWhat(c) : changeWhat(c);
+  const stat = account ? null : changeStat(c);
+  return (
+    <HoverCard openDelay={350} closeDelay={80}>
+      <HoverCardTrigger asChild>
+        <tr onClick={onOpen} onKeyDown={(e) => { if (e.key === "Enter") onOpen(); }} tabIndex={0} title={account ? undefined : c.note ?? undefined}
+          className="cursor-pointer outline-none hover:bg-hover focus-visible:bg-hover">
+          <td className={cn(td, "tabular-nums text-muted-foreground")}>{time(c.created_at)}</td>
+          <td className={cn(td, "text-foreground")}>
+            {account
+              ? <span className="inline-flex min-w-0 items-center gap-2"><AccountTile name={c.name} domain={c.domain} size={18} /><span className="truncate font-medium">{c.name}</span></span>
+              : <FileName f={{ path: c.path }} />}
+          </td>
+          <td className={cn(td, "text-ink-2")}>
+            {what}
+            {stat && !what.startsWith("+") && <span className="ml-2 font-mono text-[11.5px] text-muted-foreground/80">{stat}</span>}
+          </td>
+          <td className={cn(td, "text-muted-foreground")}>{account ? "Learning loops" : changeWho(c)}</td>
+          <td className={cn(td, "text-muted-foreground")}>{account ? "Context Graph" : changeWhere(c.path, folders)}</td>
+        </tr>
+      </HoverCardTrigger>
+      <HoverCardContent side="top" align="start" sideOffset={4} className="w-[420px] overflow-hidden p-0">
+        {account ? <AccountPreview c={c} onOpen={onOpen} /> : <FilePreview path={c.path} onOpen={onOpen} />}
+      </HoverCardContent>
+    </HoverCard>
+  );
+}
+
+function Head({ icon, title, sub }: { icon: React.ReactNode; title: string; sub: string }) {
+  return (
+    <div className="flex items-start gap-2.5 border-b border-border/70 px-4 py-3">
+      {icon}
+      <div className="min-w-0">
+        <p className="truncate text-[13.5px] font-medium">{title}</p>
+        <p className="truncate font-mono text-[11.5px] text-muted-foreground">{sub}</p>
+      </div>
+    </div>
+  );
+}
+
+function OpenBar({ onOpen }: { onOpen: () => void }) {
+  return (
+    <button type="button" onClick={onOpen}
+      className="flex w-full items-center gap-1.5 border-t border-border/70 px-4 py-2.5 text-left text-[12.5px] text-foreground transition-colors hover:bg-hover">
+      <ArrowUpRight className="size-3.5" />Open
+    </button>
+  );
+}
+
+/** The file as it reads now. Loaded when the card opens. */
+function FilePreview({ path, onOpen }: { path: string; onOpen: () => void }) {
+  const { ws, call } = useApi();
+  const q = useQuery({ queryKey: ["brain-file", ws, path], enabled: !!ws, staleTime: 30_000,
+    queryFn: () => call<{ file: BrainFile }>(`/api/brain/file?path=${encodeURIComponent(path)}`).then((r) => r.file) });
+  const text = readableBody(q.data?.body);
+  return (
+    <>
+      <Head icon={<FileText className="mt-0.5 size-4 flex-shrink-0 text-muted-foreground" />} title={path.split("/").pop() ?? path} sub={`/${path}`} />
+      <div className="relative max-h-[300px] overflow-hidden px-4 py-3">
+        {q.isLoading ? <p className="text-[12.5px] text-muted-foreground">Loading…</p>
+          : !text ? <p className="text-[12.5px] text-muted-foreground">Nothing written yet.</p>
+          : <>{q.data?.title && <h3 className="mb-1.5 text-[17px] font-semibold tracking-[-0.015em]">{q.data.title}</h3>}<Prose text={text} doc /></>}
+        <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 h-12 bg-gradient-to-t from-popover to-transparent" />
+      </div>
+      <OpenBar onOpen={onOpen} />
+    </>
+  );
+}
+
+/** What changed on the account: its points, by topic. */
+function AccountPreview({ c, onOpen }: { c: AccountLogEntry; onOpen: () => void }) {
+  return (
+    <>
+      <Head icon={<span className="mt-0.5 flex-shrink-0"><AccountTile name={c.name} domain={c.domain} size={18} /></span>} title={c.name} sub={c.domain ?? "Context Graph"} />
+      <div className="relative max-h-[300px] overflow-hidden px-4 py-3">
+        <ul className="flex flex-col gap-2.5">
+          {c.points.map((p, i) => (
+            <li key={i} className="text-[13px] leading-relaxed">
+              {p.topic && <span className="mr-1.5 font-medium text-foreground">{p.topic}:</span>}
+              <span className="text-ink-2">{p.text}</span>
+            </li>
+          ))}
+        </ul>
+        {c.edits > c.points.length && <p className="mt-2 text-[12px] text-muted-foreground">and {c.edits - c.points.length} more</p>}
+        <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 h-8 bg-gradient-to-t from-popover to-transparent" />
+      </div>
+      <OpenBar onOpen={onOpen} />
+    </>
+  );
+}

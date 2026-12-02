@@ -2,12 +2,13 @@
 
 `schema.sql` in the parent directory is the **complete schema** for a fresh install: run it once and you have the latest state. It is generated, not hand-edited: `../schema-baseline-migrations.txt` lists every file in this folder that is already folded into it. Files here are **incremental migrations** for existing deployments that have an older schema applied.
 
-Nous Cloud's own tables are not here: their migrations live in `../cloud/migrations/` and their fresh-install addition in `../cloud/schema.sql`, both left out of the open-source export (GET-924). `scripts/check-schema-baseline.sh regenerate` writes `../cloud/schema.sql` too, where that folder exists.
+Northstar Cloud's own tables are not here: their migrations live in `../cloud/migrations/` and their fresh-install addition in `../cloud/schema.sql`, both left out of the open-source export (GET-924). `scripts/check-schema-baseline.sh regenerate` writes `../cloud/schema.sql` too, where that folder exists.
 
 ## When to run which
 
 - **Fresh install** → run `../schema.sql` once in the Supabase SQL editor. Done. (On plain Postgres with pgvector instead of a Supabase project, run `../bare-postgres-shims.sql` first.)
 - **Existing install** → run the migration files in date order. Most are idempotent (`IF NOT EXISTS` guards), so running one twice is safe. Some recreate the `contacts`/`companies` views wholesale, so do not re-run old files on a current database.
+- **A v1 database** (from before the May 2026 v2 schema) can't be upgraded from this tree: the v1 → v2 conversion files and the pre-v2 data clean-ups were removed once they were folded into `schema.sql`. Start from `schema.sql`.
 - **Demo data** → `../seed/demo.sql` loads a fictional workspace (40 invented companies, 160 people, deals, intel) on top of `schema.sql`; `../seed/demo-reset.sql` removes it. Regenerate both with `node scripts/seed-demo.mjs`.
 
 ## Adding a migration

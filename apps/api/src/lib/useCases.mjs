@@ -127,7 +127,7 @@ const CLASSIFY_SYSTEM = [
  *
  * `meta` ({ supabase, workspaceId, userId }) is optional: when present, the Haiku
  * call is recorded to llm_usage under 'home-agent-classify' so the per-workspace
- * cost view is complete. That feature is NOT in AI_CREDIT_FEATURES — this is our
+ * cost view is complete. That feature is in TELEMETRY_FEATURES (never billed) — this is our
  * telemetry, not the customer's answer, so it never spends their credits.
  */
 export async function classifyChatTurn(question, tools = [], meta = null) {

@@ -25,9 +25,9 @@ export const WS = "ws-preview";
 
 // ── Team ─────────────────────────────────────────────────────────────────────
 export const USERS = [
-  { id: "u1", name: "Avery Castellan", email: "avery@opennous.example", role: "admin" },
-  { id: "u2", name: "Jordan Reyes", email: "jordan@opennous.example", role: "member" },
-  { id: "u3", name: "Imogen Farrow", email: "imogen@opennous.example", role: "member" },
+  { id: "u1", name: "Avery Castellan", email: "avery@root.example", role: "admin" },
+  { id: "u2", name: "Jordan Reyes", email: "jordan@root.example", role: "member" },
+  { id: "u3", name: "Imogen Farrow", email: "imogen@root.example", role: "member" },
 ];
 const owner = (id) => {
   const u = USERS.find(x => x.id === id);
@@ -115,7 +115,7 @@ export const CONTACTS = [
   C("p22", "Harold", "Webb", "Operations Director", "director", "c12", "identified", null, { intent_score: 5, intent_band: "Dormant" }),
 ];
 
-// ── Ownership (the CRM's, not Nous's relationship owners) ────────────────────
+// ── Ownership (the CRM's, not Root's relationship owners) ────────────────────
 // The AE on each account as HubSpot has it, which is what scope=mine reads. The
 // preview viewer owns Meridian and Cobalt (the meetings and follow-ups on Home are
 // his) and Ridgeline, which he closed last week and handed to Maya Chen in CS;
@@ -246,7 +246,7 @@ export function crmPipelines() {
 // ── Customer Success (/api/customer-success/accounts) ───────────────────────
 // The CRM's own health bag per customer (entity_list_rows.cs, keys without the
 // `cs.` prefix). The CS owner is a different person from the AE (ACCOUNT_OWNER).
-const CS_OWNER_EMAIL = { "Maya Chen": "maya@opennous.example", "Avery Castellan": "avery@opennous.example" };
+const CS_OWNER_EMAIL = { "Maya Chen": "maya@root.example", "Avery Castellan": "avery@root.example" };
 const BAG = (status, tier, mrr, health, users, seats, csOwner, extra = {}) =>
   ({ status, tier, mrr, health_score: health, active_users_30d: users, total_users: seats, owner_name: csOwner, owner_email: CS_OWNER_EMAIL[csOwner] ?? null, ...extra });
 export const CS_BAGS = {
@@ -387,7 +387,10 @@ export const HANDOFFS = [
 // ── Accounts list (/api/companies/list) ─────────────────────────────────────
 /** The list rows: the world's companies plus the redesign's owner, market and customer fields. */
 export function companiesList(scope) {
-  const companies = COMPANIES.map((c) => ({
+  // When each account was last worked on (the GTM Brain's Records graph reads it, GET-1416).
+  const WORKED = [0.08, 0.3, 0.6, 1.5, 2.5, 4, 6, 9, 13, 18, 25, 33, 45, 60, 75, 88, 120];
+  const companies = COMPANIES.map((c, i) => ({
+    last_activity_at: iso(WORKED[i % WORKED.length]),
     ...c, owner_name: ACCOUNT_OWNER[c.id] ?? null, country: COUNTRY[c.id] ?? "US",
     customer_status: CS_BAGS[c.id]?.status ?? null, mrr: CS_BAGS[c.id]?.mrr ?? null,
   })).filter((c) => scope !== "mine" || c.owner_name === PREVIEW_VIEWER);
@@ -443,7 +446,7 @@ const CMT = (n, entityId, title, ownerUserId, saidDaysAgo, duePhrase, kind) => {
 };
 export const TASKS = {
   meetings: [
-    { when: isoIn(1), title: "Meridian — security review prep", status: "scheduled", with: "Dana Whitfield", company: "Meridian Analytics", job_title: "VP Revenue Operations", entity_id: "p1", assignee: A("u2"), actions: [
+    { when: isoIn(1), title: "Meridian — security review prep", status: "scheduled", with: "Dana Whitfield", company: "Meridian Analytics", job_title: "VP Revenue Operations", entity_id: "p1", company_id: "c1", assignee: A("u2"), actions: [
       { label: "Brief me on this meeting", prompt: "Brief me on my meeting with Dana Whitfield" },
       { label: "What should I ask?", prompt: "What should I ask Dana Whitfield in our security review prep?" },
       { label: "What changed since we last spoke?", prompt: "What changed at Meridian Analytics since we last spoke?" },
@@ -791,10 +794,10 @@ const citeKey = (ref) => {
   return `c${(Math.abs(h) % 1679616).toString(36).padStart(4, "0")}`;
 };
 const TH1_SOURCES = [
-  { system: "Fireflies", detail: "Security review call with Dana Whitfield", when: iso(17), ref: "nous://evidence/fireflies/meridian-security-call", quote: "Our infosec team has to clear any tool that touches customer email before we can pilot it." },
-  { system: "Gmail", detail: "Re: Infosec questionnaire", when: iso(19), ref: "nous://evidence/gmail/meridian-questionnaire" },
-  { system: "Fireflies", detail: "Discovery call with Meridian", when: iso(21), ref: "nous://evidence/fireflies/meridian-discovery" },
-  { system: "HubSpot", detail: "Meridian Analytics · Platform", when: iso(9), ref: "nous://evidence/hubspot/dl-01" },
+  { system: "Fireflies", detail: "Security review call with Dana Whitfield", when: iso(17), ref: "root://evidence/fireflies/meridian-security-call", quote: "Our infosec team has to clear any tool that touches customer email before we can pilot it." },
+  { system: "Gmail", detail: "Re: Infosec questionnaire", when: iso(19), ref: "root://evidence/gmail/meridian-questionnaire" },
+  { system: "Fireflies", detail: "Discovery call with Meridian", when: iso(21), ref: "root://evidence/fireflies/meridian-discovery" },
+  { system: "HubSpot", detail: "Meridian Analytics · Platform", when: iso(9), ref: "root://evidence/hubspot/dl-01" },
 ];
 const TH1_TOKENS = TH1_SOURCES.map(s => citeKey(s.ref));
 // What the agent left for a person in th1: a draft to approve, and one change it made.
@@ -874,7 +877,7 @@ export const THREAD_MESSAGES = {
   th2: [
     { id: "m3", role: "user", content: "Who should I re-engage this week?", created_at: iso(1), tool_calls: null },
     { id: "m4", role: "assistant", created_at: iso(1), content: "Ranked by fit × urgency:\n\n1. **Redwood Insurance** — ICP 78, 26 days quiet mid-security-review. Went dark, not lost.\n2. **Juniper Labs** — your highest-fit open account (88), three weeks of silence. Budget opens in January; keep warm.\n3. **Vantage Legal** — Nina asked for the AI-policy one-pager *and* pricing in the same week. That's a buying signal — send both today.\n4. **Beacon Financial** — 38 days quiet, but the objection was budget timing, not fit. A light check-in beats silence.", tool_calls: [
-      { name: "pipeline", status: "ok", duration_ms: 640, rows: 12, sources: [{ system: "Nous", detail: "portfolio scan", when: iso(1), derived: true }] },
+      { name: "pipeline", status: "ok", duration_ms: 640, rows: 12, sources: [{ system: "Root", detail: "portfolio scan", when: iso(1), derived: true }] },
     ]},
   ],
 };
@@ -1028,9 +1031,9 @@ export function icpRecord(entityId) {
 
 // ── Workspace-level singletons ───────────────────────────────────────────────
 export const ME = {
-  user: { id: "u1", email: "avery@opennous.example", name: "Avery Castellan", profile_picture_url: null, is_admin: false },
-  team: { id: "team-preview", name: "Nous" },
-  workspace: { id: WS, name: "Nous", icon: null, business_type: "software", country: "US" },
+  user: { id: "u1", email: "avery@root.example", name: "Avery Castellan", profile_picture_url: null, is_admin: false },
+  team: { id: "team-preview", name: "Root" },
+  workspace: { id: WS, name: "Root", icon: null, business_type: "software", country: "US" },
   onboarding_completed: true, is_founder: true, workspace_role: "admin",
   trial: { is_active: false, ends_at: null }, billing_enabled: true, plan_enforcement: false,
   self_hosted: false, app_commit: null,
@@ -1054,13 +1057,7 @@ export const BILLING_STATE = {
     { id: "headless", name: "Headless", monthlyPriceUsd: null, activeAccountsLimit: null, enrichmentsPerMonth: 0, workspaceLimit: 3, features: { inAppAgent: true, insights: true } },
   ],
 };
-export const ONBOARDING_STATUS = { onboarded: true, hasIcp: true, connected: true, hasSource: true, sourceCount: 3, accountCount: 12, icpTrained: true, tourCompleted: true, website: "opennous.example" };
-export const OPS_BREAKDOWN = { periodStart: iso(20), total: 612, billed: 240, free: 372, retrieval: [
-  { eventType: "v2.context", label: "get_context", count: 124, billed: true },
-  { eventType: "v2.account.get", label: "get_account", count: 61, billed: true },
-  { eventType: "v2.query", label: "query", count: 38, billed: true },
-  { eventType: "v2.attention", label: "attention", count: 17, billed: true },
-]};
+export const ONBOARDING_STATUS = { onboarded: true, hasIcp: true, connected: true, hasSource: true, sourceCount: 3, accountCount: 12, icpTrained: true, tourCompleted: true, website: "root.example" };
 
 // ── Insights board (/api/insights/board) ─────────────────────────────────────
 // Placed insights in the compact array shape the real endpoint ships, plus the nightly row
@@ -1355,7 +1352,7 @@ export function homeFor(scope, followUps = FOLLOW_UPS) {
     week.value[line] = sum(rows);
     week.deals[line] = rows;
   }
-  // The Pipeline page's At risk rule: known activity 9+ days old, or Nous health under 50.
+  // The Pipeline page's At risk rule: known activity 9+ days old, or Root health under 50.
   const atRisk = open.filter((d) => (d.last_activity_at && daysAgo(d.last_activity_at) >= 9) || (d.health_score != null && d.health_score < 50));
   // Deal change required: close date passed in the last 30 days, one per account, newest first.
   const seen = new Set();

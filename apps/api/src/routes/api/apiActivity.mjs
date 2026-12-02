@@ -1,4 +1,4 @@
-import { getSupabaseClient } from '@nous/core';
+import { getSupabaseClient } from '@useroothq/core';
 import { isWorkspaceAdmin } from '../../lib/apiKeyUsage.mjs';
 import { loadActivity, loadCalls, parseCallsQuery, parseWindow } from '../../lib/apiActivity.mjs';
 import { loadTeamActivity, loadTeamMember } from '../../lib/teamActivity.mjs';

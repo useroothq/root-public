@@ -1,10 +1,10 @@
-import { getSupabaseClient } from '@nous/core';
-import { claimPendingSeat } from './pendingSeats.mjs';
+import { getSupabaseClient } from '@useroothq/core';
 import { canBindEmailIdentity, canClaimByEmailMatch, identityColumn, findUserByAuthId, getAuthProvider } from './authProvider/index.mjs';
 import { assertMayCreateOwnTeam, SETUP_TOKEN_METADATA_KEY } from './instanceOwner.mjs';
-import { PLANS, TRIAL_DAYS, TRIAL_CREDITS } from './plans.mjs';
+import { TRIAL_DAYS } from './plans.mjs';
 import { billingEnabled } from './billingHooks.mjs';
 import { captureProductEvent } from './productEvents.mjs';
+import { signInPicture } from './genericAvatar.mjs';
 
 // Who is this request, and which team — cached briefly in process (GET-312).
 //
@@ -44,33 +44,33 @@ export function invalidateAuthCache(authUserId) {
 }
 
 /**
- * What a new team starts on: A 14-DAY NO-CARD TRIAL (GET-1087, replacing Free from GET-682).
+ * What a new team starts on: THE 7-DAY TRIAL (GET-1445), $10 of usage and 1,000 credits, no card.
  *
- * New conversations read from today within 500 credits, no history until they pay. There is no
- * Stripe subscription behind it. A paid bundle goes through Stripe, and stripeWebhook.mjs moves
- * this row to the paid plan. Self-host, or any deployment that cannot take a payment, has nothing
- * to end a trial with, so it stays on the row it always had.
+ * There is no Stripe subscription behind it. Buying a level goes through Stripe, and
+ * stripeWebhook.mjs moves this row onto the level. A deployment that cannot take a payment
+ * (self-host, billing off) has nothing to end a trial with: its team is on Enterprise, which is
+ * never metered.
  */
 export function newFreeSubscription(teamId, { now = new Date(), trial = billingEnabled() } = {}) {
   if (trial) {
     const ends = new Date(now.getTime() + TRIAL_DAYS * 86_400_000).toISOString();
     return {
       team_id: teamId,
-      plan_id: 'api',
-      plan_name: 'api',
+      plan_id: 'trial',
+      plan_name: 'trial',
       status: 'trialing',
       trial_ends_at: ends,
       current_period_start: now.toISOString(),
-      // The trial's credits are one allowance over the trial: the period is the trial.
+      // The trial's allowance is one allowance over the trial: the period is the trial.
       current_period_end: ends,
     };
   }
   return {
     team_id: teamId,
-    plan_id: 'free',
-    plan_name: 'free',
+    plan_id: 'enterprise',
+    plan_name: 'enterprise',
     status: 'active',
-    current_period_start: new Date().toISOString(),
+    current_period_start: now.toISOString(),
   };
 }
 
@@ -94,7 +94,10 @@ export async function ensureUserAndTeam(authUser, skipTeamCreation = false, opts
   const cached = cachedAuth(cacheKey);
   if (cached) return cached;
   const name = user_metadata?.name || user_metadata?.full_name || email?.split('@')[0] || 'User';
-  const avatarUrl = user_metadata?.avatar_url || user_metadata?.picture || null;
+  // Only a real photo (GET-1209): Clerk's default silhouette is not one, and it would sit in front of
+  // the person's character. Filled only when the picture is empty, so a picked character
+  // ("character:...") or an uploaded photo is never overwritten.
+  const avatarUrl = signInPicture(user_metadata?.avatar_url || user_metadata?.picture || null);
   // The self-host owner names their company on the set-up form (SignUpFields). It is read from
   // the sign-up metadata with the setup token, below, and names the team and first workspace
   // instead of "<name>'s Team". Null everywhere else (Cloud, invitees, open instances).
@@ -195,7 +198,7 @@ export async function ensureUserAndTeam(authUser, skipTeamCreation = false, opts
     // Self-host registration gate: when DISABLE_SIGNUPS=true, nobody gets a team of
     // their own except the instance owner, who claims it once, atomically, with the
     // setup token (lib/instanceOwner.mjs). Everyone else is rejected here — they can
-    // still authenticate with Supabase, but get no Nous account, so a public instance
+    // still authenticate with Supabase, but get no Root account, so a public instance
     // is never an open free-for-all. Teammates come in by join token or invite token
     // (opts.invitation above). Cloud never sets DISABLE_SIGNUPS.
     if (process.env.DISABLE_SIGNUPS === 'true') {
@@ -277,23 +280,8 @@ export async function ensureUserAndTeam(authUser, skipTeamCreation = false, opts
       console.warn('[ensureUserAndTeam] Error creating subscription:', e?.message || e);
     }
 
-    // Grant the API plan's base credits at SIGNUP so both web- and CLI-first users
-    // have a working wallet from moment one — not only those who finish the web
-    // /activate wizard (which was the sole grant site and left terminal-first users
-    // showing "restricted / 0 credits" on day one). The unique sentinel makes it
-    // idempotent: onboarding /activate reuses the same key, so a team is granted its
-    // base credits exactly once regardless of which path it takes first.
-    try {
-      const base = billingEnabled() ? TRIAL_CREDITS : (PLANS.api?.aiCreditsPerMonth || 0);
-      if (base > 0) {
-        const { error: grantErr } = await supabase.from('credit_grants').insert({
-          team_id: team.id, credits: base, kind: 'base',
-          note: `API plan — ${base} base credits at signup`,
-          stripe_session_id: `signup:${team.id}`,
-        });
-        if (grantErr && grantErr.code !== '23505') console.warn('[ensureUserAndTeam] base credit grant failed:', grantErr.message);
-      }
-    } catch (e) { console.warn('[ensureUserAndTeam] base credit grant threw:', e?.message || e); }
+    // No credit grant at signup (GET-1446): the trial's usage and credits come from the level
+    // catalogue, read by the meters, not from a row written here.
   }
 
   // Self-heal: users created during the broken .catch() era may have a user
@@ -388,18 +376,6 @@ export async function ensureUserAndTeam(authUser, skipTeamCreation = false, opts
       console.warn('[ensureUserAndTeam] Heal: unexpected error:', healErr?.message || healErr);
     }
   }
-
-  // A seat promised on a sales call, applied before they see anything. A team that was just
-  // sold the Custom plan should not land on an Install page for a CLI nobody pitched them.
-  // Best-effort by design: it must never block a sign-in.
-  try {
-    const { data: ws } = await supabase
-      .from('workspaces').select('id').eq('team_id', team?.id).order('created_at', { ascending: true }).limit(1).maybeSingle();
-    await claimPendingSeat(supabase, {
-      email: user?.email, userId: user?.id, teamId: team?.id, workspaceId: ws?.id ?? null,
-      authUserId,
-    });
-  } catch { /* never block a sign-in */ }
 
   return { user, team };
 }

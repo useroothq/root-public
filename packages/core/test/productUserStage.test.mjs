@@ -2,7 +2,7 @@
 // from the PostHog source, moves a person to 'interested', which is what lists them on People and
 // their account on Accounts.
 //
-// Run: pnpm --filter @nous/core build && node --test packages/core/test/productUserStage.test.mjs
+// Run: pnpm --filter @useroothq/core build && node --test packages/core/test/productUserStage.test.mjs
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

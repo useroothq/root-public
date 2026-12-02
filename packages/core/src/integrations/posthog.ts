@@ -135,15 +135,15 @@ export async function posthogRequest(
 export function posthogDestination(url: string, secret: string, events: string[]): Record<string, unknown> {
   return {
     type: 'destination',
-    name: 'OpenNous',
-    description: 'Sends your signups and key events to OpenNous, so new users land on your accounts and people.',
+    name: 'Root',
+    description: 'Sends your signups and key events to Root, so new users land on your accounts and people.',
     template_id: 'template-webhook',
     enabled: true,
     inputs: {
       url: { value: url },
       method: { value: 'POST' },
       body: { value: { event: '{event}', person: '{person}' } },
-      headers: { value: { 'Content-Type': 'application/json', 'X-Nous-Secret': secret } },
+      headers: { value: { 'Content-Type': 'application/json', 'X-Root-Secret': secret } },
     },
     filters: { events: events.map((id, order) => ({ id, name: id, type: 'events', order })) },
   };

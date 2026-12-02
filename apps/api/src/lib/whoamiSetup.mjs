@@ -12,7 +12,7 @@
 // document) and counts at the source (live Gmail and notetaker calls). /v2/workspace/status has
 // them, except the source counts.
 
-import { isNoCardTrial } from '@nous/core';
+import { isNoCardTrial, gtmBrain } from '@useroothq/core';
 import { backfillOwnerFor } from './backfillStart.mjs';
 import { syncStatus } from './syncStatus.mjs';
 import { planName } from './plans.mjs';
@@ -29,7 +29,7 @@ export function visibleConnections(conns, { scope, memberUserId }) {
 }
 
 /** The block, from what was read. Pure. */
-export function setupBlock({ conns, crmConfigs, foundationKinds, sync, webhooks, revPlays, personalRevPlays = 0, revPlayLimit, members, plan, subscription, creditsLeft }, key) {
+export function setupBlock({ conns, crmConfigs, foundationKinds, sync, webhooks, revPlays, personalRevPlays = 0, revPlayLimit, members, plan, subscription, creditsLeft, brainRun = undefined, auditReadings = null, auditRoadmaps = null, website = undefined }, key) {
   const names = [...new Set(visibleConnections(conns, key).map(c => c?.provider?.name).filter(Boolean))].sort();
   const has = (list) => names.some(n => list.includes(n));
   const kinds = foundationKinds ?? [];
@@ -43,6 +43,16 @@ export function setupBlock({ conns, crmConfigs, foundationKinds, sync, webhooks,
     webhooks,
     rev_plays: { used: revPlays, used_personal: personalRevPlays, limit: revPlayLimit },
     members,
+    // The GTM Brain's setup (GET-1666): none (never run), queued, running, waiting or done. Absent
+    // when it could not be read.
+    ...(brainRun === undefined ? {} : { brain: { setup: brainRun ? gtmBrain.runStatus(gtmBrain.runSteps(brainRun.steps)) : 'none' } }),
+    // The company website the Brain research reads (GET-1675): null when not set yet. Absent when it
+    // could not be read.
+    ...(website === undefined ? {} : { website }),
+    // Saved audit readings (GET-1670): null where they can't be counted (a build without the table).
+    audit_readings: auditReadings,
+    // Readings that carry a roadmap (GET-1672): null where they can't be counted.
+    audit_roadmaps: auditRoadmaps,
     plan: plan ? { name: planName(plan.id), trial_ends_at: isNoCardTrial(subscription) ? subscription.trial_ends_at : null, credits_left: creditsLeft ?? null } : null,
   };
 }
@@ -53,7 +63,7 @@ const counted = async (q) => (await q).count ?? null;
 export async function loadWhoamiSetup(supabase, { workspaceId, scope, memberUserId, usage = null, teamUsage = null }) {
   const head = { count: 'exact', head: true };
   const owner = memberUserId ? await backfillOwnerFor(supabase, workspaceId, memberUserId).catch(() => null) : null;
-  const [{ data: conns }, { data: crmConfigs }, { data: found }, sync, webhooks, revPlays, mine, members] = await Promise.all([
+  const [{ data: conns }, { data: crmConfigs }, { data: found }, sync, webhooks, revPlays, mine, members, brainRun, auditReadings, website, auditRoadmaps] = await Promise.all([
     supabase.from('workflow_provider_connections').select('owner_user_id, provider:workflow_providers(name)').eq('workspace_id', workspaceId),
     supabase.from('crm_sync_configs').select('provider').eq('workspace_id', workspaceId),
     supabase.from('foundations').select('kind').eq('workspace_id', workspaceId),
@@ -62,11 +72,20 @@ export async function loadWhoamiSetup(supabase, { workspaceId, scope, memberUser
     routinesInPool(supabase, workspaceId),
     memberUserId ? routinesInPool(supabase, workspaceId, { personalOf: memberUserId }) : 0,
     counted(supabase.from('workspace_members').select('user_id', head).eq('workspace_id', workspaceId)),
+    gtmBrain.latestRun(supabase, workspaceId).catch(() => undefined),
+    // A failed count (no such table) reads as null, so whoami never asks for an audit it can't see.
+    supabase.from('gtm_audit_readings').select('id', head).eq('workspace_id', workspaceId)
+      .then(r => (r.error ? null : r.count ?? 0), () => null),
+    supabase.from('workspaces').select('website').eq('id', workspaceId).maybeSingle()
+      .then(r => (r.error ? undefined : r.data?.website ?? null), () => undefined),
+    // Before the roadmap column exists this errors and reads as null: no roadmap step.
+    supabase.from('gtm_audit_readings').select('id', head).eq('workspace_id', workspaceId).not('roadmap', 'is', null)
+      .then(r => (r.error ? null : r.count ?? 0), () => null),
   ]);
   const plan = teamUsage?.plan ?? null;
   return setupBlock({
     conns, crmConfigs, foundationKinds: (found ?? []).map(f => f.kind), sync, webhooks, revPlays, personalRevPlays: mine, members,
     revPlayLimit: plan ? workspaceAutomationLimit(workspaceId, plan.id) : null,
-    plan, subscription: teamUsage?.subscription ?? null, creditsLeft: usage?.credits_left,
+    plan, subscription: teamUsage?.subscription ?? null, creditsLeft: usage?.credits_left, brainRun, auditReadings, auditRoadmaps, website,
   }, { scope, memberUserId });
 }

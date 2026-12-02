@@ -13,7 +13,7 @@
 //
 // Both mirror the server gate in ensureUserAndTeam (lib/instanceOwner.mjs).
 
-import { getSupabaseClient } from '@nous/core';
+import { getSupabaseClient } from '@useroothq/core';
 import { resolveAuthProviderName } from './authProvider/index.mjs';
 import { configuredSetupToken, ownerExists } from './instanceOwner.mjs';
 

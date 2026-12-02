@@ -7,6 +7,8 @@ export type Scope = BookScope;
 
 export type Meeting = {
   when: string; title: string | null; entity_id: string | null; name: string | null; company: string | null;
+  /** The account of the first person on their side who has one (GET /api/tasks only). */
+  company_id?: string | null;
   attendees: { name: string | null; company: string | null; entity_id?: string | null }[];
   /** One line on what the meeting is for. Not sent yet (Phase 3, the meeting-purpose field). */
   purpose?: string | null;
@@ -16,7 +18,7 @@ export type Metrics = {
   deals_won_this_week: number; deals_won_last_week?: number; open_deals: number; open_deals_with_amount?: number;
   meetings_today: number; accounts_need_attention: number;
   follow_ups_ready?: number | null;
-  /** Open deals quiet for 9+ days, or with a Nous health under 50. */
+  /** Open deals quiet for 9+ days, or with a Root health under 50. */
   deals_at_risk?: { count: number; value: number } | null;
 };
 
@@ -43,7 +45,7 @@ export type DealChange = {
   value?: number | null;
 };
 
-/** A field Nous proposes to write to the CRM, with the words it came from. Sent once the HubSpot
+/** A field Root proposes to write to the CRM, with the words it came from. Sent once the HubSpot
  *  write-back ships; the preview fixtures already carry a few. */
 export type CrmProposal = { object: string; field: string; value: string; quote?: string | null; speaker?: string | null; at?: string | null };
 
@@ -109,7 +111,7 @@ export type FollowUp = {
   meetings?: FollowUpMeeting[];
   summary?: string | null;
   crm?: FollowUpCrm | null;
-  /** A stage or date that should move in HubSpot. Shown as a flag, never done by Nous. */
+  /** A stage or date that should move in HubSpot. Shown as a flag, never done by Root. */
   deal_change?: { reason: string; url?: string | null } | null;
   verdict?: FollowUpVerdict | null;
   /** The workspace syncs approved follow-ups to HubSpot: the button reads "Sync to HubSpot". */

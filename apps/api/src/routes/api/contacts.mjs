@@ -1,25 +1,37 @@
-import { isWorkspaceMember } from '../../lib/authz.mjs';
+import { isWorkspaceMember, canWrite } from '../../lib/authz.mjs';
+import { nameFromDomain } from '../../lib/accountName.mjs';
 import { viewerReadContext } from '../../lib/messagePrivacy.mjs';
 import { Router } from 'express';
 import { productUsersAmong, personProductUsage, PERSON_USAGE_PROPERTIES } from '../../lib/productUsage.mjs';
 import { randomUUID } from 'crypto';
-import { featureRequestsFor, getSupabaseClient, listNotes, saveNote, getNote, deleteNote, logActivity, collapseMeetingDupes, assertClaims, upsertIdentifier, scoreTier, normalizeClaimCategory, normalizeClaimAbout, recomputeClaim, ENRICHMENT_ATTRIBUTES, getInternalEntityIds, getPersonalEntityIds, markEntityPersonal, isEntityPersonal, setEntityInternalManual, isInTouchWith, getRelationshipOwners, getWorkspaceMemberNames, getWorkspaceMemberProfiles, effectiveOwnerUserId, assignRelationshipOwner, removeRelationshipMember } from '@nous/core';
+import { activeImportJob, importJobState } from '../../lib/importJobs.mjs';
+import { featureRequestsFor, getSupabaseClient, listNotes, saveNote, getNote, deleteNote, logActivity, collapseMeetingDupes, assertClaims, upsertIdentifier, scoreTier, normalizeClaimCategory, normalizeClaimAbout, recomputeClaim, ENRICHMENT_ATTRIBUTES, getInternalEntityIds, getPersonalEntityIds, getSharedEntityIds, markEntityShared, markEntityPersonal, isEntityPersonal, setEntityInternalManual, isInTouchWith, getRelationshipOwners, getWorkspaceMemberNames, getWorkspaceMemberProfiles, effectiveOwnerUserId, assignRelationshipOwner, removeRelationshipMember, attributeRelationship } from '@useroothq/core';
 // The funnel lives in ONE place: packages/core/src/pipeline.ts. Never re-declare a
 // stage list in here — a local copy is exactly how a stage goes missing from one
 // code path and the account quietly drops out of it.
-import { DONE_STAGES, ALL_PIPELINE_STAGES, LEGACY_STAGE_MAP, normalizeStage } from '@nous/core';
-import { loadMessageViewer, isPrivateMessageType, canReadMessage, loadReplyOwed } from '@nous/core';
+import { DONE_STAGES, ALL_PIPELINE_STAGES, LEGACY_STAGE_MAP, normalizeStage, teamReadContext, workspaceIsOpen } from '@useroothq/core';
+import { loadMessageViewer, isPrivateMessageType, canReadMessage, loadReplyOwed } from '@useroothq/core';
+import { loadRelationship, isSalesGroup, relationshipNotes, isEntityInternal, loadSetRelationships, listEntityMemory } from '@useroothq/core';
+import { itemsFor, sectionsForPage, writeSections, teammateMentionFacts, summaryFrom } from '../../lib/intelSections.mjs';
 import { fetchIcpByEntity, fetchIntentByEntity, fetchReplySignalByEntity } from '../../lib/icpFit.mjs';
 import { verifySupabaseAuth } from '../../middleware/supabaseAuth.mjs';
 import { intelTopicsFor } from '../../lib/intelTopics.mjs';
 import { auditFromReq } from '../../lib/audit.mjs';
-import { getVisibilityScope, memberVisibleAccounts, entityVisibleToMember } from '../../lib/visibility.mjs';
+import { getVisibilityScope, memberVisibleAccounts, entityVisibleToMember, requestBook, inBook, requestHidden, requestSees, forgetPrivateIds } from '../../lib/visibility.mjs';
+import { shareRecords, shareIds } from '../../lib/shareRecords.mjs';
+import { deleteGate, deleteStatus } from '../../lib/deleteRecords.mjs';
+import { listEmails, addEmail, removeEmail, setPrimaryEmail, changeEmail } from '../../lib/contactEmails.mjs';
 import { latestStages, lifecycleDeptScope, wonCompanyIds, ownerDeptForCompany } from './lifecycle.mjs';
 import { ensureUserAndTeam } from '../../lib/auth.mjs';
-import { requireEnrichmentQuota, requireAccountsBalance } from '../../lib/access.mjs';
+import { requireEnrichmentQuota } from '../../lib/access.mjs';
+import { spendDataCredits } from '../../lib/meters.mjs';
+import { enrichmentCredits } from '@useroothq/core';
 import { enrichContact } from '../../services/enrichment.mjs';
 import { PERSON_WORKING_STAGES, NEW_WORKSPACE_WINDOW_DAYS } from '../../lib/dealListWindow.mjs';
+import { teammateRows, viewerOwnIds } from '../../lib/teammates.mjs';
 import { hasListRows, listRows, accountCountries, domainsForAccounts, photosForPeople, crmLinkedPeople, workspaceHasCrm } from '../../lib/listRows.mjs';
+import { logView } from '../../lib/viewLog.mjs';
+import { personAffiliations } from '../../lib/affiliationsRead.mjs';
 
 // Pulling a missing profile photo over Unipile (LinkedIn) is Cloud's: cloud/index.mjs registers
 // it at boot (GET-754). Without it the record loads without one, as it does with no LinkedIn.
@@ -147,7 +159,10 @@ contactsApiRouter.get('/', verifySupabaseAuth, async (req, res) => {
     // The flattened list, when this workspace has one (GET-296). The `contacts` view decides who
     // counts as a person by scanning every activity row in the workspace on each read — 14 seconds
     // for fifty people, so the page said "No results" while tens of thousands of them sat there.
-    if (!filter && !source && !status && await hasListRows(supabase, workspaceId, 'person')) {
+    const flat = !filter && !source && !status && await hasListRows(supabase, workspaceId, 'person');
+    // Company Brain's list is only read from the flattened rows (GET-1139).
+    if (!flat && req.query.space === 'company') return res.json({ contacts: [], total: 0, limit: Number(limit) || 50, offset: 0 });
+    if (flat) {
       const lim = Math.min(200, Math.max(1, Number(limit) || 50));
       const off = Math.max(0, Number(offset) || 0);
       // The same market filter the Accounts list uses (GET-311): a person is in the market their
@@ -159,15 +174,27 @@ contactsApiRouter.get('/', verifySupabaseAuth, async (req, res) => {
       // conversation with us, at a deal stage, or a client (dealListWindow.mjs personWindowFilter).
       // A search, or a type asked for by name (Network, Team, User, Client), looks at everyone.
       const term = String(search ?? '').trim();
-      const windowed = !term && !type;
+      // Company Brain is everyone in the CRM or shared, whenever last touched (GET-1139).
+      const company = req.query.space === 'company';
+      const windowed = !term && !type && !company;
       const isNew = wsRow?.created_at && Date.now() - Date.parse(wsRow.created_at) < 30 * 86_400_000;
       // `type` (GET-1018): the People filter — network, team, user or client. Unknown = everyone.
-      const refine = await peopleTypeRefine(supabase, workspaceId, String(type ?? ''));
+      const refine = String(type ?? '') === 'team' ? null : await peopleTypeRefine(supabase, workspaceId, String(type ?? ''));
       if (refine === EMPTY) return res.json({ contacts: [], total: 0, limit: lim, offset: off, country, focus_country: wsRow?.focus_country ?? null, countries: await accountCountries(supabase, workspaceId) });
-      const { rows, total } = await listRows(supabase, workspaceId, 'person', {
-        q: term, limit: lim, offset: off, country, focusCountry: wsRow?.focus_country ?? null, refine,
+      // Teammates are on Home's list, never Company Brain's, and never you (GET-1087). The flattened
+      // rows hold none of them, so they come in beside it, on the first page.
+      const team = company ? [] : await teammateRows(supabase, workspaceId, req.internalUserId, { term });
+      // A teammate's personal people are never on it, whatever the reader's role (GET-1143).
+      const hidden = await requestHidden(supabase, workspaceId, req);
+      const listed = type === 'team' ? { rows: [], total: 0 } : await listRows(supabase, workspaceId, 'person', {
+        company, q: term, limit: lim, offset: off, country, focusCountry: wsRow?.focus_country ?? null, refine, hidden,
         windowed, windowDays: isNew ? NEW_WORKSPACE_WINDOW_DAYS : undefined, windowStages: WORKING_STAGES,
       });
+      // A teammate can still have a flattened row (marked after the last refresh): list them once.
+      const teamIds = new Set(team.map(r => r.entity_id));
+      const others = listed.rows.filter(r => !teamIds.has(r.entity_id));
+      const rows = off === 0 ? [...team, ...others] : others;
+      const total = listed.total - (listed.rows.length - others.length) + team.length;
       // The logo and the face: the employer's domain (off its account row, else a work address)
       // and any photo on file. The flattened person row carries neither.
       const [domains, photos, crmConnected] = await Promise.all([
@@ -180,6 +207,7 @@ contactsApiRouter.get('/', verifySupabaseAuth, async (req, res) => {
       const users = await productUsersAmong(supabase, workspaceId, rows.map(r => r.entity_id)).catch(() => new Set());
       // Network (marked personal): the list tags them (GET-1017). This path never said so.
       const personal = await getPersonalEntityIds(supabase, workspaceId).catch(() => new Set());
+      const shared = await getSharedEntityIds(supabase, workspaceId);
       const workDomain = (email) => {
         const at = String(email ?? '').split('@')[1]?.trim().toLowerCase();
         return at && !FREEMAIL_DOMAINS.has(at) ? at : null;
@@ -188,13 +216,15 @@ contactsApiRouter.get('/', verifySupabaseAuth, async (req, res) => {
         contacts: rows.map(r => ({
           id: r.entity_id, email: r.email, first_name: (r.name ?? '').split(' ')[0] || null,
           last_name: (r.name ?? '').split(' ').slice(1).join(' ') || null,
-          job_title: r.job_title, company_id: r.company_id, company: r.company_name,
+          job_title: r.job_title, company_id: r.company_id, company: r.company_name || (r.company_id ? nameFromDomain(domains.get(r.company_id)) : null),
           domain: (r.company_id && domains.get(r.company_id)) || r.domain || workDomain(r.email),
           photo_url: photos.get(r.entity_id) ?? null,
           pipeline_stage: r.stage, icp_score: r.icp_score, last_activity_at: r.last_activity_at,
           in_crm: inCrm ? inCrm.has(r.entity_id) : null,
           product_user: users.has(r.entity_id),
           is_personal: personal.has(r.entity_id),
+          is_shared: shared.has(r.entity_id),
+          is_internal: teamIds.has(r.entity_id),
         })),
         total, limit: lim, offset: off, crm_connected: crmConnected,
         country, focus_country: wsRow?.focus_country ?? null, countries: await accountCountries(supabase, workspaceId),
@@ -253,7 +283,9 @@ contactsApiRouter.get('/', verifySupabaseAuth, async (req, res) => {
     // the lead list and the person record use), so the People page stops showing
     // the stale v1 contacts.icp_score and gains the actionable tier. Contacts
     // without a prediction keep their existing value (no tier).
-    let rows = raw || [];
+    // A teammate's personal people never come back, whatever the reader's role (GET-1143).
+    const hiddenPeople = await requestHidden(supabase, workspaceId, req);
+    let rows = (raw || []).filter(r => !hiddenPeople.has(r.id));
 
     // (Account visibility is applied above, as part of the query — see the
     // getVisibilityScope call before `query` is built.)
@@ -263,7 +295,9 @@ contactsApiRouter.get('/', verifySupabaseAuth, async (req, res) => {
     // Accounts view — they're one toggle away via ?include_team=1. Filtering
     // after the fetch keeps the query simple; internal records are a handful.
     const internal = await getInternalEntityIds(supabase, workspaceId);
-    if (!includeTeam && internal.size) rows = rows.filter(c => !internal.has(c.id));
+    // Teammates stay on your own list (GET-1087); only you are off it, unless the team is asked for.
+    const own = await viewerOwnIds(supabase, workspaceId, req.internalUserId, internal);
+    if (!includeTeam && own.size) rows = rows.filter(c => !own.has(c.id));
 
     // Personal/network contacts (friends, connections you don't sell to) stay VISIBLE
     // on the Accounts page but are badged so they're never mistaken for a deal. We tag
@@ -283,6 +317,7 @@ contactsApiRouter.get('/', verifySupabaseAuth, async (req, res) => {
     // instead of a surprise. Powers the Owner filter.
     const ownerMap = await getRelationshipOwners(supabase, workspaceId, ids);
     const crmConnected = await workspaceHasCrm(supabase, workspaceId).catch(() => false);
+    const shared = await getSharedEntityIds(supabase, workspaceId);
     const memberNames = await getWorkspaceMemberNames(supabase, workspaceId);
     const productUsers = await productUsersAmong(supabase, workspaceId, ids).catch(() => new Set());
 
@@ -296,6 +331,7 @@ contactsApiRouter.get('/', verifySupabaseAuth, async (req, res) => {
         ...c,
         is_internal: internal.has(c.id),
         is_personal: personal.has(c.id),
+        is_shared: shared.has(c.id),
         // Linked to a CRM record (GET-788): the view carries every CRM id column already.
         in_crm: crmConnected ? !!(c.hubspot_id || c.salesforce_id || c.pipedrive_id || c.attio_id || c.crm_record_id) : null,
         product_user: productUsers.has(c.id),
@@ -359,19 +395,16 @@ contactsApiRouter.get('/enrich-progress/:jobId', verifySupabaseAuth, async (req,
   return res.json({ found: false });
 });
 
-// GET /api/contacts/enrich-active?workspaceId= — the workspace's currently-running
-// backfill, if any. The import modal checks this on open so it surfaces the live
-// backfill instead of letting the user start a second import on top of one running.
+// GET /api/contacts/enrich-active?workspaceId= — the workspace's CSV import still running, if
+// any. The import modal checks this on open so it shows that import instead of starting a second
+// one on top. Only import jobs (GET-1197): the Gmail history sync and the workspace backfill share
+// the table, and they are not an import.
 contactsApiRouter.get('/enrich-active', verifySupabaseAuth, async (req, res) => {
   try {
     const supabase = getSupabaseClient();
     const wsId = req.query.workspaceId;
-    if (!wsId) return res.json({ active: false });
-    const { data } = await supabase
-      .from('contact_enrichment_jobs')
-      .select('job_id, state')
-      .eq('workspace_id', wsId).in('status', ['pending', 'running'])
-      .order('created_at', { ascending: false }).limit(1).maybeSingle();
+    if (!wsId || !(await isWorkspaceMember(supabase, wsId, req.internalUserId))) return res.json({ active: false });
+    const data = await activeImportJob(supabase, wsId);
     if (data) return res.json({ active: true, jobId: data.job_id, contacts: data.state?.contacts || [] });
   } catch { /* fall through */ }
   return res.json({ active: false });
@@ -451,13 +484,18 @@ contactsApiRouter.get('/:id', verifySupabaseAuth, async (req, res) => {
       }
     }
 
-    const { data: membership } = await supabase.from('workspace_members').select('workspace_id').eq('workspace_id', contact.workspace_id).eq('user_id', user.id).single();
+    const { data: membership } = await supabase.from('workspace_members').select('workspace_id, role').eq('workspace_id', contact.workspace_id).eq('user_id', user.id).single();
     if (!membership) return res.status(403).json({ error: 'contact_not_found_or_unauthorized' });
+    // This route names its workspace after auth, so the middleware couldn't set these (GET-1060).
+    req.workspaceRole ??= membership.role;
+    req.viewerScope ??= ['owner', 'admin'].includes(membership.role) ? 'admin' : 'member';
+    req.openVisibility ??= await workspaceIsOpen(supabase, contact.workspace_id);
     // Account-visibility gate: workspace membership is not enough — on a closed (owner-scoped)
     // workspace a member may only open contacts in their own book. 404 so existence isn't revealed.
     if (!(await entityVisibleToMember(supabase, contact.workspace_id, user.id, contact.id, { isAdmin: req.viewerScope === 'admin' }))) {
       return res.status(404).json({ error: 'contact_not_found_or_unauthorized' });
     }
+    logView(req, 'person', contact.id, { workspaceId: contact.workspace_id });
 
     // No profile picture yet but we have a LinkedIn identity → pull it over Unipile.
     // Raced against a short timeout so a slow Unipile call can't stall the record load:
@@ -620,7 +658,7 @@ contactsApiRouter.get('/:id', verifySupabaseAuth, async (req, res) => {
             title:         header,
             subtitle:      null,          // body redacted
             redacted:      true,          // frontend shows a subtle "private" hint
-            source:        o.source || 'nous',
+            source:        o.source || 'root',
             created_at:    o.observed_at,
             // Who was on it and which way it went — never the subject, body or message text.
             raw_data:      { participants: o.raw?.participants ?? { from: o.raw?.from ?? null, to: o.raw?.to ?? [], cc: o.raw?.cc ?? [] }, is_outbound: o.raw?.is_outbound, redacted: true },
@@ -632,7 +670,7 @@ contactsApiRouter.get('/:id', verifySupabaseAuth, async (req, res) => {
           activity_type: type,
           title:         titleFor(o.property, o.value, o.raw),
           subtitle,
-          source:        o.source || 'nous',
+          source:        o.source || 'root',
           created_at:    o.observed_at,
           raw_data:      o.raw || null,
         };
@@ -705,6 +743,34 @@ contactsApiRouter.get('/:id', verifySupabaseAuth, async (req, res) => {
     // Relationship flag — so the record drawer can show the "Not a deal" state and
     // toggle. A personal/network contact is one you've marked as a friend, never a lead.
     contact.is_personal = personal;
+    // Who they are to us (GET-1147), from the latest call with them; the personal page is shaped by it.
+    // Someone marked as team is ours, whatever a read once guessed: the teammate page, never a buyer's.
+    // Set as a teammate in Routing (GET-1157) is the same page (GET-1159).
+    const teammate = await isEntityInternal(supabase, workspaceId, id).catch(() => false)
+      || (await loadSetRelationships(supabase, workspaceId, [id]).catch(() => new Map())).get(id)?.group === 'teammate';
+    contact.relationship = teammate
+      ? { group: 'teammate', label: 'Teammate', at: null, title: null }
+      : await loadRelationship(supabase, workspaceId, [id]).catch(() => null);
+    contact.relationship_notes = contact.relationship && !isSalesGroup(contact.relationship.group)
+      ? await relationshipNotes(supabase, workspaceId, { ids: [id] }).catch(() => null)
+      : null;
+    // A teammate's record holds no facts (GET-1159): their calls with us are internal and file a
+    // summary and tasks. Their Intel is the memory summary and what was said about them (memory
+    // mentions linked to them, held to this viewer as the Memory tab holds them). System fields and
+    // tasks are never Intel.
+    if (teammate) {
+      const [sum, mentions] = await Promise.all([
+        supabase.from('claims').select('value, computed_at, valid_from').eq('workspace_id', workspaceId).eq('entity_id', id)
+          .eq('property', 'memory_summary').is('invalid_at', null).order('computed_at', { ascending: false }).limit(1).maybeSingle()
+          .then(r => r.data ?? null, () => null),
+        listEntityMemory(supabase, workspaceId, id, { viewerUserId, isAdmin: req.viewerScope === 'admin' }).catch(() => []),
+      ]);
+      contact.teammate_summary = summaryFrom(sum);
+      contact.teammate_mentions = teammateMentionFacts(mentions, id);
+    }
+    contact.intel_sections = contact.relationship_notes
+      ? await sectionsForPage(supabase, contact.workspace_id, id, itemsFor([...(memories ?? []), ...(contact.teammate_mentions ?? [])], contact.relationship_notes))
+      : null;
 
     // Overlay the intent band + the latest reply disposition — the SAME claims the
     // People list reads. Without this the detail drawer always rendered intent "—"
@@ -733,7 +799,7 @@ contactsApiRouter.get('/:id', verifySupabaseAuth, async (req, res) => {
 
     // The person's facts grouped into topics (stored; rebuilt in the background when new facts land).
     const intel_topics = await intelTopicsFor(supabase, contact.workspace_id, id, memories || [],
-      () => listNotes(supabase, contact.workspace_id, { entityId: id, limit: 200 })).catch(() => null);
+      () => listNotes(supabase, contact.workspace_id, { entityId: id, limit: 200 }, teamReadContext(contact.workspace_id))).catch(() => null);
     // Linked to a CRM record (GET-788), and whether there is a CRM to be linked to at all.
     // Read off the identifiers, not the view's columns: a cold lead's record is built from the leads
     // view, which has none of them.
@@ -741,20 +807,29 @@ contactsApiRouter.get('/:id', verifySupabaseAuth, async (req, res) => {
     contact.in_crm = crm_connected
       ? (await crmLinkedPeople(supabase, contact.workspace_id, [id]).catch(() => new Set([id]))).has(id)
       : null;
+    // Whether the team sees them (GET-1346): shared by hand, or a work contact the rules share.
+    contact.is_shared = (await getSharedEntityIds(supabase, contact.workspace_id).catch(() => new Set())).has(id);
     // Product usage from PostHog (GET-751): is this person a user, and how much.
     const { data: usageRows } = await supabase.from('claims').select('property, value')
       .eq('workspace_id', contact.workspace_id).eq('entity_id', id).in('property', PERSON_USAGE_PROPERTIES).is('invalid_at', null);
     contact.product_usage = personProductUsage(usageRows);
+    // Every address they have, the primary first (GET-1358); the record shows the primary.
+    contact.emails = await listEmails(supabase, contact.workspace_id, id).catch(() => null);
+    if (contact.emails?.[0]?.email) contact.email = contact.emails[0].email;
     // What they asked us to build (claims about us, GET-969), beside their record, never in it.
     const feature_requests = await featureRequestsFor(supabase, workspaceId, { contactId: id }).catch(() => []);
-    return res.json({ contact, activities, company, memories, intel_topics, signals, prediction, crm_connected, feature_requests });
+    // Where they work as memory heard it (GET-1359): "Former co-founder · left Nov 2026", with the fact
+    // it came from. Only changes this viewer may see.
+    const affiliations = await personAffiliations(supabase, contact.workspace_id, id, viewerReadContext(req, contact.workspace_id))
+      .catch(() => ({ current: [], former: [] }));
+    return res.json({ contact, activities, company, memories, intel_topics, signals, prediction, crm_connected, feature_requests, affiliations });
   } catch (err) {
     return res.status(500).json({ error: 'internal_error', ...(process.env.NODE_ENV !== 'production' && { detail: String(err.message) }) });
   }
 });
 
 // POST /api/contacts
-contactsApiRouter.post('/', verifySupabaseAuth, requireAccountsBalance, async (req, res) => {
+contactsApiRouter.post('/', verifySupabaseAuth, async (req, res) => {
   try {
     const supabase = getSupabaseClient();
     const { workspaceId, email, firstName, lastName, phone, company, jobTitle, notes, tags, source, industry, lead_source, company_size, keywords, company_id } = req.body;
@@ -801,6 +876,8 @@ contactsApiRouter.post('/', verifySupabaseAuth, requireAccountsBalance, async (r
       if (error.code === '23505') return res.status(409).json({ error: 'contact_already_exists' });
       throw error;
     }
+    // Made by hand, it is the maker's (GET-1143): personal to them until it is in the CRM or shared.
+    if (contact?.id) await attributeRelationship(supabase, workspaceId, contact.id, user.id).catch(e => console.warn('[contacts] owner not recorded:', e.message));
     return res.status(201).json({ contact });
   } catch (err) {
     return res.status(500).json({ error: 'internal_error', ...(process.env.NODE_ENV !== 'production' && { detail: String(err.message) }) });
@@ -820,6 +897,7 @@ contactsApiRouter.patch('/:id', verifySupabaseAuth, async (req, res) => {
 
     const { data: membership } = await supabase.from('workspace_members').select('workspace_id').eq('workspace_id', existing.workspace_id).eq('user_id', user.id).single();
     if (!membership) return res.status(403).json({ error: 'contact_not_found_or_unauthorized' });
+    if (!(await requestSees(supabase, existing.workspace_id, req, id))) return res.status(404).json({ error: 'contact_not_found' });
 
     const { email, firstName, lastName, phone, company, jobTitle, linkedinUrl, notes, tags, industry, deal_value, dealValue, deal_closed_at, lead_source, company_size, keywords, status, dealStage, deal_stage, pipeline_stage, department, seniority, city, country } = req.body;
     const updates = {};
@@ -864,7 +942,33 @@ contactsApiRouter.patch('/:id', verifySupabaseAuth, async (req, res) => {
       }
     }
 
-    const { data: contact, error } = await supabase.from('contacts').update(updates).eq('id', id).select().single();
+    // The account they work at (GET-1174): the contacts view reads company_id from the one open
+    // works_at relationship, so a new account closes the old link (kept, with valid_to) and opens
+    // or reopens this one. null takes them off any account.
+    const { companyId } = req.body;
+    if (companyId !== undefined) {
+      if (companyId !== null && !UUID.test(String(companyId))) return res.status(400).json({ error: 'invalid_company_id' });
+      if (companyId) {
+        const { data: co } = await supabase.from('companies').select('id').eq('workspace_id', existing.workspace_id).eq('id', companyId).maybeSingle();
+        if (!co) return res.status(404).json({ error: 'company_not_found' });
+      }
+      const now = new Date().toISOString();
+      let close = supabase.from('relationships').update({ valid_to: now })
+        .eq('workspace_id', existing.workspace_id).eq('from_entity_id', id).eq('type', 'works_at').is('valid_to', null);
+      if (companyId) close = close.neq('to_entity_id', companyId);
+      const { error: closeErr } = await close;
+      if (closeErr) throw closeErr;
+      if (companyId) {
+        const { error: relErr } = await supabase.from('relationships').upsert(
+          { workspace_id: existing.workspace_id, from_entity_id: id, to_entity_id: companyId, type: 'works_at', valid_from: now, valid_to: null },
+          { onConflict: 'workspace_id,from_entity_id,to_entity_id,type' });
+        if (relErr) throw relErr;
+      }
+    }
+
+    const { data: contact, error } = Object.keys(updates).length
+      ? await supabase.from('contacts').update(updates).eq('id', id).select().single()
+      : await supabase.from('contacts').select('*').eq('id', id).single();
     if (error) { if (error.code === '23505') return res.status(409).json({ error: 'contact_already_exists' }); throw error; }
 
     // Identity fields (email, linkedin_url) live in `entity_identifiers`, where the
@@ -920,9 +1024,40 @@ contactsApiRouter.patch('/:id', verifySupabaseAuth, async (req, res) => {
   }
 });
 
+// A person's email addresses (GET-1358): list, add, change, remove, mark the primary. One gate for
+// all five: a member who can write and can see this person. An address that is someone else's is
+// refused with who holds it (409 email_belongs_to_other), never moved: the app offers a merge.
+async function emailTarget(req, res, { write = false } = {}) {
+  const supabase = getSupabaseClient();
+  const { id } = req.params;
+  if (!UUID.test(id)) { res.status(400).json({ error: 'invalid_contact_id' }); return null; }
+  const { data: ent } = await supabase.from('entities').select('id, workspace_id, type').eq('id', id).maybeSingle();
+  if (!ent || ent.type !== 'person') { res.status(404).json({ error: 'contact_not_found' }); return null; }
+  const userId = req.internalUserId;
+  const member = userId && (write ? await canWrite(supabase, ent.workspace_id, userId) : await isWorkspaceMember(supabase, ent.workspace_id, userId));
+  if (!member || !(await requestSees(supabase, ent.workspace_id, req, id))) { res.status(404).json({ error: 'contact_not_found' }); return null; }
+  return { db: supabase, ws: ent.workspace_id, id };
+}
+const emailRoute = (write, run) => async (req, res) => {
+  try {
+    const t = await emailTarget(req, res, { write });
+    if (!t) return;
+    const out = await run(t, req.body ?? {}, req);
+    return res.status(out.status ?? 200).json(out.body ?? out);
+  } catch (err) {
+    console.error(`[${req.method} /api/contacts/:id/emails]`, err);
+    return res.status(500).json({ error: 'internal_error' });
+  }
+};
+contactsApiRouter.get('/:id/emails', verifySupabaseAuth, emailRoute(false, async (t) => ({ emails: await listEmails(t.db, t.ws, t.id) })));
+contactsApiRouter.post('/:id/emails', verifySupabaseAuth, emailRoute(true, (t, b) => addEmail(t.db, t.ws, t.id, b.email, { primary: b.primary === true })));
+contactsApiRouter.patch('/:id/emails', verifySupabaseAuth, emailRoute(true, (t, b) => changeEmail(t.db, t.ws, t.id, b.from, b.to)));
+contactsApiRouter.post('/:id/emails/primary', verifySupabaseAuth, emailRoute(true, (t, b) => setPrimaryEmail(t.db, t.ws, t.id, b.email)));
+contactsApiRouter.delete('/:id/emails', verifySupabaseAuth, emailRoute(true, (t, b, req) => removeEmail(t.db, t.ws, t.id, b.email ?? req.query.email)));
+
 // DELETE /api/contacts/:id
 // Full cascade delete of person entities. Deleting the `entities` row cascades
-// EVERYTHING Nous knows about them — claims (incl. notes + meeting documents),
+// EVERYTHING Root knows about them — claims (incl. notes + meeting documents),
 // observations/activities, entity_identifiers, predictions/scores, relationships,
 // claim_jobs, collection (lead-list) memberships — all ON DELETE CASCADE from here.
 // So the account is removed completely and a re-import starts clean. We null out any
@@ -938,6 +1073,7 @@ async function cascadeDeleteEntities(supabase, workspaceId, ids) {
   return data?.length || 0;
 }
 
+// DELETE /api/contacts/:id — a workspace member who owns the person, or an owner or admin (GET-1233).
 contactsApiRouter.delete('/:id', verifySupabaseAuth, async (req, res) => {
   try {
     const supabase = getSupabaseClient();
@@ -950,8 +1086,12 @@ contactsApiRouter.delete('/:id', verifySupabaseAuth, async (req, res) => {
     const { data: ent } = await supabase.from('entities').select('workspace_id').eq('id', id).maybeSingle();
     if (!ent) return res.status(404).json({ error: 'contact_not_found' });
 
-    const { data: membership } = await supabase.from('workspace_members').select('workspace_id').eq('workspace_id', ent.workspace_id).eq('user_id', user.id).maybeSingle();
-    if (!membership) return res.status(403).json({ error: 'unauthorized' });
+    // A seat here, then a teammate's personal person is not there to delete (GET-1143), then only
+    // your own person unless you are an owner or admin.
+    const gate = await deleteGate(supabase, req, ent.workspace_id, [id], { kind: 'person', userId: user.id });
+    if (!gate.member) return res.status(403).json({ error: 'unauthorized' });
+    const r = gate.results[0];
+    if (r.error) return res.status(deleteStatus(r.error)).json({ error: r.error === 'not_found' ? 'contact_not_found' : r.error });
 
     const deleted = await cascadeDeleteEntities(supabase, ent.workspace_id, [id]);
     return res.json({ success: true, deleted });
@@ -960,7 +1100,8 @@ contactsApiRouter.delete('/:id', verifySupabaseAuth, async (req, res) => {
   }
 });
 
-// POST /api/contacts/bulk-delete { workspaceId, ids } — multi-select delete.
+// POST /api/contacts/bulk-delete { workspaceId, ids } — multi-select delete. The same rule per id
+// (GET-1233); each answers for itself in `results`.
 contactsApiRouter.post('/bulk-delete', verifySupabaseAuth, async (req, res) => {
   try {
     const supabase = getSupabaseClient();
@@ -970,11 +1111,11 @@ contactsApiRouter.post('/bulk-delete', verifySupabaseAuth, async (req, res) => {
     const valid = ids.filter(x => UUID.test(String(x)));
     if (!valid.length) return res.status(400).json({ error: 'no_valid_ids' });
 
-    const { data: membership } = await supabase.from('workspace_members').select('workspace_id').eq('workspace_id', workspaceId).eq('user_id', user.id).maybeSingle();
-    if (!membership) return res.status(403).json({ error: 'unauthorized' });
-
-    const deleted = await cascadeDeleteEntities(supabase, workspaceId, valid);
-    return res.json({ success: true, deleted });
+    const gate = await deleteGate(supabase, req, workspaceId, [...new Set(valid)].slice(0, 500), { kind: 'person', userId: user.id });
+    if (!gate.member) return res.status(403).json({ error: 'unauthorized' });
+    const allowed = gate.results.filter(r => r.ok).map(r => r.id);
+    const deleted = await cascadeDeleteEntities(supabase, workspaceId, allowed);
+    return res.json({ success: true, deleted, results: gate.results });
   } catch (err) {
     return res.status(500).json({ error: 'internal_error', ...(process.env.NODE_ENV !== 'production' && { detail: String(err.message) }) });
   }
@@ -1068,6 +1209,37 @@ contactsApiRouter.post('/:id/owner', verifySupabaseAuth, async (req, res) => {
   }
 });
 
+// POST /api/contacts/:id/intel-sections?workspaceId= — write the person's Intel headings now (GET-1147).
+contactsApiRouter.post('/:id/intel-sections', verifySupabaseAuth, async (req, res) => {
+  try {
+    const supabase = getSupabaseClient();
+    const { id } = req.params;
+    const workspaceId = req.query.workspaceId || req.body?.workspaceId;
+    if (!UUID.test(id) || !workspaceId) return res.status(400).json({ error: 'invalid params' });
+    if (!(await entityVisibleToMember(supabase, workspaceId, req.memberUserId ?? req.internalUserId ?? null, id, { isAdmin: req.viewerScope === 'admin' }))) {
+      return res.status(404).json({ error: 'not_found' });
+    }
+    const teammate = await isEntityInternal(supabase, workspaceId, id).catch(() => false)
+      || (await loadSetRelationships(supabase, workspaceId, [id]).catch(() => new Map())).get(id)?.group === 'teammate';
+    const relationship = teammate ? { group: 'teammate', label: 'Teammate', at: null, title: null } : await loadRelationship(supabase, workspaceId, [id]).catch(() => null);
+    if (!relationship || isSalesGroup(relationship.group)) return res.status(409).json({ error: 'sales_relationship' });
+    const [{ data: contact }, notes, relNotes] = await Promise.all([
+      supabase.from('contacts').select('first_name, last_name').eq('workspace_id', workspaceId).eq('id', id).maybeSingle(),
+      listNotes(supabase, workspaceId, { entityId: id, limit: 200 }, viewerReadContext(req, workspaceId)),
+      relationshipNotes(supabase, workspaceId, { ids: [id] }),
+    ]);
+    const name = [contact?.first_name, contact?.last_name].filter(Boolean).join(' ') || 'this person';
+    // A teammate's page groups what was said about them (GET-1159), the same items it shows.
+    const viewer = req.memberUserId ?? req.internalUserId ?? null;
+    const extra = teammate ? teammateMentionFacts(await listEntityMemory(supabase, workspaceId, id, { viewerUserId: viewer, isAdmin: req.viewerScope === 'admin' }).catch(() => []), id) : [];
+    const out = await writeSections(supabase, workspaceId, id, { name, relationship, items: itemsFor([...notes, ...extra], relNotes) });
+    return res.json(out ?? { sections: null });
+  } catch (err) {
+    console.error('[POST /api/contacts/:id/intel-sections]', err.message);
+    return res.status(502).json({ error: 'sections_failed' });
+  }
+});
+
 // POST /api/contacts/:id/memories
 contactsApiRouter.post('/:id/memories', verifySupabaseAuth, async (req, res) => {
   try {
@@ -1099,7 +1271,7 @@ contactsApiRouter.post('/:id/memories', verifySupabaseAuth, async (req, res) => 
 
 // DELETE /api/contacts/:id/memories/:noteId — soft-delete one note/document on a
 // contact. Notes are asserted claims (property note.<uuid>); "delete" invalidates
-// via invalid_at per the v2 "never hard-delete" rule (see @nous/core deleteNote),
+// via invalid_at per the v2 "never hard-delete" rule (see @useroothq/core deleteNote),
 // so it vanishes from the Notes tab but stays recoverable. Used to clear duplicate
 // briefs the meeting-brief skill appended.
 contactsApiRouter.delete('/:id/memories/:noteId', verifySupabaseAuth, async (req, res) => {
@@ -1285,6 +1457,40 @@ contactsApiRouter.post('/bulk-client', verifySupabaseAuth, async (req, res) => {
   }
 });
 
+// POST /api/contacts/:id/share — show the contact in Company Brain, or take them back (GET-1139).
+// Body: { shared?: boolean } (defaults to true). Any member of the workspace.
+// POST /api/contacts/:id/share { shared } — and POST /api/contacts/share { workspaceId, ids, shared }
+// for a selection (GET-1143).
+async function sharePeople(req, res, pathId) {
+  try {
+    const supabase = getSupabaseClient();
+    const on = req.body?.shared !== false;
+    const ids = shareIds(req.body, pathId);
+    if (!ids.length) return res.status(400).json({ error: 'ids_required' });
+    const { user } = await ensureUserAndTeam(req.user);
+    let workspaceId = req.body?.workspaceId ?? req.query.workspaceId ?? null;
+    if (!workspaceId && pathId && UUID.test(pathId)) {
+      const { data: contact } = await supabase.from('contacts').select('workspace_id').eq('id', pathId).maybeSingle();
+      workspaceId = contact?.workspace_id ?? null;
+    }
+    if (!workspaceId) return res.status(404).json({ error: 'contact_not_found' });
+    const { data: membership } = await supabase.from('workspace_members').select('workspace_id').eq('workspace_id', workspaceId).eq('user_id', user.id).maybeSingle();
+    if (!membership) return res.status(404).json({ error: 'contact_not_found' });
+    const results = await shareRecords(supabase, req, workspaceId, { ids, on, kind: 'person' });
+    if (pathId) {
+      const r = results[0];
+      if (r.error) return res.status(r.error === 'not_found' || r.error === 'invalid_id' ? 404 : r.error === 'not_yours' ? 403 : 400).json({ error: r.error === 'not_found' ? 'contact_not_found' : r.error });
+      return res.json({ ok: true, is_shared: on });
+    }
+    return res.json({ results, shared: on });
+  } catch (err) {
+    console.error('[POST /api/contacts/share]', err);
+    return res.status(500).json({ error: 'internal_error' });
+  }
+}
+contactsApiRouter.post('/share', verifySupabaseAuth, (req, res) => sharePeople(req, res, null));
+contactsApiRouter.post('/:id/share', verifySupabaseAuth, (req, res) => sharePeople(req, res, req.params.id));
+
 // POST /api/contacts/:id/personal — mark (or unmark) a contact as personal/network,
 // not a deal. Sets a sticky is_personal claim so no deal-risk, lost-deal, or going-dark
 // logic ever applies to them. Body: { personal?: boolean } (defaults to true).
@@ -1360,11 +1566,7 @@ const resolveRowStage = (r) =>
   normalizeImportedStage(r.pipeline_stage) || normalizeImportedStage(r.deal_stage) || normalizeImportedStage(r.status);
 
 // POST /api/contacts/import
-// requireAccountsBalance: importing works right up to and through the 3-day grace
-// window (over the plan's active-account cap still passes). It only 402s once grace
-// has expired — the hard paywall. Existing accounts and incoming signal are never
-// touched; this only gates PROACTIVELY adding more.
-contactsApiRouter.post('/import', verifySupabaseAuth, requireAccountsBalance, async (req, res) => {
+contactsApiRouter.post('/import', verifySupabaseAuth, async (req, res) => {
   try {
     const supabase = getSupabaseClient();
     const { workspaceId, rows } = req.body;
@@ -1605,6 +1807,8 @@ contactsApiRouter.post('/import', verifySupabaseAuth, requireAccountsBalance, as
         contact_ids:  contactsPayload.map(c => c.id),
         contacts:     contactsPayload,
         status:       'pending',
+        // Marked as an import (GET-1197), so its status is never confused with the history sync.
+        state:        importJobState(),
       });
       if (enqErr) {
         // Table not migrated yet, or a write hiccup — don't fail the import over the
@@ -1629,7 +1833,7 @@ contactsApiRouter.post('/:id/enrich', verifySupabaseAuth, requireEnrichmentQuota
     const { id } = req.params;
     if (!UUID.test(id)) return res.status(400).json({ error: 'invalid_id' });
     const { data: contact } = await supabase.from('contacts').select('*').eq('id', id).single();
-    if (!contact || !(await isWorkspaceMember(supabase, contact.workspace_id, req.internalUserId))) {
+    if (!contact || !(await canWrite(supabase, contact.workspace_id, req.internalUserId))) {
       return res.status(404).json({ error: 'contact_not_found' });
     }
     // Need at least one usable identity key: email, LinkedIn URL, or name+domain.
@@ -1662,10 +1866,14 @@ contactsApiRouter.post('/:id/enrich', verifySupabaseAuth, requireEnrichmentQuota
     const { data: updated } = await supabase.from('contacts').select('*').eq('id', id).single();
     const enriched = updated?.enrichment_status === 'complete';
 
-    // A successful enrichment writes an `enrichment_run` row to the live op
-    // log — billable_ops=0, because enrichment has its own metered allowance
-    // (counted by getTeamEnrichmentUsage), it is NOT billed as an op.
+    // A successful enrichment spends data credits (GET-1446) and writes an `enrichment_run` row to
+    // the live op log (billable_ops 0). A lookup that found nothing costs nothing.
     if (enriched) {
+      await spendDataCredits(supabase, {
+        workspaceId: updated?.workspace_id || contact.workspace_id, teamId: req.creditTeamId ?? null, category: 'enrichment',
+        credits: enrichmentCredits({ kind: 'person', fieldsAdded: !contact.phone && updated?.phone ? ['phone'] : [] }),
+        reason: 'enrich_person', ref: `enrich:${id}:${Date.now()}`,
+      });
       try {
         await supabase.from('workspace_system_log').insert({
           workspace_id: updated?.workspace_id || contact.workspace_id,
@@ -1724,7 +1932,8 @@ contactsApiRouter.get('/companies/list', verifySupabaseAuth, async (req, res) =>
       if (co) meetingByCompany.set(co, (meetingByCompany.get(co) ?? 0) + 1);
     }
 
-    const enriched = (companies || []).map((co) => ({
+    const book = await requestBook(supabase, workspaceId, req);
+    const enriched = (companies || []).filter(co => inBook(book, co.id)).map((co) => ({
       ...co,
       activity_count: activityByCompany.get(co.id) ?? 0,
       meeting_count: meetingByCompany.get(co.id) ?? 0,

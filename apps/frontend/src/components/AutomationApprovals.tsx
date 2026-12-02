@@ -11,6 +11,8 @@ import { cn } from "@/lib/utils";
 import { StepMark, ToolMark } from "@/components/AutomationMarks";
 import { MailboxPicker } from "@/components/MailboxPicker";
 import type { RunOutput } from "@/components/AutomationRunDetail";
+import { appLocale } from "@/i18n/languages";
+import { t, useT } from "@/i18n";
 
 type Item = {
   index: number; step: string; type: string; action?: string | null;
@@ -51,22 +53,22 @@ type Entry = {
 /** The date a task lands on: its own, else the step's "due in N days" from today (GET-731). */
 function dueOf(task: { due_at: string | null }, item?: Item) {
   const d = task.due_at ? new Date(task.due_at) : new Date(Date.now() + (item?.due_days ?? 1) * 86_400_000);
-  return d.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+  return d.toLocaleDateString(appLocale(), { weekday: "short", month: "short", day: "numeric" });
 }
 const GROUP_ORDER: Entry["group"][] = ["tasks", "email", "other", "call"];
 
-const NOTETAKER: Record<string, string> = { granola: "Granola", fathom: "Fathom", recall: "OpenNous", fireflies: "Fireflies", fellow: "Fellow", otter: "Otter", zoom: "Zoom" };
+const NOTETAKER: Record<string, string> = { granola: "Granola", wispr: "Wispr Flow", fathom: "Fathom", recall: "Root", fireflies: "Fireflies", fellow: "Fellow", otter: "Otter", zoom: "Zoom" };
 const emailMark = (type: string): Mark => (type === "email" ? "smtp" : "gmail");
 
 function entriesOf(a: Approval): Entry[] {
   const out: Entry[] = [];
   for (const it of itemsOf(a)) {
     if (it.tasks?.length) {
-      for (const t of it.tasks) out.push({ key: `t${it.index}:${t.key}`, mark: "hubspot", title: t.title, sub: `Due ${dueOf(t, it)}`, group: "tasks", pending: true, item: it, task: t });
+      for (const tk of it.tasks) out.push({ key: `t${it.index}:${tk.key}`, mark: "hubspot", title: tk.title, sub: t("workflows.approvals.due", { date: dueOf(tk, it) }), group: "tasks", pending: true, item: it, task: tk });
     } else if (it.email) {
-      out.push({ key: `i${it.index}`, mark: emailMark(it.type), title: it.email.subject || "Follow-up email", sub: it.email.to ? `To ${it.email.to}` : null, group: "email", pending: true, item: it });
+      out.push({ key: `i${it.index}`, mark: emailMark(it.type), title: it.email.subject || t("workflows.approvals.followUpEmail"), sub: it.email.to ? t("workflows.approvals.toAddress", { to: it.email.to }) : null, group: "email", pending: true, item: it });
     } else {
-      out.push({ key: `i${it.index}`, mark: it.type === "hubspot" ? "hubspot" : it.type === "slack" ? "slack" : "other", title: it.step.replace(/^Step \d+ · /, ""), sub: it.fields ? `${it.fields.length} field${it.fields.length === 1 ? "" : "s"}` : null, group: "other", pending: true, item: it });
+      out.push({ key: `i${it.index}`, mark: it.type === "hubspot" ? "hubspot" : it.type === "slack" ? "slack" : "other", title: it.step.replace(/^Step \d+ · /, ""), sub: it.fields ? t("workflows.approvals.fieldCount", { count: it.fields.length }) : null, group: "other", pending: true, item: it });
     }
   }
   // The email waiting on a decision IS the send of the run's earlier Gmail draft ("Sending
@@ -77,9 +79,9 @@ function entriesOf(a: Approval): Entry[] {
     if (e.output.kind === "email") {
       const sent = e.mail?.kind === "sent" || /Sent from Gmail/.test(e.detail ?? "");
       if (!sent && emailPending) continue;
-      out.push({ key: `e${e.step}`, mark: /smtp/i.test(e.name) ? "smtp" : "gmail", title: e.output.subject ?? "Follow-up email", sub: sent ? "Sent" : "Draft in Gmail", group: "email", pending: false, output: e.output, step: e.step, mail: sent ? { ...(e.mail ?? { mailbox: null, to: null, cc: null }), kind: "sent" } : (e.mail ?? null) });
+      out.push({ key: `e${e.step}`, mark: /smtp/i.test(e.name) ? "smtp" : "gmail", title: e.output.subject ?? t("workflows.approvals.followUpEmail"), sub: sent ? t("workflows.approvals.sent") : t("workflows.approvals.draftInGmail"), group: "email", pending: false, output: e.output, step: e.step, mail: sent ? { ...(e.mail ?? { mailbox: null, to: null, cc: null }), kind: "sent" } : (e.mail ?? null) });
     } else {
-      out.push({ key: `e${e.step}`, mark: "notetaker", title: "Call summary", sub: e.output.headline ?? e.output.title ?? null, group: "call", pending: false, output: e.output });
+      out.push({ key: `e${e.step}`, mark: "notetaker", title: t("workflows.approvals.callSummary"), sub: e.output.headline ?? e.output.title ?? null, group: "call", pending: false, output: e.output });
     }
   }
   return GROUP_ORDER.flatMap(g => out.filter(x => x.group === g));
@@ -97,7 +99,7 @@ function EntryMark({ mark, source }: { mark: Mark; source?: string | null }) {
 function Readable({ output }: { output: RunOutput }) {
   if (output.kind === "email") return (
     <div>
-      <p className="text-[14px] font-medium text-foreground">{output.subject ?? "Email"}</p>
+      <p className="text-[14px] font-medium text-foreground">{output.subject ?? t("workflows.runDetail.email")}</p>
       <p className="mt-3 whitespace-pre-line text-[13px] leading-relaxed text-foreground/85">{output.body}</p>
     </div>
   );
@@ -132,11 +134,11 @@ function EmailEditor({ draft, onChange, readOnly, mailbox = null }: { draft: Dra
       {/* From (GET-745): starts on the mailbox the draft is in, and can be changed before it goes. */}
       <MailboxPicker value={draft.from ?? null} onChange={(id) => onChange({ ...draft, from: id })} prefer={mailbox} disabled={readOnly}
         className="border-b border-border/50 py-1.5" />
-      {row("To", "to", "name@company.com")}
-      {row("Cc", "cc", readOnly ? "" : "Add people, comma separated")}
+      {row(t("workflows.versions.to"), "to", "name@company.com")}
+      {row(t("workflows.versions.cc"), "cc", readOnly ? "" : t("workflows.approvals.addPeople"))}
       {/* A labelled row like To and Cc (GET-834): as a bare heading it read as the panel's title,
           not as the subject the email goes out with. */}
-      {row("Subject", "subject", "Add a subject")}
+      {row(t("workflows.versions.subject"), "subject", t("workflows.approvals.addSubject"))}
       <textarea value={draft.body} disabled={readOnly} onChange={e => onChange({ ...draft, body: e.target.value })} rows={14}
         className="mt-3 w-full flex-1 resize-none bg-transparent text-[13px] leading-relaxed text-foreground/90 outline-none" />
     </div>
@@ -193,7 +195,7 @@ function useReview(approval: Approval | null, token: string, workspaceId: string
       const res = await automationsFetch(`/approvals/${approval.run_id}/${anyYes ? "approve" : "reject"}?workspaceId=${workspaceId}`, token,
         { method: "POST", body: JSON.stringify(anyYes ? { decisions } : {}) });
       const out = await res.json().catch(() => ({}));
-      if (!res.ok) { setError(out.message ?? out.error ?? "Could not do that."); return; }
+      if (!res.ok) { setError(out.message ?? out.error ?? t("workflows.approvals.couldNotDo")); return; }
       setSubmitted(true);
       onDone(approval.run_id);
     } finally { setBusy(false); }
@@ -207,7 +209,7 @@ function useReview(approval: Approval | null, token: string, workspaceId: string
       const res = await automationsFetch(`/runs/${approval.run_id}/send-email?workspaceId=${workspaceId}`, token,
         { method: "POST", body: JSON.stringify({ step: e.step, ...draftOf(e) }) });
       const out = await res.json().catch(() => ({}));
-      if (!res.ok) { setError(out.message ?? out.error ?? "Could not send it."); return; }
+      if (!res.ok) { setError(out.message ?? out.error ?? t("workflows.approvals.couldNotSend")); return; }
       setSent(x => new Set(x).add(e.key));
       // The send was all the run waited on: it is done, so it leaves Approvals (GET-834).
       if (out.finished) { setSubmitted(true); onDone(approval.run_id); }
@@ -239,6 +241,7 @@ export function ApprovalPane({ approval, token, workspaceId, onDone, onChoices }
   approval: Approval; token: string; workspaceId: string; onDone: (runId: string) => void;
   onChoices?: (partial: NonNullable<Approval["partial"]>) => void;
 }) {
+  const t = useT();
   const r = useReview(approval, token, workspaceId, onDone, onChoices);
   const { entries, choice, busy, error, submitted, setDrafts, sent, draftOf, decide, sendEarlier } = r;
   const tasks = entries.filter(e => e.group === "tasks");
@@ -246,27 +249,27 @@ export function ApprovalPane({ approval, token, workspaceId, onDone, onChoices }
   const others = entries.filter(e => e.group === "other");
   const summary = entries.find(e => e.group === "call");
   const small = "h-7 rounded-lg px-2.5 text-[12px] transition-colors disabled:opacity-40";
-  const decided = (key: string) => choice[key] === "approve" ? <span className="text-[12px] text-foreground/70">Approved</span> : choice[key] === "skip" ? <span className="text-[12px] text-muted-foreground">Skipped</span> : null;
+  const decided = (key: string) => choice[key] === "approve" ? <span className="text-[12px] text-foreground/70">{t("workflows.approvals.approved")}</span> : choice[key] === "skip" ? <span className="text-[12px] text-muted-foreground">{t("workflows.status.skipped")}</span> : null;
   return (
     <div className="flex flex-col gap-6">
       {error && <p className="text-[12px] text-risk">{error}</p>}
-      {submitted && <p className="text-[12.5px] text-muted-foreground">Done. {Object.values(choice).filter(c => c === "approve").length} approved, {Object.values(choice).filter(c => c === "skip").length} skipped.</p>}
+      {submitted && <p className="text-[12.5px] text-muted-foreground">{t("workflows.approvals.doneSummary", { approved: Object.values(choice).filter(c => c === "approve").length, skipped: Object.values(choice).filter(c => c === "skip").length })}</p>}
 
       {tasks.length > 0 && (
         <section>
-          <p className="mb-1.5 text-[12px] font-medium text-muted-foreground">Tasks <span className="tabular-nums text-muted-foreground/50">{tasks.length}</span></p>
+          <p className="mb-1.5 text-[12px] font-medium text-muted-foreground">{t("workflows.approvals.tasks")} <span className="tabular-nums text-muted-foreground/50">{tasks.length}</span></p>
           <ul className="space-y-0.5">
-            {tasks.map(t => (
-              <li key={t.key} className="flex items-start gap-2.5 rounded-lg px-1.5 py-2 hover:bg-hover">
+            {tasks.map(tk => (
+              <li key={tk.key} className="flex items-start gap-2.5 rounded-lg px-1.5 py-2 hover:bg-hover">
                 <EntryMark mark="hubspot" />
-                <span className={cn("min-w-0 flex-1", choice[t.key] === "skip" && "opacity-50")}>
-                  <span className={cn("block text-[13px] leading-snug text-foreground", choice[t.key] === "skip" && "line-through")}>{t.title}</span>
-                  {t.task && <span className="mt-1 flex flex-wrap gap-1"><Tag>Due {dueOf(t.task, t.item)}</Tag>{approval.account?.name && <Tag>{approval.account.name}</Tag>}</span>}
+                <span className={cn("min-w-0 flex-1", choice[tk.key] === "skip" && "opacity-50")}>
+                  <span className={cn("block text-[13px] leading-snug text-foreground", choice[tk.key] === "skip" && "line-through")}>{tk.title}</span>
+                  {tk.task && <span className="mt-1 flex flex-wrap gap-1"><Tag>{t("workflows.approvals.due", { date: dueOf(tk.task, tk.item) })}</Tag>{approval.account?.name && <Tag>{approval.account.name}</Tag>}</span>}
                 </span>
-                {decided(t.key) ?? (!submitted && (
+                {decided(tk.key) ?? (!submitted && (
                   <span className="flex flex-shrink-0 items-center gap-1">
-                    <button disabled={busy} onClick={() => decide(t.key, "skip")} className={cn(small, "text-muted-foreground hover:bg-accent hover:text-foreground")}>Skip</button>
-                    <button disabled={busy} onClick={() => decide(t.key, "approve")} className={cn(small, "bg-foreground font-medium text-background hover:opacity-90")}>Approve</button>
+                    <button disabled={busy} onClick={() => decide(tk.key, "skip")} className={cn(small, "text-muted-foreground hover:bg-accent hover:text-foreground")}>{t("workflows.approval.skip")}</button>
+                    <button disabled={busy} onClick={() => decide(tk.key, "approve")} className={cn(small, "bg-foreground font-medium text-background hover:opacity-90")}>{t("workflows.approval.approve")}</button>
                   </span>
                 ))}
               </li>
@@ -281,20 +284,20 @@ export function ApprovalPane({ approval, token, workspaceId, onDone, onChoices }
         return (
           <section key={e.key}>
             <p className="mb-1.5 flex items-center gap-2 text-[12px] font-medium text-muted-foreground">
-              <EntryMark mark={e.mark} />Email draft
-              <span className="ml-auto font-normal">{wasSent ? "Sent" : e.pending ? decided(e.key) : "In your Gmail drafts"}</span>
+              <EntryMark mark={e.mark} />{t("workflows.approvals.emailDraft")}
+              <span className="ml-auto font-normal">{wasSent ? t("workflows.approvals.sent") : e.pending ? decided(e.key) : t("workflows.approvals.inGmailDrafts")}</span>
             </p>
             <div className="rounded-xl border border-border px-4 pb-3 pt-1">
               <EmailEditor draft={draftOf(e)} mailbox={e.item?.email?.from ?? e.mail?.mailbox ?? null} readOnly={locked} onChange={d => setDrafts(x => ({ ...x, [e.key]: d }))} />
               {!locked && (
                 <div className="flex items-center justify-end gap-1.5 border-t border-border/50 pt-3">
                   {e.pending ? (<>
-                    <button disabled={busy} onClick={() => decide(e.key, "skip")} className={cn(small, "text-muted-foreground hover:bg-accent hover:text-foreground")}>Skip</button>
-                    {e.mark === "gmail" && <button disabled={busy} onClick={() => decide(e.key, "approve", false)} className={cn(small, "border border-border text-foreground hover:bg-hover")}>Save as draft</button>}
-                    <button disabled={busy} onClick={() => decide(e.key, "approve", e.mark === "gmail")} className={cn(small, "flex items-center gap-1.5 bg-foreground font-medium text-background hover:opacity-90")}><Mail className="h-3 w-3" />Send</button>
+                    <button disabled={busy} onClick={() => decide(e.key, "skip")} className={cn(small, "text-muted-foreground hover:bg-accent hover:text-foreground")}>{t("workflows.approval.skip")}</button>
+                    {e.mark === "gmail" && <button disabled={busy} onClick={() => decide(e.key, "approve", false)} className={cn(small, "border border-border text-foreground hover:bg-hover")}>{t("workflows.approvals.saveAsDraft")}</button>}
+                    <button disabled={busy} onClick={() => decide(e.key, "approve", e.mark === "gmail")} className={cn(small, "flex items-center gap-1.5 bg-foreground font-medium text-background hover:opacity-90")}><Mail className="h-3 w-3" />{t("workflows.approvalCard.send")}</button>
                   </>) : e.mark === "gmail" && (
                     <button disabled={busy} onClick={() => void sendEarlier(e)} className={cn(small, "flex items-center gap-1.5 bg-foreground font-medium text-background hover:opacity-90")}>
-                      {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : <Mail className="h-3 w-3" />}Send
+                      {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : <Mail className="h-3 w-3" />}{t("workflows.approvalCard.send")}
                     </button>
                   )}
                 </div>
@@ -314,8 +317,8 @@ export function ApprovalPane({ approval, token, workspaceId, onDone, onChoices }
           </div>
           {!choice[o.key] && !submitted && (
             <div className="mt-2 flex justify-end gap-1.5">
-              <button disabled={busy} onClick={() => decide(o.key, "skip")} className={cn(small, "text-muted-foreground hover:bg-accent hover:text-foreground")}>Skip</button>
-              <button disabled={busy} onClick={() => decide(o.key, "approve")} className={cn(small, "bg-foreground font-medium text-background hover:opacity-90")}>Approve</button>
+              <button disabled={busy} onClick={() => decide(o.key, "skip")} className={cn(small, "text-muted-foreground hover:bg-accent hover:text-foreground")}>{t("workflows.approval.skip")}</button>
+              <button disabled={busy} onClick={() => decide(o.key, "approve")} className={cn(small, "bg-foreground font-medium text-background hover:opacity-90")}>{t("workflows.approval.approve")}</button>
             </div>
           )}
         </section>
@@ -323,7 +326,7 @@ export function ApprovalPane({ approval, token, workspaceId, onDone, onChoices }
 
       {summary?.output && (
         <section>
-          <p className="mb-1.5 flex items-center gap-2 text-[12px] font-medium text-muted-foreground"><EntryMark mark="notetaker" source={approval.source} />Call summary</p>
+          <p className="mb-1.5 flex items-center gap-2 text-[12px] font-medium text-muted-foreground"><EntryMark mark="notetaker" source={approval.source} />{t("workflows.approvals.callSummary")}</p>
           <Readable output={summary.output} />
         </section>
       )}
@@ -335,6 +338,6 @@ export function ApprovalPane({ approval, token, workspaceId, onDone, onChoices }
 export function approvalWhat(a: Approval): string {
   const es = entriesOf(a);
   const tasks = es.filter(e => e.group === "tasks").length;
-  return [es.some(e => e.group === "email") ? "Email draft" : null, tasks ? `${tasks} task${tasks === 1 ? "" : "s"}` : null].filter(Boolean).join(" · ");
+  return [es.some(e => e.group === "email") ? t("workflows.approvals.emailDraft") : null, tasks ? t("workflows.approvals.taskCount", { count: tasks }) : null].filter(Boolean).join(" · ");
 }
 

@@ -1,4 +1,4 @@
-// Nous deal health for ONE deal, from its slice of the account. Shared by the deal page and the
+// Root deal health for ONE deal, from its slice of the account. Shared by the deal page and the
 // nightly job that stores a score on every open deal row (apps/worker dealHealthRefresh.mjs).
 //
 // The slice used to live only in apps/api (accountDeals.mjs sliceForDeal), and the worker image does

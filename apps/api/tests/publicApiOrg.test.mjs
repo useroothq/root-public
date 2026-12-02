@@ -22,16 +22,10 @@ const { usageV2Router, groupOps } = await import('../src/routes/v2/usage.mjs');
 const { workflowsV2Router } = await import('../src/routes/v2/workflows.mjs');
 const { workspaceStatusV2Router } = await import('../src/routes/v2/workspaceStatus.mjs');
 const { apiUsageBody } = await import('../src/routes/api/usage.mjs');
-const { getSupabaseClient } = await import('@nous/core');
+const { getSupabaseClient } = await import('@useroothq/core');
 const { periodStartFor } = await import('../src/lib/plans.mjs');
 const { HAS_CLOUD } = await import('../src/lib/cloud.mjs');
-const { hasLearnedIcpScorer } = await import('@nous/core');
-// An open-source build is self-hosted whatever SELF_HOSTED says (GET-754), and there the email
-// invite is closed (teammates join over the CLI): 402 invite_requires_team_plan.
-const assertSelfHostInviteClosed = (r) => {
-  assert.equal(r.status, 402);
-  assert.equal(r.body.error, 'invite_requires_team_plan');
-};
+const { hasLearnedIcpScorer } = await import('@useroothq/core');
 
 // ── fake PostgREST (as publicApiCore.test.mjs) ───────────────────────────────
 let tables = {};
@@ -179,7 +173,7 @@ app.use((req, _res, next) => {
 app.use('/v2/members', membersV2Router);
 app.use('/v2/icp', icpV2Router);
 app.use('/v2/usage', usageV2Router);
-app.use('/v2/workflows', workflowsV2Router);
+app.use('/v2/workflows', workflowsV2Router);   // as index.mjs mounts it: no plan gate (GET-1445)
 app.use('/v2/workspace', workspaceStatusV2Router);
 const server = await new Promise((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
 const base = `http://127.0.0.1:${server.address().port}`;
@@ -197,7 +191,8 @@ beforeEach(() => {
   tables = {
     workspaces: [{ id: WS, team_id: TEAM, name: 'Acme GTM', onboarding_activated_at: null }],
     teams: [{ id: TEAM, name: 'Acme' }],
-    subscriptions: [],
+    // An old Custom team: level 5 since GET-1445.
+    subscriptions: [{ id: 'sub1', team_id: TEAM, plan_id: 'custom', plan_name: 'custom', status: 'active' }],
     users: [
       { id: FOUNDER, name: 'Fran Founder', email: 'fran@acme.com', team_id: TEAM },
       { id: ADMIN, name: 'Ada Admin', email: 'ada@acme.com', team_id: TEAM },
@@ -254,11 +249,6 @@ test('members: invite and remove are admin-key only', async () => {
 
 test('members: an admin key invites through the app flow, from the founder', async () => {
   const r = await call('POST', '/v2/members', { email: '  New@Acme.com ', role: 'viewer' });
-  if (!HAS_CLOUD) {
-    assertSelfHostInviteClosed(r);
-    assert.equal(tables.team_invitations.length, 0);
-    return;
-  }
   assert.equal(r.status, 201);
   assert.equal(r.body.invitation.email, 'new@acme.com');
   assert.equal(r.body.invitation.role, 'viewer');
@@ -275,6 +265,16 @@ test('members: an admin key invites through the app flow, from the founder', asy
   assert.equal(dup.body.error, 'invitation_already_exists');
 });
 
+test('members: unlimited teammates on every plan, and with no plan too: a fifth person is invited (GET-1445)', async () => {
+  for (const subscriptions of [[], [{ id: 'sub1', team_id: TEAM, plan_id: 'level_1', status: 'active' }]]) {
+    tables.subscriptions = subscriptions;
+    tables.team_invitations = [];
+    const r = await call('POST', '/v2/members', { email: 'fifth@acme.com' });
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    assert.equal(tables.team_invitations.length, 1);
+  }
+});
+
 test('members: invite validation — role, email; a person-bound admin key invites as that person', async () => {
   const owner = await call('POST', '/v2/members', { email: 'x@acme.com', role: 'owner' });
   assert.equal(owner.status, 400);
@@ -287,12 +287,8 @@ test('members: invite validation — role, email; a person-bound admin key invit
   assert.equal(none.body.error, 'email_required');
 
   const bound = await call('POST', '/v2/members', { email: 'y@acme.com' }, 'admin-bound');
-  if (HAS_CLOUD) {
-    assert.equal(bound.status, 201);
-    assert.equal(tables.team_invitations[0].invited_by_user_id, ADMIN);
-  } else {
-    assertSelfHostInviteClosed(bound);
-  }
+  assert.equal(bound.status, 201);
+  assert.equal(tables.team_invitations[0].invited_by_user_id, ADMIN);
 
   // The bound person lost admin: the key can no longer invite.
   tables.team_members.find(m => m.user_id === ADMIN).role = 'member';
@@ -331,7 +327,7 @@ test('members: never removes the last founder/owner/admin', async () => {
 // ── Brain ────────────────────────────────────────────────────────────────────
 
 test('icp: GET returns the foundation and the model status; PUT validates like POST /v2/foundations/icp', async () => {
-  tables.foundations.push({ workspace_id: WS, kind: 'icp', title: 'ICP', body_md: '# ICP\nSeries A SaaS', source: 'nous', file_path: null, version: 3, synced_at: null, updated_at: '2026-09-01T00:00:00Z' });
+  tables.foundations.push({ workspace_id: WS, kind: 'icp', title: 'ICP', body_md: '# ICP\nSeries A SaaS', source: 'root', file_path: null, version: 3, synced_at: null, updated_at: '2026-09-01T00:00:00Z' });
   const r = await call('GET', '/v2/icp');
   assert.equal(r.status, 200);
   assert.equal(r.body.icp.body_md, '# ICP\nSeries A SaaS');
@@ -348,20 +344,20 @@ test('icp: GET returns the foundation and the model status; PUT validates like P
   assert.equal(extra.body.error, 'unknown_query_param');
 });
 
-test("icp: PUT /v2/icp/scorer 'nous' needs the learned scorer; 'external' always works", async () => {
+test("icp: PUT /v2/icp/scorer 'root' needs the learned scorer; 'external' always works", async () => {
   const ext = await call('PUT', '/v2/icp/scorer', { scorer: 'external' });
   assert.equal(ext.status, 200);
   assert.equal(ext.body.scorer, 'external');
 
-  const nous = await call('PUT', '/v2/icp/scorer', { scorer: 'nous' });
+  const root = await call('PUT', '/v2/icp/scorer', { scorer: 'root' });
   if (hasLearnedIcpScorer()) {
-    assert.equal(nous.status, 200);
-    assert.deepEqual(nous.body, { scorer: 'nous', source: 'workspace' });
+    assert.equal(root.status, 200);
+    assert.deepEqual(root.body, { scorer: 'root', source: 'workspace' });
   } else {
     // The open-source build has no learned scorer (GET-754 slice 8): refused, nothing switched on.
-    assert.equal(nous.status, 403);
-    assert.equal(nous.body.error, 'cloud_only_feature');
-    assert.equal(nous.body.feature, 'icpScoring');
+    assert.equal(root.status, 403);
+    assert.equal(root.body.error, 'cloud_only_feature');
+    assert.equal(root.body.feature, 'icpScoring');
     const now = await call('GET', '/v2/icp/scorer');
     assert.equal(now.body.scorer, 'external');
   }
@@ -405,22 +401,22 @@ test('usage: GET /v2/usage carries the billing panel numbers (parity with /api/u
   const panel = await apiUsageBody(getSupabaseClient(), { id: TEAM }, null);
   assert.deepEqual(r.body.plan, { id: panel.plan, name: panel.planName });
   assert.equal(r.body.self_hosted, panel.selfHosted);
-  assert.equal(r.body.period.start, panel.ops.periodStart);
+  assert.equal(r.body.period.start, panel.aiCredits.periodStart);
   assert.ok(Date.parse(r.body.period.end) > Date.parse(r.body.period.start));
-  assert.equal(r.body.ops.used, panel.ops.used);
-  assert.equal(r.body.ops.used, 3);                      // three retrievals this period
-  assert.equal(r.body.ops.limit, panel.ops.included);
-  assert.equal(r.body.ops.left, panel.ops.remaining);
-  assert.equal(r.body.credits.used, panel.aiCredits.used);
-  assert.equal(r.body.credits.limit, panel.aiCredits.included);
-  assert.equal(r.body.credits.left, panel.aiCredits.remaining);
-  assert.equal(r.body.credits.state, panel.aiCredits.state);
-  assert.equal(r.body.enrichments.used, panel.enrichments.used);
-  assert.equal(r.body.enrichments.used, 1);
-  assert.equal(r.body.enrichments.limit, panel.enrichments.included);
-  assert.equal(r.body.active_accounts.used, panel.activeAccounts.used);
-  assert.equal(r.body.active_accounts.limit, panel.activeAccounts.included);
-  assert.equal(r.body.active_accounts.left, panel.activeAccounts.remaining);
+  // The retrieval and active-account meters are gone (GET-1444).
+  assert.equal(r.body.ops, undefined);
+  assert.equal(r.body.active_accounts, undefined);
+  // The two meters (GET-1446), the same numbers the panel shows.
+  assert.equal(r.body.usage.used_usd, panel.usage.usedUsd);
+  assert.equal(r.body.usage.left_usd, panel.usage.remainingUsd);
+  assert.equal(r.body.usage.included_usd, panel.usage.includedUsd);
+  assert.equal(r.body.usage.paused, panel.usage.paused);
+  assert.equal(r.body.credits.used, panel.credits.used);
+  assert.equal(r.body.credits.left, panel.credits.remaining);
+  assert.equal(r.body.credits.included, panel.credits.included);
+  assert.equal(r.body.credits.paused, panel.credits.paused);
+  assert.deepEqual(Object.keys(r.body.usage.by_category), ['reading', 'backfill', 'workflows', 'brain', 'signals']);
+  assert.equal(r.body.enrichments, undefined, 'enrichment spends data credits now');
 
   const extra = await call('GET', '/v2/usage?team=x');
   assert.equal(extra.status, 400);
@@ -432,18 +428,18 @@ test('usage: whoami carries the budget block, from the same read', async () => {
   const r = await call('GET', '/v2/workspace/whoami');
   assert.equal(r.status, 200);
   const u = (await call('GET', '/v2/usage')).body;
-  assert.deepEqual(Object.keys(r.body.usage).sort(), ['credits_left', 'ops_left', 'ops_limit', 'ops_used', 'period_end', 'period_start', 'plan'].sort());
-  assert.equal(r.body.usage.plan, u.plan.id);
-  assert.equal(r.body.usage.ops_used, u.ops.used);
+  assert.deepEqual(Object.keys(r.body.usage).sort(), ['credits_left', 'credits_paused', 'period_end', 'period_start', 'plan', 'usage_left_usd', 'usage_paused'].sort());
+  assert.equal(r.body.usage.plan, u.level?.id ?? (u.trial ? 'trial' : u.plan.id));
+  assert.equal(r.body.usage.usage_left_usd, u.usage.unlimited ? null : u.usage.left_usd);
   assert.equal(r.body.usage.period_start, u.period.start);
   assert.equal(r.body.usage.period_end, u.period.end);
   assert.equal(r.body.usage.credits_left, u.credits.unlimited ? null : u.credits.left);
   assert.equal(r.body.workspace.id, WS);
 });
 
-test('usage: breakdown by source, workflow and day; billed_total equals ops.used', async () => {
+test('usage: breakdown by source, workflow and day; billed_total counts the retrievals', async () => {
   seedOps();
-  const used = (await call('GET', '/v2/usage')).body.ops.used;
+  const used = 3; // three retrievals this period
 
   const s = await call('GET', '/v2/usage/breakdown?by=source');
   assert.equal(s.status, 200);
@@ -506,7 +502,11 @@ test('workflows: triggers and step types', async () => {
   assert.equal(manual.runs_now, true);
   assert.equal(r.body.triggers.find(t => t.key === 'clock').live, true);
   assert.equal(r.body.triggers.find(t => t.key === 'email_received').runs_now, false);
-  assert.deepEqual(r.body.step_types.map(s => s.type).sort(), ['agent', 'approval', 'email', 'gmail', 'hubspot', 'only_if', 'slack', 'wait', 'webhook']);
+  assert.deepEqual(r.body.step_types.map(s => s.type).sort(), ['agent', 'approval', 'company_signals', 'create_record', 'document', 'email', 'find_companies', 'find_email', 'find_people', 'gmail', 'hubspot', 'icp_check', 'linkedin_engagers', 'linkedin_posts', 'memory', 'only_if', 'pick_posts', 'save_dashboard', 'save_rows', 'slack', 'update_record', 'wait', 'webhook']);
+  // Each live trigger carries what it takes and an example (GET-1370).
+  assert.deepEqual(r.body.triggers.find(t => t.key === 'clock').example.type, 'clock');
+  // The workflow's own webhook and the workspace's records start workflows (GET-1212, GET-1213).
+  for (const k of ['webhook_in', 'record_created', 'record_field_changed']) assert.equal(r.body.triggers.find(t => t.key === k).live, true, k);
   assert.ok(r.body.step_types.every(s => s.description.length > 10));
 });
 
@@ -525,8 +525,8 @@ test('workflows: create through the app checker, read it back', async () => {
   assert.equal(w.enabled, true);
   assert.deepEqual(w.trigger, { type: 'clock', frequency: 'weekly', at: '07:30' });
   assert.equal(w.steps_count, 2);
-  // Stored the way the editor writes it (GET-748): an own prompt is a "write" step on OpenNous.
-  assert.deepEqual(w.steps[0], { id: 'step_1', type: 'agent', mode: 'write', job: null, prompt: 'Summarise what moved in the pipeline last week.', extra: '', model: 'opennous' });
+  // Stored the way the editor writes it (GET-748): an own prompt is a "write" step on Root.
+  assert.deepEqual(w.steps[0], { id: 'step_1', type: 'agent', mode: 'write', job: null, prompt: 'Summarise what moved in the pipeline last week.', extra: '', model: 'root' });
   assert.equal(w.prompt, 'Summarise what moved in the pipeline last week.');
   assert.equal(w.destination, 'slack');
   const row = tables.agent_routines[0];
@@ -572,21 +572,14 @@ test('workflows: invalid flows are 400 invalid_workflow with the checker reasons
   assert.equal(tables.agent_routines.length, 0);
 });
 
-test('workflows: the plan automation limit (402), and a disabled create does not count', async () => {
-  for (let i = 0; i < 5; i++) tables.agent_routines.push({ id: `full-${i}`, workspace_id: WS, name: `F${i}`, trigger_kind: 'clock', enabled: true, created_at: daysAgo(10 - i) });
+test('workflows: every plan has them; a workspace with no plan keeps none running (GET-1445)', async () => {
+  tables.subscriptions = [];
   const r = await call('POST', '/v2/workflows', flow());
   assert.equal(r.status, 402);
   assert.equal(r.body.error, 'automation_limit_reached');
-  assert.equal(r.body.limit, 5);
-  const off = await call('POST', '/v2/workflows', flow({ enabled: false }));
-  assert.equal(off.status, 201);
-  assert.equal(off.body.workflow.enabled, false);
-  const on = await call('PATCH', `/v2/workflows/${off.body.workflow.id}`, { enabled: true });
-  assert.equal(on.status, 402);
-  assert.equal(on.body.error, 'automation_limit_reached');
-  // The same 402 body POST sends, message and upgrade link included.
-  assert.deepEqual(Object.keys(on.body).sort(), Object.keys(r.body).sort());
-  assert.ok(on.body.upgrade_url);
+  assert.equal(tables.agent_routines.length, 0);
+  tables.subscriptions = [{ id: 'sub1', team_id: TEAM, plan_id: 'trial', status: 'trialing', trial_ends_at: new Date(Date.now() + 86_400_000).toISOString() }];
+  assert.equal((await call('POST', '/v2/workflows', flow())).status, 201);
 });
 
 test('workflows: PATCH steps that are not an array is a 400, not a crash', async () => {
@@ -611,7 +604,7 @@ test('workflows: list pages, and a member key sees the shared ones and its own',
   const page2 = await call('GET', '/v2/workflows?limit=2&offset=2');
   assert.equal(page2.body.workflows.length, 2);
   assert.equal(page2.body.has_more, false);
-  assert.deepEqual(Object.keys(page2.body.workflows[0]).sort(), ['created_at', 'enabled', 'id', 'can_edit', 'can_share', 'last_run_at', 'name', 'steps_count', 'trigger', 'visibility', 'yours'].sort());
+  assert.deepEqual(Object.keys(page2.body.workflows[0]).sort(), ['created_at', 'description', 'enabled', 'id', 'can_edit', 'can_share', 'last_run_at', 'name', 'steps_count', 'trigger', 'visibility', 'yours'].sort());
 
   const mine = await call('GET', '/v2/workflows', null, 'member');
   assert.deepEqual(mine.body.workflows.map(w => w.id), ['mine-0', 'mine-1', 'mine-2', 'mine-3']);

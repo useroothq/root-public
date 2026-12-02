@@ -1,6 +1,7 @@
 // The API plan's accounts list and record (GET-634), as data. Pure on purpose: no React, no
 // aliases into the app, so the rules can be pinned by a plain `node --test`.
 
+import { appLocale } from "../../i18n/languages.ts";
 export type Tier = 1 | 2 | 3;
 
 /** The ICP tier a score falls in. Same thresholds as tierFromScore in components/mind/shared.tsx. */
@@ -44,7 +45,7 @@ export function confidenceOf(c: number | null | undefined): Confidence | null {
 export function claimText(v: unknown): string {
   if (v == null) return "";
   if (typeof v === "boolean") return v ? "Yes" : "No";
-  if (typeof v === "number") return v.toLocaleString("en-US");
+  if (typeof v === "number") return v.toLocaleString(appLocale("en-US"));
   if (Array.isArray(v)) return v.map(claimText).filter(Boolean).join(", ");
   if (typeof v === "object") {
     const o = v as Record<string, unknown>;
@@ -58,7 +59,7 @@ export function claimText(v: unknown): string {
 // else (signal_extraction, manual, agent) is how it was written, not where it came from.
 const PROVIDERS = [
   "hubspot", "salesforce", "pipedrive", "attio", "gmail", "outlook", "google_calendar", "calendar",
-  "linkedin", "fireflies", "fellow", "granola", "fathom", "gong", "ringcentral", "slack",
+  "linkedin", "fireflies", "fellow", "granola", "wispr", "fathom", "gong", "ringcentral", "slack",
   "instantly", "smartlead", "lemlist", "heyreach", "emailbison", "stripe", "apollo", "posthog",
 ];
 const PROVIDER_NAME: Record<string, string> = {
@@ -124,7 +125,7 @@ export function isIntel(n: NoteIn): boolean {
 
 const money = (n: number, currency?: string | null) => {
   const sym = !currency || currency === "USD" ? "$" : `${currency} `;
-  return `${sym}${Math.round(n).toLocaleString("en-US")}`;
+  return `${sym}${Math.round(n).toLocaleString(appLocale("en-US"))}`;
 };
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 /** "31 Oct". A bare date is a calendar day, not midnight UTC, so it is read in UTC and never shifts. */

@@ -12,7 +12,7 @@
  */
 
 import { Router } from 'express';
-import { getSupabaseClient } from '@nous/core';
+import { getSupabaseClient } from '@useroothq/core';
 import { verifySupabaseAuth } from '../../middleware/supabaseAuth.mjs';
 import { connectForbidden } from '../../providers/sourceScope.mjs';
 import { auditLog } from '../../lib/audit.mjs';

@@ -71,8 +71,36 @@ test('a webhook on a closed workspace takes an admin; a member is refused with 4
   assert.equal(await refuseTeamFeedToMember(workspaceDb(false), 'ws', adminReq, res()), false);
 });
 
-test('on an open workspace anyone may still create a webhook, and nobody has a book', async () => {
+test('an open workspace does not trip the closed-workspace check, and nobody has a book (a webhook still takes an admin: see requireAction below)', async () => {
   assert.equal(await refuseTeamFeedToMember(workspaceDb(true), 'ws', memberReq, res()), false);
   assert.equal(await requestBook(workspaceDb(true), 'ws', memberReq), null);
   assert.equal(await requestBook(workspaceDb(false), 'ws', adminReq), null, 'an admin reads the whole workspace');
+});
+
+const pass = (mw, req) => { const r = res(); let went = false; mw(req, r, () => { went = true; }); return { went, r }; };
+
+test('requireAction follows the role table: rules are personal, webhooks take an admin (GET-1111)', async () => {
+  const { requireAction } = await import('../src/lib/v2Query.mjs');
+  const member = { workspaceId: 'ws', workspaceRole: 'member', viewerScope: 'member', memberUserId: 'u1' };
+  assert.equal(pass(requireAction('rules.read'), member).went, true);
+  assert.equal(pass(requireAction('rules.write'), member).went, true);
+  assert.equal(pass(requireAction('rules.write'), { workspaceId: 'ws', workspaceRole: 'viewer', viewerScope: 'member' }).went, false);
+  const refused = pass(requireAction('webhooks.write'), member);
+  assert.equal(refused.went, false);
+  assert.equal(refused.r.statusCode, 403);
+  assert.equal(pass(requireAction('webhooks.write'), { ...member, workspaceRole: 'owner', viewerScope: 'admin' }).went, true);
+  assert.equal(pass(requireAction('webhooks.write'), { workspaceId: 'ws', isApiKeyAuth: true, noContent: true, viewerScope: 'admin' }).went, true);
+  assert.equal(pass(requireAction('webhooks.write'), { workspaceId: 'ws', isApiKeyAuth: true, noContent: true, viewerScope: 'admin', keyCapability: 'read_only' }).went, false);
+  assert.equal(pass(requireAction('made.up'), { workspaceId: 'ws', workspaceRole: 'owner', viewerScope: 'admin' }).went, false);
+  assert.equal(pass(requireAction('rules.write'), { viewerScope: 'member' }).went, true, 'no workspace named: the route answers');
+});
+
+test('the score route only stakes for a role that may write, and the brain page takes an admin (GET-1060)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const read = (f) => readFileSync(new URL(f, import.meta.url), 'utf8');
+  assert.match(read('../src/routes/v2/score.mjs'), /stake = can\(principalFromReq\(req\), 'score\.write'\)/);
+  assert.match(read('../src/cloud/lib/scoreIdentifier.mjs'), /!icp && signals\.length && stake/);
+  const brains = read('../src/cloud/routes/v2/brains.mjs');
+  assert.match(brains, /brainsV2Router\.put\('\/:slug\/page', requireAction\('write_brain\.use'\), writePage\)/);
+  assert.match(brains, /brainV2Router\.put\('\/page', allowQueryParams\(\[\]\), requireAction\('write_brain\.use'\), writePage\)/);
 });

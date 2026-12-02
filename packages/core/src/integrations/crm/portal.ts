@@ -1,4 +1,4 @@
-// Links from Nous into the customer's own HubSpot ("Open in HubSpot").
+// Links from Root into the customer's own HubSpot ("Open in HubSpot").
 //
 // A HubSpot record URL needs two things we did not keep: the portal (account) id and the UI
 // domain the portal lives on. The domain is NOT always app.hubspot.com: some portals live on

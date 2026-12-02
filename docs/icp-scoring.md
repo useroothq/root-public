@@ -1,11 +1,11 @@
 # ICP Scoring & GTM Context
 
 > The learned scorer this document describes (the scoring worker, the re-score paths, the
-> nightly loop, signal discovery and the ICP seed) is Nous Cloud. Its files sit under `cloud/`
+> nightly loop, signal discovery and the ICP seed) is Root Cloud. Its files sit under `cloud/`
 > folders, which are not in the open-source repository. The GTM Context and the deterministic
 > pieces in `packages/core/src/db/` are in both.
 
-Most CRMs let you tag an account "good fit" by hand and leave it there. Nous does the opposite. You describe your business once, every account gets a **0–100 ICP fit score** computed from real evidence, and every closed deal teaches the model who actually buys, so the score sharpens, moves when *who the account is* changes, and carries a dated trail of *why* it moved. Your agents read that score, not a stale tag.
+Most CRMs let you tag an account "good fit" by hand and leave it there. Root does the opposite. You describe your business once, every account gets a **0–100 ICP fit score** computed from real evidence, and every closed deal teaches the model who actually buys, so the score sharpens, moves when *who the account is* changes, and carries a dated trail of *why* it moved. Your agents read that score, not a stale tag.
 
 The ICP score answers one question: **is this the kind of company and person we sell to?** It does not answer *is now the time* or *how is the deal going*. Those are separate scores (§0).
 
@@ -15,7 +15,7 @@ This document describes the actual infrastructure: the four scores, the substrat
 
 ## 0. Four scores, four questions
 
-Fit, timing and the health of a deal or a customer move at different speeds and for different reasons. One number that mixes them can't be trusted for any of them: a bad-fit account that replied twice looks like a good fit, and a perfect-fit account that's quiet this month looks like a bad one. So Nous keeps them apart.
+Fit, timing and the health of a deal or a customer move at different speeds and for different reasons. One number that mixes them can't be trusted for any of them: a bad-fit account that replied twice looks like a good fit, and a perfect-fit account that's quiet this month looks like a bad one. So Root keeps them apart.
 
 | Score | The question | Moved by | Moves |
 | --- | --- | --- | --- |
@@ -32,7 +32,7 @@ Every signal behind the other three scores runs the same loop: **capture → int
 
 1. **Capture.** A call, an email or a web source is read and the fact is filed: "budget is frozen until Q1", "they're also looking at Gong", "the champion left". On calls and email this is extraction into `note.*` and `action_item.*` claims, which become account signals the moment they land (GET-686, `account_signals`).
 2. **Interpret.** The signal is read against the account: what it means for the deal or the customer, and which score it moves.
-3. **Next action.** Nous proposes the move, such as drafting the follow-up, creating the task or updating the CRM. A person approves it in Priorities, the same way "After your meetings" works today. Nothing is sent or written without that approval.
+3. **Next action.** Root proposes the move, such as drafting the follow-up, creating the task or updating the CRM. A person approves it in Priorities, the same way "After your meetings" works today. Nothing is sent or written without that approval.
 
 The scores rank *which* accounts deserve attention. The signals say *what to do* about each one.
 
@@ -130,7 +130,7 @@ The full vocabulary lives in `FEATURE_VOCAB` (`apps/api/src/cloud/lib/scorecardS
 
 ### Where the features come from
 
-Layer A/B start with **enrichment** (`apps/api/src/services/enrichment.mjs`): per contact, Nous tries Apollo BYOK → Prospeo BYOK → the platform Prospeo key for job title, seniority, department, and company info. Enriched attributes are written as **observations tagged with their true source**, never flattened onto the record, so a value's origin survives for the claim engine. Layer C is derived live from the entity's `interaction.*` observations by `pipelineFeatures`.
+Layer A/B start with **enrichment** (`apps/api/src/services/enrichment.mjs`): per contact, Root tries Apollo BYOK → Prospeo BYOK → the platform Prospeo key for job title, seniority, department, and company info. Enriched attributes are written as **observations tagged with their true source**, never flattened onto the record, so a value's origin survives for the claim engine. Layer C is derived live from the entity's `interaction.*` observations by `pipelineFeatures`.
 
 `buildEntityFeatures` (`packages/core/src/db/predictions.ts`) is the single feature-extraction path shared by the first score and every re-score, so the two never drift. It reads the person's own claims, follows the `works_at` edge to merge the employer's company-level claims, inherits the company's **buying signals** as graded numeric features (each `signal.<class>` claim becomes `signal.<class> = its 0–10 score`), inherits its **`keywords` / `description` text and any `exclusion.*` flag**, and folds in the pipeline features. These all live on the **company**, so every person at that company inherits them. Score the company's friction (or flag its exclusion) once and the whole buying committee re-scores (§5).
 
@@ -365,14 +365,14 @@ The model doesn't learn in a vacuum. It starts from what you tell it. The **GTM 
 
 ### ICP file symbiosis
 
-A Claude Code user already keeps an `icp.md` (or `positioning.md`, `pricing.md`) in their own repo. Rather than fork a second ICP in the web UI, Nous reads and writes *their* file:
+A Claude Code user already keeps an `icp.md` (or `positioning.md`, `pricing.md`) in their own repo. Rather than fork a second ICP in the web UI, Root reads and writes *their* file:
 
 - **`sync_icp`** syncs the user's existing ICP/positioning files **into** the graph (file → graph), recording the source path. First sync usually builds the scoring model.
-- **`export_icp_model`** writes the *learned* model **back** into their file as a fenced `nous:icp` block (graph → file), so the model the loop discovered lives in their repo, next to the ICP they wrote. The block reads trust first: **How good is this score** (graded won/lost, conversion per tier, the verdict, and one line telling an agent whether to route on the tier or treat it as a hint), then the win and loss drivers as a table (weight · lift · n), with the hard exclusions and their feature keys in between (GET-1070). An agent never scores from this block. It reads the score and tier from `get_account` / `score`, and uses the block to explain a score and judge exclusions.
+- **`export_icp_model`** writes the *learned* model **back** into their file as a fenced `root:icp` block (graph → file), so the model the loop discovered lives in their repo, next to the ICP they wrote. The block reads trust first: **How good is this score** (graded won/lost, conversion per tier, the verdict, and one line telling an agent whether to route on the tier or treat it as a hint), then the win and loss drivers as a table (weight · lift · n), with the hard exclusions and their feature keys in between (GET-1070). An agent never scores from this block. It reads the score and tier from `get_account` / `score`, and uses the block to explain a score and judge exclusions.
 
 The `/playbook` page mirrors the synced ICP read-only. The graph is the runtime-agnostic source of truth. The Claude Code file is an optional mirror.
 
-**An edit is inert until synced.** Editing `icp.md` does not change the score, the exclusions, or what other agents read until `sync_icp` runs, because the model is rebuilt *on sync*, not on file save. This is enforced two ways so an agent reliably does it: the `sync_icp` / `sync_playbook` tool descriptions and the workspace guidance state it as a hard rule ("after ANY edit you MUST call `sync_icp` this turn"), and the Nous Claude Code plugin ships a `PostToolUse` hook that fires on any edit of a context/ICP/playbook file and injects a sync reminder.
+**An edit is inert until synced.** Editing `icp.md` does not change the score, the exclusions, or what other agents read until `sync_icp` runs, because the model is rebuilt *on sync*, not on file save. This is enforced two ways so an agent reliably does it: the `sync_icp` / `sync_playbook` tool descriptions and the workspace guidance state it as a hard rule ("after ANY edit you MUST call `sync_icp` this turn"), and the Root Claude Code plugin ships a `PostToolUse` hook that fires on any edit of a context/ICP/playbook file and injects a sync reminder.
 
 ---
 
@@ -387,12 +387,12 @@ Facts tell an agent *who* an account is. **Playbooks** tell it *how you operate*
 | `icp` | The ICP in prose (distinct from the *scored* model, this is the human-readable policy) |
 | `positioning` | How you frame the product against the market |
 
-The `playbooks` table holds one row per `(workspace_id, kind)` with `body_md`, `source` (`claude_code` when synced from a file, else `nous`), `file_path`, a monotonic `version`, `content_hash`, and `synced_at`. Two MCP tools front it:
+The `playbooks` table holds one row per `(workspace_id, kind)` with `body_md`, `source` (`claude_code` when synced from a file, else `root`), `file_path`, a monotonic `version`, `content_hash`, and `synced_at`. Two MCP tools front it:
 
 - **`get_playbook(kind)`** lets an agent read the rules before acting (for example `email-writer` reads `voice` before drafting).
 - **`sync_playbook`** pushes a Claude Code file edit up into the graph, bumps `version`, stamps `synced_at`.
 
-`POST /v2/playbooks/:kind` is the write path (auth = the `pk_` workspace API key), `GET /v2/playbooks` the read. Like the ICP file, Nous is the runtime-agnostic source and the Claude Code file is an optional mirror, the `get_workspace_status` onboarding routine prompts the user to sync their playbooks on setup. Playbooks are a Cloud-layer feature (`icpScoring` / managed layer gated by `requireFeature`). The open self-host build leaves the scoring model and context open and unmetered.
+`POST /v2/playbooks/:kind` is the write path (auth = the `pk_` workspace API key), `GET /v2/playbooks` the read. Like the ICP file, Root is the runtime-agnostic source and the Claude Code file is an optional mirror, the `get_workspace_status` onboarding routine prompts the user to sync their playbooks on setup. Playbooks are a Cloud-layer feature (`icpScoring` / managed layer gated by `requireFeature`). The open self-host build leaves the scoring model and context open and unmetered.
 
 ---
 
@@ -417,17 +417,17 @@ The discipline the workspace guidance enforces: read `get_playbook` (and the rel
 
 A workspace can score its accounts with its own system instead of the scorecard (GET-586). Who scores is `workspaces.icp_scorer`:
 
-- **Unset, the plan decides.** Custom (and the legacy operated ids that resolve to it) is scored by Nous. The self-serve API plan, including a missing or dead subscription, brings its own (`planDefaultScorer`, `externalScores.ts`).
-- `PUT /v2/icp/scorer { scorer: "nous" | "external" | null }` overrides it; `null` follows the plan again. `GET /v2/icp/scorer` returns `{ scorer, source: "workspace" | "plan" }`.
+- **Unset, the plan decides.** Custom (and the legacy operated ids that resolve to it) is scored by Root. The self-serve API plan, including a missing or dead subscription, brings its own (`planDefaultScorer`, `externalScores.ts`).
+- `PUT /v2/icp/scorer { scorer: "root" | "external" | null }` overrides it; `null` follows the plan again. `GET /v2/icp/scorer` returns `{ scorer, source: "workspace" | "plan" }`.
 - When external: `scoreEntities` and the nightly loop skip the workspace, `scoreAndStake` refuses to stake, and the seed no longer translates the ICP prose (`set_icp` reports `external_scorer`; the prose is still stored for agents).
-- `POST /v2/scores { scorer: "acme-v3", scores: [{ identifier, score, tier?, reason? }] }` (or the MCP `score` tool with `scorer` + `scores`) writes each score as the account's open `icp_fit` prediction (`writeExternalScore`), stamped `model_version = "ext:acme-v3"`. Up to 500 per call. Unknown identifiers are reported back, not created. 409 `scorer_not_external` on a workspace Nous scores.
+- `POST /v2/scores { scorer: "acme-v3", scores: [{ identifier, score, tier?, reason? }] }` (or the MCP `score` tool with `scorer` + `scores`) writes each score as the account's open `icp_fit` prediction (`writeExternalScore`), stamped `model_version = "ext:acme-v3"`. Up to 500 per call. Unknown identifiers are reported back, not created. 409 `scorer_not_external` on a workspace Root scores.
 - A moved score pushes the prior head into `history`, so the trail works. A resolved bet is never touched.
-- Every recompute path skips an `ext:` row (`rescoreOpenPredictions`, `rescoreEntityFromClaims`, `backfillFiredSignals`), so switching back to `nous` leaves existing external scores alone until they resolve.
+- Every recompute path skips an `ext:` row (`rescoreOpenPredictions`, `rescoreEntityFromClaims`, `backfillFiredSignals`), so switching back to `root` leaves existing external scores alone until they resolve.
 - Resolution is unchanged, so an external score is graded against won/lost like ours. The feature snapshot is taken when the external score is first staked, because resolution reads the pipeline stage from it.
 
 ### Tier cut-offs per workspace
 
-`workspaces.icp_tier_thresholds` (`PUT /v2/icp/tiers { tier_1, tier_2, tier_3 }`, `{ "reset": true }` for the defaults) overrides 85 / 70 / 50 for every tier Nous derives: its own scores (`scoreToPrediction` takes the bands) and an external score posted without a tier. `fit` follows `tier_2`. Existing tiers move on the account's next re-score. The `/v2/accounts` fit filter still uses 70.
+`workspaces.icp_tier_thresholds` (`PUT /v2/icp/tiers { tier_1, tier_2, tier_3 }`, `{ "reset": true }` for the defaults) overrides 85 / 70 / 50 for every tier Root derives: its own scores (`scoreToPrediction` takes the bands) and an external score posted without a tier. `fit` follows `tier_2`. Existing tiers move on the account's next re-score. The `/v2/accounts` fit filter still uses 70.
 
 ## 12. Honest limits
 

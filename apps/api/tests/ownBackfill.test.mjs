@@ -1,8 +1,8 @@
-// The server half of `nous backfill` (GET-1085): one person's job, one person's calls.
+// The server half of `root backfill` (GET-1085): one person's job, one person's calls.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { startOwnBackfill, ownBackfillRefusal, ownJob, answerOwnCall, OWN_MODELS } from '../src/lib/ownBackfill.mjs';
+import { startOwnBackfill, ownBackfillRefusal, ownJob, answerOwnCall, OWN_MODELS, ownBackfillEstimate } from '../src/lib/ownBackfill.mjs';
 
 function fake(tables) {
   return { from(name) {
@@ -63,6 +63,18 @@ test('trial and paid plans run; lapsed and Free do not', () => {
   assert.ok(ownBackfillRefusal(null, now));
 });
 
+test("the history read starts while a live read of what's new is running (GET-1352)", async () => {
+  const t = {
+    contacts: [],
+    contact_enrichment_jobs: [{ job_id: 'live', workspace_id: 'w', status: 'own_model_running', state: { live: true, own_model: { owner_user_id: 'u' } } }],
+  };
+  const r = await startOwnBackfill(fake(t), 'w', 'u', { days: 90, estimate: async () => null });
+  assert.equal(r.resumed, false, 'the live read is not the history read');
+  assert.notEqual(r.job_id, 'live');
+  assert.equal(t.contact_enrichment_jobs.length, 2);
+  assert.equal(t.contact_enrichment_jobs[1].window_days, 90);
+});
+
 test('running it again picks up the paused job', async () => {
   const t = { contact_enrichment_jobs: [{ job_id: 'j', workspace_id: 'w', status: 'paused_own_model', state: { own_model: { owner_user_id: 'u' } } }] };
   const r = await startOwnBackfill(fake(t), 'w', 'u');
@@ -99,4 +111,60 @@ test('the models are the ones the evals picked', () => {
 test('the migration keeps the queue away from clients', () => {
   const sql = readFileSync(new URL('../../../supabase/migrations/2026_10_30_own_model_calls.sql', import.meta.url), 'utf8');
   assert.match(sql, /ENABLE ROW LEVEL SECURITY/);
+});
+
+test('the estimate counts held Slack conversations, and says nothing of Slack when there are none (GET-1087)', async () => {
+  const b = { select: () => b, eq: () => b, not: () => b, limit: async () => ({ data: [] }) };
+  const db = { from: () => b };
+  const count = async () => ({ counts: { email_thread: 4, meeting: 1, call: 0 } });
+  const some = await ownBackfillEstimate(db, 'w', 'u', { days: 365, count, slack: async () => 7 });
+  assert.deepEqual(some.counts, { email_thread: 4, meeting: 1, call: 0, slack: 7 });
+  const none = await ownBackfillEstimate(db, 'w', 'u', { days: 365, count, slack: async () => 0 });
+  assert.deepEqual(none.counts, { email_thread: 4, meeting: 1, call: 0 });
+});
+
+// ── A workflow's AI steps on the owner's own plan (GET-1374) ─────────────────
+
+test("a workflow call's answer wakes the run waiting on it", async () => {
+  const t = {
+    own_model_calls: [{ id: 'c', workspace_id: 'w', owner_user_id: 'u', status: 'leased', automation_run_id: 'run1' }],
+    agent_routine_runs: [{ id: 'run1', status: 'waiting', resume_at: '2026-11-17T00:00:00.000Z' }, { id: 'run2', status: 'waiting', resume_at: '2026-11-17T00:00:00.000Z' }],
+  };
+  const now = () => Date.parse('2026-11-16T10:00:00Z');
+  assert.equal(await answerOwnCall(fake(t), 'w', 'u', 'c', { answer: 'x', model: 'm' }, { now }), true);
+  assert.equal(t.agent_routine_runs[0].resume_at, '2026-11-16T10:00:00.000Z');
+  assert.equal(t.agent_routine_runs[1].resume_at, '2026-11-17T00:00:00.000Z', 'only its own run');
+  // An error wakes it too: the run then fails with the reason.
+  t.own_model_calls[0].status = 'leased';
+  t.agent_routine_runs[0].resume_at = 'later';
+  await answerOwnCall(fake(t), 'w', 'u', 'c', { error: 'boom' }, { now });
+  assert.equal(t.agent_routine_runs[0].resume_at, '2026-11-16T10:00:00.000Z');
+});
+
+test("a workflow's call is handed out before a backlog of reading calls", async () => {
+  const rows = [
+    ...Array.from({ length: 10 }, (_, i) => ({ id: `read${i}`, workspace_id: 'w', owner_user_id: 'u', status: 'pending', feature: 'read', request: {}, automation_run_id: null, created_at: `2026-11-16T0${i}:00:00Z` })),
+    { id: 'wf', workspace_id: 'w', owner_user_id: 'u', status: 'pending', feature: 'workflow:automation-handoff', request: { system: 's' }, automation_run_id: 'run1', created_at: '2026-11-16T12:00:00Z' },
+  ];
+  const db = { from() {
+    const fs = []; let patch = null; let n = Infinity; let notNullRun = false;
+    const m = () => rows.filter(r => fs.every(f => f(r))).filter(r => !notNullRun || r.automation_run_id != null).sort((a, b) => a.created_at.localeCompare(b.created_at)).slice(0, n);
+    const q = {
+      select: () => q, or: () => q, order: () => q,
+      not: (k) => { if (k === 'automation_run_id') notNullRun = true; return q; },
+      limit: (x) => { n = x; return q; },
+      eq(k, v) { fs.push(r => r[k] === v); return q; },
+      in(k, vs) { fs.push(r => vs.includes(r[k])); return q; },
+      update(p) { patch = p; return q; },
+      async maybeSingle() { const r = m(); if (patch) r.forEach(x => Object.assign(x, patch)); return { data: r[0] ?? null }; },
+      then(res) { return res({ data: m(), error: null }); },
+    };
+    return q;
+  } };
+  const { leasePersonCalls } = await import('../src/lib/ownBackfill.mjs');
+  const calls = await leasePersonCalls(db, 'w', 'u', { limit: 3 });
+  assert.equal(calls.length, 3);
+  assert.equal(calls[0].id, 'wf', 'the workflow call goes first');
+  assert.equal(calls[0].system, 's');
+  assert.deepEqual(calls.slice(1).map(c => c.id), ['read0', 'read1']);
 });

@@ -9,12 +9,15 @@ dist/
 build/
 .turbo/
 
-# Environment — ignore EVERY .env / nous.env variant (incl. .bak, .disabled,
+# Environment — ignore EVERY .env / root.env variant (incl. .bak, .disabled,
 # .cloud.bak and anything future); only the committed *.example files are allowed.
 .env*
-nous.env*
+*.env*
+root.env*
 !.env.example
-!nous.env.example
+!root.env.example
+# Caddy's local root certificate, copied out for a laptop install (docs/self-host-bundled.md)
+caddy-root.crt
 
 # Logs
 *.log

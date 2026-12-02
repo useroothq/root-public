@@ -1,5 +1,6 @@
+import { resolveFocusFor } from '../../lib/visibility.mjs';
 import { Router } from 'express';
-import { getSupabaseClient, resolveFocus, getEntity, ALL_PIPELINE_STAGES } from '@nous/core';
+import { getSupabaseClient, getEntity, ALL_PIPELINE_STAGES } from '@useroothq/core';
 import {
   unknownParams, parsePaging, parseBool, resolveOwnerParam, listPublicDeals, attachOdds, enrichDealPage,
   sortDeals, shapeListDeal, loadWinOdds, resolveDealRef, loadPublicDeal, visibleTo, DEAL_SORTS,
@@ -23,9 +24,9 @@ export const DEAL_LIST_PARAMS = new Set([
 ]);
 const STATUSES = ['open', 'won', 'lost'];
 
-// @opennous/mcp sends X-Nous-Client: mcp; from 0.76 it also sends X-Nous-Contract: 2.
+// @useroothq/mcp sends X-Root-Client: mcp; from 0.76 it also sends X-Root-Contract: 2.
 function isLegacyMcpClient(req) {
-  return (req.get('X-Nous-Client') || '').toLowerCase() === 'mcp' && !req.get('X-Nous-Contract');
+  return (req.get('X-Root-Client') || '').toLowerCase() === 'mcp' && !req.get('X-Root-Contract');
 }
 
 // GET /v2/deals
@@ -40,7 +41,7 @@ function isLegacyMcpClient(req) {
 //   ?sort=last_activity (default) | close_date | amount | win_probability
 //   ?limit (default 50, max 200)  ?offset
 dealsV2Router.get('/', async (req, res) => {
-  // BACKWARD COMPAT: @opennous/mcp before 0.76 asked GET /v2/deals (?within_days=N optional) for
+  // BACKWARD COMPAT: @useroothq/mcp before 0.76 asked GET /v2/deals (?within_days=N optional) for
   // the account-ranked outlook. `within_days` means nothing to the deal list, so it can only be that;
   // an MCP client that doesn't announce the v2 contract is one of those too, even with no params.
   if (req.query.within_days != null || isLegacyMcpClient(req)) return sendOutlookList(req, res);
@@ -81,7 +82,7 @@ dealsV2Router.get('/', async (req, res) => {
 
     let accountId = null;
     if (qp.account) {
-      const r = await resolveFocus(supabase, workspaceId, String(qp.account));
+      const r = await resolveFocusFor(req, supabase, workspaceId, String(qp.account));
       if (r.status === 'ambiguous') {
         return res.status(400).json({ error: 'ambiguous_account', detail: 'that name matches several records; pass an entity id or a domain', candidates: r.candidates });
       }
@@ -118,7 +119,7 @@ dealsV2Router.get('/', async (req, res) => {
 //
 // BACKWARD COMPAT: this path used to take an ACCOUNT (email, domain, LinkedIn URL, UUID or name)
 // and return its outlook. An :id that resolves to a company or a person — anything that is not a
-// deal id — still gets exactly that response, so older @opennous/mcp clients keep working. New
+// deal id — still gets exactly that response, so older @useroothq/mcp clients keep working. New
 // callers use GET /v2/accounts/:id/outlook.
 dealsV2Router.get('/:id', async (req, res) => {
   try {

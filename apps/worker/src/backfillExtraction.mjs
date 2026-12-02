@@ -23,7 +23,7 @@
 
 import './bootEnv.mjs';
 import { readFileSync } from 'node:fs';
-import { getSupabaseClient, isEntityInternal } from '@nous/core';
+import { getSupabaseClient, isEntityInternal } from '@useroothq/core';
 import { lockScript, WORKSPACE_WIDE_JOB } from './lib/backfillLock.mjs';
 import { extractActivitySignals, extractMeetingSignals, extractionSkipReason, loadSubject, SIGNAL_WORTHY_TYPES } from './signals/index.mjs';
 import { activityText, loadSourceText, loadOurSide } from './signals/extractionText.mjs';
@@ -106,7 +106,7 @@ export function isTeammateName(name, teamNames) {
 }
 
 /** A demo record from the seeder (seedMarketingData.mjs) — never a real prospect. */
-export const isSeedRecord = (name) => /^\[nous-seed\]/i.test(String(name ?? '').trim());
+export const isSeedRecord = (name) => /^\[root-seed\]/i.test(String(name ?? '').trim());
 
 /** A stable id per unit, for --after batching: the smallest observation id it covers. */
 export function unitId(unit) {

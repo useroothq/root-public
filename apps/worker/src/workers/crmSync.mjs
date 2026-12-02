@@ -1,15 +1,23 @@
-// CRM auto-sync — every workspace that has flipped `auto_sync` on for a
-// CRM gets an incremental pull every 15 minutes. Pulls contacts + companies
-// + deals via the shared syncCrmProvider helper (in @nous/core), upserts
-// into the v2 substrate via the views' INSTEAD OF triggers (entities +
-// identifiers + observations + claims).
+// CRM auto-sync. Two schedules, one scope (apps/worker/src/index.mjs):
 //
-// Quiet by design: each provider's last_synced_at moves forward only on a
-// clean run; errors are logged to workspace_system_log so the UI can show
-// them, never thrown.
+//   twice a day (02:00 / 14:00 UTC)  every CRM with auto_sync on: an incremental pull from
+//                                    crm_sync_configs.last_synced_at. For HubSpot that is the full
+//                                    verdict scope: deals, their companies and customers, the people
+//                                    on the deals, the company hierarchy and commerce.
+//   every hour (:30)                 HubSpot only, once its first import landed: deals and in-scope
+//                                    companies (with the people on changed deals), from
+//                                    crm_sync_configs.deals_synced_at.
+//
+// Both read through syncCrmProvider (@useroothq/core), so both read exactly what the connect read: the
+// scope lives in one place and cannot drift. HubSpot's own conversations are read only when the
+// workspace turned crm_sync_configs.sync_engagements on.
+//
+// Quiet by design: a cursor moves only on a clean run (crmCursorAfterRun); errors are logged to
+// workspace_system_log so the UI can show them, never thrown. A config already syncing in this
+// process is skipped, so the hourly run never overlaps a long twice-daily one.
 
 import { withoutLapsedTrials } from '../lib/trialGate.mjs';
-import { getSupabaseClient, syncCrmProvider, logWorkerRun, writePrimaryPipelineRef, ensureHubspotPortal, salesforceAccess } from '@nous/core';
+import { getSupabaseClient, syncCrmProvider, logWorkerRun, writePrimaryPipelineRef, ensureHubspotPortal, salesforceAccess, crmCursorAfterRun } from '@useroothq/core';
 import { decrypt } from '../utils/encryption.mjs';
 
 const PROVIDERS = ['hubspot', 'pipedrive', 'attio', 'salesforce'];
@@ -45,9 +53,27 @@ async function logSysEvent(supabase, workspaceId, source, eventType, summary, me
   } catch { /* non-critical */ }
 }
 
-async function syncOneConfig(supabase, cfg) {
+/** Config ids syncing in this process right now. */
+const running = new Set();
+
+async function syncOneConfig(supabase, cfg, { tier = 'full' } = {}) {
   const provider = cfg.provider;
   if (!PROVIDERS.includes(provider)) return;
+  if (running.has(cfg.id)) {
+    console.log(`[CRM_SYNC] ${provider} ${cfg.id}: still syncing, ${tier} run skipped`);
+    return;
+  }
+  running.add(cfg.id);
+  try {
+    await syncConfigNow(supabase, cfg, { tier });
+  } finally {
+    running.delete(cfg.id);
+  }
+}
+
+async function syncConfigNow(supabase, cfg, { tier }) {
+  const provider = cfg.provider;
+  const dealsTier = tier === 'deals';
 
   // Resolve credentials from the connection row
   const { data: conn } = await supabase
@@ -81,6 +107,8 @@ async function syncOneConfig(supabase, cfg) {
   if (provider === 'hubspot') await ensureHubspotPortal(supabase, cfg.id, token).catch(() => null);
 
   const startedAt = new Date().toISOString();
+  // The hourly run keeps its own cursor; until it has one it starts from the twice-daily one.
+  const since = dealsTier ? (cfg.deals_synced_at || cfg.last_synced_at) : cfg.last_synced_at;
   let result;
   try {
     result = await syncCrmProvider(
@@ -88,7 +116,9 @@ async function syncOneConfig(supabase, cfg) {
       cfg.workspace_id,
       provider,
       token,
-      cfg.last_synced_at,   // null on the first run → full backfill (capped by MAX_PAGES)
+      since,   // null on the first run → the whole scope, paged
+      // The run's crm_sync_runs row names what started it (GET-1615), as the system log does.
+      dealsTier ? { tier: 'deals', trigger: 'auto_deals' } : { trigger: 'auto' },
     );
   } catch (err) {
     await logSysEvent(supabase, cfg.workspace_id, provider, 'sync_failed',
@@ -108,17 +138,21 @@ async function syncOneConfig(supabase, cfg) {
   // every record past the cap forever (next tick only asks for records modified after
   // now). Resume from the newest record actually seen, or hold the cursor if the provider
   // can't tell us where that is.
-  const patch = {
-    contacts_synced: (cfg.contacts_synced || 0) + result.contacts.inserted + result.companies.inserted,
-    updated_at:      new Date().toISOString(),
-  };
   const truncated = result.truncated?.length > 0;
-  if (result.errors.length === 0) {
-    if (!truncated)             patch.last_synced_at = startedAt;
-    else if (result.resumeFrom) patch.last_synced_at = result.resumeFrom;
-  }
+  const next = crmCursorAfterRun(result, startedAt, { since });
+  const patch = dealsTier
+    ? { ...(next ? { deals_synced_at: next } : {}) }
+    : {
+        contacts_synced: (cfg.contacts_synced || 0) + result.contacts.inserted + result.companies.inserted,
+        updated_at:      new Date().toISOString(),
+        ...(next ? { last_synced_at: next } : {}),
+      };
 
-  const { error: patchErr } = await supabase.from('crm_sync_configs').update(patch).eq('id', cfg.id);
+  // An empty patch (the hourly run held its cursor) writes nothing. The hourly cursor is its own
+  // column, so a database without it (migration by hand) only costs the hourly run a longer window.
+  const { error: patchErr } = Object.keys(patch).length
+    ? await supabase.from('crm_sync_configs').update(patch).eq('id', cfg.id)
+    : { error: null };
   if (patchErr) {
     // A silently failed patch means the cursor never advances and every tick re-pulls the same
     // window while still logging success. Surface it rather than dropping it.
@@ -137,7 +171,7 @@ async function syncOneConfig(supabase, cfg) {
   // deal is unlinked means the provider's association lookup is not working.
   const unlinked = result.deals?.unlinked ?? 0;
   const summary =
-    `${provider} sync — fetched ${totalFetched} (c:${result.contacts.fetched} co:${result.companies.fetched} d:${result.deals.fetched}), ` +
+    `${provider} ${dealsTier ? 'hourly deal ' : ''}sync — fetched ${totalFetched} (c:${result.contacts.fetched} co:${result.companies.fetched} d:${result.deals.fetched}), ` +
     `${totalNew} new, ${totalUp} updated` +
     ((result.deals?.history || result.contacts?.history)
       ? ` · history: ${result.deals.history} deal + ${result.contacts.history} contact change(s)` : '') +
@@ -150,52 +184,82 @@ async function syncOneConfig(supabase, cfg) {
   await logSysEvent(supabase, cfg.workspace_id, provider,
     result.errors.length ? 'sync_partial' : 'sync_complete',
     summary,
-    { trigger: 'auto', ...result });
+    { trigger: dealsTier ? 'auto_deals' : 'auto', ...result });
 }
 
+async function runConfigs(supabase, configs, tier) {
+  let ran = 0;
+  for (const cfg of await withoutLapsedTrials(supabase, configs)) {
+    const cfgStart = new Date();
+    try {
+      await syncOneConfig(supabase, cfg, { tier });
+      ran++;
+      await logWorkerRun(supabase, {
+        worker: 'crm_sync',
+        workspaceId: cfg.workspace_id,
+        status: 'success',
+        summary: `${cfg.provider} ${tier === 'deals' ? 'hourly deal sync' : 'auto-sync'}`,
+        details: { provider: cfg.provider, config_id: cfg.id, tier },
+        startedAt: cfgStart,
+      });
+    } catch (err) {
+      console.error('[CRM_SYNC] config', cfg.id, 'failed:', err?.message || err);
+      await logWorkerRun(supabase, {
+        worker: 'crm_sync',
+        workspaceId: cfg.workspace_id,
+        status: 'error',
+        summary: `${cfg.provider} ${tier === 'deals' ? 'hourly deal sync' : 'auto-sync'} failed`,
+        details: { provider: cfg.provider, config_id: cfg.id, tier },
+        error: err?.message || String(err),
+        startedAt: cfgStart,
+      });
+    }
+  }
+  return ran;
+}
+
+/** Every auto-sync config. `*`, so a column a hand-applied migration has not added yet never fails the read. */
+async function autoSyncConfigs(supabase, providers) {
+  const { data, error } = await supabase
+    .from('crm_sync_configs')
+    .select('*')
+    .eq('auto_sync', true)
+    .in('provider', providers);
+  // Schema not applied yet — skip silently.
+  if (error?.code === '42P01' || error?.code === 'PGRST205') return [];
+  if (error) throw error;
+  return data ?? [];
+}
+
+/** Twice a day: every CRM, the full scope. */
 export async function runCrmAutoSync() {
   const supabase = getSupabaseClient();
   try {
-    const { data: configs, error } = await supabase
-      .from('crm_sync_configs')
-      .select('id, workspace_id, provider, connection_id, last_synced_at, contacts_synced, auto_sync')
-      .eq('auto_sync', true)
-      .in('provider', PROVIDERS);
-
-    // Schema not applied yet — skip silently.
-    if (error?.code === '42P01' || error?.code === 'PGRST205') return;
-    if (error) throw error;
-    if (!configs?.length) return;
-
-    let ran = 0;
-    for (const cfg of await withoutLapsedTrials(supabase, configs)) {
-      const cfgStart = new Date();
-      try {
-        await syncOneConfig(supabase, cfg);
-        ran++;
-        await logWorkerRun(supabase, {
-          worker: 'crm_sync',
-          workspaceId: cfg.workspace_id,
-          status: 'success',
-          summary: `${cfg.provider} auto-sync`,
-          details: { provider: cfg.provider, config_id: cfg.id },
-          startedAt: cfgStart,
-        });
-      } catch (err) {
-        console.error('[CRM_SYNC] config', cfg.id, 'failed:', err?.message || err);
-        await logWorkerRun(supabase, {
-          worker: 'crm_sync',
-          workspaceId: cfg.workspace_id,
-          status: 'error',
-          summary: `${cfg.provider} auto-sync failed`,
-          details: { provider: cfg.provider, config_id: cfg.id },
-          error: err?.message || String(err),
-          startedAt: cfgStart,
-        });
-      }
-    }
+    const configs = await autoSyncConfigs(supabase, PROVIDERS);
+    if (!configs.length) return;
+    const ran = await runConfigs(supabase, configs, 'full');
     if (ran) console.log(`[CRM_SYNC] ran ${ran} auto-sync(s)`);
   } catch (err) {
     console.error('[CRM_SYNC] sweep error:', err?.message || err);
   }
 }
+
+/**
+ * Hourly: HubSpot deals and in-scope companies, the same scope as the twice-daily run. Only for a
+ * workspace whose first import landed (last_synced_at set): before that, the connect is still
+ * reading, and an hourly run would read the same deals beside it.
+ */
+export async function runCrmDealSync() {
+  const supabase = getSupabaseClient();
+  try {
+    const configs = (await autoSyncConfigs(supabase, ['hubspot'])).filter(c => c.last_synced_at);
+    if (!configs.length) return;
+    const ran = await runConfigs(supabase, configs, 'deals');
+    if (ran) console.log(`[CRM_SYNC] ran ${ran} hourly deal sync(s)`);
+  } catch (err) {
+    console.error('[CRM_SYNC] hourly sweep error:', err?.message || err);
+  }
+}
+
+/** For tests: one config, one tier. */
+export { syncOneConfig as _syncOneConfig };

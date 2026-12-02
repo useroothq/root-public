@@ -1,9 +1,10 @@
 import { createRoot } from "react-dom/client";
 import App from "./App.tsx";
-import "@fontsource-variable/geist";
+import "@fontsource-variable/inter-tight";
 import "@fontsource-variable/geist-mono";
 import "./index.css";
 import { initPostHog } from "./lib/posthog";
+import { applyCachedBranding } from "./lib/branding/apply";
 
 // Auth is mounted inside App (contexts/auth/select.tsx): ClerkProvider on Cloud,
 // Supabase Auth on self-host, fixtures in preview (lib/preview.ts). A Clerk build
@@ -44,8 +45,11 @@ function reloadOnceForStaleChunk() {
   window.location.reload();
 }
 
-window.addEventListener("vite:preloadError", (event) => {
-  event.preventDefault(); // suppress the default throw; we own the recovery
+// No preventDefault (2026-11-19): with it, Vite resolves the failed import to undefined instead of
+// rejecting, React.lazy then reads `.default` of undefined, and the app-wide boundary showed
+// "Cannot read properties of undefined (reading 'default')". Rejecting lets the lazy helpers show
+// their "failed to load" fallback for the moment before the reload.
+window.addEventListener("vite:preloadError", () => {
   reloadOnceForStaleChunk();
 });
 
@@ -55,6 +59,10 @@ window.addEventListener("unhandledrejection", (event) => {
     reloadOnceForStaleChunk();
   }
 });
+
+// The selected workspace's branding, from the copy cached on its last load (GET-1231), before the
+// first render: a reload never flashes Root's look before /me answers.
+applyCachedBranding();
 
 // Render the app with error boundary
 try {

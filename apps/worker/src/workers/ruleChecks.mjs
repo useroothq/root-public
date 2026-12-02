@@ -18,7 +18,7 @@ import {
   getSupabaseClient, listRules, rulePriority, RULE_CHECKS,
   upsertFlag, resolveFlagIfOpen, recordObservation, accountStage, normalizeStage, checkRule,
   getRelationshipOwners, effectiveOwnerUserId, getInternalEntityIds,
-} from '@nous/core';
+} from '@useroothq/core';
 
 const DAY = 86_400_000;
 const PAGE = 1000;

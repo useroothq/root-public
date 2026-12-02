@@ -1,0 +1,1439 @@
+openapi: 3.1.0
+info:
+  title: Root Context API
+  version: 2.0.0
+  license:
+    name: Apache-2.0
+    identifier: Apache-2.0
+  description: |
+    The everyday `/v2` routes an agent, a script or a workflow calls: who the key acts as, the
+    accounts, people and deals, engineered context for one account, activity across many, what
+    needs attention, the Inbox, conversations, Pulse, tasks, the GTM Brain, and the one write,
+    `POST /v2/observations` (record what happened; Root derives the facts).
+
+    Shapes are what the routes return today. Where a response is large or still moving, the
+    schema names the fields that are always there and leaves the rest open
+    (`additionalProperties`), so a client never breaks on a new field.
+
+    Scope: public routes only. Routes that exist only on Root Cloud (`/v2/brain`,
+    `/v2/brains`, `/v2/code`, `/v2/report`, `/v2/revboxes`) are not in this spec. Many more
+    public `/v2` routes exist (setup, webhooks, plays, the data model); they are listed in the
+    drift test's allowlist (`apps/api/tests/openapiDrift.test.mjs`) until they are documented.
+
+    Auth: `Authorization: Bearer <API key>` (keys start `pk_`). A list route rejects a query
+    parameter it does not know with `400 unknown_query_param` rather than ignoring it.
+
+    Errors are `{ error, detail? }` with a stable `error` code. `429 rate_limited` (600 calls a
+    minute per key) and `503 access_unavailable` carry `Retry-After`; the request did not run, so
+    it is safe to send again after that wait. `402` (Cloud only) is a plan or billing stop and does
+    not clear on a retry. `POST /v2/observations` is idempotent per observation when each carries an
+    `external_id`.
+servers:
+  - url: https://api.useroothq.com
+    description: Root Cloud
+  - url: '{origin}'
+    description: A self-hosted instance
+    variables:
+      origin:
+        default: http://localhost:3000
+security:
+  - bearerAuth: []
+tags:
+  - name: Identity
+    description: Who the key acts as, and what is set up.
+  - name: Accounts
+    description: Companies, one record each.
+  - name: People
+    description: The people at those accounts.
+  - name: Deals
+    description: CRM deals and how likely they are to close.
+  - name: Context
+    description: Engineered context for one account, and queries across many.
+  - name: Attention
+    description: "What needs doing now: attention, the Inbox, tasks."
+  - name: Conversations
+    description: Calls, emails and meetings, and what was said in them.
+  - name: Brain
+    description: "The GTM Brain: strategy, ICP, motions and plays, as files."
+  - name: Record
+    description: "The one write: record what happened."
+
+paths:
+  /v2/workspace/whoami:
+    get:
+      operationId: whoami
+      tags: [Identity]
+      summary: Who this key acts as
+      description: The workspace, the person behind the key (scope, GTM roles, capability), what is set up, and the usage budget left.
+      responses:
+        '200':
+          description: The acting identity.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Whoami' }
+        '401': { $ref: '#/components/responses/Error' }
+        '402': { $ref: '#/components/responses/PaymentRequired' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /v2/workspace/status:
+    get:
+      operationId: workspaceStatus
+      tags: [Identity]
+      summary: What is set up, and the next steps
+      responses:
+        '200':
+          description: Setup state and a ranked list of next steps.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkspaceStatus' }
+        '401': { $ref: '#/components/responses/Error' }
+        '402': { $ref: '#/components/responses/PaymentRequired' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /v2/accounts:
+    get:
+      operationId: listAccounts
+      tags: [Accounts]
+      summary: List accounts
+      description: |
+        The app's Accounts list. By default an account shows when it holds a deal or answered in
+        the last 45 days; `include=all` drops that window. A member key on a closed workspace
+        lists only its own book.
+      parameters:
+        - { name: search, in: query, schema: { type: string }, description: 'Name, domain or email contains.' }
+        - { name: stage, in: query, schema: { $ref: '#/components/schemas/Stage' } }
+        - { name: icp_fit, in: query, schema: { type: boolean }, description: 'icp_score >= 70, or not.' }
+        - { name: min_icp_score, in: query, schema: { type: number, minimum: 0, maximum: 100 } }
+        - { name: owner, in: query, schema: { type: string }, description: 'CRM owner email or name.' }
+        - { name: country, in: query, schema: { type: string } }
+        - { name: has_open_deal, in: query, schema: { type: boolean } }
+        - $ref: '#/components/parameters/LastActivityBefore'
+        - $ref: '#/components/parameters/LastActivityAfter'
+        - $ref: '#/components/parameters/IncludeAll'
+        - name: sort
+          in: query
+          schema: { type: string, enum: [last_activity, icp_score, pipeline_value, health, win_chance] }
+          description: '`win_chance` lists only accounts with an open deal, adds the odds to each row, and caps limit at 50.'
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+        - $ref: '#/components/parameters/Offset'
+      responses:
+        '200':
+          description: A page of accounts.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccountList' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '402': { $ref: '#/components/responses/PaymentRequired' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /v2/accounts/outlook:
+    get:
+      operationId: pipelineOutlook
+      tags: [Deals]
+      summary: Open deals ranked by how likely they are to close
+      parameters:
+        - { name: within_days, in: query, schema: { type: integer, minimum: 1 }, description: 'The close window, in days (default 30).' }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 25 } }
+      responses:
+        '200':
+          description: The ranked outlook.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Open' }
+        '401': { $ref: '#/components/responses/Error' }
+        '402': { $ref: '#/components/responses/PaymentRequired' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /v2/accounts/{id}:
+    get:
+      operationId: getAccount
+      tags: [Accounts]
+      summary: One full account record
+      description: |
+        Every claim with its confidence and freshness, the facts, documents, people, deals and
+        recent activity. `id` is an entity UUID, email, domain, LinkedIn URL or name; a name that
+        matches several records answers `{ status: "ambiguous", candidates }`.
+      parameters:
+        - $ref: '#/components/parameters/FocusId'
+        - name: intent
+          in: query
+          schema: { $ref: '#/components/schemas/ContextIntent' }
+          description: Adds `key_activity` and `activity_summary`, ranked for this task.
+        - name: compress
+          in: query
+          schema: { type: string, enum: ['1', 'true'] }
+          description: Rank the activity and drop the raw `recent_observations`.
+      responses:
+        '200':
+          description: The account record, or candidates when a name is ambiguous.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/AccountRecord'
+                  - $ref: '#/components/schemas/Ambiguous'
+        '404': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '402': { $ref: '#/components/responses/PaymentRequired' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /v2/accounts/{id}/outlook:
+    get:
+      operationId: accountOutlook
+      tags: [Deals]
+      summary: One account's deal health and chance to close
+      parameters:
+        - $ref: '#/components/parameters/FocusId'
+        - { name: within_days, in: query, schema: { type: integer, minimum: 1 } }
+      responses:
+        '200':
+          description: The outlook, or candidates when a name is ambiguous.
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - $ref: '#/components/schemas/Open'
+                  - $ref: '#/components/schemas/Ambiguous'
+        '404': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '402': { $ref: '#/components/responses/PaymentRequired' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /v2/people:
+    get:
+      operationId: listPeople
+      tags: [People]
+      summary: List people
+      description: |
+        By default the people someone has engaged with (replied, met, in the CRM). `include=all`
+        adds cold leads and people only ever written to; it supports fewer filters (`source`,
+        `status`, `has_linkedin`, `linkedin_url` and `sort=recently_added` answer 400 with it).
+      parameters:
+        - { name: search, in: query, schema: { type: string } }
+        - { name: pipeline_stage, in: query, schema: { $ref: '#/components/schemas/Stage' } }
+        - { name: source, in: query, schema: { type: string } }
+        - { name: status, in: query, schema: { type: string } }
+        - { name: has_email, in: query, schema: { type: boolean } }
+        - { name: has_linkedin, in: query, schema: { type: boolean } }
+        - { name: email, in: query, schema: { type: string }, description: 'Exact match.' }
+        - { name: linkedin_url, in: query, schema: { type: string }, description: 'Exact match (common URL variants included).' }
+        - { name: icp_fit, in: query, schema: { type: boolean } }
+        - { name: min_icp_score, in: query, schema: { type: number, minimum: 0, maximum: 100 } }
+        - $ref: '#/components/parameters/LastActivityBefore'
+        - $ref: '#/components/parameters/LastActivityAfter'
+        - { name: account, in: query, schema: { type: string }, description: 'The people at one company (entity UUID, domain or name).' }
+        - $ref: '#/components/parameters/IncludeAll'
+        - name: sort
+          in: query
+          schema: { type: string, enum: [last_activity, last_activity_asc, icp_score, icp_score_asc, recently_added] }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 1000, default: 100 } }
+        - $ref: '#/components/parameters/Offset'
+        - { name: page, in: query, schema: { type: integer, minimum: 1 }, description: '1-based page; ignored when offset is set.' }
+      responses:
+        '200':
+          description: A page of people.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PersonList' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '402': { $ref: '#/components/responses/PaymentRequired' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /v2/people/{id}:
+    get:
+      operationId: getPerson
+      tags: [People]
+      summary: One person
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+          description: A person entity UUID, an email or a LinkedIn URL (not a name or a domain).
+      responses:
+        '200':
+          description: The person.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [person]
+                properties:
+                  person: { $ref: '#/components/schemas/PersonDetail' }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '402': { $ref: '#/components/responses/PaymentRequired' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /v2/deals:
+    get:
+      operationId: listDeals
+      tags: [Deals]
+      summary: List deals
+      description: |
+        CRM deals, plus the implied deal of an account with no CRM deal (`implied: true`, id
+        `implied:<account id>`). Read-only: deals are created and moved in the CRM.
+      parameters:
+        - { name: account, in: query, schema: { type: string }, description: 'Entity UUID, domain, email, LinkedIn URL or name.' }
+        - { name: pipeline, in: query, schema: { type: string }, description: 'CRM pipeline id.' }
+        - { name: status, in: query, schema: { type: string, enum: [open, won, lost] } }
+        - { name: stage, in: query, schema: { $ref: '#/components/schemas/Stage' } }
+        - { name: owner, in: query, schema: { type: string } }
+        - { name: closing_within_days, in: query, schema: { type: integer, minimum: 1, maximum: 3650 } }
+        - { name: min_amount, in: query, schema: { type: number } }
+        - { name: implied, in: query, schema: { type: boolean } }
+        - name: sort
+          in: query
+          schema: { type: string, enum: [last_activity, close_date, amount, win_probability] }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+        - $ref: '#/components/parameters/Offset'
+      responses:
+        '200':
+          description: A page of deals.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DealList' }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '402': { $ref: '#/components/responses/PaymentRequired' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /v2/deals/{id}:
+    get:
+      operationId: getDeal
+      tags: [Deals]
+      summary: One deal in full
+      description: The list shape plus stakeholders, stage history, attributed activity, the claims filed to the deal, line items and health detail.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+          description: A CRM deal entity UUID or `implied:<account id>`.
+      responses:
+        '200':
+          description: The deal.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [deal]
+                properties:
+                  deal: { $ref: '#/components/schemas/DealDetail' }
+        '404': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '402': { $ref: '#/components/responses/PaymentRequired' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /v2/context:
+    post:
+      operationId: context
+      tags: [Context]
+      summary: Engineered context for one focus and one task
+      description: |
+        Ranked claims, timeline, stakeholders, predictions, facts and ICP fit for one account,
+        person or deal, cut to a token budget for the task. Call it before a meeting or a draft.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ContextRequest' }
+      responses:
+        '200':
+          description: The context, or candidates when a name is ambiguous.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/Context'
+                  - $ref: '#/components/schemas/Ambiguous'
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '402': { $ref: '#/components/responses/PaymentRequired' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /v2/query:
+    post:
+      operationId: query
+      tags: [Context]
+      summary: Activity and facts across many entities
+      description: |
+        Retrieve and summarise observations (or facts, with `scope.facts`) across the graph:
+        filter by kind, property prefix, source, entity and time; subtract a set with `without`;
+        return observations or entities. `question` turns on semantic ranking.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/QueryRequest' }
+      responses:
+        '200':
+          description: The query result. Its shape follows the scope; `question` is echoed back.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Open' }
+        '401': { $ref: '#/components/responses/Error' }
+        '402': { $ref: '#/components/responses/PaymentRequired' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /v2/attention:
+    get:
+      operationId: attention
+      tags: [Attention]
+      summary: What needs attention now
+      description: Accounts gone quiet, key facts decayed, upcoming meetings, open commitments, hot intent and flags, each with a suggested action.
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1 } }
+      responses:
+        '200':
+          description: Ranked items.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Attention' }
+        '401': { $ref: '#/components/responses/Error' }
+        '402': { $ref: '#/components/responses/PaymentRequired' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /v2/metrics/definitions:
+    get:
+      operationId: metricDefinitions
+      tags: [Context]
+      summary: What every number means
+      description: "The semantic layer: every number Root reports (win rate, deals closed, open pipeline value, health, days quiet, ...), what it means in this workspace with its Brain METRICS.md settings filled in, and where each is served. Meanings only, no values. When the workspace has no Metrics file, settings_file.template is the file to propose into the Brain."
+      responses:
+        '200':
+          description: The definitions and the settings behind them.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [settings, settings_file, metrics]
+                properties:
+                  settings:
+                    type: object
+                    properties:
+                      no_decision_counts_as_loss: { type: boolean }
+                  settings_file:
+                    type: object
+                    required: [path, exists]
+                    properties:
+                      path: { type: string }
+                      exists: { type: boolean }
+                      template: { type: string }
+                  metrics:
+                    type: array
+                    items:
+                      type: object
+                      required: [key, kind, label, unit, definition]
+                      properties:
+                        key: { type: string }
+                        kind: { type: string, enum: [measure, field] }
+                        label: { type: string }
+                        unit: { type: string }
+                        definition: { type: string }
+                        computed_by: { type: string }
+                        served_by: { type: string }
+        '401': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /v2/inbox:
+    get:
+      operationId: inbox
+      tags: [Attention]
+      summary: The Inbox
+      description: Who to go back to, and why, on accounts already in the graph. The same rows the app's Inbox shows, strongest first.
+      parameters:
+        - { name: kind, in: query, schema: { type: string, enum: [reply, followup, signal, stalled] } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+      responses:
+        '200':
+          description: The open rows.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, count]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/InboxItem' } }
+                  count: { type: integer }
+        '401': { $ref: '#/components/responses/Error' }
+        '402': { $ref: '#/components/responses/PaymentRequired' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /v2/inbox/{id}:
+    get:
+      operationId: getInboxItem
+      tags: [Attention]
+      summary: One Inbox row, any status
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: The row.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [item]
+                properties:
+                  item: { $ref: '#/components/schemas/InboxItem' }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '402': { $ref: '#/components/responses/PaymentRequired' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /v2/conversations:
+    get:
+      operationId: listConversations
+      tags: [Conversations]
+      summary: Conversation cards
+      description: Calls, emails and meetings the caller may read, newest first. Whether a summary or the words come back follows the workspace's permissions.
+      parameters:
+        - { name: account, in: query, schema: { type: string, format: uuid }, description: 'An account entity id.' }
+        - { name: person, in: query, schema: { type: string, format: uuid }, description: 'A person entity id.' }
+        - $ref: '#/components/parameters/Tags'
+        - { name: kind, in: query, schema: { type: string } }
+        - { name: call_type, in: query, schema: { type: string } }
+        - { name: relationship, in: query, schema: { type: string } }
+        - { name: tool, in: query, schema: { type: string } }
+        - $ref: '#/components/parameters/Since'
+        - $ref: '#/components/parameters/Until'
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 50, default: 20 } }
+        - $ref: '#/components/parameters/Offset'
+      responses:
+        '200':
+          description: A page of conversations.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [conversations]
+                properties:
+                  conversations: { type: array, items: { $ref: '#/components/schemas/Open' } }
+                  has_more: { type: boolean }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '402': { $ref: '#/components/responses/PaymentRequired' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /v2/conversations/search:
+    get:
+      operationId: searchConversations
+      tags: [Conversations]
+      summary: Search what was said
+      description: Summaries and passages across conversations, ranked by meaning (and recency unless `recency=false`).
+      parameters:
+        - { name: q, in: query, required: true, schema: { type: string }, description: 'The words or meaning to look for.' }
+        - { name: account, in: query, schema: { type: string, format: uuid } }
+        - { name: person, in: query, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/Tags'
+        - { name: call_type, in: query, schema: { type: string } }
+        - { name: relationship, in: query, schema: { type: string } }
+        - { name: tool, in: query, schema: { type: string } }
+        - $ref: '#/components/parameters/Since'
+        - $ref: '#/components/parameters/Until'
+        - { name: recency, in: query, schema: { type: boolean, default: true } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1 } }
+      responses:
+        '200':
+          description: Matching passages.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Open' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '402': { $ref: '#/components/responses/PaymentRequired' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /v2/conversations/source:
+    get:
+      operationId: conversationSource
+      tags: [Conversations]
+      summary: The words of one source
+      parameters:
+        - { name: ref, in: query, required: true, schema: { type: string, pattern: '^source://' }, description: 'e.g. source://gmail/<thread id>' }
+        - { name: find, in: query, schema: { type: string }, description: 'Narrow to passages around a phrase.' }
+        - $ref: '#/components/parameters/Offset'
+        - { name: limit, in: query, schema: { type: integer, minimum: 1 } }
+      responses:
+        '200':
+          description: The source, or `locked` when the caller may not read its words.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Open' }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '402': { $ref: '#/components/responses/PaymentRequired' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /v2/pulse:
+    get:
+      operationId: pulse
+      tags: [Conversations]
+      summary: Topics and points heard across calls
+      description: |
+        No parameters: every topic, newest talked about first (`{ topics }`). `q`: topics and
+        points that match (`{ topics, points }`). `topic`: one topic's page (`{ topic }`). `focus`:
+        one person's or account's Pulse (`{ record, topics }`). `tag`: every point of one kind
+        (`{ tag, points }`); objections are a buyer's unless `side=all`.
+      parameters:
+        - { name: q, in: query, schema: { type: string } }
+        - { name: topic, in: query, schema: { type: string }, description: 'A topic id or name.' }
+        - { name: focus, in: query, schema: { type: string }, description: 'An entity id, email, LinkedIn URL or domain (not a bare name).' }
+        - name: tag
+          in: query
+          schema:
+            type: string
+            examples: [objection, feature_ask, bug, friction, pricing, praise, comparison, buying_signal, churn_risk, referral, pain, goal, must_have]
+        - { name: side, in: query, schema: { type: string, enum: [buyers, all] } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+      responses:
+        '200':
+          description: Pulse, shaped by the parameters.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Pulse' }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '402': { $ref: '#/components/responses/PaymentRequired' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /v2/action-items:
+    get:
+      operationId: tasks
+      tags: [Attention]
+      summary: Tasks from calls and emails
+      parameters:
+        - { name: owner, in: query, schema: { type: string, enum: [me, prospect, all], default: me } }
+        - { name: status, in: query, schema: { type: string, enum: [open, done, all], default: open } }
+        - { name: focus, in: query, schema: { type: string }, description: 'Scope to one account (entity id or email).' }
+        - { name: due, in: query, schema: { type: string, enum: [today, week, all], default: all } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 500, default: 200 } }
+      responses:
+        '200':
+          description: The tasks, newest first.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, count]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/Task' } }
+                  count: { type: integer }
+                  truncated: { type: boolean }
+        '401': { $ref: '#/components/responses/Error' }
+        '402': { $ref: '#/components/responses/PaymentRequired' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /v2/gtm-brain:
+    get:
+      operationId: brain
+      tags: [Brain]
+      summary: The GTM Brain overview
+      description: BRAIN.md, the caller's own instructions file, the folders and files, and a text digest.
+      responses:
+        '200':
+          description: The overview.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Brain' }
+        '401': { $ref: '#/components/responses/Error' }
+        '402': { $ref: '#/components/responses/PaymentRequired' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /v2/gtm-brain/search:
+    get:
+      operationId: brainSearch
+      tags: [Brain]
+      summary: Search the GTM Brain's files
+      parameters:
+        - { name: q, in: query, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: Matching files.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [results]
+                properties:
+                  results: { type: array, items: { $ref: '#/components/schemas/Open' } }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '402': { $ref: '#/components/responses/PaymentRequired' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /v2/gtm-brain/file:
+    get:
+      operationId: brainFile
+      tags: [Brain]
+      summary: Read one GTM Brain file
+      parameters:
+        - { name: path, in: query, schema: { type: string }, description: 'e.g. strategy/icp.md' }
+        - { name: id, in: query, schema: { type: string, format: uuid }, description: "The file's id; wins over path." }
+      responses:
+        '200':
+          description: The file with its text, links, backlinks and versions.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [file]
+                properties:
+                  file: { $ref: '#/components/schemas/Open' }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '402': { $ref: '#/components/responses/PaymentRequired' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /v2/observations:
+    post:
+      operationId: record
+      tags: [Record]
+      summary: Record what happened or what you learned
+      description: |
+        The one write. Agents never update a fact: they observe, and Root derives the claims.
+        `focus` must be a precise identifier (entity UUID, email, LinkedIn URL or domain), never a
+        bare name; a new identifier creates the person or company. Re-sending an observation with
+        the same `external_id` (per source) is a no-op. Anything refused comes back in `rejected`,
+        so a partial write never reads as a complete one.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RecordRequest' }
+      responses:
+        '200':
+          description: What was recorded.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecordResult' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '402': { $ref: '#/components/responses/PaymentRequired' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /v2/sql:
+    post:
+      operationId: sql
+      tags: [Context]
+      summary: Run one read-only SQL query over the workspace's warehouse views
+      description: |
+        One `SELECT` over the six views `accounts`, `people`, `deals`, `activities`,
+        `deal_stage_history` and `sync_runs`. You read exactly what you read everywhere else: an
+        admin or a workspace key the whole workspace, a member of a closed workspace their own book.
+        Read-only keys may call it. A query that is not a single read is refused with
+        `400 sql_rejected` and the reason in plain words; nothing is ever written. `rows` are arrays
+        of values in `columns` order. Only a hash of the query is logged, never its text or rows.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SqlRequest' }
+      responses:
+        '200':
+          description: The result.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SqlResult' }
+        '400': { $ref: '#/components/responses/SqlError' }
+        '401': { $ref: '#/components/responses/Error' }
+        '408': { $ref: '#/components/responses/SqlError' }
+        '413': { $ref: '#/components/responses/SqlError' }
+        '503': { $ref: '#/components/responses/SqlError' }
+        '402': { $ref: '#/components/responses/PaymentRequired' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        default: { $ref: '#/components/responses/Error' }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: A Root API key (`pk_…`), or an OAuth access token from the MCP connector flow.
+
+  parameters:
+    FocusId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string }
+      description: Entity UUID, email, domain, LinkedIn URL or name. URL-encode it.
+    Offset:
+      name: offset
+      in: query
+      schema: { type: integer, minimum: 0, default: 0 }
+    LastActivityBefore:
+      name: last_activity_before
+      in: query
+      schema: { type: string, pattern: '^\d+[dhm]$' }
+      description: Gone quiet for at least this long (or never active), e.g. `30d`, `12h`, `90m`.
+    LastActivityAfter:
+      name: last_activity_after
+      in: query
+      schema: { type: string, pattern: '^\d+[dhm]$' }
+      description: Active within this long, e.g. `7d`.
+    IncludeAll:
+      name: include
+      in: query
+      schema: { type: string, enum: [all] }
+      description: Drop the default list window and list everyone.
+    Tags:
+      name: tags
+      in: query
+      schema: { type: string }
+      description: Comma-separated conversation tags.
+    Since:
+      name: since
+      in: query
+      schema: { type: string }
+      description: ISO date or time, e.g. 2026-11-01.
+    Until:
+      name: until
+      in: query
+      schema: { type: string }
+      description: ISO date or time.
+
+  responses:
+    Error:
+      description: An error. `error` is a stable code; `detail` explains it when there is more to say.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    PaymentRequired:
+      description: |
+        Root Cloud only. `subscribe_required` (the trial or plan has ended; every key call
+        stops until the workspace subscribes) or `feature_not_in_plan`. Retrying does not help.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    RateLimited:
+      description: Too many requests for this key (600 a minute). Wait `Retry-After` seconds and send it again; the request was not run.
+      headers:
+        Retry-After:
+          description: Seconds to wait before retrying.
+          schema: { type: integer }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    SqlError:
+      description: |
+        The query was refused or failed: `sql_rejected` (not a single read-only SELECT, or no
+        query), `invalid_limit`, `sql_error`, `sql_timeout` (408), `sql_too_large` (413),
+        `sql_unavailable` or `access_unavailable` (503, with Retry-After). `detail` says why in plain words.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/SqlErrorBody' }
+
+  schemas:
+    Open:
+      type: object
+      additionalProperties: true
+      description: A JSON object whose fields this spec does not pin down yet.
+
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error: { type: string, examples: [unknown_query_param, entity_not_found, invalid_focus] }
+        detail: { type: string }
+        message: { type: string }
+        supported: { type: array, items: {} }
+      additionalProperties: true
+
+    Ambiguous:
+      type: object
+      required: [status, candidates]
+      properties:
+        status: { const: ambiguous }
+        candidates: { type: array, items: { $ref: '#/components/schemas/Open' } }
+      additionalProperties: true
+
+    Stage:
+      type: string
+      enum: [identified, connected, interested, meeting_booked, discovery, demo, negotiation, closed_won, closed_lost, disqualified, churned]
+
+    ContextIntent:
+      type: string
+      enum: [draft_email, follow_up, meeting_prep, call_prep, account_review]
+
+    Freshness:
+      type: string
+      enum: [fresh, aging, suspect, expired]
+
+    Owner:
+      type: [object, 'null']
+      properties:
+        name: { type: [string, 'null'] }
+        email: { type: [string, 'null'] }
+
+    AccountRef:
+      type: [object, 'null']
+      properties:
+        entity_id: { type: string }
+        name: { type: [string, 'null'] }
+        domain: { type: [string, 'null'] }
+
+    Whoami:
+      type: object
+      required: [workspace, you, setup]
+      properties:
+        workspace:
+          type: object
+          properties:
+            id: { type: string }
+            name: { type: [string, 'null'] }
+        you:
+          type: object
+          properties:
+            user_id: { type: [string, 'null'] }
+            name: { type: [string, 'null'] }
+            email: { type: [string, 'null'] }
+            scope: { type: string, enum: [admin, member], description: 'admin: the whole workspace. member: their own book plus the shared graph.' }
+            roles: { type: array, items: { type: string } }
+            capability: { type: string, examples: [read_write, read_only] }
+            tools: { type: array, items: { type: string } }
+          additionalProperties: true
+        setup:
+          type: object
+          properties:
+            onboarded: { type: boolean }
+            accounts: { type: integer }
+            people: { type: integer }
+            has_icp: { type: boolean }
+          additionalProperties: true
+        usage:
+          description: The budget left, or null when it could not be read.
+          oneOf:
+            - $ref: '#/components/schemas/Open'
+            - type: 'null'
+      additionalProperties: true
+
+    WorkspaceStatus:
+      type: object
+      required: [workspace, setup, next_steps]
+      properties:
+        workspace: { $ref: '#/components/schemas/Open' }
+        plan:
+          type: object
+          properties:
+            id: { type: string }
+            name: { type: string }
+            crm_sync: { type: boolean }
+            lead_lists: { type: boolean }
+            icp_scoring: { type: boolean }
+        self_hosted: { type: boolean }
+        env_integrations:
+          oneOf:
+            - $ref: '#/components/schemas/Open'
+            - type: 'null'
+        setup: { $ref: '#/components/schemas/Open' }
+        next_steps:
+          type: array
+          items:
+            type: object
+            properties:
+              title: { type: string }
+              why: { type: string }
+              how: { type: string }
+            additionalProperties: true
+      additionalProperties: true
+
+    Account:
+      type: object
+      required: [entity_id]
+      properties:
+        entity_id: { type: string }
+        name: { type: [string, 'null'] }
+        domain: { type: [string, 'null'] }
+        industry: { type: [string, 'null'] }
+        country: { type: [string, 'null'] }
+        icp_score: { type: [number, 'null'] }
+        icp_tier: { type: [string, 'null'] }
+        icp_fit: { type: [boolean, 'null'] }
+        health: { type: [string, number, 'null'] }
+        stage: { type: [string, 'null'] }
+        people_count: { type: integer }
+        open_deals: { type: integer }
+        pipeline_value: { type: [number, 'null'] }
+        won_value: { type: [number, 'null'] }
+        owner: { $ref: '#/components/schemas/Owner' }
+        last_activity_at: { type: [string, 'null'] }
+        last_inbound_at: { type: [string, 'null'] }
+        win_probability: { type: [number, 'null'], description: 'Only with sort=win_chance.' }
+        close_within_30d: { type: [number, boolean, 'null'], description: 'Only with sort=win_chance.' }
+      additionalProperties: true
+
+    AccountList:
+      type: object
+      required: [accounts, limit, offset, has_more]
+      properties:
+        accounts: { type: array, items: { $ref: '#/components/schemas/Account' } }
+        limit: { type: integer }
+        offset: { type: integer }
+        has_more: { type: boolean }
+
+    Claim:
+      type: object
+      properties:
+        entity_id: { type: string }
+        property: { type: string }
+        value: {}
+        confidence: { type: number, minimum: 0, maximum: 1 }
+        epistemic_class: { type: string, enum: [observed, inferred, predicted, asserted] }
+        freshness: { $ref: '#/components/schemas/Freshness' }
+        decays_at: { type: [string, 'null'] }
+        observation_count: { type: integer }
+        last_observed_at: { type: [string, 'null'] }
+      additionalProperties: true
+
+    Fact:
+      type: object
+      properties:
+        category: { type: string }
+        content: { type: string }
+        date: { type: [string, 'null'] }
+        occurred: { type: string }
+        freshness: { $ref: '#/components/schemas/Freshness' }
+        source_ref: { type: string }
+        status: { type: string }
+        tool: { type: string }
+      additionalProperties: true
+
+    AccountRecord:
+      type: object
+      required: [entity_id, type, claims]
+      properties:
+        entity_id: { type: string }
+        name: { type: [string, 'null'] }
+        type: { type: string, examples: [company, person] }
+        claims:
+          type: object
+          description: property → claim.
+          additionalProperties: { $ref: '#/components/schemas/Claim' }
+        facts: { type: array, items: { $ref: '#/components/schemas/Fact' } }
+        current_position: { type: array, items: { $ref: '#/components/schemas/Fact' } }
+        documents: { type: array, items: { $ref: '#/components/schemas/Open' } }
+        recent_observations: { type: array, items: { $ref: '#/components/schemas/Open' }, description: 'Absent when compress is set.' }
+        key_activity: { type: array, items: { $ref: '#/components/schemas/Open' } }
+        activity_summary: {}
+        stakeholders: { type: array, items: {} }
+        committee: {}
+        icp: { $ref: '#/components/schemas/Open' }
+        people:
+          type: array
+          items:
+            type: object
+            properties:
+              entity_id: { type: string }
+              name: { type: [string, 'null'] }
+              title: { type: [string, 'null'] }
+              email: { type: [string, 'null'] }
+              stage: { type: [string, 'null'] }
+        people_count: { type: integer }
+        deals: { type: array, items: { $ref: '#/components/schemas/Open' } }
+        feature_requests: { type: array, items: {} }
+      additionalProperties: true
+
+    Person:
+      type: object
+      description: A row of the People list (the contacts view). Field set follows the view.
+      properties:
+        id: { type: string }
+        workspace_id: { type: string }
+        first_name: { type: [string, 'null'] }
+        last_name: { type: [string, 'null'] }
+        email: { type: [string, 'null'] }
+        linkedin_url: { type: [string, 'null'] }
+        job_title: { type: [string, 'null'] }
+        company: { type: [string, 'null'] }
+        company_id: { type: [string, 'null'] }
+        pipeline_stage: { type: [string, 'null'] }
+        icp_score: { type: [number, 'null'] }
+        last_activity_at: { type: [string, 'null'] }
+      additionalProperties: true
+
+    PersonList:
+      type: object
+      required: [people, limit, offset, has_more]
+      properties:
+        people: { type: array, items: { $ref: '#/components/schemas/Person' } }
+        limit: { type: integer }
+        offset: { type: integer }
+        has_more: { type: boolean }
+
+    PersonDetail:
+      type: object
+      required: [entity_id]
+      properties:
+        entity_id: { type: string }
+        name: { type: [string, 'null'] }
+        first_name: { type: [string, 'null'] }
+        last_name: { type: [string, 'null'] }
+        email: { type: [string, 'null'] }
+        linkedin_url: { type: [string, 'null'] }
+        title: { type: [string, 'null'] }
+        seniority: { type: [string, 'null'] }
+        account: { $ref: '#/components/schemas/AccountRef' }
+        stage: { type: [string, 'null'] }
+        icp:
+          type: [object, 'null']
+          properties:
+            score: { type: number }
+            fit: { type: boolean }
+            tier: { type: [string, 'null'] }
+        last_activity_at: { type: [string, 'null'] }
+        recent_activity:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string }
+              type: { type: string }
+              occurred_at: { type: string }
+              source: { type: [string, 'null'] }
+              summary: { type: [string, 'null'] }
+        stakeholder_of: { type: array, items: { $ref: '#/components/schemas/Open' } }
+      additionalProperties: true
+
+    Deal:
+      type: object
+      required: [id, status, implied]
+      properties:
+        id: { type: string, description: 'A deal entity UUID, or implied:<account id>.' }
+        name: { type: [string, 'null'] }
+        account: { $ref: '#/components/schemas/AccountRef' }
+        stage: { type: [string, 'null'] }
+        canonical_stage: { type: [string, 'null'] }
+        status: { type: string, examples: [open, won, lost] }
+        amount: { type: [number, 'null'] }
+        currency: { type: [string, 'null'] }
+        close_date: { type: [string, 'null'] }
+        owner: { $ref: '#/components/schemas/Owner' }
+        pipeline:
+          type: [object, 'null']
+          properties:
+            id: { type: [string, 'null'] }
+            name: { type: [string, 'null'] }
+        health: {}
+        win_probability: { type: [number, 'null'] }
+        close_within_30d: {}
+        win_rank: { type: [integer, 'null'] }
+        win_rank_of: { type: [integer, 'null'] }
+        odds_basis: {}
+        last_activity_at: { type: [string, 'null'] }
+        implied: { type: boolean }
+      additionalProperties: true
+
+    DealList:
+      type: object
+      required: [deals, limit, offset, has_more]
+      properties:
+        deals: { type: array, items: { $ref: '#/components/schemas/Deal' } }
+        limit: { type: integer }
+        offset: { type: integer }
+        has_more: { type: boolean }
+
+    DealDetail:
+      allOf:
+        - $ref: '#/components/schemas/Deal'
+        - type: object
+          properties:
+            stakeholders: { type: array, items: {} }
+            stage_history: { type: array, items: {} }
+            activity: { type: array, items: {} }
+            close_record: {}
+            line_items: { type: array, items: {} }
+            health_detail: {}
+          additionalProperties: true
+
+    ContextRequest:
+      type: object
+      required: [focus]
+      properties:
+        focus:
+          type: string
+          description: Entity UUID, email, domain, LinkedIn URL, name, a deal id or `implied:<account id>`.
+        intent: { $ref: '#/components/schemas/ContextIntent' }
+        budget_tokens: { type: integer, minimum: 1 }
+
+    ContextClaim:
+      type: object
+      required: [property]
+      properties:
+        property: { type: string }
+        value: {}
+        confidence: { type: number, description: 'Present only when low.' }
+        freshness: { type: string, description: 'Present only when not fresh.' }
+        basis: { type: string, description: 'Present only when not observed.' }
+        since: { type: string }
+
+    Context:
+      type: object
+      required: [entity, intent]
+      properties:
+        deal: { $ref: '#/components/schemas/Open' }
+        meetings: { $ref: '#/components/schemas/Open' }
+        entity:
+          type: object
+          properties:
+            id: { type: string }
+            type: { type: string }
+          additionalProperties: true
+        intent: { $ref: '#/components/schemas/ContextIntent' }
+        summary: { type: string }
+        claims: { type: array, items: { $ref: '#/components/schemas/ContextClaim' } }
+        workspace: { type: array, items: { $ref: '#/components/schemas/ContextClaim' } }
+        timeline:
+          type: array
+          items:
+            type: object
+            properties:
+              when: { type: string }
+              type: { type: string }
+              tier: { type: string, enum: [full, brief, count] }
+              summary: { type: [string, 'null'] }
+              count: { type: integer }
+              entity_id: { type: string }
+        stakeholders: { type: array, items: {} }
+        committee: {}
+        predictions:
+          type: array
+          items:
+            type: object
+            properties:
+              kind: { type: string }
+              value: {}
+              confidence: { type: number }
+        documents: { type: array, items: { $ref: '#/components/schemas/Open' } }
+        facts: { type: array, items: { $ref: '#/components/schemas/Fact' } }
+        current_position: { type: array, items: { $ref: '#/components/schemas/Fact' } }
+        icp: { $ref: '#/components/schemas/Open' }
+        layered: { $ref: '#/components/schemas/Open' }
+        scorecard: { $ref: '#/components/schemas/Open' }
+        intelligence: {}
+      additionalProperties: true
+
+    QueryScope:
+      type: object
+      properties:
+        kind: { type: string, enum: [event, state] }
+        property: { type: string, description: 'Prefix match, e.g. interaction.email' }
+        source: { type: string, description: 'Exact, e.g. gmail' }
+        entity_id: { type: string, description: 'An entity id; a name is resolved.' }
+        since_days: { type: integer, minimum: 0 }
+        from: { type: string, description: 'ISO lower bound on observed_at.' }
+        to: { type: string, description: 'ISO upper bound on observed_at.' }
+        order: { type: string, enum: [asc, desc] }
+        limit: { type: integer, minimum: 1, maximum: 200 }
+        facts: { type: boolean, description: 'Search the facts instead of observations; needs `question`.' }
+        reporting: { type: string, enum: [company, role], description: 'The distilled objection handlers and themes for a GTM role.' }
+        role: { type: string }
+        foundation: { type: string, enum: [icp], description: 'Return the ICP definition itself.' }
+        attention: { type: string, enum: [mine], description: "The caller's daily worklist." }
+      additionalProperties: true
+
+    QueryRequest:
+      type: object
+      properties:
+        scope: { $ref: '#/components/schemas/QueryScope' }
+        without: { $ref: '#/components/schemas/QueryScope' }
+        return: { type: string, enum: [observations, entities] }
+        question: { type: string }
+        budget_tokens: { type: integer }
+
+    AttentionItem:
+      type: object
+      required: [kind, entity_id, what, suggested_action]
+      properties:
+        kind: { type: string, examples: [going_dark, decayed_fact, upcoming_meeting, open_commitment, hot_intent, flag] }
+        entity_id: { type: string }
+        entity_name: { type: [string, 'null'] }
+        what: { type: string }
+        suggested_action: { type: string }
+        age_days: { type: number }
+        when: { type: string }
+        source: { type: [string, 'null'] }
+      additionalProperties: true
+
+    Attention:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/AttentionItem' } }
+        meta:
+          type: object
+          additionalProperties: { type: integer }
+      additionalProperties: true
+
+    InboxItem:
+      type: object
+      required: [id]
+      properties:
+        id: { type: string }
+        kind: { type: string, examples: [reply, followup, signal, stalled] }
+      additionalProperties: true
+
+    Pulse:
+      type: object
+      properties:
+        topics: { type: array, items: { $ref: '#/components/schemas/Open' } }
+        points: { type: array, items: { $ref: '#/components/schemas/Open' } }
+        topic: { $ref: '#/components/schemas/Open' }
+        record:
+          type: object
+          properties:
+            id: { type: string }
+            name: { type: [string, 'null'] }
+        tag: { type: string }
+        side: { type: string }
+      additionalProperties: true
+
+    Task:
+      type: object
+      required: [id, task_id, entity_id, title, status]
+      properties:
+        id: { type: string, description: 'The claim property, action_item.<…>.' }
+        task_id: { type: string, description: '<entity_id>:<property>, the id POST /v2/action-items/status closes it by.' }
+        entity_id: { type: string }
+        title: { type: string }
+        owner_kind: { type: string, examples: [user, prospect] }
+        owner_name: { type: [string, 'null'] }
+        status: { type: string, enum: [open, done] }
+        due_at: { type: [string, 'null'] }
+        due_phrase: { type: [string, 'null'] }
+        source_type: { type: [string, 'null'] }
+        source_id: { type: [string, 'null'] }
+        recorded_at: { type: string }
+        completed_at: { type: [string, 'null'] }
+        completed_reason: { type: [string, 'null'] }
+        account: { type: [string, 'null'] }
+        account_email: { type: [string, 'null'] }
+        company: { type: [string, 'null'] }
+      additionalProperties: true
+
+    Brain:
+      type: object
+      required: [root, files, folders]
+      properties:
+        root: { type: string }
+        brain_md: { type: [string, 'null'] }
+        personal: { type: [string, 'null'] }
+        personal_md: { type: [string, 'null'] }
+        files: { type: array, items: { $ref: '#/components/schemas/Open' } }
+        folders: { type: array, items: {} }
+        text: { type: [string, 'null'] }
+      additionalProperties: true
+
+    Observation:
+      type: object
+      required: [kind, property]
+      properties:
+        kind: { type: string, enum: [event, state], description: 'event: an interaction. state: a fact.' }
+        property: { type: string, examples: [interaction.email_sent, job_title, note] }
+        value: { description: 'The event detail or the fact value; null means the fact ended.' }
+        source: { type: string, description: 'Where it came from, e.g. gmail (default: agent).' }
+        method: { type: string, examples: [api, webhook, extraction, inference, user_input] }
+        observed_at: { type: string, description: 'When it happened or was true (ISO). Set it when importing history.' }
+        external_id: { type: string, description: 'Idempotency key, unique per source.' }
+        source_ref: { type: string }
+        content_hash: { type: string }
+        decision_id: { type: string }
+        raw: {}
+      additionalProperties: true
+
+    RecordRequest:
+      type: object
+      required: [focus, observations]
+      properties:
+        focus: { type: string, description: 'Entity UUID, email, LinkedIn URL or domain. Never a bare name.' }
+        observations:
+          type: array
+          minItems: 1
+          items: { $ref: '#/components/schemas/Observation' }
+
+    RecordResult:
+      type: object
+      required: [entity_id, recorded]
+      properties:
+        entity_id: { type: string }
+        recorded: { type: integer }
+        claims_recomputed: {}
+        icp_scored: {}
+        rejected:
+          type: array
+          description: Present only when something was refused.
+          items:
+            type: object
+            properties:
+              property: { type: [string, 'null'] }
+              external_id: { type: [string, 'null'] }
+              reason: { type: string }
+        call_reviews: { type: array, items: {} }
+      additionalProperties: true
+
+    SqlRequest:
+      type: object
+      required: [query]
+      properties:
+        query: { type: string, description: 'One SELECT (or WITH … SELECT) over the warehouse views.', examples: ['select name, domain from accounts order by name limit 10'] }
+        limit: { type: integer, minimum: 1, maximum: 5000, description: 'At most this many rows come back (default 1000).' }
+
+    SqlResult:
+      type: object
+      required: [columns, rows, row_count, truncated, ms]
+      properties:
+        columns: { type: array, items: { type: string } }
+        rows:
+          type: array
+          description: One array of values per row, in `columns` order.
+          items: { type: array, items: {} }
+        row_count: { type: integer }
+        truncated: { type: boolean, description: 'More rows matched than `limit`.' }
+        ms: { type: integer, description: 'How long the query took.' }
+
+    SqlErrorBody:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+          enum: [sql_rejected, invalid_limit, sql_error, sql_timeout, sql_too_large, sql_unavailable, access_unavailable, auth_required, internal_error]
+        detail: { type: string }
+        sqlstate: { type: string, description: 'The Postgres SQLSTATE, when the database refused the query.' }
+      additionalProperties: true

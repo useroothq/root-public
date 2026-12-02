@@ -51,7 +51,8 @@ export type DocMenuItem = {
 
 /** The body of a context file, rendered for reading: markdown, JSON or plain paragraphs. */
 export function ContextDocBody({ text, title = '' }: { text: string; title?: string }) {
-  const body = withoutFrontmatter(text);
+  // HTML comments are markers for the system (the GTM Brain's map, a draft mark), never text to read.
+  const body = withoutFrontmatter(text).replace(/<!--[\s\S]*?-->\n?/g, '');
   if (isEmptyDoc(body)) return <p className="text-[13px] text-muted-foreground/70">No content added yet.</p>;
   const format = docFormat(body);
   if (format === 'json') return <pre className="overflow-x-auto rounded-lg bg-muted px-3 py-2.5 font-mono text-[12px] leading-relaxed text-foreground">{prettyJson(body.trim())}</pre>;
@@ -99,23 +100,28 @@ type DocProps = Parameters<typeof ContextDocSheet>[0];
 
 /** The same file as the app's page (/knowledge, GET-1082): full width and left-aligned, no sheet. The
  *  top bar's breadcrumb names it, so nothing closes it: you leave by the breadcrumb or the sidebar. */
-export function ContextDocPage({ doc, canEdit = false, busy = false, onSave, actions, menu, about, note, history }: DocProps) {
+export function ContextDocPage({ doc, canEdit = false, busy = false, onSave, actions, menu, about, note, history, label, editTitle = true }: DocProps & {
+  /** What the bar names the file by, in place of its kind (the GTM Brain shows its path). */
+  label?: string;
+  /** Edit shows the title field (off where the title lives in the text, as in the GTM Brain). */
+  editTitle?: boolean;
+}) {
   if (!doc) return null;
   return <div className="flex h-full min-h-0 flex-col bg-background">
     <DocView key={doc.id} page doc={doc} canEdit={canEdit && !!onSave && !doc.linkedDocument} busy={busy} onSave={onSave}
-      actions={actions} menu={menu} about={about} note={note} history={history} onDirty={() => {}} />
+      actions={actions} menu={menu} about={about} note={note} history={history} onDirty={() => {}} label={label} editTitle={editTitle} />
   </div>;
 }
 
-function DocView({ page = false, doc, canEdit, busy, onSave, actions, menu, about, note, history, onDirty }: {
-  page?: boolean; doc: ContextDoc; canEdit: boolean; busy: boolean;
+function DocView({ page = false, doc, canEdit, busy, onSave, actions, menu, about, note, history, onDirty, label, editTitle = true }: {
+  page?: boolean; doc: ContextDoc; canEdit: boolean; busy: boolean; label?: string; editTitle?: boolean;
   onSave?: (next: { title: string; body: string }) => Promise<boolean>;
   actions?: ReactNode; menu?: DocMenuItem[]; about?: ReactNode; note?: { text: string; error?: boolean } | null;
   history?: ReactNode; onDirty: (d: boolean) => void;
 }) {
   // On the page there is no sheet to ask before closing, and the sidebar is one click away, so an
   // unsaved edit is kept and comes back when the file is opened again.
-  const draftKey = page ? `nous.doc.draft.${doc.id}` : null;
+  const draftKey = page ? `root.doc.draft.${doc.id}` : null;
   const [draft, setDraft] = useState<{ title: string; body: string } | null>(() => {
     try { const raw = draftKey && sessionStorage.getItem(draftKey); return raw ? JSON.parse(raw) : null; } catch { return null; }
   });
@@ -154,7 +160,7 @@ function DocView({ page = false, doc, canEdit, busy, onSave, actions, menu, abou
         </button>
       ) : (
         <span className="flex min-w-0 items-center text-[12.5px] text-muted-foreground">
-          <span className="shrink-0 font-medium text-ink-2">{kindLabel(doc.kind)}</span>
+          <span className="shrink-0 font-medium text-ink-2">{label ?? kindLabel(doc.kind)}</span>
           {about && <Popover>
             <PopoverTrigger asChild>
               <button type="button" aria-label="What this file is for" className="ml-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted-foreground/70 transition-colors hover:text-foreground">
@@ -198,9 +204,9 @@ function DocView({ page = false, doc, canEdit, busy, onSave, actions, menu, abou
 
     <div className="min-h-0 flex-1 overflow-y-auto">
       <div className={cn('w-full pb-20', page ? 'px-6' : 'mx-auto max-w-[640px] px-6 sm:px-10', editing ? 'flex min-h-full flex-col pt-8' : page ? 'pt-8' : 'pt-12')}>
-        {editing
+        {editing && editTitle
           ? <input aria-label="Context title" autoFocus className="w-full bg-transparent text-[24px] font-semibold leading-tight tracking-[-0.015em] text-foreground outline-none placeholder:text-muted-foreground/50" value={draft.title} maxLength={200} placeholder="Untitled" onChange={e => set({ ...draft, title: e.target.value })} />
-          : <Title className="break-words text-[24px] font-semibold leading-tight tracking-[-0.015em] [text-wrap:balance]">{view === 'history' ? 'History' : shown}</Title>}
+          : editing ? null : <Title className="break-words text-[24px] font-semibold leading-tight tracking-[-0.015em] [text-wrap:balance]">{view === 'history' ? 'History' : shown}</Title>}
         {editing && <Title className="sr-only">{doc.title}</Title>}
         {!page && <SheetDescription className="sr-only">{kindLabel(doc.kind)} context{meta ? `. ${meta}` : ''}</SheetDescription>}
         {!editing && view === 'doc' && (!!doc.tags?.length || !!doc.hiddenBoxes) && <p className="mt-2 text-[12.5px] text-muted-foreground">

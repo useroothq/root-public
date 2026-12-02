@@ -4,7 +4,7 @@ WORKDIR /app
 RUN corepack enable && corepack prepare pnpm@latest --activate
 
 # Copy workspace manifests for dependency install. The MCP server has no
-# workspace (@nous/*) dependencies, so only its own manifest is needed.
+# workspace (@useroothq/*) dependencies, so only its own manifest is needed.
 COPY pnpm-workspace.yaml package.json pnpm-lock.yaml ./
 COPY apps/mcp/package.json ./apps/mcp/
 

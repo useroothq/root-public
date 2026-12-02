@@ -14,7 +14,7 @@
 // one of everything else. A sync waits only on another sync. Each lane claims only its own rows, so
 // a long run in one can never be reclaimed as stale by the other.
 
-import { getSupabaseClient, sendEmail, CREDIT_SCALE, withBackfillLock, lockHolder, LockHeldError, withSyncOnly } from '@nous/core';
+import { getSupabaseClient, sendEmail, withBackfillLock, lockHolder, LockHeldError, withSyncOnly, enterUsageTag } from '@useroothq/core';
 import { backfillCreditState, BACKFILL_CREDIT_FLOOR, CreditsExhausted } from '../utils/credits.mjs';
 import { holdPaidBackfill, releasePaidBackfill } from '../lib/creditGate.mjs';
 import { providerFailures, probeProvider, ProviderUnavailable, PROVIDER_FAIL_THRESHOLD, PROBE_EVERY_MS, providerPauseLine } from '../lib/providerHealth.mjs';
@@ -29,7 +29,7 @@ let syncRunning = false;
 
 // Resolve the team that owns a workspace (for the credit wallet lookup).
 /** Merge into a job's state without clobbering what the enricher wrote there. */
-async function patchJobState(supabase, jobId, patch) {
+export async function patchJobState(supabase, jobId, patch) {
   const { data } = await supabase.from('contact_enrichment_jobs').select('state').eq('job_id', jobId).maybeSingle();
   await supabase.from('contact_enrichment_jobs')
     .update({ state: { ...(data?.state ?? {}), ...patch }, updated_at: new Date().toISOString() })
@@ -44,12 +44,11 @@ async function patchJobState(supabase, jobId, patch) {
  * reader, over the last three days. So a 90-day backfill filed three months of email and read
  * three days of it: the backfill credits were never spent, and the history never became facts.
  *
- * Now the job reads the window it filed, newest first, capped at the backfill allowance (a thread
- * is one conversation, CREDIT_SCALE credits). Reads made while the job runs are backfill credits
- * on the billing page. Under the same lock as the daily reader, so the two never read one thread
+ * Now the job reads the window it filed, newest first, while there is usage left (GET-1446: a
+ * backfill on our models is paid from usage, shown as the backfill category). Under the same lock as the daily reader, so the two never read one thread
  * twice; if the daily run holds it, the job says so and the next daily run catches up.
  */
-export async function readBackfilledEmail(supabase, job) {
+export async function readBackfilledEmail(supabase, job, { meetings = null } = {}) {
   const days = job.window_days ?? 90;
   // What is LEFT of the backfill's allowance after filing (GET-699), not the whole of it: the
   // filing phase already read meetings and calls inside the same window.
@@ -59,19 +58,20 @@ export async function readBackfilledEmail(supabase, job) {
     console.log(`[CONTACT_ENRICH_JOB] email read job=${job.job_id} skipped — backfill allowance spent (${budget.used}/${budget.allowance})`);
     return;
   }
-  const maxThreads = budget.gated ? Math.max(1, Math.floor(budget.remaining / CREDIT_SCALE)) : 5000;
+  // Usage is dollars now (GET-1446), not a count of threads: an open gate reads the window, a closed
+  // one has already returned above.
+  const maxThreads = 5000;
   const { readWorkspace } = await import('./emailThreadsDaily.mjs');
   try {
     const stats = await withBackfillLock(supabase, job.workspace_id, 'emailThreads',
       { holder: lockHolder('backfillEmailRead'), leaseMinutes: 240 },
       () => readWorkspace(supabase, job.workspace_id, {
-        days, maxThreads,
-        // Backfill-window reads are not the month's (GET-515/699), so the month's allowance does
-        // not size or stop this batch — only a workspace that is not paying stops it.
-        countsAgainstMonth: budget.kind !== 'backfill',
+        days, maxThreads, fetchMissingBodies: true,
+        // A backfill on our models is paid from usage like any read (GET-1446).
+        countsAgainstMonth: true,
         onProgress: (p) => patchJobState(supabase, job.job_id, { reading: { ...p, at: new Date().toISOString() } }),
       }));
-    await noteReadFinished(supabase, job, stats, days);
+    await noteReadFinished(supabase, job, stats, days, meetings);
   } catch (err) {
     if (err instanceof LockHeldError) {
       await patchJobState(supabase, job.job_id, { reading: { deferred: true } });
@@ -83,6 +83,30 @@ export async function readBackfilledEmail(supabase, job) {
 }
 
 /**
+ * How many meetings or threads an own-plan read takes at once (GET-1353): the runner answers 6 calls
+ * at a time, so 3 left half of it idle. OWN_READ_CONCURRENCY overrides (1 to 8). Pure.
+ */
+export function ownReadConcurrency(value = process.env.OWN_READ_CONCURRENCY) {
+  const n = Math.floor(Number(value));
+  return Number.isFinite(n) && n >= 1 ? Math.min(n, 8) : 6;
+}
+
+/**
+ * THE MEETINGS OF A FILED-ONLY JOB (GET-1087): reading, under the job's own stops, with the job's
+ * bar. Its email comes after, through the read above. See readFiledMeetings.mjs.
+ */
+export async function readJobMeetings(supabase, job, { guard = async () => {}, read = null, progress = null } = {}) {
+  const readMeetings = read ?? (await import('./readFiledMeetings.mjs')).readFiledMeetings;
+  return readMeetings(supabase, job.workspace_id, {
+    days: job.window_days ?? 90, ownerUserId: job.state?.owner_user_id ?? null, guard,
+    // On the person's own plan their runner answers 6 at a time (GET-1353); hosted reads keep their pace.
+    ...(job.state?.own_model ? { concurrency: ownReadConcurrency() } : {}),
+    // progress: the own-plan run's overall count (GET-1208), written with the same patch.
+    onProgress: (p) => patchJobState(supabase, job.job_id, { reading: { ...p, kind: 'meetings', at: new Date().toISOString() }, ...(progress?.(p) ?? {}) }),
+  });
+}
+
+/**
  * A SYNC (GET-1087): contacts, accounts and activities over twelve months, no model. It starts by
  * itself when email or a notetaker connects, so nothing about it may wait on a person, a plan or
  * credits, and it spends none of them. It stops at filing: no reading, no reports, and above all no
@@ -90,6 +114,16 @@ export async function readBackfilledEmail(supabase, job) {
  * exactly the conversations this filed without reading.
  */
 const SYNC_TRIAL_ENDED = 'paused_trial_ended';
+const CRMS = new Set(['hubspot', 'salesforce', 'attio', 'pipedrive']);
+
+/**
+ * The one tool a sync is for, from why it started, or null for the workspace. `connect:<tool>`: only
+ * that tool is new. A CRM is the exception: it brings accounts every other source has history for. Pure.
+ */
+export function syncProviderOf(reason) {
+  const provider = /^connect:(.+)$/.exec(reason ?? '')?.[1] ?? null;
+  return provider && !CRMS.has(provider) ? provider : null;
+}
 
 /** A sync the trial's end stopped goes back in the queue once the workspace is paying. */
 async function resumeTrialStoppedSyncs(supabase) {
@@ -105,7 +139,7 @@ async function resumeTrialStoppedSyncs(supabase) {
 
 export async function runSyncJob(supabase, job, input, { attempts = 1, enrich = null, lapsed = workspaceTrialLapsed } = {}) {
   const startedAt = new Date().toISOString();
-  const store = {};
+  const store = { onlyProvider: syncProviderOf(job.state?.reason) };
   // A trial that ended stops the sync and keeps its place; paying resumes it (dedup makes that free).
   const stopForTrial = () => supabase.from('contact_enrichment_jobs')
     .update({ status: SYNC_TRIAL_ENDED, paused_at: new Date().toISOString(), updated_at: new Date().toISOString() })
@@ -144,8 +178,13 @@ export async function runSyncJob(supabase, job, input, { attempts = 1, enrich = 
   }
 }
 
-async function noteReadFinished(supabase, job, stats, days) {
-  await patchJobState(supabase, job.job_id, { reading: { total: stats.read + stats.failed + stats.skipped, done: stats.read + stats.failed + stats.skipped, read: stats.read, failed: stats.failed, finished: true, paused: stats.paused ?? null } });
+async function noteReadFinished(supabase, job, stats, days, meetings = null) {
+  const seen = stats.read + stats.failed + stats.skipped;
+  await patchJobState(supabase, job.job_id, { reading: {
+    total: seen, done: seen, finished: true, paused: stats.paused ?? null,
+    // What this job read, meetings included: the CLI's last line.
+    read: stats.read + (meetings?.read ?? 0), failed: stats.failed + (meetings?.failed ?? 0),
+  } });
   console.log(`[CONTACT_ENRICH_JOB] email read job=${job.job_id} ${days}d ${JSON.stringify(stats)}`);
 }
 
@@ -155,15 +194,16 @@ async function noteReadFinished(supabase, job, stats, days) {
  * alone (heldForOwnBackfill), so the two cannot read one twice, and a read that lasts days must not
  * stop a workspace's new mail. An error stops the job: unlike the hosted read, nothing catches up.
  */
-export async function readOwnBackfilledEmail(supabase, job) {
+export async function readOwnBackfilledEmail(supabase, job, { meetings = null, progress = null } = {}) {
   const days = job.window_days ?? 90;
   const { readWorkspace } = await import('./emailThreadsDaily.mjs');
   const stats = await readWorkspace(supabase, job.workspace_id, {
-    days, maxThreads: 5000, countsAgainstMonth: false,
+    days, maxThreads: 5000, countsAgainstMonth: false, fetchMissingBodies: true, concurrency: ownReadConcurrency(),
     ownerUserId: job.state.own_model.owner_user_id, ownBefore: Date.parse(job.state.own_model.started_at),
-    onProgress: (p) => patchJobState(supabase, job.job_id, { reading: { ...p, at: new Date().toISOString() } }),
+    // progress: the run's overall count (GET-1208), written with the same patch.
+    onProgress: (p) => patchJobState(supabase, job.job_id, { reading: { ...p, at: new Date().toISOString() }, ...(progress?.(p) ?? {}) }),
   });
-  await noteReadFinished(supabase, job, stats, days);
+  await noteReadFinished(supabase, job, stats, days, meetings);
 }
 
 // Pause the job (not fail) and tell the operator their backfill stalled on credits.
@@ -186,7 +226,7 @@ async function pauseForCredits(supabase, job, phase) {
     if (to) {
       await sendEmail({
         to, tag: 'BACKFILL_PAUSED',
-        subject: 'Your Nous history backfill paused',
+        subject: 'Your Root history backfill paused',
         text: 'Your history backfill has read as much as your plan covers and paused. Everything it read is saved, and it resumes from where it stopped if more allowance becomes available.',
       });
     }
@@ -352,12 +392,12 @@ export async function processContactEnrichmentJobs() {
       .maybeSingle();
     if (!claimed) return;
     if (job.state?.paid_backfill) { heldWorkspace = job.workspace_id; holdPaidBackfill(heldWorkspace); }
+    // Every model call this job makes is backfill usage (GET-1446): the door stamps the tag on it.
+    enterUsageTag(`backfill:${job.job_id}`);
 
-    // ── Credit gate (GET-699) ── A confirmed backfill spends its OWN allowance (the one the api
-    // priced it against), never the month's; a job with no backfill window spends the month's,
-    // asked of the api. Pre-flight: already at the floor → pause before spending anything. The
-    // creditGuard re-checks between the enricher's source phases so a job stops cleanly mid-run
-    // instead of overshooting. No limit (Custom) → not gated, and the guard is a no-op.
+    // ── Usage gate (GET-1446) ── A backfill on our models is paid from usage. Pre-flight: no usage
+    // left → pause before spending anything. The creditGuard re-checks between the enricher's
+    // source phases so a job stops cleanly mid-run. A paid backfill and no limit are not gated.
     const preflight = await backfillCreditState(supabase, job);
     if (preflight.gated && preflight.remaining <= BACKFILL_CREDIT_FLOOR) {
       await pauseForCredits(supabase, job, null);
@@ -385,10 +425,26 @@ export async function processContactEnrichmentJobs() {
     const input = payload.length ? payload : contactIds;
 
     try {
+      // A read bought after a sync is reading and nothing else (GET-1087): everything is filed, so
+      // no source is scanned and nobody new appears. Without a sync behind it (`filed_only` unset,
+      // set by the api) the job files first, as every confirmed backfill does.
+      const filedOnly = !!job.state?.filed_only;
+      let meetings = null;
+      if (filedOnly) {
+        await patchJobState(supabase, job.job_id, { filed_at: new Date().toISOString() });
+        // Phase 1 (GET-1159): who each person is, once per person, before anything is extracted.
+        // The hosted queue runs one job at a time, so it never waits on a person: it proceeds with
+        // the proposals (Routing shows them as Proposed; a fix re-reads that person's calls).
+        const { relationshipPhase } = await import('./relationshipPhase.mjs');
+        await relationshipPhase(supabase, { ...job, state: { ...job.state, confirm: job.state?.confirm === 'yes' ? 'yes' : 'proceed' } },
+          { patch: (p) => patchJobState(supabase, job.job_id, p), block: false })
+          .catch(err => console.warn(`[CONTACT_ENRICH_JOB] ${job.job_id} who's-who phase failed, reading per call:`, err?.message || err));
+        meetings = await readJobMeetings(supabase, job, { guard: creditGuard });
+      }
       // Dynamic import isolates the heavy enricher (googleapis / imapflow / unipile)
       // from worker BOOT: a problem loading it fails THIS job, not the whole process.
-      const { enrichContactHistory } = await import('../services/contactHistoryEnricher.mjs');
-      const result = await enrichContactHistory(supabase, job.workspace_id, input, job.job_id, {
+      const { enrichContactHistory } = filedOnly ? {} : await import('../services/contactHistoryEnricher.mjs');
+      const result = filedOnly ? null : await enrichContactHistory(supabase, job.workspace_id, input, job.job_id, {
         windowDays: job.window_days ?? null,
         // Bought by the day (GET-1087): the window paid for, past the plan's and the watermark.
         paidWindow: !!job.state?.paid_backfill,
@@ -403,9 +459,9 @@ export async function processContactEnrichmentJobs() {
       });
       // Filed; now read it (GET-557). Before the job says done, so the bar and the backfill
       // credits cover the reading, not just the filing.
-      await patchJobState(supabase, job.job_id, { filed_at: new Date().toISOString() });
+      if (!filedOnly) await patchJobState(supabase, job.job_id, { filed_at: new Date().toISOString() });
       await providerGuard('filing');
-      await readBackfilledEmail(supabase, job);
+      await readBackfilledEmail(supabase, job, { meetings });
       // Email that could not be read is left unmarked (the hourly reader retries it), but a job
       // that ran into a dead provider pauses here rather than saying done.
       await providerGuard('reading');

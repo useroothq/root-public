@@ -7,7 +7,7 @@
  * on that page ever writes. So the honest path through the product failed the checklist:
  * connect Fireflies in Integrations, paste the inbound URL into Fireflies, watch four
  * deliveries arrive and the page badge them "Live · 1h ago", and the banner still read
- * "Finish setting up Nous 1/3 · Add a webhook".
+ * "Finish setting up Root 1/3 · Add a webhook".
  *
  * A delivery we logged is the strongest proof there is that the webhook exists and points
  * at us, so it wins. A hand-added subscription still counts — that's the user saying "I

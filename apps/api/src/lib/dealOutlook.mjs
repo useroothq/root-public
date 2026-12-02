@@ -2,15 +2,15 @@
 // for the open book ranked by "most likely to close in the next N days".
 //
 // Two numbers from two engines, on purpose, kept side by side rather than blended:
-//   health      @nous/core computeDealHealth — how the deal is going right now (competitors, blockers,
+//   health      @useroothq/core computeDealHealth — how the deal is going right now (competitors, blockers,
 //               urgency, buy-in, engagement). A state, not odds.
-//   likelihood  @nous/core runDealOutlook — the stage base rate moved by the win model's facts,
+//   likelihood  @useroothq/core runDealOutlook — the stage base rate moved by the win model's facts,
 //               each fact a driver with its size, plus the timing half for "within N days".
 //               The same scoring the forecast uses, so the two can never disagree.
 //
 // No amounts and no totals: this is not the forecast.
 
-import { runDealOutlook, loadAccountHealth } from '@nous/core';
+import { runDealOutlook, loadAccountHealth } from '@useroothq/core';
 import { explainIcp } from './icpExplain.mjs';
 
 

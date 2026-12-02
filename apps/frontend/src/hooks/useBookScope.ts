@@ -12,7 +12,7 @@ import { roleOf } from "@/lib/roles";
 
 export type BookScope = "mine" | "team";
 
-const keyFor = (ws: string) => `nous.bookScope:${ws}`;
+const keyFor = (ws: string) => `root.bookScope:${ws}`;
 
 export function useBookScope(): [BookScope, (s: BookScope) => void] {
   const { userData } = useAuth();
@@ -36,14 +36,14 @@ export function useBookScope(): [BookScope, (s: BookScope) => void] {
       const d = (e as CustomEvent).detail as { ws?: string; scope?: BookScope } | undefined;
       if (d?.ws === ws && d.scope) setScopeState(d.scope);
     };
-    window.addEventListener("nous-book-scope", onChange);
-    return () => window.removeEventListener("nous-book-scope", onChange);
+    window.addEventListener("root-book-scope", onChange);
+    return () => window.removeEventListener("root-book-scope", onChange);
   }, [ws]);
 
   const setScope = useCallback((s: BookScope) => {
     setScopeState(s);
     try { if (ws) localStorage.setItem(keyFor(ws), s); } catch { /* private window */ }
-    window.dispatchEvent(new CustomEvent("nous-book-scope", { detail: { ws, scope: s } }));
+    window.dispatchEvent(new CustomEvent("root-book-scope", { detail: { ws, scope: s } }));
   }, [ws]);
 
   return [scope, setScope];

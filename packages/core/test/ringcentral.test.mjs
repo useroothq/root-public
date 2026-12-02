@@ -1,7 +1,7 @@
 // RingCentral calls (GET-289): which calls are conversations, which side is ours, who the buyer
 // is by phone, and how RingSense's insights become the transcript every other call source writes.
 //
-// Run: pnpm --filter @nous/core build && node --test packages/core/test/ringcentral.test.mjs
+// Run: pnpm --filter @useroothq/core build && node --test packages/core/test/ringcentral.test.mjs
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

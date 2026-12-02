@@ -2,7 +2,7 @@
 //
 // Pure logic over observation sources (zero CRM access, unit-testable), plus a
 // thin DB helper that resolves a claim's supporting observations to their
-// sources and runs the gate. This is what makes "Nous wins only when it has
+// sources and runs the gate. This is what makes "Root wins only when it has
 // INDEPENDENT evidence" enforceable, and what stops the sync loop.
 // See docs/crm-hygiene-phase-1b-spec.md, Task 1.
 

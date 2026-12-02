@@ -1,5 +1,5 @@
 // Which enabled routines may start at all (GET-1087). Asked by every pass over agent_routines. A
-// lapsed trial runs nothing until it pays, and a personal RevPlay stops with its owner: it runs as
+// lapsed trial runs nothing until it pays, and a personal workflow stops with its owner: it runs as
 // them, so it has no one to run as once they leave the workspace. Both read nothing but ids and
 // fail open on a lookup that returns nothing, like the credit gate.
 import { trialHasLapsed } from './trialGate.mjs';

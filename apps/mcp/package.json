@@ -1,33 +1,35 @@
 {
-  "name": "@opennous/mcp",
-  "version": "0.79.0",
-  "description": "OpenNous — the Context Graph for AI Agents.",
+  "name": "@useroothq/mcp",
+  "version": "0.87.0",
+  "description": "Root is your company's GTM memory: every call, email, meeting and deal, resolved into one record per account.",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/NousC/opennous.git",
+    "url": "git+https://github.com/useroothq/root-public.git",
     "directory": "apps/mcp"
   },
   "type": "module",
   "bin": {
-    "opennous-mcp": "src/index.js",
-    "nous-mcp": "src/index.js"
+    "root-mcp": "src/index.js"
   },
   "main": "./src/index.js",
+  "_comment_files": "The published tarball, and nothing else (GET-1501). `src` alone would pack src/cloud, which must never leave the private repo, and the tests beside it. Every publish so far ran from the public mirror, where src/cloud does not exist; these lines make a publish from either repo produce the same files.",
   "files": [
-    "src"
+    "src",
+    "!src/cloud",
+    "!src/**/tests"
   ],
   "scripts": {
     "dev": "node --watch src/index.js",
     "start": "node src/index.js",
     "dev:http": "node --watch src/http.js",
     "start:http": "node src/http.js",
-    "typecheck": "echo 'no ts in mcp — skipping'",
+    "typecheck": "echo 'no ts in mcp \u2014 skipping'",
     "test": "node ../../scripts/run-tests.mjs"
   },
   "keywords": [
     "mcp",
-    "nous",
+    "root",
     "memory",
     "crm",
     "gtm",

@@ -8,9 +8,10 @@
 //                      hop is re-checked.
 //   visible_accounts   the routine owner's visible accounts (apps/api/src/lib/visibility.mjs
 //                      viewerVisibleAccountSet): null for every account, else a Set of ids.
+import { workspaceIsOpen, privateHiddenIds, withoutPrivate } from '@useroothq/core';
 import { lookup } from 'node:dns/promises';
 import net from 'node:net';
-import { inTouchEntityIds } from '@nous/core';
+import { inTouchEntityIds } from '@useroothq/core';
 
 function isPrivateIp(ip) {
   if (net.isIPv4(ip)) {
@@ -90,8 +91,7 @@ export function safeFetchOptions(opts = {}) {
 /** viewerVisibleAccountSet, mirrored: { unrestricted } or { ids }. */
 async function visibleAccountSet(supabase, workspaceId, viewerUserId, { isAdmin = false } = {}) {
   if (isAdmin || !viewerUserId) return { unrestricted: true };
-  const { data: ws } = await supabase.from('workspaces').select('open_account_visibility').eq('id', workspaceId).maybeSingle();
-  if (ws?.open_account_visibility !== false) return { unrestricted: true };
+  if (await workspaceIsOpen(supabase, workspaceId)) return { unrestricted: true };
   const contactIds = await inTouchEntityIds(supabase, workspaceId, viewerUserId);
   const ids = new Set(contactIds);
   const list = [...contactIds];
@@ -102,14 +102,15 @@ async function visibleAccountSet(supabase, workspaceId, viewerUserId, { isAdmin 
   return { unrestricted: false, ids };
 }
 
-/** Register both handlers on the step engine (registerStepHandler from @nous/core). */
+/** Register both handlers on the step engine (registerStepHandler from @useroothq/core). */
 export function registerEngineStepHandlers(register) {
   register('visible_accounts', async ({ supabase, workspaceId, userId }) => {
     if (!userId) return new Set();
     const { data: member, error } = await supabase.from('workspace_members').select('role').eq('workspace_id', workspaceId).eq('user_id', userId).maybeSingle();
     if (error) throw error;
     const set = await visibleAccountSet(supabase, workspaceId, userId, { isAdmin: ['admin', 'owner'].includes(member?.role) });
-    return set.unrestricted ? null : set.ids;
+    // A workflow run for a person reads no teammate's personal records, an admin's included (GET-1143).
+    return withoutPrivate(set.unrestricted ? null : set.ids, (await privateHiddenIds(supabase, workspaceId, userId)).ids);
   });
   register('safe_fetch', (url, init, opts) => safeFetch(url, init, safeFetchOptions(opts)));
 }

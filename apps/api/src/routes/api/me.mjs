@@ -1,6 +1,7 @@
 import { roleTags } from '../../lib/roleProfiles.mjs';
 import { Router } from 'express';
-import { getSupabaseClient } from '@nous/core';
+import { getSupabaseClient, forgetMessageViewers } from '@useroothq/core';
+import { mailAccounts } from './onboarding.mjs';
 import { verifySupabaseAuth } from '../../middleware/supabaseAuth.mjs';
 import { ensureUserAndTeam } from '../../lib/auth.mjs';
 import { getCountryFromRequest } from '../../lib/geo.mjs';
@@ -8,6 +9,7 @@ import { isAdminEmail } from '../../utils/adminAccess.js';
 import { isSelfHosted } from '../../lib/plans.mjs';
 import { integrationStatus } from '../../lib/instanceSetup.mjs';
 import { buildMemoryOverview } from '../../lib/memoryExtract.mjs';
+import { PERSONAL_ADDRESSES, personalAddressesOf } from '../../lib/personalAddresses.mjs';
 
 export const meRouter = Router();
 
@@ -359,10 +361,13 @@ meRouter.get('/', verifySupabaseAuth, async (req, res) => {
     // setting a client up (GET-241). Every "which team is this" surface (rail name, Members,
     // Invite, the team-name field) means this one; reading `team` there sent an invite for the
     // client's founder into the operator's own company.
+    // Read fresh every time (GET-1235): `team` comes from the 30-second identity cache, so a
+    // rename saved a moment ago came back with the old name and the app put it straight back.
     let workspaceTeam = team ? { id: team.id, name: team.name } : null;
-    if (workspace?.team_id && workspace.team_id !== team?.id) {
+    const workspaceTeamId = workspace?.team_id ?? team?.id ?? null;
+    if (workspaceTeamId) {
       const { data: wt } = await supabase
-        .from('teams').select('id, name').eq('id', workspace.team_id).maybeSingle();
+        .from('teams').select('id, name').eq('id', workspaceTeamId).maybeSingle();
       if (wt) workspaceTeam = { id: wt.id, name: wt.name };
     }
 
@@ -429,6 +434,7 @@ meRouter.get('/', verifySupabaseAuth, async (req, res) => {
     });
   } catch (err) {
     if (err?.code === 'SIGNUPS_DISABLED') {
+      // Past the free seats (team licence) is its own answer, so the app can say who to talk to.
       return res.status(403).json({ error: 'signups_disabled', message: err.message });
     }
     console.error('[ME_ROUTE_ERROR]', err);
@@ -522,6 +528,81 @@ meRouter.patch('/memory', verifySupabaseAuth, async (req, res) => {
     return res.json({ enabled });
   } catch (err) {
     console.error('[PATCH /api/me/memory]', err);
+    return res.status(500).json({ error: 'internal_error' });
+  }
+});
+
+/**
+ * GET/PATCH /api/me/mail?workspaceId= — this person's own inbox settings (GET-1337). Personal
+ * addresses: 'track' or 'skip' for their own mail and calendar. Someone who never chose gets the
+ * workspace's setting back, marked `chosen: false`.
+ */
+meRouter.get('/mail', verifySupabaseAuth, async (req, res) => {
+  try {
+    const workspaceId = req.query?.workspaceId;
+    if (!workspaceId) return res.status(400).json({ error: 'workspaceId_required' });
+    const me = req.internalUserId;
+    if (!me) return res.status(401).json({ error: 'no_member' });
+    const supabase = getSupabaseClient();
+    const [{ data: member }, { data: ws }, { data: extra }, { data: conns }] = await Promise.all([
+      supabase.from('workspace_members').select('personal_addresses').eq('workspace_id', workspaceId).eq('user_id', me).maybeSingle(),
+      supabase.from('workspaces').select('personal_addresses').eq('id', workspaceId).maybeSingle(),
+      // Share meetings and personal mailboxes (GET-1390); before their migration, the defaults.
+      supabase.from('workspace_members').select('share_meetings, personal_mailboxes').eq('workspace_id', workspaceId).eq('user_id', me).maybeSingle(),
+      supabase.from('workflow_provider_connections').select('owner_user_id, account_email, created_at, provider:workflow_providers(name)')
+        .eq('workspace_id', workspaceId).eq('owner_user_id', me).order('created_at', { ascending: true }),
+    ]);
+    const own = member?.personal_addresses ?? null;
+    const personal = new Set((extra?.personal_mailboxes ?? []).map(a => String(a).toLowerCase()));
+    return res.json({
+      personal_addresses: personalAddressesOf(own ?? ws?.personal_addresses), chosen: !!own,
+      share_meetings: extra?.share_meetings === true,
+      mailboxes: mailAccounts(conns, me).map(email => ({ email, personal: personal.has(email) })),
+    });
+  } catch (err) {
+    console.error('[GET /api/me/mail]', err);
+    return res.status(500).json({ error: 'internal_error' });
+  }
+});
+
+meRouter.patch('/mail', verifySupabaseAuth, async (req, res) => {
+  try {
+    const { workspaceId, personal_addresses, share_meetings, mailbox, personal } = req.body ?? {};
+    if (!workspaceId) return res.status(400).json({ error: 'workspaceId_required' });
+    if (personal_addresses !== undefined && !PERSONAL_ADDRESSES.includes(personal_addresses)) return res.status(400).json({ error: 'invalid_personal_addresses' });
+    if (share_meetings !== undefined && typeof share_meetings !== 'boolean') return res.status(400).json({ error: 'invalid_share_meetings' });
+    if (mailbox !== undefined && (typeof mailbox !== 'string' || !mailbox.includes('@') || typeof personal !== 'boolean')) return res.status(400).json({ error: 'invalid_mailbox' });
+    if ([personal_addresses, share_meetings, mailbox].every(v => v === undefined)) return res.status(400).json({ error: 'nothing_to_change' });
+    const me = req.internalUserId;
+    if (!me) return res.status(401).json({ error: 'no_member' });
+    const supabase = getSupabaseClient();
+    const update = {};
+    if (personal_addresses !== undefined) update.personal_addresses = personal_addresses;
+    if (share_meetings !== undefined) update.share_meetings = share_meetings;
+    if (mailbox !== undefined) {
+      // One of their own mailboxes only.
+      const { data: conns } = await supabase.from('workflow_provider_connections').select('owner_user_id, account_email, provider:workflow_providers(name)')
+        .eq('workspace_id', workspaceId).eq('owner_user_id', me);
+      const address = mailbox.trim().toLowerCase();
+      if (!mailAccounts(conns, me).includes(address)) return res.status(404).json({ error: 'not_your_mailbox' });
+      const { data: row } = await supabase.from('workspace_members').select('personal_mailboxes').eq('workspace_id', workspaceId).eq('user_id', me).maybeSingle();
+      const list = new Set((row?.personal_mailboxes ?? []).map(a => String(a).toLowerCase()));
+      if (personal) list.add(address); else list.delete(address);
+      update.personal_mailboxes = [...list];
+    }
+    const { data, error } = await supabase.from('workspace_members').update(update)
+      .eq('workspace_id', workspaceId).eq('user_id', me).select('personal_addresses');
+    if (error) throw error;
+    if (!data?.length) return res.status(404).json({ error: 'not_a_member' });
+    // Who reads whose meetings is cached per viewer for a minute; memory already read follows a mailbox's mark.
+    if (share_meetings !== undefined) forgetMessageViewers(workspaceId);
+    if (mailbox !== undefined) {
+      const { error: remarkError } = await supabase.rpc('remark_memory_visibility', { p_workspace: workspaceId, p_apply: true });
+      if (remarkError) console.warn('[me/mail] memory re-mark failed:', remarkError.message);
+    }
+    return res.json({ ok: true, ...update, ...(personal_addresses !== undefined ? { chosen: true } : {}) });
+  } catch (err) {
+    console.error('[PATCH /api/me/mail]', err);
     return res.status(500).json({ error: 'internal_error' });
   }
 });

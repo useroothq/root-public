@@ -4,25 +4,18 @@ import { expect, test } from "@playwright/test";
 test.beforeEach(async ({ page }, info) => {
   test.skip(info.project.name !== "desktop-light", "behaviour is the same in every view");
   await page.addInitScript(() => {
-    localStorage.setItem("nous_cookie_consent", JSON.stringify({ consent: "essential", timestamp: "2026-10-01T00:00:00Z" }));
+    localStorage.setItem("root_cookie_consent", JSON.stringify({ consent: "essential", timestamp: "2026-10-01T00:00:00Z" }));
   });
 });
 
-test("G then T goes to Tasks; G then H back Home", async ({ page }) => {
-  await page.goto("/pipeline", { waitUntil: "networkidle" });
+test("G then A goes to Companies; G then H back Home", async ({ page }) => {
+  await page.goto("/", { waitUntil: "networkidle" });
   await page.keyboard.press("g");
-  await page.keyboard.press("t");
-  await expect(page).toHaveURL(/\/tasks$/);
+  await page.keyboard.press("a");
+  await expect(page).toHaveURL(/\/companies$/);
   await page.keyboard.press("g");
   await page.keyboard.press("h");
   await expect(page).toHaveURL(/\/$/);
-});
-
-test("C opens a new task from anywhere", async ({ page }) => {
-  await page.goto("/accounts", { waitUntil: "networkidle" });
-  await page.keyboard.press("c");
-  await expect(page).toHaveURL(/\/tasks$/);
-  await expect(page.getByRole("dialog")).toBeVisible();
 });
 
 test("? opens the shortcut sheet", async ({ page }) => {

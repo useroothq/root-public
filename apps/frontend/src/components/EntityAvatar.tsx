@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { externalImagesOn, faviconUrl } from "@/lib/externalImages";
+import { isCharacterValue } from "@/lib/characterAvatar";
 
 // A profile image with graceful fallback — no Unipile required.
 //
@@ -31,7 +32,8 @@ export function useResolvedAvatar({ kind, email, domain, photoUrl }: {
     }
     return () => { alive = false; };
   }, [kind, email, photoUrl]);
-  if (photoUrl) return photoUrl;
+  // A teammate's picked character (GET-1206) is not an image; draw what comes next.
+  if (photoUrl && !isCharacterValue(photoUrl)) return photoUrl;
   if (kind === "company" && domain) return faviconUrl(cleanDomain(domain), 128);
   return grav;
 }
@@ -73,7 +75,7 @@ export function EntityAvatar({
 
   const sources = useMemo(() => {
     const s: string[] = [];
-    if (photoUrl) s.push(photoUrl);
+    if (photoUrl && !isCharacterValue(photoUrl)) s.push(photoUrl);
     const favicon = kind === "company" && domain ? faviconUrl(cleanDomain(domain), 128) : null;
     if (favicon) s.push(favicon);
     if (kind === "person" && grav) s.push(grav);

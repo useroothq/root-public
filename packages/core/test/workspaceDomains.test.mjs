@@ -15,7 +15,7 @@ const c = (domain, sources, evidence = []) => ({ domain, sources, evidence });
 
 test('two independent sources agreeing is enough — the Harborline case', () => {
   const out = qualifyingDomains([
-    c('harborline.example', ['seat', 'source_account'], ['rowan@harborline.example', 'nous@harborline.example']),
+    c('harborline.example', ['seat', 'source_account'], ['rowan@harborline.example', 'root@harborline.example']),
   ]);
   assert.deepEqual(out.map(o => o.domain), ['harborline.example']);
 });

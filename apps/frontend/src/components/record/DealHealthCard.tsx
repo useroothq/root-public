@@ -13,6 +13,7 @@ import { HealthChart, bandOf, type DealHealth, type DealSignal, type FactorItem,
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { H3 } from "./OverviewParts";
 import { ListCard, ListEmpty } from "@/components/ui/list";
+import { useT, t as tr, type TKey } from "@/i18n";
 
 const TONE_COLOR: Record<string, string> = { good: "#2E7A4E", warn: "#C08A3E", bad: "#B0412E", unknown: "#A9A8A2" };
 
@@ -27,18 +28,27 @@ function meterFill(level?: string): number {
 
 /** "Competitive Risk" → "Competitive risk": sentence case, as the rest of the app. */
 const sentence = (s: string) => (s ? s.charAt(0) + s.slice(1).toLowerCase().replace(/\bai\b/g, "AI") : s);
+/** A band the API names ("at_risk") in the reader's language; any other band keeps its words. */
+const BAND_KEY: Record<string, TKey> = {
+  healthy: "recordPage.health.healthy", needs_attention: "recordPage.health.needsAttention",
+  at_risk: "recordPage.health.atRisk", not_enough_data: "recordPage.health.notEnoughData",
+};
 const bandText = (score: number | null, band?: string | null) => {
-  const b = bandOf(score, band).replace(/_/g, " ");
+  const raw = bandOf(score, band);
+  const known = BAND_KEY[raw.toLowerCase().replace(/[\s-]+/g, "_")];
+  if (known) return tr(known);
+  const b = raw.replace(/_/g, " ");
   return b.charAt(0).toUpperCase() + b.slice(1);
 };
 
-export function HealthPill({ score, band, title = "Nous deal health, 0 to 100, from calls, email and the facts on the record" }: { score: number | null; band?: string | null; title?: string }) {
+export function HealthPill({ score, band, title }: { score: number | null; band?: string | null; title?: string }) {
+  const t = useT();
   if (score == null && !band) return null;
   const tone = score == null ? "muted" : score >= 70 ? "positive" : score >= 40 ? "warning" : "risk";
   // Colour on the words only, no filled pill: the palette's quiet way to say "at risk".
   const cls = tone === "positive" ? "text-positive" : tone === "warning" ? "text-warning" : tone === "risk" ? "text-risk" : "text-muted-foreground/70";
   return (
-    <span title={title}
+    <span title={title ?? t("recordPage.health.pillTitle")}
       className={cn("inline-flex flex-shrink-0 items-center gap-1.5 text-[12px]", cls)}>
       {bandText(score, band)}{score != null && <span className="tabular-nums opacity-70">{Math.round(score)}</span>}
     </span>
@@ -67,13 +77,14 @@ function tagOf(n: Note): string {
   return words.length > 6 ? `${words.slice(0, 6).join(" ")}…` : words.join(" ");
 }
 
-const DM_STATUS: Record<string, { label: string; tone: string }> = {
-  engaged: { label: "Engaged", tone: "text-positive" },
-  not_engaged: { label: "Not engaged", tone: "text-warning" },
-  not_contacted: { label: "Not contacted", tone: "text-muted-foreground/60" },
-  blocking: { label: "Blocking", tone: "text-risk" },
+const DM_STATUS: Record<string, { label: TKey; tone: string }> = {
+  engaged: { label: "recordPage.health.engaged", tone: "text-positive" },
+  not_engaged: { label: "recordPage.health.notEngaged", tone: "text-warning" },
+  not_contacted: { label: "recordPage.health.notContacted", tone: "text-muted-foreground/60" },
+  blocking: { label: "recordPage.health.blocking", tone: "text-risk" },
 };
-const DM_ROLE: Record<string, string> = { economic_buyer: "Economic buyer", decision_maker: "Decision maker", champion: "Champion", blocker: "Blocker" };
+const DM_ROLE: Record<string, TKey> = { economic_buyer: "recordPage.health.economicBuyer", decision_maker: "recordPage.health.decisionMaker", champion: "recordPage.role.champion", blocker: "recordPage.role.blocker" };
+const ITEM_STATUS: Record<string, TKey> = { open: "recordPage.board.statusOpen", resolved: "recordPage.story.resolved" };
 
 /** A deal factor sends claim ids, not rows: turn its evidence into the same rows the account sends. */
 function itemsFromEvidence(notes: Note[], voicedByName?: (id?: string | null) => string | null): FactorItem[] {
@@ -93,11 +104,12 @@ const Group = ({ label, children }: { label?: string; children: ReactNode }) => 
   </div>
 );
 const ROW = "rounded-lg px-2 py-2 transition-colors duration-fast hover:bg-muted/50";
-const weeksText = (d?: number | null) => (d == null ? null : `${Math.floor(d / 7)} weeks`);
+const weeksText = (d?: number | null) => (d == null ? null : tr("recordPage.health.weeks", { count: Math.floor(d / 7) }));
 
 /** A claim as an inset row: what it says, the words someone used, who and when, open or resolved. */
 function ClaimRow({ item }: { item: FactorItem }) {
-  const meta = [item.speaker, item.said_at ? day(item.said_at) : null, item.status].filter(Boolean);
+  const t = useT();
+  const meta = [item.speaker, item.said_at ? day(item.said_at) : null, item.status && ITEM_STATUS[item.status] ? t(ITEM_STATUS[item.status]) : item.status].filter(Boolean);
   return (
     <li className={ROW}>
       <p className="text-[13px] leading-snug text-foreground [overflow-wrap:anywhere]">{item.content || item.label}</p>
@@ -105,7 +117,7 @@ function ClaimRow({ item }: { item: FactorItem }) {
       {(meta.length > 0 || item.aging) && (
         <p className="mt-1 flex flex-wrap items-center gap-x-1.5 text-[11.5px] text-muted-foreground/55">
           {meta.map((x, i) => <span key={i} className="inline-flex items-center gap-x-1.5">{i > 0 && <span aria-hidden>·</span>}{x}</span>)}
-          {item.aging && <span className="text-warning" title="Said over three weeks ago and not mentioned since">{meta.length ? "· " : ""}aging, {weeksText(item.age_days)}</span>}
+          {item.aging && <span className="text-warning" title={t("recordPage.health.agingTitle")}>{meta.length ? "· " : ""}{t("recordPage.health.aging", { weeks: weeksText(item.age_days) })}</span>}
         </p>
       )}
     </li>
@@ -114,15 +126,17 @@ function ClaimRow({ item }: { item: FactorItem }) {
 
 /** A decision maker as an inset row: who, their role, where they stand, and what was said. */
 function PersonRow({ item }: { item: FactorItem }) {
+  const t = useT();
   const st = DM_STATUS[item.status ?? ""] ?? DM_STATUS.not_contacted;
-  const who = item.name ?? item.title ?? "Unnamed";
-  const sub = [item.name ? item.title : null, DM_ROLE[item.role ?? ""] ?? null].filter(Boolean).join(" · ");
+  const who = item.name ?? item.title ?? t("recordPage.health.unnamed");
+  const role = DM_ROLE[item.role ?? ""];
+  const sub = [item.name ? item.title : null, role ? t(role) : null].filter(Boolean).join(" · ");
   return (
     <li className={ROW}>
       <div className="flex min-w-0 items-baseline gap-2">
-        <span className="min-w-0 truncate text-[13px] text-foreground">{who}{item.unnamed && <span className="text-muted-foreground/55"> (not yet named)</span>}</span>
+        <span className="min-w-0 truncate text-[13px] text-foreground">{who}{item.unnamed && <span className="text-muted-foreground/55"> {t("recordPage.health.notYetNamed")}</span>}</span>
         {sub && <span className="min-w-0 truncate text-[11.5px] text-muted-foreground/55">{sub}</span>}
-        <span className={cn("ml-auto flex-shrink-0 text-[11.5px]", st.tone)}>{st.label}</span>
+        <span className={cn("ml-auto flex-shrink-0 text-[11.5px]", st.tone)}>{t(st.label)}</span>
       </div>
       {item.quote && <p className="mt-1 text-[12.5px] italic leading-snug text-foreground/60 [overflow-wrap:anywhere]">“<SlackText text={String(item.quote)} />”</p>}
       {item.quote && item.said_at && <p className="mt-0.5 text-[11.5px] text-muted-foreground/55">{day(item.said_at)}</p>}
@@ -132,10 +146,11 @@ function PersonRow({ item }: { item: FactorItem }) {
 
 /** Eight weeks of conversations as tiny bars, this week last. */
 function Spark({ weeks }: { weeks: number[] }) {
+  const t = useT();
   const max = Math.max(1, ...weeks);
   const W = 10, G = 4, H = 28;
   return (
-    <svg width={weeks.length * (W + G) - G} height={H} role="img" aria-label={`Conversations per week, last ${weeks.length} weeks: ${weeks.join(", ")}`}>
+    <svg width={weeks.length * (W + G) - G} height={H} role="img" aria-label={t("recordPage.health.sparkAria", { count: weeks.length, values: weeks.join(", ") })}>
       {weeks.map((v, i) => {
         const h = v ? Math.max(3, Math.round((v / max) * H)) : 2;
         return <rect key={i} x={i * (W + G)} y={H - h} width={W} height={h} rx={2}
@@ -146,17 +161,18 @@ function Spark({ weeks }: { weeks: number[] }) {
 }
 
 function EngagementDetail({ detail }: { detail: NonNullable<DealSignal["detail"]> }) {
+  const t = useT();
   const rows: [string, string][] = [
-    ["Last conversation", detail.last_at ? day(detail.last_at) : "None yet"],
-    ["Conversations, last 30 days", String(detail.recent)],
-    ["Previous 30 days", String(detail.prior)],
-    ["Meetings", String(detail.meetings)],
+    [t("recordPage.health.lastConversation"), detail.last_at ? day(detail.last_at) : t("recordPage.health.noneYet")],
+    [t("recordPage.health.conversations30"), String(detail.recent)],
+    [t("recordPage.health.previous30"), String(detail.prior)],
+    [t("recordPage.health.meetings"), String(detail.meetings)],
   ];
   return (
     <div className="space-y-3">
       <div className="px-2">
         <Spark weeks={detail.weeks} />
-        <p className="mt-1.5 text-[11px] text-muted-foreground/50">Conversations per week, last {detail.weeks.length} weeks</p>
+        <p className="mt-1.5 text-[11px] text-muted-foreground/50">{t("recordPage.health.perWeek", { count: detail.weeks.length })}</p>
       </div>
       <ul className="space-y-px">
         {rows.map(([k, v]) => (
@@ -184,6 +200,7 @@ function FactorPanel({ signal, title, evidence, voicedByName }: { signal: DealSi
   const resolved = items.filter(i => i.status === "resolved");
   const grouped = items.some(i => i.status);
   const hasList = !signal.detail;
+  const t = useT();
 
   return (
     <div className="flex min-h-0 flex-col">
@@ -193,24 +210,24 @@ function FactorPanel({ signal, title, evidence, voicedByName }: { signal: DealSi
           {sentence(signal.label)}{verdict && <><span className="px-1.5 text-muted-foreground/40">·</span><span className="font-normal text-foreground/80">{verdict}</span></>}
         </SheetTitle>
         <SheetDescription className={why ? "mt-1 text-[12.5px] leading-snug text-muted-foreground/70" : "sr-only"}>
-          {why ?? `${sentence(signal.label)}: what it counted and what would improve it`}
+          {why ?? t("recordPage.health.factorDescription", { factor: sentence(signal.label) })}
         </SheetDescription>
       </div>
       <div className="space-y-5 px-3 pb-6">
         {signal.detail && <EngagementDetail detail={signal.detail} />}
         {hasList && (items.length === 0
-          ? <p className="px-2 text-[12.5px] text-muted-foreground/55">Nothing on record</p>
+          ? <p className="px-2 text-[12.5px] text-muted-foreground/55">{t("recordPage.health.nothingOnRecord")}</p>
           : isPeople
             ? <Group>{items.map(i => <PersonRow key={i.key ?? i.id ?? i.name ?? i.title} item={i} />)}</Group>
             : grouped
               ? <>
-                  {open.length > 0 && <Group label="Open">{open.map(i => <ClaimRow key={i.id} item={i} />)}</Group>}
-                  {resolved.length > 0 && <Group label="Resolved">{resolved.map(i => <ClaimRow key={i.id} item={i} />)}</Group>}
+                  {open.length > 0 && <Group label={t("recordPage.board.statusOpen")}>{open.map(i => <ClaimRow key={i.id} item={i} />)}</Group>}
+                  {resolved.length > 0 && <Group label={t("recordPage.story.resolved")}>{resolved.map(i => <ClaimRow key={i.id} item={i} />)}</Group>}
                 </>
               : <Group>{items.map(i => <ClaimRow key={i.id} item={i} />)}</Group>)}
         {signal.improve && (
           <div className="px-2">
-            <p className="text-[11px] text-muted-foreground/50">What would improve it</p>
+            <p className="text-[11px] text-muted-foreground/50">{t("recordPage.health.whatWouldImprove")}</p>
             <p className="mt-1 text-[13px] leading-snug text-foreground">{signal.improve}</p>
           </div>
         )}
@@ -219,7 +236,7 @@ function FactorPanel({ signal, title, evidence, voicedByName }: { signal: DealSi
   );
 }
 
-export function DealHealthCard({ health, notes, voicedByName, updatedAt, picker, loading = false, title = "Deal health", pillTitle }: {
+export function DealHealthCard({ health, notes, voicedByName, updatedAt, picker, loading = false, title: titleProp, pillTitle }: {
   health: DealHealth | null;
   /** "Deal health" on a deal; the account page draws its account health with the same card. */
   title?: string;
@@ -236,6 +253,8 @@ export function DealHealthCard({ health, notes, voicedByName, updatedAt, picker,
   // while it slides out.
   const [picked, setPicked] = useState<string | null>(null);
   const [panelOpen, setPanelOpen] = useState(false);
+  const t = useT();
+  const title = titleProp ?? t("recordPage.health.dealHealth");
   const byId = useMemo(() => new Map(notes.map(n => [n.id, n])), [notes]);
   const score = health?.score ?? null;
   const smart = health?.smart ?? [];
@@ -251,8 +270,8 @@ export function DealHealthCard({ health, notes, voicedByName, updatedAt, picker,
         <H3>{title}</H3>
         {picker}
         <span className="flex-1" />
-        {updatedAt && <span className="text-[12px] text-muted-foreground/60">Updated {fmtWhen(updatedAt)}</span>}
-        {loading ? <span className="text-[12px] text-muted-foreground/60">Loading…</span> : <HealthPill score={score} band={health?.band} title={pillTitle} />}
+        {updatedAt && <span className="text-[12px] text-muted-foreground/60">{t("recordPage.health.updated", { when: fmtWhen(updatedAt) })}</span>}
+        {loading ? <span className="text-[12px] text-muted-foreground/60">{t("common.loading")}</span> : <HealthPill score={score} band={health?.band} title={pillTitle} />}
       </div>
 
       {score != null && !loading && (
@@ -296,16 +315,16 @@ export function DealHealthCard({ health, notes, voicedByName, updatedAt, picker,
       )}
 
       {!loading && !smart.length && !numeric.length && (
-        <ListEmpty>Not enough on this record yet to read its health.</ListEmpty>
+        <ListEmpty>{t("recordPage.health.notEnoughOnRecord")}</ListEmpty>
       )}
     </ListCard>
   );
 }
 
-const Q_STATUS: Record<string, { level: string; tone: DealSignal["tone"]; bars: number }> = {
-  confirmed: { level: "Confirmed", tone: "good", bars: 3 },
-  partial: { level: "Partial", tone: "warn", bars: 2 },
-  unknown: { level: "Unknown", tone: "unknown", bars: 0 },
+const Q_STATUS: Record<string, { level: TKey; tone: DealSignal["tone"]; bars: number }> = {
+  confirmed: { level: "recordPage.health.confirmed", tone: "good", bars: 3 },
+  partial: { level: "recordPage.health.partial", tone: "warn", bars: 2 },
+  unknown: { level: "common.unknown", tone: "unknown", bars: 0 },
 };
 
 /**
@@ -320,27 +339,29 @@ export function QualificationCard({ qualification, notes, voicedByName }: {
 }) {
   const [picked, setPicked] = useState<string | null>(null);
   const [panelOpen, setPanelOpen] = useState(false);
+  const t = useT();
   const byId = useMemo(() => new Map(notes.map(n => [n.id, n])), [notes]);
   if (!qualification?.items?.length) return null;
   const items = qualification.items;
   // A letter as a factor, so the panel is the one Deal health opens.
   const asSignal = (i: (typeof items)[number]): DealSignal => {
     const st = Q_STATUS[i.status] ?? Q_STATUS.unknown;
-    return { key: i.key, label: i.label, level: st.level, tone: st.tone, reason: i.reason, evidence: i.evidence, improve: i.ask,
+    return { key: i.key, label: i.label, level: t(st.level), tone: st.tone, reason: i.reason, evidence: i.evidence, improve: i.ask,
       meter: { bars: st.bars, color: TONE_COLOR[st.tone] } };
   };
   const sel = items.find(i => i.key === picked) ?? null;
   const evidence = sel ? sel.evidence.map(id => byId.get(id)).filter((n): n is Note => !!n) : [];
   const asks = items.filter(i => i.status === "unknown" && i.ask).slice(0, 3);
-  const summary = `${qualification.confirmed} of ${qualification.total} confirmed${qualification.partial ? `, ${qualification.partial} partial` : ""}`;
+  const summary = t("recordPage.health.qualSummary", { confirmed: qualification.confirmed, total: qualification.total })
+    + (qualification.partial ? t("recordPage.health.qualPartial", { partial: qualification.partial }) : "");
   return (
     <ListCard className="min-w-0">
       <div className="flex min-h-8 min-w-0 flex-wrap items-center gap-2 px-2 pb-1 pt-0.5">
-        <H3>Qualification</H3>
+        <H3>{t("recordPage.health.qualification")}</H3>
         <span className="text-[12px] text-muted-foreground/60">{qualification.label}</span>
         <span className="flex-1" />
         <span className={cn("text-[12px] tabular-nums", qualification.confirmed >= 6 ? "text-positive" : qualification.confirmed >= 4 ? "text-foreground/80" : "text-warning")}
-          title="Letters a fact on the record answers. Partial means something points at it but it is not settled.">{summary}</span>
+          title={t("recordPage.health.qualTitle")}>{summary}</span>
       </div>
       <div className="grid grid-cols-2 gap-0.5 md:grid-cols-4">
         {items.map(i => {
@@ -358,7 +379,7 @@ export function QualificationCard({ qualification, notes, voicedByName }: {
       </div>
       {asks.length > 0 && (
         <div className="mt-1 px-2 pb-1 pt-2">
-          <p className="text-[11px] text-muted-foreground/50">Ask next</p>
+          <p className="text-[11px] text-muted-foreground/50">{t("recordPage.health.askNext")}</p>
           <ul className="mt-1 space-y-1">
             {asks.map(i => <li key={i.key} className="text-[13px] leading-snug text-foreground/85">{i.ask}</li>)}
           </ul>
@@ -366,7 +387,7 @@ export function QualificationCard({ qualification, notes, voicedByName }: {
       )}
       <Sheet open={panelOpen && !!sel} onOpenChange={setPanelOpen}>
         <SheetContent side="right" className="w-full gap-0 overflow-y-auto border-border/50 p-0 sm:max-w-[420px]">
-          {sel && <FactorPanel signal={asSignal(sel)} title="Qualification" evidence={evidence} voicedByName={voicedByName} />}
+          {sel && <FactorPanel signal={asSignal(sel)} title={t("recordPage.health.qualification")} evidence={evidence} voicedByName={voicedByName} />}
         </SheetContent>
       </Sheet>
     </ListCard>
@@ -375,9 +396,10 @@ export function QualificationCard({ qualification, notes, voicedByName }: {
 
 /** Whose health the card reads: the account's, or one of its open deals'. A quiet select. */
 export function HealthPicker({ options, value, onChange }: { options: { id: string; name: string }[]; value: string; onChange: (id: string) => void }) {
+  const t = useT();
   return (
     <span className="relative inline-flex min-w-0 max-w-[220px]">
-      <select value={value} onChange={e => onChange(e.target.value)} aria-label="Whose health"
+      <select value={value} onChange={e => onChange(e.target.value)} aria-label={t("recordPage.health.whoseHealth")}
         className="h-6 min-w-0 cursor-pointer appearance-none truncate rounded-md bg-transparent pl-1.5 pr-5 text-[12px] text-muted-foreground/80 outline-none transition-colors duration-fast hover:bg-hover focus-visible:bg-hover">
         {options.map(o => <option key={o.id} value={o.id}>{o.name}</option>)}
       </select>

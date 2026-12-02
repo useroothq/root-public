@@ -44,7 +44,7 @@ showed "Could not load the activity" while the 7-day numbers it already had stay
 `api_request_log` (supabase/migrations/2026_10_03_api_request_log.sql): one row per API-key call,
 written by `verifyApiKey` through `apps/api/src/lib/apiRequestLog.mjs` after the response has gone
 out. A browser (session) call is never logged. An MCP tool call reaches the API as one or more
-`/v2` calls carrying `X-Nous-Client: mcp` and `X-Nous-Tool: <tool>`, so one tool call can be more
+`/v2` calls carrying `X-Root-Client: mcp` and `X-Root-Tool: <tool>`, so one tool call can be more
 than one row. The MCP session handshake (initialize, tools/list) and the OAuth token check never
 reach `/v2` and are not counted. Rows are kept 90 days (`apiRequestLogRetention` in the worker).
 
@@ -63,9 +63,9 @@ page says the summary needs a database update; the activity list works without i
 
 ## Known gap: older stdio MCP packages
 
-`@opennous/mcp` on npm is 0.75.0 (2026-09-25). It sends `X-Nous-Client: mcp` but not the tool name
+`@useroothq/mcp` on npm is 0.75.0 (2026-09-25). It sends `X-Root-Client: mcp` but not the tool name
 or the client name, which arrived in the repo on 2026-10-03. Calls from it show the `/v2` route
-instead of the tool, and the client as `node`. Hosted MCP (`mcp.opennous.cloud`) is current. A new
+instead of the tool, and the client as `node`. Hosted MCP (`mcp.useroothq.com`) is current. A new
 npm release of `apps/mcp` fixes it for stdio users.
 
 ## Preview

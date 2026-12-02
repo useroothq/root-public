@@ -69,6 +69,7 @@ export const EVENT_CATALOG: { group: string; items: EventDef[] }[] = [
       { id: "signal.product_qualified", label: "Product-qualified", description: "3 or more people at the account now use the product (PostHog).", icon: Radio, logo: null },
       { id: "signal.seats_growing", label: "Seats growing", description: "More people at the account use the product than last month (PostHog).", icon: Radio, logo: null },
       { id: "signal.account_activated", label: "Account activated", description: "The account has used every key part of the product (PostHog).", icon: Radio, logo: null },
+      { id: "signal.market_mention", label: "Mentioned outside", description: "A monitor found the account named in a post outside, on Reddit for one.", icon: Radio, logo: null },
       { id: "signal.stakeholder_identified", label: "Stakeholder identified", description: "A buying role was named: champion, economic buyer, decision maker or blocker.", icon: Radio, logo: null },
       { id: "signal.stakeholder_joined", label: "Stakeholder joined", description: "Someone new joined the account's team.", icon: Radio, logo: null },
       { id: "signal.competitor_mentioned", label: "Competitor mentioned", description: "A competitor came up, and in what stance.", icon: Radio, logo: null },

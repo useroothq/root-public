@@ -2,7 +2,7 @@
 
 The context graph decides *what is true*. This document is about the layer above it: deciding **what an agent should read before it acts**, and in what shape.
 
-That is not the same problem. A graph that holds everything is correct; a payload that hands an agent everything is a mistake. Retrieval is not the hard part any more — judgement about relevance is. This doc covers the three mechanisms Nous uses to get the right context to the right question, where they live, and what is still missing.
+That is not the same problem. A graph that holds everything is correct; a payload that hands an agent everything is a mistake. Retrieval is not the hard part any more — judgement about relevance is. This doc covers the three mechanisms Root uses to get the right context to the right question, where they live, and what is still missing.
 
 It points at the code. The ranking and compression live in [`packages/core/src/evidence.ts`](../packages/core/src/evidence.ts) so every surface shares them; semantic search lives in [`packages/core/src/db/search.ts`](../packages/core/src/db/search.ts); the intent recipes live in [`packages/core/src/context.ts`](../packages/core/src/context.ts).
 

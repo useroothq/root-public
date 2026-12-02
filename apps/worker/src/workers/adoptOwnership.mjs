@@ -9,7 +9,7 @@
 // Cheap when there is nothing to do: one query per member per address, matching on an indexed
 // equality, and nothing is written unless a row has no owner at all.
 
-import { getSupabaseClient, adoptCrmOwnership } from '@nous/core';
+import { getSupabaseClient, adoptCrmOwnership } from '@useroothq/core';
 
 export async function runAdoptOwnership() {
   const supabase = getSupabaseClient();

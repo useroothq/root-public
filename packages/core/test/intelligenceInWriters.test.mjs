@@ -3,7 +3,7 @@
 // it, never leak its ids into what they write, and the run's log line says which points they were
 // shown. The follow-up cards' prompt builder takes it the same way.
 //
-// Run: pnpm --filter @nous/core build && node --test packages/core/test/intelligenceInWriters.test.mjs
+// Run: pnpm --filter @useroothq/core build && node --test packages/core/test/intelligenceInWriters.test.mjs
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

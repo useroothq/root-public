@@ -11,7 +11,7 @@
 // record), not a judgment about the buyer. Saying which inputs were missing turns a dead-end
 // number into a worklist.
 
-import { listSignals } from '@nous/core';
+import { listSignals } from '@useroothq/core';
 
 /** ICP lives on PEOPLE. For a company, the best-scoring person represents the account. */
 async function resolveScoredEntity(supabase, workspaceId, entityId) {

@@ -3,7 +3,7 @@
 // noise, sign constraints that outrank a small sample, and a deterministic fit. Applying the model
 // is public: test/winModel.test.mjs.
 //
-// Run: pnpm --filter @nous/core build && node --test packages/core/test/winModelFit.test.mjs
+// Run: pnpm --filter @useroothq/core build && node --test packages/core/test/winModelFit.test.mjs
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

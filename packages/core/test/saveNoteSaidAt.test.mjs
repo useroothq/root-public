@@ -2,7 +2,7 @@
 // Before: valid_from was write time, so a backfill dated a June call today; freshness was the
 // literal 'fresh' forever and decays_at was never written.
 //
-// Run: pnpm --filter @nous/core build && node --test packages/core/test/saveNoteSaidAt.test.mjs
+// Run: pnpm --filter @useroothq/core build && node --test packages/core/test/saveNoteSaidAt.test.mjs
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

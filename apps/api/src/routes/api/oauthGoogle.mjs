@@ -27,7 +27,7 @@
 import { Router } from 'express';
 import crypto from 'crypto';
 import rateLimit from 'express-rate-limit';
-import { getSupabaseClient } from '@nous/core';
+import { getSupabaseClient } from '@useroothq/core';
 import { verifySupabaseAuth } from '../../middleware/supabaseAuth.mjs';
 import { maskEmail } from '../../lib/redact.mjs';
 import { auditLog } from '../../lib/audit.mjs';
@@ -64,6 +64,7 @@ oauthGoogleRouter.get('/:product/authorize', verifySupabaseAuth, async (req, res
   if (!provider) return res.status(404).json({ error: 'unknown_product' });
   const workspaceId = req.workspaceId;
   if (!workspaceId) return res.status(400).json({ error: 'workspace_id_required' });
+  if (req.workspaceRole === 'viewer') return res.status(403).json({ error: 'viewer_read_only' });
 
   const mode = await connectMode(getSupabaseClient(), workspaceId);
   if (mode !== 'native') {
@@ -120,7 +121,7 @@ export function handoffPage({ code, provider, appOrigin, nonce }) {
     try {
       fetch('discard', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: d.code }), keepalive: true, credentials: 'omit' });
     } catch (e) {}
-    say('This sign-in could not be finished here, so it was cancelled. Start the connection again from OpenNous.');
+    say('This sign-in could not be finished here, so it was cancelled. Start the connection again from Root.');
   }
   window.addEventListener('message', function (e) {
     if (e.origin !== d.appOrigin || !e.data || e.data.type !== 'google-oauth-ack' || e.data.code !== d.code) return;
@@ -139,7 +140,7 @@ export function handoffPage({ code, provider, appOrigin, nonce }) {
 const COMPLETE_ERRORS = {
   invalid_completion: [400, 'This sign-in expired or was already used. Start the connection again.'],
   not_your_connection: [403, 'This sign-in was started by a different member or workspace.'],
-  scope_not_granted: [400, 'Google did not grant the access OpenNous needs. Connect again and leave the read permission ticked.'],
+  scope_not_granted: [400, 'Google did not grant the access Root needs. Connect again and leave the read permission ticked.'],
   connected_by_another_member: [409, 'This Google account is already connected by another member of the workspace.'],
 };
 
@@ -186,7 +187,7 @@ export async function completeGoogleConnection({
  */
 async function startIngest({ supabase, connection, provider, userId }) {
   if (process.env.WORKER_SECRET) {
-    const base = (process.env.NOUS_WORKER_URL || workerBaseUrl()).replace(/\/+$/, '');
+    const base = (process.env.ROOT_WORKER_URL || workerBaseUrl()).replace(/\/+$/, '');
     fetch(`${base}/internal/google/backfill`, {
       method: 'POST',
       headers: { 'x-worker-secret': process.env.WORKER_SECRET, 'content-type': 'application/json' },

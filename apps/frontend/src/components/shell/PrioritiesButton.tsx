@@ -23,6 +23,7 @@ import { useDecidedDrafts, usePendingDrafts } from "@/components/priorities/draf
 import { automationsFetch } from "@/lib/automations";
 import { approvalWhat, type Approval } from "@/components/AutomationApprovals";
 import { cloud, type ItemChip } from "@/lib/cloud";
+import { useT } from "@/i18n";
 
 const noChip = (): ItemChip | null => null;
 
@@ -92,11 +93,12 @@ export function PrioritiesButton() {
   // On the Workspace plan Priorities is a page, the sidebar's Inbox (GET-945): the button opens it,
   // and "Review" on a test run opens it on that run.
   const navigate = useNavigate();
+  const t = useT();
   const { count } = usePriorities({ open: false });
   useEffect(() => {
     const go = (e: Event) => {
       const runId = (e as CustomEvent<{ runId?: string | null } | undefined>).detail?.runId ?? null;
-      navigate(runId ? `/inbox?item=${encodeURIComponent(`run:${runId}`)}` : "/inbox");
+      navigate(runId ? `/priorities?item=${encodeURIComponent(`run:${runId}`)}` : "/priorities");
     };
     window.addEventListener(OPEN_PRIORITIES, go);
     return () => window.removeEventListener(OPEN_PRIORITIES, go);
@@ -106,8 +108,8 @@ export function PrioritiesButton() {
       <TooltipTrigger asChild>
         <button
           type="button"
-          onClick={() => navigate("/inbox")}
-          aria-label={count ? `Inbox, ${count}` : "Inbox"}
+          onClick={() => navigate("/priorities")}
+          aria-label={count ? t("shell.inboxCount", { count }) : t("shell.pages.inbox")}
           className={cn(
             "inline-flex h-7 items-center justify-center gap-1.5 rounded-lg border border-border/70 bg-card text-muted-foreground/70 transition-colors duration-fast hover:bg-hover hover:text-foreground",
             count > 0 ? "pl-2 pr-2.5" : "w-7",
@@ -118,7 +120,7 @@ export function PrioritiesButton() {
           {count > 0 && <span className="text-[12.5px] tabular-nums text-foreground">{count}</span>}
         </button>
       </TooltipTrigger>
-      <TooltipContent>Inbox</TooltipContent>
+      <TooltipContent>{t("shell.pages.inbox")}</TooltipContent>
     </Tooltip>
   );
 }

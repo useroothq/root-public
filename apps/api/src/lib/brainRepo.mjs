@@ -1,0 +1,328 @@
+// The GTM Brain in the workspace's git repo (GET-1415): brain/ syncs both ways as files.
+//
+// When the workspace has a repo connected (Settings > Knowledge, lib/contextRepo.mjs), every shared
+// brain file lives in it at its own path (brain/competitors/attio.md), folders and all:
+//   - app → repo: every brain write is one commit (core brain/sync.mjs announces it; registerBrainRepoSync
+//     listens). The message names what changed and the evidence behind it ("competitors/attio.md: +2
+//     lines from 3 calls (Acme, 4 Nov; Brightwell, 6 Nov) · accepted by Bennet"); the author is who did
+//     it, the committer is Root. A write this process did not see (the worker's) goes with the next
+//     read of the repo: every brain file changed since its last sync is pushed then.
+//   - repo → app: an edit in the repo becomes a new version of the file, by the commit's author with
+//     the commit message as its note; a new .md under brain/ becomes a new brain file.
+//   - both changed since the last sync: nothing is lost. The repo's text becomes a suggested update to
+//     the file (a diff a person accepts or dismisses), and the brain's text goes to the repo.
+// A member's own file (brain/people/<name>.md) never goes to the repo and is never read from it. A file
+// the flat sync already keeps (the About us file, with its own place in the repo) stays with it. With
+// no repo connected nothing here runs.
+import { gtmBrain } from '@useroothq/core';
+import { loadContextRepo, tokenOf, putPath, readPath, deletePath, lastCommit, authorFor, syncable, ROOT } from './contextRepo.mjs';
+import { fetchBlob } from './personalGithub.mjs';
+import { brainWriters } from './gtmBrain.mjs';
+
+const BRAIN_COLS = 'id, workspace_id, title, kind, body, path, folder, visibility, document_id, created_by, updated_by, updated_at, repo_path, git_sha, repo_synced_at';
+const MAX_PULL = 300;
+const now = () => new Date().toISOString();
+
+/**
+ * Does this brain file sync as a file under brain/? Shared, its own text, not personal, not the flat
+ * sync's. A repo path elsewhere under brain/ is a move still to push (GET-1416). Pure.
+ */
+export function brainSyncable(f) {
+  return !!f && typeof f.path === 'string' && f.path.startsWith('brain/') && !gtmBrain.isPersonalPath(f.path)
+    && f.visibility === 'workspace' && !f.document_id && !syncable(f) && (!f.repo_path || f.repo_path === f.path || brainRepoPath(f.repo_path));
+}
+/** Is the file archived (taken out of the brain, or merged into another file)? Pure. */
+const archived = (f) => gtmBrain.parseFile(f?.body ?? '').meta?.status === 'archived';
+
+/** A repo path the brain may read: an .md under brain/, already normal, not a member's own. Pure. */
+export const brainRepoPath = (p) => typeof p === 'string' && /^brain\/.+\.md$/i.test(p) && gtmBrain.normPath(p) === p && !gtmBrain.isPersonalPath(p);
+
+/** Who a commit names as its author for a brain write: the person, else Root. */
+async function authorOfActor(sb, actor) {
+  if (actor?.kind === 'person' && actor.userId) return (await authorFor(sb, { kind: 'person', userId: actor.userId })) ?? ROOT;
+  return ROOT;
+}
+
+/** The actor with a name, for the message: a person's (or their agent's) name from users. */
+async function named(sb, actor = {}) {
+  if (actor.name || !actor.userId) return actor;
+  const { data: u } = await sb.from('users').select('name, email').eq('id', actor.userId).maybeSingle();
+  return { ...actor, name: u?.name || String(u?.email ?? '').split('@')[0] || null };
+}
+
+/**
+ * The repo's text, kept: a suggested update to the file, so a person sees both and picks. Nothing in
+ * the brain changes until they do.
+ */
+async function keepRepoText(sb, ws, file, text, commit) {
+  const who = commit?.author?.name ? ` by ${commit.author.name}` : '';
+  return gtmBrain.propose(sb, ws, {
+    path: file.path, replace: text,
+    evidence: { sources: [{ title: `Repo commit${commit?.sha ? ` ${String(commit.sha).slice(0, 7)}` : ''}: ${commit?.message || 'edited in the repo'}${who}` }] },
+  }, { kind: 'agent', userId: null, name: commit?.author?.name ?? null }, {
+    origin: 'repo', requireEvidence: false,
+    reason: `Edited in the repo${who} while the brain changed too: both are kept, pick one`,
+  }).catch(e => { console.warn('[brain-repo] repo text not kept as a suggestion:', file.path, e?.message ?? e); return null; });
+}
+
+/**
+ * What the brain folder of a repo holds (GET-1543): 'empty' (nothing under brain/), 'brain' (a Brain
+ * already, it has brain/BRAIN.md) or 'other' (files we did not write). Pure.
+ */
+export function brainFolderState(tree) {
+  const files = (tree ?? []).filter(t => t?.type === 'blob' && String(t.path ?? '').startsWith('brain/'));
+  if (!files.length) return 'empty';
+  return files.some(t => t.path === 'brain/BRAIN.md') ? 'brain' : 'other';
+}
+
+/** How a suggestion made at connect says so: the start of its reason (GET-1543). */
+const AT_CONNECT = 'Was in the repo when it was connected';
+/** The repo blob a suggestion from connect holds, from its source link's #blob= (newest first). Pure. */
+export function suggestedSha(evidence) {
+  for (const s of evidence?.sources ?? []) { const m = /#blob=([\w-]+)$/i.exec(String(s?.url ?? '')); if (m) return m[1]; }
+  return null;
+}
+
+/** A file only the repo has, there before it was connected: a suggested new file, by the commit's
+ *  author, its source the file on GitHub (with the blob it holds, so a later repo edit refreshes it). */
+async function suggestRepoFile(sb, ws, cfg, t, text, commit) {
+  const who = commit?.author?.name ? ` by ${commit.author.name}` : '';
+  const url = `https://github.com/${cfg.github_repo}/blob/${encodeURIComponent(cfg.github_branch || 'main')}/${t.path.split('/').map(encodeURIComponent).join('/')}#blob=${t.sha}`;
+  return gtmBrain.propose(sb, ws, {
+    path: t.path, replace: text,
+    evidence: { sources: [{ url, title: `In the repo${commit?.sha ? ` (${String(commit.sha).slice(0, 7)})` : ''}: ${commit?.message || 'existing file'}${who}` }] },
+  }, { kind: 'agent', userId: null, name: commit?.author?.name ?? null }, {
+    origin: 'repo', requireEvidence: false, match: false,
+    reason: `${AT_CONNECT}${who}. Add it to the Brain, or leave it out`,
+  }).then(r => !!r?.proposal, (e) => { console.warn('[brain-repo] repo file not suggested:', path, e?.message ?? e); return false; });
+}
+
+/**
+ * Commit one brain file. `message` names the change; `author` who made it. When the repo moved under
+ * us, its text is kept as a suggestion first. -> { status: 'pushed' | 'skipped' | 'failed' }
+ */
+export async function pushBrainFile(sb, ws, fileId, { message, author = ROOT, cfg = null } = {}) {
+  try {
+    const repo = cfg ?? await loadContextRepo(sb, ws);
+    if (!repo?.auto_sync) return { status: 'skipped' };
+    const { data: file } = await sb.from('workspace_context_files').select(BRAIN_COLS).eq('workspace_id', ws).eq('id', fileId).maybeSingle();
+    if (!brainSyncable(file)) return { status: 'skipped' };
+    const token = tokenOf(repo);
+    if (!token) throw new Error('The repo token cannot be read. Connect the repo again.');
+    const msg = String(message || `${file.path.replace(/^brain\//, '')}: updated · by Root`).slice(0, 250);
+    // Archived (removed, or merged into another file by the layout move, GET-1416): out of the branch.
+    if (archived(file)) {
+      if (file.repo_path) await deletePath(token, repo, file.repo_path, { message: msg, author, sha: file.git_sha });
+      await sb.from('workspace_context_files').update({ repo_path: null, git_sha: null, repo_synced_at: now() }).eq('workspace_id', ws).eq('id', file.id);
+      return { status: 'removed', path: file.repo_path ?? file.path };
+    }
+    // Moved (a rename, the layout move): the new path is written, then the old one goes, so git reads a move.
+    const movedFrom = file.repo_path && file.repo_path !== file.path ? file.repo_path : null;
+    if (movedFrom) file.git_sha = (await readPath(token, repo, file.path))?.sha ?? null;
+    let sha;
+    try {
+      sha = await putPath(token, repo, file.path, file.body ?? '', { message: msg, author, sha: file.git_sha });
+    } catch (e) {
+      if (e.code !== 'stale') throw e;
+      const theirs = await readPath(token, repo, file.path);
+      if (theirs && theirs.text !== (file.body ?? '')) await keepRepoText(sb, ws, file, theirs.text, await lastCommit(token, repo, file.path));
+      sha = await putPath(token, repo, file.path, file.body ?? '', { message: msg, author, sha: theirs?.sha ?? null });
+    }
+    if (movedFrom) await deletePath(token, repo, movedFrom, { message: msg, author }).catch(e => console.warn('[brain-repo] old path not removed:', movedFrom, e?.message ?? e));
+    await sb.from('workspace_context_files').update({ repo_path: file.path, git_sha: sha, repo_synced_at: now() }).eq('workspace_id', ws).eq('id', file.id);
+    await sb.from('workspace_context_repos').update({ sync_status: 'ok', last_error: null, last_synced_at: now(), last_synced_via: 'push', updated_at: now() }).eq('workspace_id', ws);
+    return { status: 'pushed', path: file.path, sha, ...(movedFrom ? { moved_from: movedFrom } : {}) };
+  } catch (e) {
+    console.warn('[brain-repo] push failed:', e?.message ?? e);
+    await sb.from('workspace_context_repos').update({ sync_status: 'error', last_error: String(e?.message ?? e).slice(0, 300), updated_at: now() }).eq('workspace_id', ws).then(() => {}, () => {});
+    return { status: 'failed', error: String(e?.message ?? e) };
+  }
+}
+
+/** A brain write, as one commit: the message from what changed and the evidence. Skips writes read from the repo. */
+export async function pushBrainWrite(sb, ws, ev) {
+  if (!ev?.file?.id || ev.actor?.kind === 'repo') return { status: 'skipped' };
+  const cfg = await loadContextRepo(sb, ws).catch(() => null);
+  if (!cfg?.auto_sync) return { status: 'skipped' };
+  const actor = await named(sb, ev.actor);
+  const message = gtmBrain.brainCommitMessage({ path: ev.path, before: ev.before, after: ev.after, evidence: ev.evidence, actor, note: ev.note, accepted: ev.accepted });
+  return pushBrainFile(sb, ws, ev.file.id, { message, author: await authorOfActor(sb, actor), cfg });
+}
+
+// One workspace's commits in the order its writes happened, off the request's path.
+const queues = new Map();
+/** Wait until every commit queued for the workspace is done (tests, shutdown). */
+export const brainSyncIdle = (ws) => queues.get(ws) ?? Promise.resolve();
+
+/** Listen to brain writes in this process (the API, at boot): each becomes a commit when a repo is connected. */
+export function registerBrainRepoSync(sbOf = null) {
+  return gtmBrain.onBrainWrite((db, ws, ev) => {
+    if (ev?.actor?.kind === 'repo') return;
+    const sb = sbOf ? sbOf() : db;
+    const next = (queues.get(ws) ?? Promise.resolve()).then(() => pushBrainWrite(sb, ws, ev)).catch(e => console.warn('[brain-repo] commit failed:', e?.message ?? e));
+    queues.set(ws, next);
+    next.then(() => { if (queues.get(ws) === next) queues.delete(ws); });
+  });
+}
+
+/** The message for a file pushed on catch-up: its newest version's note, by whoever wrote it. */
+async function catchUpMessage(sb, ws, file) {
+  const { data: vers } = await sb.from('workspace_context_file_versions').select('body, changelog, author_kind, author_user_id, author_name, created_at')
+    .eq('workspace_id', ws).eq('file_id', file.id).order('created_at', { ascending: false }).limit(2);
+  const [last, prev] = vers ?? [];
+  const actor = await named(sb, last?.author_kind === 'person' ? { kind: 'person', userId: last.author_user_id, name: last.author_name ?? null } : { kind: 'system' });
+  return {
+    message: gtmBrain.brainCommitMessage({ path: file.path, before: file.repo_synced_at ? prev?.body ?? '' : '', after: file.body ?? '', actor, note: last?.changelog ?? null }),
+    author: await authorOfActor(sb, actor),
+  };
+}
+
+/**
+ * Files the repo deleted (GET-1661). A synced file whose path is gone from the branch is archived in the
+ * brain (kept with its versions, so it can come back), by the repo, so nothing is pushed for it. When the
+ * brain changed the file since its last sync, the brain's text wins and goes back to the repo. The fixed
+ * files (BRAIN.md, the company file, the ICP) cannot be archived: they go back to the repo. Nothing is
+ * archived when the tree may be incomplete (GitHub cut it short) or when most of the brain vanished at
+ * once (a wrong branch, a wiped folder): those files go back to the repo instead.
+ */
+async function applyRepoDeletions(sb, cfg, tree, out) {
+  const ws = cfg.workspace_id;
+  const inRepo = new Set((tree ?? []).filter(t => t.type === 'blob').map(t => t.path));
+  const { data: rows } = await sb.from('workspace_context_files').select(BRAIN_COLS).eq('workspace_id', ws).like('path', 'brain/%');
+  const synced = (rows ?? []).filter(f => brainSyncable(f) && f.git_sha && f.repo_path === f.path && !archived(f));
+  const gone = synced.filter(f => !inRepo.has(f.path));
+  if (!gone.length) return;
+  const restoreAll = tree?.truncated || (gone.length > 20 && gone.length * 2 > synced.length);
+  if (restoreAll) console.warn('[brain-repo] not archiving', gone.length, 'files missing from', cfg.github_repo, tree?.truncated ? '(tree cut short)' : '(most of the brain at once)');
+  const writers = brainWriters(sb, ws);
+  for (const f of gone) {
+    const appChanged = !f.repo_synced_at || String(f.updated_at ?? '') > String(f.repo_synced_at);
+    if (!restoreAll && !appChanged) {
+      try {
+        const c = await lastCommit(tokenOf(cfg), cfg, f.path).catch(() => null);
+        await gtmBrain.archiveFile(sb, ws, f.path, { kind: 'repo', userId: null, name: c?.author?.name ?? null }, { writers });
+        await sb.from('workspace_context_files').update({ repo_path: null, git_sha: null, repo_synced_at: now() }).eq('workspace_id', ws).eq('id', f.id);
+        out.removed++;
+        continue;
+      } catch (e) {
+        if (e?.message !== 'fixed_file' && e?.code !== 'fixed_file') console.warn('[brain-repo] not archived after a repo delete:', f.path, e?.message ?? e);
+      }
+    }
+    // Back to the repo: the next push writes it as a new file.
+    await sb.from('workspace_context_files').update({ git_sha: null, repo_synced_at: null }).eq('workspace_id', ws).eq('id', f.id);
+    out.restored++;
+  }
+}
+
+/**
+ * Every brain file the repo has not seen as it is now, committed (GET-1661): a write another process
+ * made (the worker's), or a push that failed. `settleMs` leaves a file written that recently to the API's
+ * own queue, so the two do not commit the same write at once. -> how many were pushed.
+ */
+export async function pushPendingBrainFiles(sb, cfg, { settleMs = 0, at = Date.now() } = {}) {
+  const ws = cfg.workspace_id;
+  const { data: fresh } = await sb.from('workspace_context_files').select(BRAIN_COLS).eq('workspace_id', ws).like('path', 'brain/%');
+  let pushed = 0;
+  for (const f of (fresh ?? []).filter(brainSyncable)) {
+    if (f.repo_synced_at && String(f.updated_at ?? '') <= String(f.repo_synced_at)) continue;
+    if (settleMs && f.updated_at && at - Date.parse(f.updated_at) < settleMs) continue;
+    const { message, author } = await catchUpMessage(sb, ws, f);
+    if ((await pushBrainFile(sb, ws, f.id, { message, author, cfg })).status === 'pushed') pushed++;
+  }
+  return pushed;
+}
+
+/** The pending-push pass for every connected repo (the worker, every 5 minutes, GET-1661). */
+export async function pushPendingBrainRepos(sb, { at = Date.now() } = {}) {
+  const { data, error } = await sb.from('workspace_context_repos').select('*').eq('auto_sync', true);
+  if (error) return { repos: 0, pushed: 0 };
+  let pushed = 0;
+  for (const cfg of data ?? []) {
+    try { pushed += await pushPendingBrainFiles(sb, cfg, { settleMs: 60_000, at }); }
+    catch (e) { console.warn('[brain-repo] pending push failed:', cfg.github_repo, e?.message ?? e); }
+  }
+  return { repos: (data ?? []).length, pushed };
+}
+
+/**
+ * Both ways, once (the flat sync's pull calls it with the tree it read): the repo's brain/ files into
+ * the brain, then every brain file changed since its last sync out to the repo.
+ *
+ * `first` (the sync right after connecting, GET-1543): a file only the repo has is not filed into the
+ * brain but suggested, for a person to accept or dismiss; once a person has decided on a repo file's
+ * suggestion, later syncs leave that file alone. Files outside brain/ are never written or removed.
+ * -> { pulled, created, suggested, kept_both, pushed, unchanged, folder }
+ */
+export async function syncBrainRepo(sb, cfg, { token, tree, first = false }) {
+  const ws = cfg.workspace_id;
+  const out = { pulled: 0, created: 0, suggested: 0, kept_both: 0, pushed: 0, unchanged: 0, folder: brainFolderState(tree) };
+  const { data: rows, error } = await sb.from('workspace_context_files').select(BRAIN_COLS).eq('workspace_id', ws).like('path', 'brain/%');
+  if (error) return out;   // no brain here yet
+  const byPath = new Map((rows ?? []).filter(r => r.path).map(r => [r.path, r]));
+  // A file's old repo path while its move is not pushed yet, and the layout before GET-1416: never read
+  // back in (the old text would land on the moved file).
+  const moving = new Set((rows ?? []).filter(r => r.repo_path && r.repo_path !== r.path).map(r => r.repo_path));
+  const writers = brainWriters(sb, ws);
+  // Repo files suggested because they were there at connect (GET-1543), by path: open ones follow the
+  // repo (refreshed when its blob moves), decided ones are left alone. Only those suggestions hold a
+  // path; any other suggestion from the repo (both changed) never does.
+  const { data: seen } = await sb.from('brain_proposals').select('path, status, reason, evidence').eq('workspace_id', ws).eq('origin', 'repo').then(r => r, () => ({ data: [] }));
+  const held = new Map();
+  for (const p of seen ?? []) {
+    if (!p?.path || byPath.has(p.path) || !String(p.reason ?? '').startsWith(AT_CONNECT)) continue;
+    const prev = held.get(p.path);
+    if (!prev || p.status === 'proposed') held.set(p.path, { status: p.status, sha: suggestedSha(p.evidence) });
+  }
+  const connectedAt = String(cfg.created_at ?? '');
+  const mark = (id, path, sha) => sb.from('workspace_context_files').update({ repo_path: path, git_sha: sha, repo_synced_at: now() }).eq('workspace_id', ws).eq('id', id);
+
+  for (const t of (tree ?? []).filter(x => x.type === 'blob' && brainRepoPath(x.path)).slice(0, MAX_PULL)) {
+    if (moving.has(t.path) || gtmBrain.legacyTarget(t.path)) continue;
+    const file = byPath.get(t.path);
+    if (file && !brainSyncable(file)) continue;
+    if (file && file.git_sha === t.sha) { out.unchanged++; continue; }
+    // Held by a suggestion from connect: decided, or the repo has not moved since: nothing to read.
+    const hold = !file ? held.get(t.path) : null;
+    if (hold && (hold.status !== 'proposed' || hold.sha === t.sha)) { out.unchanged++; continue; }
+    try {
+      const text = (await fetchBlob(token, cfg.github_repo, t.sha)) ?? '';
+      const c = await lastCommit(token, cfg, t.path);
+      const note = c?.message || 'Edited in the repo';
+      const actor = { kind: 'repo', userId: null, name: c?.author?.name ?? null };
+      if (!file) {
+        // There before the repo was connected (the first sync, or a file it did not reach), or an open
+        // suggestion the repo has moved on from: suggested, never filed behind a person's back (GET-1543).
+        const before = first || !!hold || (!!c?.at && !!connectedAt && String(c.at) < connectedAt);
+        if (before) {
+          if (await suggestRepoFile(sb, ws, cfg, t, text, c)) out.suggested++;
+          continue;
+        }
+        const row = await gtmBrain.writeFile(sb, ws, { path: t.path, text }, actor, { writers, note: `Added in the repo: ${note}`.slice(0, 200) });
+        await mark(row.id, t.path, t.sha);
+        out.created++;
+        continue;
+      }
+      if (text === (file.body ?? '')) { await mark(file.id, t.path, t.sha); out.unchanged++; continue; }
+      const appChanged = !file.repo_synced_at || String(file.updated_at ?? '') > String(file.repo_synced_at);
+      if (appChanged) {
+        // Both changed: the repo's text is a suggestion, the brain's goes to the repo below.
+        await keepRepoText(sb, ws, file, text, c);
+        await sb.from('workspace_context_files').update({ repo_path: t.path, git_sha: t.sha }).eq('workspace_id', ws).eq('id', file.id);
+        file.git_sha = t.sha; file.repo_path = t.path;
+        out.kept_both++;
+        continue;
+      }
+      await gtmBrain.writeFile(sb, ws, { path: t.path, text }, actor, { writers, note: note.slice(0, 200) });
+      await mark(file.id, t.path, t.sha);
+      out.pulled++;
+    } catch (e) { console.warn('[brain-repo] not read from the repo:', t.path, e?.message ?? e); }
+  }
+
+  // Deleted in the repo (GET-1661): a file the repo had and no longer has.
+  out.removed = 0; out.restored = 0;
+  await applyRepoDeletions(sb, cfg, tree, out);
+
+  // Out: every brain file the repo has not seen as it is now (a write this process did not commit).
+  out.pushed += await pushPendingBrainFiles(sb, cfg);
+  return out;
+}

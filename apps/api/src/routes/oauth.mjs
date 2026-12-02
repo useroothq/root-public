@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import crypto from 'crypto';
-import { getSupabaseClient } from '@nous/core';
+import { getSupabaseClient } from '@useroothq/core';
 import { verifySupabaseAuth } from '../middleware/supabaseAuth.mjs';
 import { apiKeyScopeFor, grantCapability } from '../lib/apiKeyScope.mjs';
 import { auditFromReq } from '../lib/audit.mjs';
@@ -237,7 +237,7 @@ export function createOAuthRouters({ getClient = getSupabaseClient, requireSessi
     }
   });
 
-  // ── Consent screen API (session-authed, called by app.opennous.cloud/oauth/consent) ──
+  // ── Consent screen API (session-authed, called by app.useroothq.com/oauth/consent) ──
 
   const oauthConsentRouter = Router();
 

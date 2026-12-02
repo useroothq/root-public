@@ -7,6 +7,8 @@
 import * as React from "react";
 import { Check, ChevronLeft, ChevronRight, Search, type LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { appLocale } from "@/i18n/languages";
+import { useT, type TFn } from "@/i18n";
 
 export type FilterOption = { value: string; label: string; count?: number | null; dot?: string };
 
@@ -34,18 +36,19 @@ function isOn(g: FilterGroup) {
   return g.selected.length > 0 && g.selected[0] !== g.defaultValue;
 }
 
-function summary(g: FilterGroup) {
+function summary(g: FilterGroup, t: TFn) {
   if (g.multi) {
-    if (!g.selected.length) return "Any";
-    if (g.selected.length === 1) return g.options.find((o) => o.value === g.selected[0])?.label ?? "1 selected";
-    return `${g.selected.length} selected`;
+    if (!g.selected.length) return t("logs.components.any");
+    if (g.selected.length === 1) return g.options.find((o) => o.value === g.selected[0])?.label ?? t("logs.components.selected", { count: 1 });
+    return t("logs.components.selected", { count: g.selected.length });
   }
-  return g.options.find((o) => o.value === g.selected[0])?.label ?? "Any";
+  return g.options.find((o) => o.value === g.selected[0])?.label ?? t("logs.components.any");
 }
 
 const SEARCH_FROM = 8;
 
 export function FilterMenu({ groups, onClearAll }: { groups: FilterGroup[]; onClearAll?: () => void }) {
+  const t = useT();
   const shown = groups.filter((g) => g.options.length > 0);
   const [openKey, setOpenKey] = React.useState<string | null>(shown.length === 1 ? shown[0].key : null);
   const [query, setQuery] = React.useState("");
@@ -56,23 +59,23 @@ export function FilterMenu({ groups, onClearAll }: { groups: FilterGroup[]; onCl
   const header = (
     <div className="flex h-10 items-center gap-1 border-b border-hairline px-1.5">
       {open && shown.length > 1 ? (
-        <button type="button" onClick={() => { setOpenKey(null); setQuery(""); }} aria-label="All filters"
+        <button type="button" onClick={() => { setOpenKey(null); setQuery(""); }} aria-label={t("logs.components.allFilters")}
           className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors duration-fast hover:bg-hover hover:text-foreground">
           <ChevronLeft className="h-4 w-4" strokeWidth={1.8} />
         </button>
       ) : null}
       <span className={cn("min-w-0 flex-1 truncate text-[12.5px] font-medium text-foreground", !(open && shown.length > 1) && "pl-1.5")}>
-        {open ? open.label : "Filter"}
+        {open ? open.label : t("logs.components.filter")}
       </span>
       {open && isOn(open) ? (
         <button type="button" onClick={() => open.onChange(open.multi ? [] : open.defaultValue ? [open.defaultValue] : [])}
           className="rounded-md px-2 py-1 text-[12px] text-muted-foreground transition-colors duration-fast hover:bg-hover hover:text-foreground">
-          Reset
+          {t("logs.components.reset")}
         </button>
       ) : !open && active > 0 ? (
         <button type="button" onClick={clearAll}
           className="rounded-md px-2 py-1 text-[12px] text-muted-foreground transition-colors duration-fast hover:bg-hover hover:text-foreground">
-          Clear all
+          {t("logs.components.clearAll")}
         </button>
       ) : null}
     </div>
@@ -92,7 +95,7 @@ export function FilterMenu({ groups, onClearAll }: { groups: FilterGroup[]; onCl
                 {Icon && <Icon className="h-[15px] w-[15px] shrink-0 text-muted-foreground/80" strokeWidth={1.75} />}
                 <span className="min-w-0 flex-1 truncate text-foreground/90">{g.label}</span>
                 <span className={cn("max-w-[120px] truncate text-[12px]", on ? "rounded-md bg-muted px-1.5 py-0.5 font-medium text-foreground" : "text-muted-foreground/70")}>
-                  {summary(g)}
+                  {summary(g, t)}
                 </span>
                 <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground/50 group-hover:text-muted-foreground" strokeWidth={1.8} />
               </button>
@@ -117,7 +120,7 @@ export function FilterMenu({ groups, onClearAll }: { groups: FilterGroup[]; onCl
         <div className="border-b border-hairline p-1.5">
           <label className="flex h-8 items-center gap-2 rounded-md bg-hover px-2.5">
             <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground/70" strokeWidth={1.8} />
-            <input autoFocus value={query} onChange={(e) => setQuery(e.target.value)} placeholder={`Find ${open.label.toLowerCase()}`}
+            <input autoFocus value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t("logs.components.find", { label: open.label.toLowerCase() })}
               className="min-w-0 flex-1 bg-transparent text-[13px] text-foreground outline-none placeholder:text-muted-foreground/70" />
           </label>
         </div>
@@ -138,11 +141,11 @@ export function FilterMenu({ groups, onClearAll }: { groups: FilterGroup[]; onCl
               )}
               {o.dot && <span aria-hidden className={cn("h-1.5 w-1.5 shrink-0 rounded-full", o.dot)} />}
               <span className="min-w-0 flex-1 truncate text-foreground/90">{o.label}</span>
-              {o.count != null && <span className="text-[12px] tabular-nums text-muted-foreground/70">{o.count.toLocaleString()}</span>}
+              {o.count != null && <span className="text-[12px] tabular-nums text-muted-foreground/70">{o.count.toLocaleString(appLocale())}</span>}
             </button>
           );
         })}
-        {options.length === 0 && <p className="px-2 py-2 text-[13px] text-muted-foreground/70">Nothing matches.</p>}
+        {options.length === 0 && <p className="px-2 py-2 text-[13px] text-muted-foreground/70">{t("logs.components.nothingMatches")}</p>}
       </div>
     </div>
   );

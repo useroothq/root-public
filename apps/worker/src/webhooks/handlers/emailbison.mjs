@@ -7,7 +7,7 @@
 // to_email) and falls back to logging the raw payload via the system event log when
 // the event type is unknown — so we can iterate on the mapping without losing data.
 
-import { getSupabaseClient } from '@nous/core';
+import { getSupabaseClient } from '@useroothq/core';
 import { logActivity } from '../../utils/activity.mjs';
 import { resolveContact } from '../../utils/resolveContact.mjs';
 import { enqueueForRetry } from '../../utils/webhookInbox.mjs';

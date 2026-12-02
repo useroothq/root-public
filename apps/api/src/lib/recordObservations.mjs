@@ -37,10 +37,10 @@ import {
   violatesPronounRule,
   PRONOUN_RULE_REASON,
   claimAboutFor,
-} from '@nous/core';
+} from '@useroothq/core';
 import { recordCallReviewFromAgent } from './callReviewFromAgent.mjs';
 
-// The pronoun guard is one implementation in @nous/core, shared with the worker's
+// The pronoun guard is one implementation in @useroothq/core, shared with the worker's
 // persistFacts. It used to be a copy here, which is exactly how GET-368 hid: "D&I" read
 // as a first-person pronoun and both writers dropped the fact without saying so.
 
@@ -413,7 +413,7 @@ export async function recordObservations(supabase, workspaceId, body = {}, opts 
       raw: o.decision_id ? { ...(o.raw ?? {}), decision_id: o.decision_id } : o.raw,
       // Provenance when raw lives at the edge (git): the caller passes an explicit
       // pointer + hash instead of the raw body, so resolveRaw can fetch + verify later
-      // without Nous ever storing the transcript/email. Falls back to the derived
+      // without Root ever storing the transcript/email. Falls back to the derived
       // source://<source>/<external_id> + hash(raw) when omitted.
       sourceRef: o.source_ref,
       contentHash: o.content_hash,

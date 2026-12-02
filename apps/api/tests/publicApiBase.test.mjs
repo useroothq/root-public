@@ -11,13 +11,13 @@ function withEnv(env, fn) {
 }
 
 test('production: skips the internal Docker host for the public domain (GET-666)', () => {
-  assert.equal(withEnv({ API_URL: 'http://api:3000', API_DOMAIN: 'api.opennous.cloud' }, publicApiBase), 'https://api.opennous.cloud');
+  assert.equal(withEnv({ API_URL: 'http://api:3000', API_DOMAIN: 'api.useroothq.com' }, publicApiBase), 'https://api.useroothq.com');
 });
 test('an explicit public URL wins', () => {
   assert.equal(withEnv({ PUBLIC_API_URL: 'https://hooks.example.com/', API_URL: 'http://api:3000' }, publicApiBase), 'https://hooks.example.com');
 });
 test('self-hosted with a public API_URL keeps it', () => {
-  assert.equal(withEnv({ API_URL: 'https://nous.acme.com' }, publicApiBase), 'https://nous.acme.com');
+  assert.equal(withEnv({ API_URL: 'https://root.acme.com' }, publicApiBase), 'https://root.acme.com');
 });
 test('local dev falls back to the configured internal address, then localhost', () => {
   assert.equal(withEnv({ API_URL: 'http://localhost:3000' }, publicApiBase), 'http://localhost:3000');

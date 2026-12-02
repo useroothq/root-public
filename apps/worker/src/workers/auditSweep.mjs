@@ -1,7 +1,7 @@
 // Audit sweep — run the data audit for every workspace, nightly, and alert on what
 // broke since yesterday.
 //
-// This is what turns `nous audit` from a command you have to REMEMBER to run into a
+// This is what turns `root audit` from a command you have to REMEMBER to run into a
 // system that watches itself. The failure the audit exists to catch is the invisible
 // one — a connector whose token expired, so nothing errors, the app looks fine, and
 // every answer quietly goes stale until someone walks into a meeting believing an
@@ -10,7 +10,7 @@
 // the moment a check regresses, it says so in the workspace log where the app shows it.
 //
 // It runs the SAME runAudit the CLI and the API route run — imported, not reimplemented
-// — so the nightly alert can never disagree with what `nous audit` prints. The file is
+// — so the nightly alert can never disagree with what `root audit` prints. The file is
 // pure (it takes a supabase client and a workspace id, nothing else), which is why the
 // worker can import it across apps without dragging anything along.
 //
@@ -21,13 +21,13 @@
 //   · Only HIGH severity alerts individually (the dead-connector case). Slower decay
 //     (freshness, resolution) shows up as a health drop, which alerts once as a summary.
 //   · The first snapshot for a workspace is a silent baseline — pre-existing issues are
-//     what `nous audit` is for, not a wall of alerts the first night.
+//     what `root audit` is for, not a wall of alerts the first night.
 
 // Single source of truth. The CLI answer, the API answer, and this alert are the same
-// runAudit — it lives in @nous/core (packages/core/src/audit.mjs) precisely so both the
+// runAudit — it lives in @useroothq/core (packages/core/src/audit.mjs) precisely so both the
 // API image and the worker image, which each carry core but not each other, run the exact
 // same function. Mirroring 570 lines here would let the alert and the command drift.
-import { getSupabaseClient, runAudit } from '@nous/core';
+import { getSupabaseClient, runAudit } from '@useroothq/core';
 
 // A health drop this large alerts as a summary even when no single new high-severity
 // finding explains it — i.e. a check degraded sharply rather than a connector dying.
@@ -109,7 +109,7 @@ async function sweepWorkspace(supabase, workspaceId) {
   const drop = (prev.health ?? 100) - audit.health;
   if (drop >= HEALTH_DROP_ALERT && newHigh.length === 0) {
     await alert(supabase, workspaceId,
-      `Graph health dropped ${prev.health}% → ${audit.health}%. Run \`nous audit\` to see what changed.`,
+      `Graph health dropped ${prev.health}% → ${audit.health}%. Run \`root audit\` to see what changed.`,
       { health: audit.health, prev_health: prev.health });
     alerts++;
   }

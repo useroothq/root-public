@@ -5,7 +5,7 @@
 // reconstructed ladder built on the old rules would train the forecast on a funnel the
 // product no longer runs — so the mapping has exactly one definition and this pins it.
 //
-// Run: pnpm --filter @nous/core build && node --test packages/core/test/targetStageFor.test.mjs
+// Run: pnpm --filter @useroothq/core build && node --test packages/core/test/targetStageFor.test.mjs
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

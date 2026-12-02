@@ -10,7 +10,7 @@
 //   deals. If one of them is a $80k coin flip, the "expected" total is the average of two
 //   outcomes and is itself an outcome that almost never happens.
 //
-// Run: pnpm --filter @nous/core build && node --test packages/core/test/forecastLayer2.test.mjs
+// Run: pnpm --filter @useroothq/core build && node --test packages/core/test/forecastLayer2.test.mjs
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

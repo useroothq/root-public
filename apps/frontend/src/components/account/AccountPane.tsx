@@ -2,7 +2,7 @@
 // record's properties as sections — Deals, Contacts, Qualification, Company details.
 //
 // The AE and the CS owner are two people and two CRM fields; they get two chips, never one
-// "owner". Both health numbers stay: ours (Nous) and, on a customer, the CRM's own, marked as such.
+// "owner". Both health numbers stay: ours (Root) and, on a customer, the CRM's own, marked as such.
 import { useState } from "react";
 import type { Note } from "@/components/record/RecordParts";
 import { PaneItem, PaneSection, PropRow, TierMark } from "@/components/record/RecordLayout";
@@ -15,7 +15,7 @@ import { AccountLogo } from "@/components/pipeline/DealBits";
 import { PersonAvatar } from "@/components/ui/owner-filter";
 import { MemberAvatar } from "@/components/ui/member-avatar";
 import { TIER_UI, type IcpTier } from "@/components/mind/shared";
-import { money } from "@/lib/format";
+import { day, money } from "@/lib/format";
 import { AccountDealsSection, dealTotals } from "./AccountDealsTab";
 import { CompanyDetailsSection } from "./AccountDetails";
 import { AccountHealthTag, CHIP, CrmHealthBadge, TypeChip, type CustomerKind } from "@/components/account/parts";
@@ -97,8 +97,8 @@ function qualification(intel: Note[], people: PanePerson[]): { label: string; ki
 }
 
 export function AccountPane({
-  co, companyId, name, domain, tier, kind, owners, csOwner, nousScore, nousBand = null, nousTitle, crmScore, saving,
-  people, intel, decisionMakers = [], onOpenPerson, getVal, onPatch, network = false,
+  co, companyId, name, domain, tier, kind, owners, csOwner, rootScore, rootBand = null, rootTitle, crmScore, saving,
+  people, intel, decisionMakers = [], onOpenPerson, getVal, onPatch, network = false, relationship = null,
 }: {
   co: Record<string, unknown> & { name?: string; tech_stack?: unknown; enrichment_status?: string | null; last_activity_at?: string | null; employee_count?: number | null; industry?: string | null; location?: string | null; revenue_range?: string | null };
   companyId: string | null;
@@ -108,10 +108,10 @@ export function AccountPane({
   kind: CustomerKind;
   owners: string[];
   csOwner: string | null;
-  nousScore: number | null;
+  rootScore: number | null;
   /** The account health band (Healthy / Needs attention / At risk) the tag names (GET-804). */
-  nousBand?: string | null;
-  nousTitle?: string;
+  rootBand?: string | null;
+  rootTitle?: string;
   crmScore: number | null;
   saving?: boolean;
   people: PanePerson[];
@@ -123,6 +123,8 @@ export function AccountPane({
   onPatch: (key: string, value: string) => void;
   /** Someone we know, not an account we sell to (GET-1017): tagged Network, no pipeline, deals or qualification. */
   network?: boolean;
+  /** Who they are to us on the personal page (GET-1147): "Investor", and the call that said so. Replaces the Network tag. */
+  relationship?: { label: string; at: string | null } | null;
 }) {
   const dealsQ = useAccountDeals(companyId);
   const t = dealTotals(dealsQ.data?.deals ?? []);
@@ -140,9 +142,11 @@ export function AccountPane({
             {/* The account health tag beside the name (GET-807), tinted by state; it used to sit under the owners. */}
             <div className="flex min-w-0 items-center gap-2">
               <h1 className="min-w-0 truncate text-[18px] font-semibold tracking-[-0.015em] text-foreground">{name}</h1>
-              {network
+              {relationship
+                ? <span title={relationship.at ? `From your call on ${day(relationship.at)}` : undefined} className="flex-shrink-0 text-[12px] text-ink-2">{relationship.label}</span>
+                : network
                 ? <span title="Someone you know, not an account you sell to" className="flex-shrink-0 text-[12px] text-ink-2">Network</span>
-                : <AccountHealthTag score={nousScore} band={nousBand} title={nousTitle} />}
+                : <AccountHealthTag score={rootScore} band={rootBand} title={rootTitle} />}
             </div>
             <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-[12px] text-muted-foreground/70">
               {domain && <a href={`https://${domain}`} target="_blank" rel="noreferrer" className="truncate hover:text-foreground">{domain}</a>}

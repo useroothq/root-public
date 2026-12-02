@@ -84,7 +84,9 @@ test('an edit in the repo becomes a new version, by its author, with the commit 
   github({ 'context/icp.md': { sha: 'b2', text: 'new from Claude Code' } }, { 'context/icp.md': commit('c2', 'icp: drop agencies', 'Ines', '2026-10-26T10:00:00Z') });
   const changed = [];
   const out = await pullContextRepo(sb, repoRow, { afterChange: f => changed.push(f.kind) });
-  assert.deepEqual(out, { pulled: 1, created: 0, pushed_back: 0, unchanged: 0 });
+  const { brain, ...flat } = out;
+  assert.deepEqual(flat, { pulled: 1, created: 0, pushed_back: 0, unchanged: 0 });
+  assert.deepEqual(brain, { pulled: 0, created: 0, suggested: 0, kept_both: 0, pushed: 0, unchanged: 0, folder: 'empty', removed: 0, restored: 0 }, 'no brain here: nothing synced under brain/');
   const f = sb.tables.workspace_context_files[0];
   assert.equal(f.body, 'new from Claude Code'); assert.equal(f.git_sha, 'b2');
   const v = sb.tables.workspace_context_file_versions[0];
@@ -128,8 +130,8 @@ test('a save is committed with its change note as the message and its writer as 
       { id: 'f2', workspace_id: WS, title: 'Private notes', kind: 'reference', body: 'x', visibility: 'boxes' }],
   });
   const puts = github({});
-  assert.equal((await pushContextFile(sb, WS, 'f1', { who: { kind: 'opennous' }, changelog: '+2 losses to Brightlist, price' })).status, 'pushed');
-  assert.deepEqual([puts[0].path, puts[0].message, puts[0].author.name], ['context/win-loss.md', 'win-loss: +2 losses to Brightlist, price', 'OpenNous']);
+  assert.equal((await pushContextFile(sb, WS, 'f1', { who: { kind: 'root' }, changelog: '+2 losses to Brightlist, price' })).status, 'pushed');
+  assert.deepEqual([puts[0].path, puts[0].message, puts[0].author.name], ['context/win-loss.md', 'win-loss: +2 losses to Brightlist, price', 'Root']);
   assert.equal(sb.tables.workspace_context_files[0].repo_path, 'context/win-loss.md');
   await pushContextFile(sb, WS, 'f1', { who: { kind: 'person', userId: 'u1' }, changelog: 'reworded' });
   assert.deepEqual(puts[1].author, { name: 'Olive Owner', email: 'olive@acme.example' });

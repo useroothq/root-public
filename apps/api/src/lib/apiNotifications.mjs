@@ -7,22 +7,26 @@
 //   webhook_failures  kind 'webhook_failures:<subscription id>', period_start = the UTC day.
 //                     Plus a lookback: never within 24h of the last alert for that subscription,
 //                     and only again if it has failed since that alert.
-//   credits_low       kind 'api_credits_low', period_start = the billing period's start. Credits
-//                     are counted per team (getTeamAiCredits, what the Usage page reads), so this
-//                     is once per billing period per team.
+//   credits_low       kind 'api_credits_low', period_start = the billing period's start. Data credits
+//                     are counted per team (creditsAlertView in lib/meters.mjs, GET-1447), so this
+//                     is once per billing period per team. Never usage dollars: that is usage_low.
+//   usage_low         kind 'usage_low', period_start = the billing period's start (GET-1447): the
+//                     usage balance (our models) at 80%, apart from credits (data). Read through
+//                     db.usage (teamUsageForAlert, GET-1446); null where nothing is metered.
 //
 // Who gets them: the members of the workspace, read from workspace_members.notification_prefs.
 // A member who never set the key gets webhook failures when they are an owner or admin, and
 // credits running low whatever their role; a member who set it gets what they set. The API plan has no in-app inbox, so email is the channel, and a
 // row reads as on when either stored channel is (the same rule the Settings switch shows).
 //
-// Only the API plan. A workspace on any other plan is skipped before anything is read about it.
+// Only metered plans (every level and the trial; not Enterprise) are alerted (GET-1446).
 // Delivery itself is never touched: the webhook check reads webhook_deliveries/outbound_events
 // after the fact, on a schedule, so it cannot slow or fail a delivery.
 
-import { getPlanFromSubscription, getTeamAiCredits, isApiTier, planIsLive } from './plans.mjs';
+import { getPlanFromSubscription, planIsLive } from './plans.mjs';
+import { teamCreditsAlertView, teamUsageForAlert } from './meters.mjs';
 
-export const API_ALERT_KEYS = ['webhook_failures', 'credits_low'];
+export const API_ALERT_KEYS = ['webhook_failures', 'usage_low', 'credits_low'];
 
 export const WEBHOOK_FAILURE_THRESHOLD = 3;
 export const WEBHOOK_ALERT_COOLDOWN_MS = 24 * 60 * 60 * 1000;
@@ -30,7 +34,7 @@ export const CREDITS_LOW_PCT = 80;
 
 const ADMIN_ROLES = new Set(['owner', 'admin']);
 /** Alerts on for every member who never set them, not just owners and admins. */
-const ON_FOR_EVERYONE = new Set(['credits_low']);
+const ON_FOR_EVERYONE = new Set(['usage_low', 'credits_low']);
 const BATCH = 100; // PostgREST .in() stays well under the URL limit at this size
 
 // ── The preference model ────────────────────────────────────────────────────
@@ -84,9 +88,9 @@ export function webhookCooldownClear({ lastAlertAt, lastFailureAt, now = Date.no
 }
 
 /**
- * 80% of a real allowance and not yet over it. Over 100% is said by the existing credits_over
- * email, and from 90% (credits.state 'warn') the existing credits_warn90 ops email says it, so a
- * second one about the same month would be nagging. Unlimited plans never warn.
+ * 80% of a real data-credits allowance and not yet over it. A view in 'warn' state is skipped (kept
+ * for any caller still passing a meter the ops 90% email covers); creditsAlertView never says
+ * 'warn', since no ops email covers credits. Unlimited plans never warn.
  */
 export function creditsLowDue(credits) {
   if (!credits || credits.unlimited) return false;
@@ -94,6 +98,20 @@ export function creditsLowDue(credits) {
   if (credits.state === 'warn') return false;
   const pct = Number(credits.percentUsed) || 0;
   return pct >= CREDITS_LOW_PCT && pct < 100;
+}
+
+/**
+ * Usage (our models, in dollars) at 80% of what there is this period (GET-1447). From 90% the
+ * credits_warn90 ops email (the usage meter since GET-1446) says it, and at 100% credits_over does,
+ * so this one stops below 90.
+ */
+export const USAGE_OPS_WARN_PCT = 90;
+export function usageLowDue(usage) {
+  if (!usage) return false;
+  const total = Number(usage.includedUsd ?? 0) + Number(usage.topupUsd ?? 0);
+  if (!(total > 0)) return false;
+  const pct = (Number(usage.usedUsd) || 0) / total * 100;
+  return pct >= CREDITS_LOW_PCT && pct < USAGE_OPS_WARN_PCT;
 }
 
 /** Start of the UTC day — the webhook alert's period_start. */
@@ -115,9 +133,9 @@ export async function sweepApiNotifications(db, { kinds = API_ALERT_KEYS, now = 
     try { queued.push(...await sweepWebhooks(db, now)); }
     catch (e) { console.error('[api-notifications] webhooks:', e?.message); }
   }
-  if (want.has('credits_low')) {
-    try { queued.push(...await sweepCredits(db, now)); }
-    catch (e) { console.error('[api-notifications] credits:', e?.message); }
+  if (want.has('credits_low') || want.has('usage_low')) {
+    try { queued.push(...await sweepBalances(db, want)); }
+    catch (e) { console.error('[api-notifications] balances:', e?.message); }
   }
   return queued;
 }
@@ -130,7 +148,7 @@ export async function sweepApiNotifications(db, { kinds = API_ALERT_KEYS, now = 
 async function sweepWebhooks(db, now) {
   const since = new Date(now - WEBHOOK_ALERT_COOLDOWN_MS).toISOString();
   const apiTeams = (await db.allSubscriptions())
-    .filter(({ sub }) => isApiTier(getPlanFromSubscription(sub)))
+    .filter(({ sub }) => !!getPlanFromSubscription(sub)?.metered)
     .map((t) => t.team_id);
   if (!apiTeams.length) return [];
   const workspaces = await db.workspacesByTeams(apiTeams);
@@ -172,25 +190,44 @@ async function sweepWebhooks(db, now) {
   return out;
 }
 
-async function sweepCredits(db) {
+/** The two balance alerts (GET-1447): usage and credits, each once per billing period per team. */
+async function sweepBalances(db, want) {
   const out = [];
   for (const { team_id: teamId, sub } of await db.allSubscriptions()) {
     // Paying and on the API plan. An unpaid team has an allowance of zero (GET-554).
-    if (!planIsLive(sub) || !isApiTier(getPlanFromSubscription(sub))) continue;
-    let credits;
-    try { credits = await db.credits(teamId, sub); }
-    catch (e) { console.error('[api-notifications] credits failed for team', teamId, e?.message); continue; }
-    if (!creditsLowDue(credits)) continue;
+    if (!planIsLive(sub) || !getPlanFromSubscription(sub)?.metered) continue;
+    let workspaces = null;
+    const recipients = async (key) => {
+      workspaces ??= await db.teamWorkspaces(teamId);
+      return workspaces.length ? alertRecipients(await db.members(workspaces.map((w) => w.id)), key) : [];
+    };
 
-    const workspaces = await db.teamWorkspaces(teamId);
-    if (!workspaces.length) continue;
-    const to = alertRecipients(await db.members(workspaces.map((w) => w.id)), 'credits_low');
-    if (!to.length) continue;
-    if (!(await db.reserve(teamId, 'api_credits_low', credits.periodStart))) continue;
-    out.push({
-      kind: 'credits_low', to, team_id: teamId,
-      used: credits.used, included: credits.included, percentUsed: credits.percentUsed,
-    });
+    if (want.has('usage_low') && db.usage) {
+      let usage = null;
+      try { usage = await db.usage(teamId, sub); }
+      catch (e) { console.error('[api-notifications] usage failed for team', teamId, e?.message); }
+      if (usageLowDue(usage)) {
+        const to = await recipients('usage_low');
+        if (to.length && await db.reserve(teamId, 'usage_low', usage.periodStart)) {
+          const total = Number(usage.includedUsd ?? 0) + Number(usage.topupUsd ?? 0);
+          out.push({ kind: 'usage_low', to, team_id: teamId, usedUsd: usage.usedUsd, totalUsd: total, percentUsed: Math.round((usage.usedUsd / total) * 100) });
+        }
+      }
+    }
+
+    if (want.has('credits_low')) {
+      let credits;
+      try { credits = await db.credits(teamId, sub); }
+      catch (e) { console.error('[api-notifications] credits failed for team', teamId, e?.message); continue; }
+      if (!creditsLowDue(credits)) continue;
+      const to = await recipients('credits_low');
+      if (!to.length) continue;
+      if (!(await db.reserve(teamId, 'api_credits_low', credits.periodStart))) continue;
+      out.push({
+        kind: 'credits_low', to, team_id: teamId,
+        used: credits.used, included: credits.included, percentUsed: credits.percentUsed,
+      });
+    }
   }
   return out;
 }
@@ -273,7 +310,13 @@ export function supabaseDb(supabase) {
       return false;
     },
     credits(teamId, sub) {
-      return getTeamAiCredits(supabase, teamId, sub);
+      // The data-credits meter (GET-1447): credits_low follows data credits, never usage dollars.
+      return teamCreditsAlertView(supabase, teamId, sub);
+    },
+    // The usage meter for the usage_low alert (GET-1447): { includedUsd, topupUsd, usedUsd, periodStart },
+    // null where nothing is metered (Enterprise, self-host, billing off).
+    usage(teamId, sub) {
+      return teamUsageForAlert(supabase, teamId, sub);
     },
   };
 }

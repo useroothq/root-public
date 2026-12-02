@@ -1,49 +1,106 @@
-# @opennous/cli
+# root
 
-Nous CLI — set Nous up, connect it to your coding agent, and read the Context API from your terminal.
+The Root CLI. Run Root on your own server, connect it to your coding agent, and read your calls and email on your own AI plan.
 
-## Get started
+Needs [Node 18+](https://nodejs.org). The same commands work on macOS, Linux and Windows.
 
-One command. It signs you in (creating your account if you don't have one), registers the Nous MCP server with the agent on your machine, and hands off. The same command on macOS, Linux, and Windows (needs [Node 18+](https://nodejs.org)):
+## Self-host Root
+
+One command, on your own machine or on a server with Docker:
 
 ```bash
-npx @opennous/cli@latest init
+npx @useroothq/cli selfhost
 ```
 
-Then tell your agent *"set up my Nous workspace"* — it reads your project, finds your ICP (or drafts one), and syncs it. On self-host, add `--url https://api.yourdomain.com`.
+It checks Docker (Compose 2.24 or later), asks how you'll reach Root and for an AI key, writes the stack into `./root`, generates every secret, starts it, and waits until it's healthy. Then it prints the link that makes you the owner.
 
-## Event tracking
+The first question is where it runs:
 
-`nous track init` detects your stack (Next.js, Node, Python), writes a small `nous.js` (or `nous.py`) module with three helpers, and updates your `.env`:
+- **On this machine**, at `https://localhost`. Nothing to own and no DNS, so this is the way to try it. Caddy serves it with its own certificate authority, so the browser warns once; the CLI prints how to trust it.
+- **From a domain you own**, for a server other people use. Point three DNS records (`app.`, `api.` and `mcp.` under your domain) at the server first.
 
-- **`trackSignup({email, ...})`** — fires `interaction.signed_up` + initial `state.stage`
-- **`handleStripeEvent(event, {customerEmail})`** — fires `interaction.subscription_started / updated / canceled` and flips `state.stage` (Customer / Churned)
-- **`track(focus, property, value)`** — escape hatch for any other event
+Ask nothing, for scripts:
 
-The generated module is plain code you own. Read it, edit it, or delete it. (This was `nous install`; that name still works but is deprecated.)
+```bash
+npx @useroothq/cli selfhost --local --openrouter-key sk-or-... --yes
+npx @useroothq/cli selfhost --domain root.acme.com --openrouter-key sk-or-... --yes
+```
+
+| Flag | What it does |
+|---|---|
+| `--exa-key`, `--blitz-key`, `--apify-token` | Keys for the optional data providers. The installer asks for these too; Enter skips any of them. |
+| `--local` | Run it on this machine at `https://localhost`. The same as `--domain localhost`. |
+| `--domain <domain>` | Uses `app.`, `api.` and `mcp.` under it. Or set each with `--app-domain`, `--api-domain`, `--mcp-domain`. |
+| `--openrouter-key`, `--anthropic-key` | Your AI key. `OPENROUTER_API_KEY` or `ANTHROPIC_API_KEY` in the environment work too. |
+| `--dir <path>` | Where the stack goes. Default `./root`. |
+| `--version <x.y.z>` | The image release to run. Default `latest`. |
+| `--source` | Clone the repo and build on this machine instead of pulling images. Needs access to the repo. |
+| `--dry-run` | Prints every step and writes the files. Starts nothing. |
+| `--skip-dns` | Skips the check that your domains point at this machine. |
+| `-y, --yes` | Asks nothing. |
+
+After that:
+
+```bash
+npx @useroothq/cli selfhost status    # containers, versions, and the setup link until you have an owner
+npx @useroothq/cli selfhost keys      # add or change a provider key, and restart
+npx @useroothq/cli update             # newer images (or --version 1.2.3); runs ./update.sh on a --source install
+```
+
+### The optional providers
+
+Root runs on the model key alone. These three each unlock one thing, and without them that
+thing is quietly off:
+
+| Key | What you get without it | Where |
+|---|---|---|
+| `EXA_API_KEY` | the Brain skips competitors, hiring, stack and keywords, and `find_companies` / `company_signals` steps stop | [exa.ai](https://exa.ai) |
+| `BLITZ_API_KEY` | `find_people` and `find_email` steps stop | [blitz-api.ai](https://blitz-api.ai) |
+| `APIFY_TOKEN` | `linkedin_posts` and `linkedin_engagers` steps stop | [apify.com](https://apify.com) |
+
+The installer asks for all three and Enter skips any of them, so you can look at the product
+first. `npx @useroothq/cli selfhost keys` adds one later and restarts the stack; `npx @useroothq/cli selfhost
+keys exa` does just that one. They live in `root.env` and nowhere else: there is no way to set
+them from inside the app.
+
+Run them in the stack folder, or pass `--dir`. Your secrets live in `root.env` in that folder, readable by you only. The full guide: [docs/self-host-bundled.md](https://github.com/useroothq/root/blob/main/docs/self-host-bundled.md).
+
+## Connect your agent
+
+```bash
+npx @useroothq/cli init
+```
+
+Signs you in (it creates your account if you don't have one), connects Root to the agent on your machine, and hands off. Then tell your agent "set up my Root workspace". On your own server, add `--url https://api.yourdomain.com`.
+
+## Read on your own plan
+
+Reading your calls and email can run on your own Claude Code or Codex plan instead of credits:
+
+```bash
+npx @useroothq/cli backfill          # your history, once
+npx @useroothq/cli runner install    # what's new, from now on; starts at login
+```
+
+`runner status` says whether it's running. `runner uninstall` stops it. Settings → AI subscription in the app shows each runner and what's waiting to be read.
 
 ## Other commands
 
 ```bash
-nous auth login --key <your-key>     # save your API key
-nous context <email>                  # engineered context for a person
-nous account <email>                  # full record with epistemics + timeline
-nous record <email> --property X --value Y
-nous query --property stage --value Customer
-nous attention                        # surface what changed recently
-nous verify <email> <property>        # confirm a claim is current
+root login                  # sign in with your browser
+root join <token>           # join a team with an invite token
+root connect gmail          # connect Gmail (or: calendar)
+root pull                   # write your context docs into ./context
+root auth status            # who you're signed in as
+root logout
 ```
 
-Run `nous --help` for the full list.
+Run `root --help` for the full list. The `root` command is the same CLI under its old name, so existing setups keep working.
 
 ## Auth
 
-`NOUS_API_KEY` env var, or `nous auth login --key <key>`. Mint a key at [app.opennous.cloud](https://app.opennous.cloud) → Settings → API Keys.
-
-## Self-hosting
-
-Set `NOUS_API_URL` to your own deployment.
+Sign in with `root login`, or set `ROOT_API_KEY` (`ROOT_API_KEY` works too). Make a key at [app.useroothq.com](https://app.useroothq.com) → Settings → API Keys. For your own server, set `ROOT_API_URL` (or `ROOT_API_URL`), or pass `--url`.
 
 ## License
 
-AGPL-3.0
+Apache-2.0

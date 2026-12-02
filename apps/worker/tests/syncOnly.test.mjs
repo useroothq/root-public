@@ -4,7 +4,7 @@
 import { test, before, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { createMessage, registerAnthropicClient, withSyncOnly, isSyncOnly, SyncOnlyModelCall } from '@nous/core';
+import { createMessage, registerAnthropicClient, withSyncOnly, isSyncOnly, SyncOnlyModelCall } from '@useroothq/core';
 import { fakeDb } from './fakeDb.mjs';
 import { classifyReplySignal } from '../src/signals/replySentiment.mjs';
 import { extractMeetingSignals, extractAfterActivity } from '../src/signals/index.mjs';
@@ -186,7 +186,7 @@ test('a failed sync retries, then says failed', async () => {
 });
 
 test('a lapsed trial stops the sync, before it starts or between sources, and Free is untouched', async () => {
-  const { trialHasLapsed } = await import('@nous/core');
+  const { trialHasLapsed } = await import('@useroothq/core');
   const past = new Date(Date.now() - 86400_000).toISOString();
   const future = new Date(Date.now() + 86400_000).toISOString();
   assert.equal(trialHasLapsed({ status: 'trialing', trial_ends_at: past }), true);
@@ -281,7 +281,7 @@ test('two runs at once keep their own window and owner', async () => {
 
 test('a document a sync filed is not a read, so a paid read reaches the meeting', async () => {
   const { meetingAlreadyRead } = await import('../src/signals/index.mjs');
-  const { saveDocument } = await import('@nous/core');
+  const { saveDocument } = await import('@useroothq/core');
   const claims = [{ workspace_id: WS, value: { metadata: { source_ref: 'source://fireflies/m1', filed_unread: true } } }];
   const db = { from(name) {
     const fs = [];
@@ -300,8 +300,8 @@ test('a document a sync filed is not a read, so a paid read reaches the meeting'
   assert.match(readFileSync(new URL('../../../packages/core/src/db/notes.ts', import.meta.url), 'utf8'), /if \(isSyncOnly\(\)\) metadata\.filed_unread = true/);
 });
 
-test('a lapsed trial runs no RevPlay, and sends no webhook until it pays', async () => {
-  const { dropStoppedRoutines } = await import('@nous/core');
+test('a lapsed trial runs no workflow, and sends no webhook until it pays', async () => {
+  const { dropStoppedRoutines } = await import('@useroothq/core');
   const past = { team_id: 't1', status: 'trialing', trial_ends_at: '2020-01-01T00:00:00Z' };
   const tables = {
     workspaces: [{ id: 'lapsed', team_id: 't1' }, { id: 'paying', team_id: 't2' }],
@@ -321,12 +321,12 @@ test('a lapsed trial runs no RevPlay, and sends no webhook until it pays', async
   assert.match(readFileSync(new URL('../src/pollers/posthog.mjs', import.meta.url), 'utf8'), /withoutLapsedTrials|workspaceTrialLapsed/);
 });
 
-test('every place a RevPlay starts asks first, and a personal play fires only on what its owner sees', async () => {
+test('every place a workflow starts asks first, and a personal play fires only on what its owner sees', async () => {
   const ENGINE = readFileSync(new URL('../../../packages/core/src/services/automationRun.mjs', import.meta.url), 'utf8');
   assert.ok((ENGINE.match(/await dropStoppedRoutines\(supabase,/g) ?? []).length >= 5);
   assert.ok((ENGINE.match(/await ownerMaySee\(supabase,/g) ?? []).length >= 5);
   assert.match(readFileSync(new URL('../../api/src/cloud/lib/routineRunner.mjs', import.meta.url), 'utf8'), /await dropStoppedRoutines\(supabase,/);
-  const { ownerMaySee, registerStepHandler } = await import('@nous/core');
+  const { ownerMaySee, registerStepHandler } = await import('@useroothq/core');
   registerStepHandler('visible_accounts', async ({ userId }) => (userId === 'closed' ? new Set(['acct-1']) : null));
   assert.equal(await ownerMaySee({}, 'w', { user_id: 'closed' }, 'acct-2'), true, 'a shared play is as it was');
   assert.equal(await ownerMaySee({}, 'w', { visibility: 'personal', user_id: 'closed' }, 'acct-1'), true);

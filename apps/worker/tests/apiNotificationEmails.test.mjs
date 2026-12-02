@@ -12,10 +12,10 @@ test('webhook failures: names the endpoint, the count and the last status', () =
   assert.match(t.text, /\/webhooks/);
 });
 
-test('credits low: the numbers, plainly', () => {
-  const t = template({ kind: 'credits_low', used: 1600, included: 2000, percentUsed: 80 });
-  assert.equal(t.subject, "You've used 80% of this month's credits");
-  assert.match(t.text, /1,600 of the 2,000 credits/);
+test('usage low: the dollars, plainly (GET-1446)', () => {
+  const t = template({ kind: 'credits_low', used: 16, included: 20, percentUsed: 80 });
+  assert.equal(t.subject, "You've used 80% of this month's usage");
+  assert.match(t.text, /\$16 of the \$20 of usage/);
   assert.match(t.text, /\/usage/);
 });
 
@@ -42,4 +42,12 @@ test('sends each queued alert to each recipient, and nothing without the secret'
     if (prev.s === undefined) delete process.env.WORKER_INTERNAL_SECRET; else process.env.WORKER_INTERNAL_SECRET = prev.s;
     if (prev.u === undefined) delete process.env.API_URL; else process.env.API_URL = prev.u;
   }
+});
+
+test('usage low (GET-1447): dollars, what stops, and the top-up link', async () => {
+  const { template } = await import('../src/workers/apiNotificationEmails.mjs');
+  const t = template({ kind: 'usage_low', usedUsd: 32, totalUsd: 40, percentUsed: 80 });
+  assert.equal(t.subject, "You've used 80% of this month's usage");
+  assert.match(t.text, /\$32\.00 of the \$40\.00 usage/);
+  assert.match(t.text, /section=billing&topup=usage/);
 });

@@ -8,6 +8,7 @@
 // position:fixed and anchored to the chip so it never gets clipped by a scrolling panel.
 import { useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { appLocale } from "@/i18n/languages";
 
 export type ClaimNote = {
   id: string;
@@ -99,7 +100,7 @@ function whenPhrase(iso?: string | null): string | null {
   if (!iso) return null;
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return null;
-  return d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+  return d.toLocaleDateString(appLocale(), { month: "short", day: "numeric", year: "numeric" });
 }
 
 export function ClaimTag({ note, voicedBy }: { note: ClaimNote; voicedBy?: string | null }) {

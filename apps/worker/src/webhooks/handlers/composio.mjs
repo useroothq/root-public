@@ -15,7 +15,7 @@
 // first dogfood events tell us precisely which keys to lock in.
 
 import crypto from 'crypto';
-import { getSupabaseClient, syncOnlyStore, attributeRelationship, getInternalEntityIds, getInternalIdentities, confirmByAction, hashBody, splitMessage, emitEvent } from '@nous/core';
+import { getSupabaseClient, syncOnlyStore, attributeRelationship, getInternalEntityIds, getInternalIdentities, confirmByAction, hashBody, splitMessage, emitEvent } from '@useroothq/core';
 import { fetchSentBody, hasOpenProposalFor, fetchMessageHeaders } from './gmailBody.mjs';
 import { emailExternalId, isBulkEmail, isReply, participantsOf } from '../../utils/emailIdentity.mjs';
 import { logActivity } from '../../utils/activity.mjs';
@@ -118,7 +118,8 @@ export async function handleComposio(req, res) {
     .from('workflow_provider_connections')
     .select('id, workspace_id, owner_user_id, account_email, composio_connection_id, workflow_providers!inner(name)')
     .eq('composio_connection_id', connectedAccountId)
-    .maybeSingle();
+    // One Google Super account is two rows (GET-1321); it has no triggers, but never fail on two.
+    .limit(1).maybeSingle();
 
   if (!conn) {
     // A Composio account no row holds — typically one a reconnect replaced (GET-234). The
@@ -326,7 +327,7 @@ export async function ingestGmail(supabase, conn, data, { triggerSlug = '' } = {
     }
   }
 
-  const copy = { owner_user_id: ownerUserId, message_id: String(messageId) };
+  const copy = { owner_user_id: ownerUserId, message_id: String(messageId), ...(conn.id ? { connection_id: conn.id } : {}) };
   for (const contact of contacts) {
     const internalCounterpart = internalIds.has(contact.id);
     // A reply label (and any suppression it triggers) is for a person answering our outreach —

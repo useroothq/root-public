@@ -4,6 +4,7 @@
 // credential-free preview entry (demo.html), so nothing here may pull in
 // AuthContext, ClaimTag, or anything else that assumes a signed-in app shell.
 
+import { appLocale } from "../../i18n/languages.ts";
 export const RED = "#ef4444";
 export const AMBER = "#f59e0b";
 export const GREEN = "#22c55e";
@@ -234,7 +235,7 @@ export function resolveDue(
 
   const daysLeft = Math.round((startOfDay(at).getTime() - startOfDay(now).getTime()) / DAY_MS);
   const sameYear = at.getFullYear() === now.getFullYear();
-  const label = at.toLocaleDateString(undefined, {
+  const label = at.toLocaleDateString(appLocale(), {
     weekday: "short", day: "numeric", month: "short",
     ...(sameYear ? {} : { year: "numeric" }),
   });

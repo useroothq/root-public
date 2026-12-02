@@ -1,37 +1,44 @@
 {
-  "name": "@opennous/cli",
-  "version": "0.12.3",
-  "description": "Nous CLI — set up Nous, connect it to your coding agent, and read the Context API from your terminal",
+  "name": "@useroothq/cli",
+  "version": "0.21.0",
+  "description": "Root CLI: self-host Root in one command, connect it to your coding agent, and read on your own AI plan",
   "type": "module",
   "bin": {
-    "nous": "src/index.js"
+    "root": "src/index.js"
   },
   "files": [
     "src",
+    "selfhost-bundle",
     "README.md",
     "CHANGELOG.md"
   ],
   "scripts": {
     "dev": "node src/index.js",
     "test": "node ../../scripts/run-tests.mjs",
-    "start": "node src/index.js"
+    "start": "node src/index.js",
+    "prepack": "node scripts/bundle-selfhost.mjs",
+    "check-bundle": "node scripts/bundle-selfhost.mjs --check"
+  },
+  "engines": {
+    "node": ">=18"
   },
   "keywords": [
-    "nous",
+    "root",
+    "root",
+    "self-host",
     "crm",
     "cli",
     "agents",
     "memory",
-    "observability",
-    "stripe"
+    "context"
   ],
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
-    "url": "https://github.com/NousC/opennous.git",
+    "url": "https://github.com/useroothq/root.git",
     "directory": "apps/cli"
   },
-  "homepage": "https://opennous.cloud",
+  "homepage": "https://useroothq.com",
   "dependencies": {
     "chokidar": "^3.6.0",
     "commander": "^12.1.0"

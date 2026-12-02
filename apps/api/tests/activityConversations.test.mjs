@@ -112,3 +112,9 @@ test('Slack status and credits use exact version receipts', () => {
   assert.equal(slackConversationItems([row], [{ ...receipt, value: { ...receipt.value, claims: 1 } }])[0].status, 'read');
   assert.equal(slackConversationItems([row], [{ ...receipt, value: { ...receipt.value, source_ref: 'older-version' } }])[0].status, 'waiting');
 });
+
+test('a Slack mention names whoever the member is now, when the read did not know them', () => {
+  const row = { id: 's9', source_ref: 'source://slack/T1/C1/9', observed_at: '2026-10-22T11:54:00Z', value: { summary: '<@U77> please update me' }, slack_mentions: {} };
+  assert.equal(slackConversationItems([row], [])[0].summary, '@Slack member please update me');
+  assert.equal(slackConversationItems([row], [], { U77: { name: 'Tove Sand' } })[0].summary, '@Tove Sand please update me');
+});

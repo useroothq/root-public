@@ -22,7 +22,6 @@ import { dirname, join } from 'node:path';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const SIGNALS = readFileSync(join(here, '..', 'src', 'signals', 'index.mjs'), 'utf8');
-const BACKFILL = readFileSync(join(here, '..', 'scripts', 'fellowBackfill.mjs'), 'utf8');
 
 test('extractActivitySignals accepts a sourceRef', () => {
   const sig = SIGNALS.match(/export async function extractActivitySignals\(\{[^}]*\}/s);
@@ -48,33 +47,4 @@ test('the 1:1 fallback forwards the ref the meeting path already holds', () => {
   const fallback = SIGNALS.match(/if \(participants\.length === 1\)[\s\S]{0,600}?\}\);/);
   assert.ok(fallback, 'could not find the 1:1 fallback');
   assert.match(fallback[0], /sourceRef/, 'the 1:1 fallback must forward sourceRef');
-});
-
-test('the backfill resume check uses TWO independent markers', () => {
-  assert.match(BACKFILL, /extractedNoteIdsByObservation/,
-    'the observation-link marker must exist');
-  // Unioned, not intersected: either proof is sufficient. Requiring both would re-introduce the
-  // blind spot from the other side, since hundreds of claims carry no supporting observation.
-  const union = BACKFILL.match(/alreadyExtracted = [\s\S]{0,400}?\]\);/);
-  assert.ok(union, 'could not find the alreadyExtracted assembly');
-  assert.match(union[0], /extractedNoteIds\(/, 'must still consult source_ref');
-  assert.match(union[0], /extractedNoteIdsByObservation\(/, 'must also consult the observation link');
-  assert.match(union[0], /new Set\(\[/, 'the two markers must be UNIONED, not intersected');
-});
-
-test('the observation marker pages, because a response silently caps at 1000', () => {
-  const fn = BACKFILL.match(/async function extractedNoteIdsByObservation[\s\S]*?\n\}/);
-  assert.ok(fn, 'could not find extractedNoteIdsByObservation');
-  assert.match(fn[0], /\.range\(from, from \+ PAGE - 1\)/,
-    'both queries must page — an unpaged read of a few thousand claims returns 1,000 and lies');
-  const ranges = [...fn[0].matchAll(/\.range\(/g)];
-  assert.equal(ranges.length, 2, `expected both queries to page, found ${ranges.length}`);
-});
-
-test('a failed marker read never silently marks work done', () => {
-  // The posture the file already takes elsewhere: paying twice is visible on the bill, skipping a
-  // year of transcripts is not. An exception must return an EMPTY set, never a partial one.
-  const fn = BACKFILL.match(/async function extractedNoteIdsByObservation[\s\S]*?\n\}/);
-  assert.match(fn[0], /catch[\s\S]*?return new Set\(\)/,
-    'on failure it must return an empty set, so nothing is treated as already done');
 });

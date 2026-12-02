@@ -15,22 +15,9 @@ import { getPlan, hasFeature, normalizePlanId, SELF_HOST_BLOCKED, SELF_HOST_EXTR
 
 const apiUrl = import.meta.env.VITE_API_URL ?? '';
 
-export interface ActiveAccountsUsage {
-  used: number;
-  /** null = unlimited (Custom, self-host). */
-  included: number | null;
-  remaining: number | null;
-  percentUsed: number;
-  state: 'ok' | 'warn' | 'grace' | 'restricted';
-  graceUntil: string | null;
-  /** Length of the over-cap grace window (server's OPS_GRACE_DAYS). */
-  graceDays?: number;
-}
-
 interface UsageResponse {
   plan: string;
   planName: string;
-  activeAccounts?: ActiveAccountsUsage;
   selfHosted?: boolean;
 }
 
@@ -43,7 +30,7 @@ let cacheWorkspace = '';
 // paint uses the default (full app) until /api/usage returns, so an API-plan user
 // briefly sees the Growth layout flash before it collapses to the control plane.
 // Seeding the initial state from here removes that flash on every load after the first.
-const LAST_PLAN_KEY = 'nous.lastPlan';
+const LAST_PLAN_KEY = 'root.lastPlan';
 function readLastPlan(): string | null {
   try { return localStorage.getItem(LAST_PLAN_KEY); } catch { return null; }
 }
@@ -90,7 +77,6 @@ export interface UsePlanResult {
   loading: boolean;
   /** Self-host has no plans at all — everything is on. */
   selfHosted: boolean;
-  activeAccounts: ActiveAccountsUsage | null;
   can: (feature: keyof PlanFeatures) => boolean;
   /** `can`, but it also tells you whether to hide or to sell. See FeatureAccess. */
   access: (feature: keyof PlanFeatures) => FeatureAccess;
@@ -142,24 +128,19 @@ export function usePlan(): UsePlanResult {
   let viewAs = '';
   try {
     const p = new URLSearchParams(window.location.search).get('viewAs');
-    if (p !== null) { p ? localStorage.setItem('nous.viewAsPlan', p) : localStorage.removeItem('nous.viewAsPlan'); }
-    viewAs = localStorage.getItem('nous.viewAsPlan') || '';
+    if (p !== null) { p ? localStorage.setItem('root.viewAsPlan', p) : localStorage.removeItem('root.viewAsPlan'); }
+    viewAs = localStorage.getItem('root.viewAsPlan') || '';
   } catch { /* ignore */ }
-  const resolvedPlanId = selfHosted ? 'api' : normalizePlanId(data?.plan);
+  // Self-host keeps the layout it had (the old 'api' id, level 1 since GET-1445); it is never metered.
+  const resolvedPlanId = selfHosted ? normalizePlanId('api') : normalizePlanId(data?.plan);
   const planId = (viewAs && viewAs === normalizePlanId(viewAs)) ? normalizePlanId(viewAs) : resolvedPlanId;
   const plan = getPlan(planId);
-
-  const activeAccounts = data?.activeAccounts ?? null;
 
   return {
     planId,
     plan,
     loading,
     selfHosted,
-    // No cap on self-host, whatever the plan row happens to say.
-    activeAccounts: activeAccounts && selfHosted
-      ? { ...activeAccounts, included: null, remaining: null, percentUsed: 0, state: 'ok' as const }
-      : activeAccounts,
     can: (feature) =>
       selfHosted
         ? !SELF_HOST_BLOCKED.includes(feature) && (hasFeature('api', feature) || SELF_HOST_EXTRA.includes(feature))

@@ -19,6 +19,7 @@ import {
 } from "recharts";
 import { Prose } from "@/components/AgentMarkdown";
 import { cn } from "@/lib/utils";
+import { appLocale } from "@/i18n/languages";
 
 // ─── The design system ──────────────────────────────────────────────────────
 //
@@ -79,7 +80,7 @@ const fmt = (v: number, unit?: string | null) => {
   }
   if (unit === "pct") return `${Math.round(v * 10) / 10}%`;
   if (unit === "days") return `${Math.round(v * 10) / 10}d`;
-  return v.toLocaleString();
+  return v.toLocaleString(appLocale());
 };
 
 const CALLOUT_TONE: Record<string, { bar: string; bg: string }> = {

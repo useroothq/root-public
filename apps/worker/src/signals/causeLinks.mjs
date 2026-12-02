@@ -21,7 +21,7 @@
 //      saveOurSideFacts (the reply filed, or the one on file it repeats).
 //   4. CauseLedger.links() → claim-id pairs, written once per conversation by saveCauseLinks
 //      (core saveClaimLinks: fail-safe without the table, archived when an end is retired).
-import { saveClaimLinks } from '@nous/core';
+import { saveClaimLinks } from '@useroothq/core';
 
 // Hindsight's cap: more than two causes per fact is the model listing context, not a cause.
 export const MAX_CAUSES = 2;

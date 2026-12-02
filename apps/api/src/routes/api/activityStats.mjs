@@ -7,12 +7,14 @@
 // getting booked.
 //
 // So these numbers come from the graph (what actually happened with humans), not
-// from the op log (what the software did). Deliberately nothing to do with Nous
+// from the op log (what the software did). Deliberately nothing to do with Root
 // usage — that lives on Adoption.
 
+import { requestBook, inBook, getVisibilityScope, memberVisibleAccounts } from '../../lib/visibility.mjs';
 import { Router } from 'express';
-import { getSupabaseClient, conversationReadMarkers, loadMessageViewer, canReadMessage, isPrivateMessageType } from '@nous/core';
+import { getSupabaseClient, conversationReadMarkers, loadMessageViewer, canReadMessage, isPrivateMessageType, loadReadMeetingRefs, filedMeetingRef, READABLE_MEETING_SOURCES } from '@useroothq/core';
 import { verifySupabaseAuth } from '../../middleware/supabaseAuth.mjs';
+import { loadCloud } from '../../lib/cloud.mjs';
 
 export const activityStatsRouter = Router();
 
@@ -67,7 +69,8 @@ activityStatsRouter.get('/feed', verifySupabaseAuth, async (req, res) => {
     // Personal view: only the actions this member owns.
     if (req.query.mine === '1' && req.memberUserId) q = q.eq('owner_user_id', req.memberUserId);
     const { data: rows } = await q;
-    const items = rows ?? [];
+    const book = await requestBook(supabase, workspaceId, req);
+    const items = (rows ?? []).filter((r) => inBook(book, r.entity_id));
 
     // Resolve who each action was with (person or company).
     const entityIds = [...new Set(items.map((r) => r.entity_id).filter(Boolean))];
@@ -104,8 +107,8 @@ activityStatsRouter.get('/feed', verifySupabaseAuth, async (req, res) => {
         entity_id: r.entity_id,
         entity_name: nameById.get(r.entity_id) ?? null,
         detail: v.subject ?? (typeof v.text === 'string' ? v.text.slice(0, 110) : null),
-        // Did this come from a Nous approval (Studio / the agent), vs a passive sync?
-        from_nous: v.sent_by === 'agent' || v.approved === true,
+        // Did this come from a Root approval (Studio / the agent), vs a passive sync?
+        from_root: v.sent_by === 'agent' || v.approved === true,
         from_rec: rec ? { category: rec.category, text: rec.text } : null,
         date: r.observed_at,
       };
@@ -142,7 +145,8 @@ activityStatsRouter.get('/traces', verifySupabaseAuth, async (req, res) => {
       tq = tq.in('send_observation_id', ids);
     }
     const { data: rows } = await tq;
-    const items = rows ?? [];
+    const book = await requestBook(supabase, workspaceId, req);
+    const items = (rows ?? []).filter((t) => inBook(book, t.entity_id));
 
     const recIds = [...new Set(items.map((t) => t.rec_id).filter(Boolean))];
     const recById = new Map();
@@ -192,6 +196,8 @@ activityStatsRouter.get('/rec-effectiveness', verifySupabaseAuth, async (req, re
     const workspaceId = req.query.workspaceId;
     if (!workspaceId) return res.status(400).json({ error: 'workspaceId_required' });
     const supabase = getSupabaseClient();
+    // Learned across every account, so a member of a closed workspace doesn't get it.
+    if (await requestBook(supabase, workspaceId, req)) return res.json({ effectiveness: null });
     const { data } = await supabase.from('ri_observations')
       .select('effect, confidence, sample_size, evidence, recommendation_template, updated_at')
       .eq('workspace_id', workspaceId).eq('question_key', 'outbound.rec_effectiveness')
@@ -221,6 +227,8 @@ activityStatsRouter.get('/objection-coaching', verifySupabaseAuth, async (req, r
     const workspaceId = req.query.workspaceId;
     if (!workspaceId) return res.status(400).json({ error: 'workspaceId_required' });
     const supabase = getSupabaseClient();
+    // Learned across every account, so a member of a closed workspace doesn't get it.
+    if (await requestBook(supabase, workspaceId, req)) return res.json({ coaching: null });
     const { data } = await supabase.from('ri_observations')
       .select('effect, confidence, sample_size, evidence, recommendation_template, updated_at')
       .eq('workspace_id', workspaceId).eq('question_key', 'objection.response_coaching')
@@ -252,6 +260,7 @@ activityStatsRouter.get('/', verifySupabaseAuth, async (req, res) => {
     const days = daysParam === 'all' ? null : Math.min(Math.max(parseInt(daysParam, 10) || 7, 1), 365);
 
     const supabase = getSupabaseClient();
+    const book = await requestBook(supabase, workspaceId, req);
 
     let q = supabase
       .from('observations')
@@ -269,7 +278,7 @@ activityStatsRouter.get('/', verifySupabaseAuth, async (req, res) => {
       const { data, error } = await q.range(from, from + PAGE - 1);
       if (error) throw error;
       if (!data?.length) break;
-      rows.push(...data);
+      rows.push(...data.filter((r) => inBook(book, r.entity_id)));
       if (data.length < PAGE) break;
     }
 
@@ -318,7 +327,7 @@ activityStatsRouter.get('/', verifySupabaseAuth, async (req, res) => {
 //
 // These count what REACHED A MODEL, not what the CRM holds. A note is never read and so is
 // never counted; a call only counts when it carried a recording. Anything else would tell
-// the customer we read 1,400 notes a month when we read four (docs/unit-economics.md).
+// the customer we read 1,400 notes a month when we read four.
 //
 // Email is reported in THREADS READ, counted from the reader's own record (one noema.read row per
 // thread, moved to the latest read on a re-read — GET-503). It used to divide every message by an
@@ -333,12 +342,16 @@ activityStatsRouter.get('/read', verifySupabaseAuth, async (req, res) => {
     const days = daysParam === 'all' ? null : Math.min(Math.max(parseInt(daysParam, 10) || 30, 1), 365);
     const since = days ? new Date(Date.now() - days * DAY).toISOString() : null;
     const supabase = getSupabaseClient();
+    // A member of a closed workspace counts what is theirs, not what the team read.
+    const vis = await getVisibilityScope(supabase, workspaceId, req);
+    const own = vis.restrict ? await memberVisibleAccounts(supabase, workspaceId, vis.viewerUserId) : null;
 
     const countOf = async (build) => {
       let q = supabase.from('observations')
         .select('id', { count: 'exact', head: true })
         .eq('workspace_id', workspaceId);
       if (since) q = q.gte('observed_at', since);
+      if (own) q = q.eq('owner_user_id', vis.viewerUserId);
       const { count } = await build(q);
       return count ?? 0;
     };
@@ -347,7 +360,8 @@ activityStatsRouter.get('/read', verifySupabaseAuth, async (req, res) => {
       countOf(q => q.eq('property', 'noema.read').eq('source', 'gmail')),
       countOf(q => q.eq('property', 'interaction.meeting_held')),
       countOf(q => q.in('property', ['interaction.call_made', 'interaction.call_received'])),
-      supabase.from('entities').select('id', { count: 'exact', head: true })
+      (own ? supabase.from('entities').select('id', { count: 'exact', head: true }).in('id', [...own.companyIds])
+        : supabase.from('entities').select('id', { count: 'exact', head: true }))
         .eq('workspace_id', workspaceId).eq('type', 'company').eq('status', 'active')
         .then(r => r.count ?? 0),
       supabase.from('workflow_provider_connections')
@@ -514,7 +528,7 @@ export function cutItems(items, limit) {
 }
 
 /** One Slack row per exact conversation version, billed only by its reader receipt. */
-export function slackConversationItems(rows, markers) {
+export function slackConversationItems(rows, markers, members = {}) {
   const receipts = new Map(markers.map(m => [m.value?.source_ref, m]));
   const groups = new Map();
   for (const r of rows) {
@@ -527,7 +541,7 @@ export function slackConversationItems(rows, markers) {
   return [...groups].map(([key, g]) => {
     const receipt = receipts.get(key), value = receipt?.value;
     const found = (value?.claims ?? 0) + (value?.insights ?? 0);
-    const summary = String(g.latest.value?.summary ?? g.latest.value?.description ?? '').replace(/<@([UW][A-Z0-9]+)(?:\|([^>]*))?>/g, (_, id, label) => `@${g.latest.slack_mentions?.[id]?.name || label || 'Slack member'}`);
+    const summary = String(g.latest.value?.summary ?? g.latest.value?.description ?? '').replace(/<@([UW][A-Z0-9]+)(?:\|([^>]*))?>/g, (_, id, label) => `@${g.latest.slack_mentions?.[id]?.name || members[id]?.name || label || 'Slack member'}`);
     return { id: `slack:${key}`, kind: 'slack', label: 'Slack conversation', source: 'slack',
       when: g.latest.observed_at, summary: summary.slice(0, 160) || null,
       messages: g.messages.size, minutes: null, estimated: false,
@@ -552,7 +566,7 @@ activityStatsRouter.get('/conversations', verifySupabaseAuth, async (req, res) =
     // its transcript: 0.44 s for a page against 0.09 s without it, GET-903).
     const fetched = Math.min(limit * 5, 1000);
     let q = supabase.from('observations')
-      .select('id, entity_id, property, source, observed_at, summary:value->>summary, description:value->>description, title:value->>title, thread_id:raw->>thread_id, source_ref:raw->>source_ref, slack_mentions:raw->slack_mentions, end_time:raw->>end_time, owner_user_id, mailbox_owner_ids:raw->mailbox_owner_ids, participants:raw->participants')
+      .select('id, entity_id, property, source, external_id, observed_at, summary:value->>summary, description:value->>description, title:value->>title, thread_id:raw->>thread_id, source_ref:raw->>source_ref, slack_mentions:raw->slack_mentions, end_time:raw->>end_time, owner_user_id, mailbox_owner_ids:raw->mailbox_owner_ids, participants:raw->participants')
       .eq('workspace_id', workspaceId)
       .in('property', Object.keys(KIND))
       .order('observed_at', { ascending: false })
@@ -562,7 +576,10 @@ activityStatsRouter.get('/conversations', verifySupabaseAuth, async (req, res) =
 
     const { data: raw, error } = await q;
     if (error) throw error;
-    const paged = pageRows(raw ?? [], fetched);
+    // The page is cut on what was read, so the book can't end the feed early.
+    const book = await requestBook(supabase, workspaceId, req);
+    const cut = pageRows(raw ?? [], fetched);
+    const paged = { ...cut, rows: cut.rows.filter((r) => inBook(book, r.entity_id)) };
     // A message's words belong to the people in it (GET-244, GET-985): a teammate's private email or
     // Slack DM is listed, read and billed like any other, and shows no preview to anyone else.
     const viewer = req.internalUserId ? await loadMessageViewer(supabase, workspaceId, req.internalUserId) : null;
@@ -650,8 +667,9 @@ activityStatsRouter.get('/conversations', verifySupabaseAuth, async (req, res) =
         read_at: readM ? (readM.value?.read_at ?? readM.observed_at) : null,
         minutes: null,
         estimated: false,
-        // One credit a thread, and only for a thread that was actually read.
-        credits: status === 'read' || status === 'nothing_new' ? 1 : 0,
+        // One credit a thread, and only for a thread that was actually read. Read on the person's
+        // own plan (GET-1085), no credit at all: null, shown as a dash (GET-1314).
+        credits: readM?.value?.own_model ? null : status === 'read' || status === 'nothing_new' ? 1 : 0,
         status,
         reason,
         summary: (latest.value?.summary ?? latest.value?.description ?? '').toString().slice(0, 160) || null,
@@ -662,12 +680,26 @@ activityStatsRouter.get('/conversations', verifySupabaseAuth, async (req, res) =
     // call with five people is five rows) and a HubSpot call once per associated contact. The same
     // source, time and summary is one conversation: one row, read if any copy was read, its credits once.
     const groups = groupConversations(others, cited);
+    // A meeting is read by the meeting reader's own record (GET-1315): its finished-read stamp, a
+    // note citing the call, or its ledger stamp, the same set that decides what it reads next. A
+    // fact citing the attendee's row alone missed every call read since GET-1174. And which of
+    // those were read on the person's own plan: their notes say own_model, so they bill nothing.
+    const readable = others.some((r) => READABLE_MEETING_SOURCES.includes(r.source));
+    const [meetingRead, ownMeetingRefs] = readable ? await Promise.all([
+      loadReadMeetingRefs(supabase, workspaceId).catch(() => new Set()),
+      supabase.from('claims').select('ref:value->metadata->>source_ref').eq('workspace_id', workspaceId)
+        .gte('property', 'note.').lt('property', 'note/').eq('value->metadata->>own_model', 'true').limit(5000)
+        .then((q) => new Set((q.data ?? []).map((c) => c.ref).filter(Boolean)), () => new Set()),
+    ]) : [new Set(), new Set()];
     const otherItems = groups.map(({ r, ids }) => {
-      const anyRead = ids.some((x) => cited.has(x));
-      const anyFailed = ids.some((x) => failed.has(x));
       const k = KIND[r.property] ?? { kind: 'other', label: r.property };
+      const ref = k.kind === 'meeting' && READABLE_MEETING_SOURCES.includes(r.source) ? filedMeetingRef(r) : null;
+      const anyRead = ids.some((x) => cited.has(x)) || (!!ref && meetingRead.has(ref));
+      const anyFailed = ids.some((x) => failed.has(x));
       const mins = k.kind === 'meeting' ? minutesOf(r) : null;
-      const status = anyRead ? 'read' : anyFailed ? 'failed' : null;
+      // A call with a transcript to read and no read yet is waiting, like an email thread; a
+      // calendar event has nothing to read and keeps its dash.
+      const status = anyRead ? 'read' : anyFailed ? 'failed' : ref ? 'waiting' : null;
       const credits = status !== 'read' ? 0 : k.kind === 'meeting'
         ? Math.max(1, Math.ceil((mins ?? 30) / MEETING_MINUTES_PER_CREDIT))
         : (CREDITS[k.kind] ?? 0);
@@ -683,7 +715,7 @@ activityStatsRouter.get('/conversations', verifySupabaseAuth, async (req, res) =
         // A meeting with no recorded length bills at the measured median, 30 minutes, and says
         // so rather than quietly charging three credits as if it knew.
         estimated: k.kind === 'meeting' && mins == null,
-        credits,
+        credits: ref && ownMeetingRefs.has(ref) ? null : credits,
         status,
         reason: null,
         summary: (r.value?.summary ?? r.value?.description ?? '').toString().slice(0, 160) || null,
@@ -693,7 +725,20 @@ activityStatsRouter.get('/conversations', verifySupabaseAuth, async (req, res) =
     });
 
     const slackMarkers = await conversationReadMarkers(supabase, workspaceId, 'slack', slackRows.map(r => r.source_ref));
-    const slackItems = slackConversationItems(slackRows, slackMarkers);
+    // A member placed after the read still gets a name: the mention resolves against today's members.
+    const members = slackRows.length ? await (await loadCloud())?.slackMemberNames?.(supabase, workspaceId).catch(() => ({})) ?? {} : {};
+    const slackItems = slackConversationItems(slackRows, slackMarkers, members);
+    // Since you connected your AI subscription (GET-1314), what you read is not ours to bill: no
+    // credit count on those rows, a dash. What was read on credits before keeps its count.
+    const { data: myRunner } = await supabase.from('own_model_runners').select('created_at')
+      .eq('workspace_id', workspaceId).eq('user_id', req.internalUserId ?? '').order('created_at', { ascending: true }).limit(1);
+    const onPlanSince = myRunner?.[0]?.created_at ? Date.parse(myRunner[0].created_at) : null;
+    if (onPlanSince != null) {
+      for (const it of [...emailItems, ...otherItems, ...slackItems]) {
+        if (Date.parse(it.read_at ?? it.when) >= onPlanSince && it.credits === 0) it.credits = null;
+        if (it.read_at && Date.parse(it.read_at) >= onPlanSince) it.credits = null;
+      }
+    }
     const sorted = [...emailItems, ...otherItems, ...slackItems]
       .sort((a, b) => String(b.when).localeCompare(String(a.when)));
     const page = cutItems(sorted, limit);

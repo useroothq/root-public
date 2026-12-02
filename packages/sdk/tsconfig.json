@@ -1,0 +1,14 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "outDir": "./dist",
+    "rootDir": "./src",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    // fetch, Response and Headers come from the DOM lib: no @types/node, no runtime deps.
+    "lib": ["ES2022", "DOM"],
+    "sourceMap": false,
+    "declarationMap": false
+  },
+  "include": ["src"]
+}

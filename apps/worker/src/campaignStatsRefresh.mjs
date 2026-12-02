@@ -5,9 +5,9 @@
 //
 // Provider-generic: for every verified outbound connection, refresh the campaigns we
 // have replies for from THAT provider. Only providers with a sync adapter in
-// @nous/core actually fetch; the rest no-op.
+// @useroothq/core actually fetch; the rest no-op.
 
-import { getSupabaseClient, syncCampaigns } from '@nous/core';
+import { getSupabaseClient, syncCampaigns } from '@useroothq/core';
 import { decrypt } from './utils/encryption.mjs';
 import { enrichInstantlyEmailBodies, backfillReplierSentEmails } from './services/instantlyEmails.mjs';
 

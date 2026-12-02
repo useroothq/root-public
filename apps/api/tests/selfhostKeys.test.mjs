@@ -20,8 +20,8 @@ function run(envFile) {
 }
 
 test('selfhost-keys writes a WORKER_SECRET and keeps it on a rerun', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'nous-keys-'));
-  const envFile = join(dir, 'nous.env');
+  const dir = mkdtempSync(join(tmpdir(), 'root-keys-'));
+  const envFile = join(dir, 'root.env');
   writeFileSync(envFile, 'APP_DOMAIN=app.example.com\nAPI_DOMAIN=api.example.com\nWORKER_SECRET=\n');
   const first = run(envFile);
   assert.match(first.WORKER_SECRET, /^[0-9a-f]{64}$/);
@@ -29,9 +29,9 @@ test('selfhost-keys writes a WORKER_SECRET and keeps it on a rerun', () => {
   assert.equal(second.WORKER_SECRET, first.WORKER_SECRET);
 });
 
-test('selfhost-keys turns a CRLF nous.env (a Windows editor) into LF', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'nous-keys-'));
-  const envFile = join(dir, 'nous.env');
+test('selfhost-keys turns a CRLF root.env (a Windows editor) into LF', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'root-keys-'));
+  const envFile = join(dir, 'root.env');
   writeFileSync(envFile, 'APP_DOMAIN=app.example.com\r\nAPI_DOMAIN=api.example.com\r\nANTHROPIC_API_KEY=sk-ant-x\r\n');
   const env = run(envFile);
   assert.ok(!readFileSync(envFile, 'utf8').includes('\r'));
@@ -42,8 +42,8 @@ test('selfhost-keys turns a CRLF nous.env (a Windows editor) into LF', () => {
 // Compose splits COMPOSE_FILE on the OS path separator, which is ';' on Windows, so the
 // ':'-joined list was one missing file there (GET-1013). Naming the separator fixes every OS.
 test('selfhost-keys names the compose path separator, so COMPOSE_FILE works on Windows too', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'nous-keys-'));
-  const envFile = join(dir, 'nous.env');
+  const dir = mkdtempSync(join(tmpdir(), 'root-keys-'));
+  const envFile = join(dir, 'root.env');
   writeFileSync(envFile, 'APP_DOMAIN=app.example.com\nAPI_DOMAIN=api.example.com\n');
   const env = run(envFile);
   assert.equal(env.COMPOSE_FILE, 'docker-compose.yaml:docker-compose.selfhost.yaml');

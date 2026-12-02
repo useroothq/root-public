@@ -21,6 +21,7 @@
 //
 // Pure. The loader that finds a deal's claims, touches and close-date history lives with the
 // worker; this only decides.
+import { pct1 } from '../metrics/rates.mjs';
 
 export type CloseOutcome = 'won' | 'lost' | 'no_decision';
 
@@ -268,7 +269,6 @@ export interface PathSummary {
   steps: Array<{ kind: CloseEventKind; lost_n: number; lost_pct: number | null; won_n: number; won_pct: number | null }>;
 }
 
-const pct = (n: number, d: number) => (d > 0 ? Math.round((n / d) * 1000) / 10 : null);
 
 /** Every ordered subsequence of length 2 and 3 of a path, as keys. */
 function subsequences(path: readonly CloseEventKind[]): string[] {
@@ -298,7 +298,7 @@ export function summarizeClosePaths(
     .filter(([, n]) => n >= minLost)
     .map(([key, n]) => {
       const w = wonSub.get(key) ?? 0;
-      const lp = pct(n, lost.length), wp = pct(w, won.length);
+      const lp = pct1(n, lost.length), wp = pct1(w, won.length);
       return { steps: key.split('>') as CloseEventKind[], lost_n: n, lost_pct: lp, won_n: w, won_pct: wp, lift: lp != null && wp != null ? Math.round((lp - wp) * 10) / 10 : lp };
     })
     // Longer, more discriminating paths first; then by how many losses they cover.
@@ -306,12 +306,12 @@ export function summarizeClosePaths(
     .slice(0, limit);
   const lostStep = count(lost, p => [...p]), wonStep = count(won, p => [...p]);
   const steps = CLOSE_EVENT_KINDS
-    .map(kind => ({ kind, lost_n: lostStep.get(kind) ?? 0, lost_pct: pct(lostStep.get(kind) ?? 0, lost.length), won_n: wonStep.get(kind) ?? 0, won_pct: pct(wonStep.get(kind) ?? 0, won.length) }))
+    .map(kind => ({ kind, lost_n: lostStep.get(kind) ?? 0, lost_pct: pct1(lostStep.get(kind) ?? 0, lost.length), won_n: wonStep.get(kind) ?? 0, won_pct: pct1(wonStep.get(kind) ?? 0, won.length) }))
     .filter(s => s.lost_n || s.won_n)
     .sort((a, b) => b.lost_n - a.lost_n);
   return {
     lost_n: lost.length, won_n: won.length,
-    lost_explained_pct: pct(lost.filter(r => r.path.length > 0).length, lost.length),
+    lost_explained_pct: pct1(lost.filter(r => r.path.length > 0).length, lost.length),
     patterns, steps,
   };
 }

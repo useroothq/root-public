@@ -6,7 +6,7 @@
 // clears no peer threshold — so the cross-sell finding is never made, and the empty result
 // reads as "no opportunity here" rather than as a miscount. That is the failure these guard.
 //
-// Run: pnpm --filter @nous/core build && node --test packages/core/test/lineItemProduct.test.mjs
+// Run: pnpm --filter @useroothq/core build && node --test packages/core/test/lineItemProduct.test.mjs
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -43,7 +43,7 @@ test('name folding is whitespace only — it never edits the name itself', () =>
   // Guards a regex slip that ate every "s": "Lumen Pro seat" must not fold to "lumen pro eat".
   assert.equal(lineItemProduct({ name: 'Lumen Pro seat' }).key, 'name:lumen pro seat');
   // A region suffix is NOT stripped. Without an id from the CRM, "(West)" might be a real
-  // separate SKU, and deciding otherwise would be Nous asserting a fact the CRM never gave us.
+  // separate SKU, and deciding otherwise would be Root asserting a fact the CRM never gave us.
   assert.notEqual(
     lineItemProduct({ name: 'Lumen Complete' }).key,
     lineItemProduct({ name: 'Lumen Complete (West)' }).key,

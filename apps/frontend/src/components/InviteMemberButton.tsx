@@ -15,6 +15,7 @@ import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/sonner";
 import { RAIL_STROKE, railIcon, railIdle, railLabel, railRow } from "@/components/shell/rail";
+import { useT, type TKey } from "@/i18n";
 
 const apiUrl = import.meta.env.VITE_API_URL ?? "";
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -28,9 +29,9 @@ function activeTeamId(userData: unknown): string | null {
   return activeTeam(userData)?.id ?? u?.teams?.[0]?.id ?? null;
 }
 
-const ROLES: { value: Role; label: string; body: string }[] = [
-  { value: "member", label: "Member", body: "Works accounts, deals and tasks" },
-  { value: "admin", label: "Admin", body: "Also manages members, billing and integrations" },
+const ROLES: { value: Role; label: TKey; body: TKey }[] = [
+  { value: "member", label: "settings.invite.member", body: "settings.invite.memberBody" },
+  { value: "admin", label: "settings.invite.admin", body: "settings.invite.adminBody" },
 ];
 
 /** `trigger` replaces the default rail row (the sidebar's top row draws its own icon button). It is
@@ -38,6 +39,7 @@ const ROLES: { value: Role; label: string; body: string }[] = [
 export function InviteMemberButton({ collapsed = false, className = "", trigger, defaultRole = "member" }: {
   collapsed?: boolean; className?: string; trigger?: (open: (() => void) | null) => ReactNode; defaultRole?: Role;
 }) {
+  const t = useT();
   const { session, userData } = useAuth();
   const token = session?.access_token ?? "";
   const teamId = activeTeamId(userData);
@@ -78,20 +80,20 @@ export function InviteMemberButton({ collapsed = false, className = "", trigger,
           body: JSON.stringify({ email, role }),
         });
         const body = await res.json().catch(() => ({}));
-        if (!res.ok) return { email, ok: false, link: null, error: body.message ?? body.error ?? "Could not send that." };
+        if (!res.ok) return { email, ok: false, link: null, error: body.message ?? body.error ?? t("settings.invite.sendFailed") };
         return { email, ok: true, link: body.emailSent ? null : body.inviteLink ?? null };
       } catch {
-        return { email, ok: false, link: null, error: "Could not reach the server." };
+        return { email, ok: false, link: null, error: t("settings.invite.unreachable") };
       }
     }));
     setSending(false);
     setResults(out);
     const sent = out.filter((r) => r.ok);
-    if (sent.length) toast(sent.length === 1 ? `Invited ${sent[0].email}` : `${sent.length} invites sent`);
+    if (sent.length) toast(sent.length === 1 ? t("settings.invite.invitedOne", { email: sent[0].email }) : t("settings.invite.invitesSent", { count: sent.length }));
   };
 
   const copy = async (text: string) => {
-    try { await navigator.clipboard.writeText(text); setCopied(text); toast("Invite link copied"); setTimeout(() => setCopied(null), 1500); } catch { /* ignore */ }
+    try { await navigator.clipboard.writeText(text); setCopied(text); toast(t("settings.invite.linkCopied")); setTimeout(() => setCopied(null), 1500); } catch { /* ignore */ }
   };
 
   const n = valid.length + (draft.trim() && EMAIL.test(draft.trim()) ? 1 : 0);
@@ -99,14 +101,14 @@ export function InviteMemberButton({ collapsed = false, className = "", trigger,
   return (
     <>
       {trigger ? trigger(() => setOpen(true)) : (
-        <button onClick={() => setOpen(true)} aria-label="Invite teammates"
+        <button onClick={() => setOpen(true)} aria-label={t("settings.invite.title")}
           className={cn(
             railRow, railIdle, "text-[13px]", railLabel,
             collapsed ? "justify-center px-0 py-[7px]" : "gap-2.5 px-2 py-[6px]",
             className,
           )}>
           <UserPlus className={cn("h-[15px] w-[15px] flex-shrink-0", railIcon)} strokeWidth={RAIL_STROKE} />
-          {!collapsed && <span>Invite teammates</span>}
+          {!collapsed && <span>{t("settings.invite.title")}</span>}
         </button>
       )}
       <Dialog open={open} onOpenChange={(o) => { setOpen(o); if (!o) reset(); }}>
@@ -114,7 +116,7 @@ export function InviteMemberButton({ collapsed = false, className = "", trigger,
           {/* The ⌘K palette's dialog language (GET-658, round 2): a quiet title, small light labels,
               the role as two palette rows rather than two bordered cards. */}
           <div className="flex items-center px-5 pb-1 pt-4">
-            <DialogTitle className="text-[13.5px] font-medium tracking-[-0.01em]">Invite teammates</DialogTitle>
+            <DialogTitle className="text-[13.5px] font-medium tracking-[-0.01em]">{t("settings.invite.title")}</DialogTitle>
           </div>
 
           {results ? (
@@ -127,10 +129,10 @@ export function InviteMemberButton({ collapsed = false, className = "", trigger,
                   <span className="min-w-0 flex-1 truncate">{r.email}</span>
                   {r.ok && r.link && (
                     <Button variant="outline" size="sm" onClick={() => void copy(r.link!)}>
-                      {copied === r.link ? <Check /> : <Copy />} Copy invite link
+                      {copied === r.link ? <Check /> : <Copy />} {t("settings.invite.copyLink")}
                     </Button>
                   )}
-                  {r.ok && !r.link && <span className="text-[12px] text-muted-foreground/70">Email sent</span>}
+                  {r.ok && !r.link && <span className="text-[12px] text-muted-foreground/70">{t("settings.invite.emailSent")}</span>}
                   {!r.ok && <span className="text-[12px] text-risk">{r.error}</span>}
                 </div>
               ))}
@@ -138,7 +140,7 @@ export function InviteMemberButton({ collapsed = false, className = "", trigger,
           ) : (
             <div className="flex flex-col gap-4 px-5 pb-5 pt-3">
               <div>
-                <label htmlFor="invite-emails" className="mb-1.5 block text-[11px] font-medium text-muted-foreground/60">Email addresses</label>
+                <label htmlFor="invite-emails" className="mb-1.5 block text-[11px] font-medium text-muted-foreground/60">{t("settings.invite.addresses")}</label>
                 <div
                   onClick={() => input.current?.focus()}
                   className="flex min-h-[84px] cursor-text flex-wrap content-start gap-1.5 rounded-lg border border-border/70 bg-card p-2 transition-colors duration-fast focus-within:border-foreground/25"
@@ -146,7 +148,7 @@ export function InviteMemberButton({ collapsed = false, className = "", trigger,
                   {emails.map((e) => (
                     <span key={e} className={cn("inline-flex h-6 items-center gap-1.5 rounded-[7px] px-2 text-[12.5px]", EMAIL.test(e) ? "bg-muted" : "bg-risk/10 text-risk")}>
                       {e}
-                      <button type="button" aria-label={`Remove ${e}`} onClick={(ev) => { ev.stopPropagation(); setEmails((p) => p.filter((x) => x !== e)); }}
+                      <button type="button" aria-label={t("settings.invite.removeEmail", { email: e })} onClick={(ev) => { ev.stopPropagation(); setEmails((p) => p.filter((x) => x !== e)); }}
                         className="text-muted-foreground hover:text-foreground">
                         <X className="h-3 w-3" />
                       </button>
@@ -165,19 +167,19 @@ export function InviteMemberButton({ collapsed = false, className = "", trigger,
                       if (e.key === "Enter" && draft.trim()) { e.preventDefault(); commit(draft); }
                       if (e.key === "Backspace" && !draft && emails.length) setEmails((p) => p.slice(0, -1));
                     }}
-                    placeholder={emails.length ? "Add more" : "name@company.com, separated by commas"}
+                    placeholder={emails.length ? t("settings.invite.addMore") : t("settings.invite.placeholder")}
                     className="h-6 min-w-[180px] flex-1 bg-transparent text-[13px] outline-none placeholder:text-muted-foreground/45"
                   />
                 </div>
                 {invalid.length > 0 && (
                   <p className="mt-1.5 text-[12px] text-risk">
-                    {invalid.length === 1 ? `${invalid[0]} isn't an email address.` : `${invalid.length} entries aren't email addresses.`}
+                    {invalid.length === 1 ? t("settings.invite.notEmail", { email: invalid[0] }) : t("settings.invite.notEmails", { count: invalid.length })}
                   </p>
                 )}
               </div>
 
-              <div role="radiogroup" aria-label="Role">
-                <span className="mb-1 block text-[11px] font-medium text-muted-foreground/60">Role</span>
+              <div role="radiogroup" aria-label={t("settings.invite.role")}>
+                <span className="mb-1 block text-[11px] font-medium text-muted-foreground/60">{t("settings.invite.role")}</span>
                 <div className="-mx-2 flex flex-col">
                   {ROLES.map((r) => {
                     const on = role === r.value;
@@ -187,8 +189,8 @@ export function InviteMemberButton({ collapsed = false, className = "", trigger,
                           on ? "bg-muted" : "hover:bg-muted/50")}>
                         <span className={cn("h-[14px] w-[14px] flex-shrink-0 rounded-full", on ? "border-[4.5px] border-foreground" : "border-[1.5px] border-input")} />
                         <span className="flex min-w-0 flex-1 items-baseline gap-2">
-                          <span className="text-[13px] text-foreground">{r.label}</span>
-                          <span className="truncate text-[11.5px] text-muted-foreground/70">{r.body}</span>
+                          <span className="text-[13px] text-foreground">{t(r.label)}</span>
+                          <span className="truncate text-[11.5px] text-muted-foreground/70">{t(r.body)}</span>
                         </span>
                       </button>
                     );
@@ -201,14 +203,14 @@ export function InviteMemberButton({ collapsed = false, className = "", trigger,
           <div className="flex items-center justify-end gap-2 border-t border-border/50 px-5 py-3">
             {results ? (
               <>
-                <Button variant="ghost" onClick={() => setOpen(false)}>Done</Button>
-                <Button variant="outline" onClick={reset}>Invite more</Button>
+                <Button variant="ghost" onClick={() => setOpen(false)}>{t("common.done")}</Button>
+                <Button variant="outline" onClick={reset}>{t("settings.invite.inviteMore")}</Button>
               </>
             ) : (
               <>
-                <Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
+                <Button variant="outline" onClick={() => setOpen(false)}>{t("common.cancel")}</Button>
                 <Button onClick={() => void send()} disabled={!n || sending}>
-                  {sending ? "Sending…" : n > 1 ? `Send ${n} invites` : "Send invite"}
+                  {sending ? t("settings.invite.sending") : n > 1 ? t("settings.invite.sendN", { count: n }) : t("settings.invite.sendOne")}
                   <span className="ml-0.5 font-mono text-[10px] text-primary-foreground/60">⌘↵</span>
                 </Button>
               </>

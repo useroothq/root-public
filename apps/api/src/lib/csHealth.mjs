@@ -12,7 +12,7 @@
 //   2. The conversation layer — what was said on a call or in an email, and when anyone last
 //      spoke to them. This is the half a CRM does not have.
 //
-// Nous computes no health score of its own and writes nothing back. A reason a rep cannot open
+// Root computes no health score of its own and writes nothing back. A reason a rep cannot open
 // the CRM and verify is a reason that does not ship.
 //
 // WHY THE OLD DEFINITIONS WERE REPLACED:
@@ -119,7 +119,7 @@ export function healthOf(row) {
  * What the customer actually said, in their own conversations.
  *
  * Two claim categories, whoever wrote them (GET-402): `expansion_signal` and `risk_signal`,
- * the taxonomy's own since GET-401. The CRM-corpus miner (mineExpansionSignals.mjs), a Fellow
+ * the taxonomy's own since GET-401. The CRM-corpus miner (retired in GET-1305), a Fellow
  * health read, and Noema on an ordinary inbound email all write the same two categories, so this
  * reader no longer cares who wrote a row — it used to accept only the miner's, keyed on
  * `metadata.mined_from`, and a cancellation Noema extracted from a Gmail thread was invisible to

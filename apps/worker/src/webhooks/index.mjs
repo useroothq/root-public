@@ -4,7 +4,7 @@
 
 import { Router } from 'express';
 import crypto from 'crypto';
-import { getSupabaseClient } from '@nous/core';
+import { getSupabaseClient } from '@useroothq/core';
 import { handleFireflies } from './handlers/fireflies.mjs';
 import { handleFathom } from './handlers/fathom.mjs';
 import { handleGranola } from './handlers/granola.mjs';
@@ -32,13 +32,13 @@ export const webhookRouter = Router();
 
 export function verifyHmac(req, secret) {
   if (!secret) return false;
-  const sig = req.headers['x-nous-signature'] || req.headers['x-hub-signature-256'];
+  const sig = req.headers['x-root-signature'] || req.headers['x-hub-signature-256'];
   if (!sig) {
     // A secret is configured but the request carried no signature header. We still
     // reject (fail-closed is correct — otherwise an attacker bypasses HMAC by just
     // omitting the header), but log it so a misconfiguration is diagnosable instead
     // of a silent 401. If the provider genuinely doesn't sign, unset its *_WEBHOOK_SECRET.
-    console.warn('[webhook] signing secret set but request has no x-hub-signature-256/x-nous-signature header — rejecting. Unset the *_WEBHOOK_SECRET if this provider does not sign.');
+    console.warn('[webhook] signing secret set but request has no x-hub-signature-256/x-root-signature header — rejecting. Unset the *_WEBHOOK_SECRET if this provider does not sign.');
     return false;
   }
   // The HMAC MUST be computed over the exact raw bytes the sender signed. Re-serializing
@@ -274,7 +274,7 @@ webhookRouter.post('/composio', (req, res) => {
 });
 
 // PostHog (GET-751) — the destination is created on connect with a per-workspace secret, sent
-// as X-Nous-Secret. Verification lives in the handler: it needs the stored secret.
+// as X-Root-Secret. Verification lives in the handler: it needs the stored secret.
 // A throw here came before the secret was checked, so nothing is queued: PostHog retries a 5xx.
 webhookRouter.post('/posthog/:workspaceId', (req, res) => {
   handlePostHog(req, res, req.params.workspaceId).catch(err => {

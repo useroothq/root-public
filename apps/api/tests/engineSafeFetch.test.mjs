@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import '../src/lib/engineStepHandlers.mjs';
-// The same module instance @nous/core resolves to (its dist), for the engine's test entry point.
+// The same module instance @useroothq/core resolves to (its dist), for the engine's test entry point.
 import { runStepsForTest as runSteps } from '../../../packages/core/dist/services/automationRun.mjs';
 
 const doc = { id: 'd1', title: 'Won', headline: null, sections: [{ label: 'Summary', body: 'Signed.' }] };

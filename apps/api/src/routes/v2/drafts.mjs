@@ -1,6 +1,7 @@
+import { resolveFocusFor } from '../../lib/visibility.mjs';
 import { pickRecipientEmail } from '../../lib/recipientEmail.mjs';
 import { Router } from 'express';
-import { getSupabaseClient, resolveFocus, getAccountRecord, mirrorDraftAsDecision, readContextFromReq } from '@nous/core';
+import { getSupabaseClient, getAccountRecord, mirrorDraftAsDecision, readContextFromReq } from '@useroothq/core';
 
 export const draftsV2Router = Router();
 
@@ -23,7 +24,7 @@ draftsV2Router.post('/email', async (req, res) => {
     if (!focus || !String(focus).trim()) return res.status(400).json({ error: 'focus_required' });
     if (!body || !String(body).trim()) return res.status(400).json({ error: 'body_required' });
 
-    const r = await resolveFocus(supabase, workspaceId, String(focus));
+    const r = await resolveFocusFor(req, supabase, workspaceId, String(focus));
     if (r.status === 'not_found') return res.status(404).json({ error: 'entity_not_found', focus });
     if (r.status === 'ambiguous') return res.json({ status: 'ambiguous', candidates: r.candidates });
 

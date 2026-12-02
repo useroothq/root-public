@@ -12,7 +12,7 @@
 // kept plain on the connection's credentials, like the Granola poller's.
 
 import { withoutLapsedTrials } from '../lib/trialGate.mjs';
-import { getSupabaseClient } from '@nous/core';
+import { getSupabaseClient } from '@useroothq/core';
 import { reprocessFireflies, firefliesBodyFromTranscript, FIREFLIES_TRANSCRIPT_FIELDS } from '../webhooks/handlers/fireflies.mjs';
 import { reprocessFathom } from '../webhooks/handlers/fathom.mjs';
 import { decrypt } from '../utils/encryption.mjs';

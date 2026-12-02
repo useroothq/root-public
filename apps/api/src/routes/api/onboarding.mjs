@@ -1,16 +1,21 @@
 import { Router } from 'express';
 import { workspacePlanLive, workspaceOnFree, backfillOwnerFor, ownerJobFilter, workspaceSyncMode } from '../../lib/backfillStart.mjs';
 import { captureProductEvent } from '../../lib/productEvents.mjs';
-import { getPlanFromSubscription, isApiTier } from '../../lib/plans.mjs';
-import { getSupabaseClient } from '@nous/core';
+import { getPlanFromSubscription } from '../../lib/plans.mjs';
+import { getSupabaseClient } from '@useroothq/core';
 import { verifySupabaseAuth } from '../../middleware/supabaseAuth.mjs';
-import { ensureUserAndTeam } from '../../lib/auth.mjs';
-import { upsertNousPerson, logNousObservation } from '../../lib/dogfood.mjs';
+import { ensureUserAndTeam, newFreeSubscription } from '../../lib/auth.mjs';
+import { upsertRootPerson, logRootObservation } from '../../lib/dogfood.mjs';
 import { hasIcp } from '../../lib/icp.mjs';
 import { hasLiveWebhook } from '../../lib/webhookStatus.mjs';
 import { isWorkspaceSetUp, selfServeOnboardingEnabled } from '../../lib/onboardingState.mjs';
 import { crmImportStatus } from '../../lib/connectIngest.mjs';
 import { syncStatus, markSyncSeen } from '../../lib/syncStatus.mjs';
+import { historyReadJobs, historyReadDetail, runningOwnRead, cachedReadCounts } from '../../lib/historyRead.mjs';
+import { historyDaysOf } from '../../lib/runner.mjs';
+import { domainMatches } from '../../lib/domainJoin.mjs';
+import { addMemberToTeam } from '../../lib/joinTeam.mjs';
+import { canClaimByEmailMatch } from '../../lib/authProvider/index.mjs';
 
 // The onboarding reports are the in-app agent's work, which is Cloud's (cloud/lib/onboardingReports.mjs).
 // Cloud registers the runner at boot (GET-754); without it POST /reports starts nothing.
@@ -23,7 +28,7 @@ export const onboardingRouter = Router();
 // The blank skeleton the in-app ICP draft fills. SAME sections as the canonical
 // ICP_TEMPLATE (apps/api/src/lib/icpTemplate.mjs) the coding-agent onboarding
 // scaffolds, so the manual road and the agent road produce the same shape of file.
-// The nous:icp learned-model block isn't drafted here — export_icp_model adds it
+// The root:icp learned-model block isn't drafted here — export_icp_model adds it
 // after the first closed deals. Kept in sync with CANONICAL_ICP_SECTIONS.
 const ICP_DRAFT_SKELETON = [
   '# ICP — <one sentence naming who this company sells to>',
@@ -101,9 +106,10 @@ onboardingRouter.post('/reports', async (req, res) => {
     const { data: sub } = ws?.team_id
       ? await supabase.from('subscriptions').select('*').eq('team_id', ws.team_id).maybeSingle()
       : { data: null };
-    if (isApiTier(getPlanFromSubscription(sub))) {
-      console.log(`[onboarding/reports] ws=${workspaceId} self-serve — no reports`);
-      return res.json({ started: false, skipped: 'self_serve' });
+    // Every plan gets them (GET-1445); a workspace with no plan does not.
+    if (getPlanFromSubscription(sub).kind === 'none') {
+      console.log(`[onboarding/reports] ws=${workspaceId} no plan — no reports`);
+      return res.json({ started: false, skipped: 'no_plan' });
     }
   } catch (err) {
     console.warn('[onboarding/reports] plan check failed — skipping:', err?.message || err);
@@ -123,7 +129,19 @@ onboardingRouter.post('/reports', async (req, res) => {
 // not a click we remember: a CRM that is connected is connected however it got that way.
 export const CRM_PROVIDERS = ['hubspot', 'salesforce', 'attio', 'pipedrive'];
 export const MAIL_PROVIDERS = ['gmail_oauth', 'gmail', 'smtp'];
-export const NOTES_PROVIDERS = ['fellow', 'fireflies', 'granola', 'fathom', 'otter', 'zoom'];
+export const NOTES_PROVIDERS = ['fellow', 'fireflies', 'granola', 'wispr', 'fathom', 'otter', 'zoom'];
+export const CALENDAR_PROVIDERS = ['google_calendar'];
+
+/** This person's own mailbox addresses, oldest first, so the first run can list each inbox (GET-1204). Pure. */
+export function mailAccounts(conns, userId) {
+  const out = [];
+  for (const c of conns ?? []) {
+    if (c?.owner_user_id !== userId || !MAIL_PROVIDERS.includes(c?.provider?.name)) continue;
+    const email = String(c.account_email ?? '').trim().toLowerCase();
+    if (email && !out.includes(email)) out.push(email);
+  }
+  return out;
+}
 
 onboardingRouter.get('/checklist', verifySupabaseAuth, async (req, res) => {
   try {
@@ -134,7 +152,8 @@ onboardingRouter.get('/checklist', verifySupabaseAuth, async (req, res) => {
     const owner = await backfillOwnerFor(supabase, workspaceId, req.internalUserId).catch(() => null);
     const [{ data: conns }, { data: crmSync }, { count: accounts }, { data: job }, { data: keys }] = await Promise.all([
       supabase.from('workflow_provider_connections')
-        .select('owner_user_id, provider:workflow_providers(name)').eq('workspace_id', workspaceId),
+        .select('owner_user_id, account_email, created_at, provider:workflow_providers(name)').eq('workspace_id', workspaceId)
+        .order('created_at', { ascending: true }),
       supabase.from('crm_sync_configs').select('provider, last_synced_at').eq('workspace_id', workspaceId),
       supabase.from('entities').select('id', { count: 'exact', head: true })
         .eq('workspace_id', workspaceId).eq('type', 'company').eq('status', 'active'),
@@ -142,13 +161,28 @@ onboardingRouter.get('/checklist', verifySupabaseAuth, async (req, res) => {
         .eq('workspace_id', workspaceId).is('state->>sync_only', null), owner).order('created_at', { ascending: false }).limit(1).maybeSingle(),
       supabase.from('api_keys').select('last_used_at').eq('workspace_id', workspaceId).is('revoked_at', null),
     ]);
+    // Reading on their AI subscription (GET-1323): this person has connected a runner.
+    const { data: myRunners } = await supabase.from('own_model_runners').select('id').eq('workspace_id', workspaceId)
+      .eq('user_id', req.internalUserId ?? '').limit(1);
     const names = (conns ?? []).map(c => c?.provider?.name).filter(Boolean);
     const mine = (conns ?? []).filter(c => c.owner_user_id === req.internalUserId).map(c => c?.provider?.name).filter(Boolean);
     const crm = (crmSync ?? [])[0] ?? null;
     const crmConnected = !!crm || names.some(n => CRM_PROVIDERS.includes(n));
     const crmProvider = crm?.provider ?? names.find(n => CRM_PROVIDERS.includes(n)) ?? null;
-    // The connect-time import as a job: running, failed (with why) or done (GET-853).
-    const crmImport = crmConnected ? await crmImportStatus(supabase, workspaceId, crmProvider).catch(() => null) : null;
+    // The rest is independent, so it runs side by side (GET-1197: the Import guide waited on this).
+    const [crmImport, planLive, planFree, syncMode, sync, readJobs] = await Promise.all([
+      // The connect-time import as a job: running, failed (with why) or done (GET-853).
+      crmConnected ? crmImportStatus(supabase, workspaceId, crmProvider).catch(() => null) : null,
+      workspacePlanLive(supabase, workspaceId),
+      workspaceOnFree(supabase, workspaceId),
+      workspaceSyncMode(supabase, workspaceId),
+      syncStatus(supabase, workspaceId, owner).catch(() => null),
+      historyReadJobs(supabase, workspaceId).catch(() => []),
+    ]);
+    // What the running backfill has filed so far (GET-1211): the Backfilling pop-up's three counts.
+    const readOpts = { userId: req.internalUserId ?? null, ownerUserId: owner, since: sync?.finished_at ?? null };
+    const reading = runningOwnRead(readJobs, readOpts);
+    const readCountsNow = reading ? await cachedReadCounts(supabase, workspaceId, reading) : null;
     const backfill = !job ? 'none'
       : job.status === 'paused_awaiting_confirmation' ? 'waiting'
       : job.done ? 'done' : 'running';
@@ -156,16 +190,26 @@ onboardingRouter.get('/checklist', verifySupabaseAuth, async (req, res) => {
       crm: { done: crmConnected, provider: crmProvider, imported: !!crm?.last_synced_at, accounts: accounts ?? 0, import: crmImport },
       // Email and meeting notes are personal: THIS person's own connection is what the step asks.
       // Which ones, so the panel can show their logos (GET-549).
-      mail: { done: mine.some(n => MAIL_PROVIDERS.includes(n)), workspace: names.some(n => MAIL_PROVIDERS.includes(n)), providers: [...new Set(mine.filter(n => MAIL_PROVIDERS.includes(n)))] },
+      // `accounts`: each inbox's address, so the first run lists them and offers another (GET-1204).
+      mail: { done: mine.some(n => MAIL_PROVIDERS.includes(n)), workspace: names.some(n => MAIL_PROVIDERS.includes(n)), providers: [...new Set(mine.filter(n => MAIL_PROVIDERS.includes(n)))], accounts: mailAccounts(conns, req.internalUserId) },
+      // Connected in the same first step as email (GET-1087): who you meet is half of who you know.
+      calendar: { done: mine.some(n => CALENDAR_PROVIDERS.includes(n)), providers: [...new Set(mine.filter(n => CALENDAR_PROVIDERS.includes(n)))] },
       notes: { done: mine.some(n => NOTES_PROVIDERS.includes(n)), workspace: names.some(n => NOTES_PROVIDERS.includes(n)), providers: [...new Set(mine.filter(n => NOTES_PROVIDERS.includes(n)))] },
       backfill: { state: backfill, started: !!job?.state?.started_at, start_on_payment: !!job?.state?.start_on_payment },
       seat: owner ? 'member' : 'founder',
       // Paying yet? The backfill step asks for a plan before it runs (GET-549).
-      plan: { live: await workspacePlanLive(supabase, workspaceId), free: await workspaceOnFree(supabase, workspaceId) },
+      plan: { live: planLive, free: planFree },
       api_key: { created: (keys ?? []).length > 0, used: (keys ?? []).some(k => !!k.last_used_at) },
+      ai: { done: (myRunners ?? []).length > 0 },
       // Which onboarding this is (GET-1087): 'sync' files history by itself, 'backfill' asks first.
-      flow: await workspaceSyncMode(supabase, workspaceId) ? 'sync' : 'backfill',
-      sync: await syncStatus(supabase, workspaceId, owner).catch(() => null),
+      flow: syncMode ? 'sync' : 'backfill',
+      sync,
+      // Has this person's history been read since the sync (GET-1205): the top bar's button waits on it.
+      // GET-1208: `progress` while an own-plan read runs ({ percent, done, total, unit, eta_seconds }),
+      // and `report` once it is done, until its Intelligence report has been opened.
+      // GET-1211: `counts` ({ facts, signals, commitments }) while it runs, what it has filed so far.
+      // `days`: how far back it reads (Historical backfill), so the sync's pop-up can say what comes next.
+      history_read: { ...historyReadDetail(readJobs, readOpts), counts: readCountsNow, days: await historyDaysOf(supabase, workspaceId).catch(() => 90) },
     });
   } catch (err) {
     console.error('[GET /api/onboarding/checklist]', err);
@@ -183,6 +227,100 @@ onboardingRouter.post('/sync-seen', verifySupabaseAuth, async (req, res) => {
     return res.json({ ok: await markSyncSeen(supabase, workspaceId, owner) });
   } catch (err) {
     console.error('[POST /api/onboarding/sync-seen]', err);
+    return res.status(500).json({ error: 'internal_error' });
+  }
+});
+
+// ── First run (GET-1189) ─────────────────────────────────────────────────────────────────────────
+// A new person's first pages: their workspace (the first person only), Google, a notetaker, then the
+// setting-up screen. users.account_setup_completed_at says they are through; until then the app sends
+// them to /welcome. Everyone who was already here was marked through by the migration.
+
+// GET /api/onboarding/first-run — whether this person still has the first pages ahead, whether they
+// name the workspace (they made it and are alone in it), and the workspace they could join instead.
+// The onboarding's "Here's your profile" (GET-1322): the person's About you page, written on the
+// spot from their mail's headers and calendar when there is none yet. The worker does the reading;
+// a second ask while one is being written waits for the same one.
+const firstLooks = new Map();   // workspace:user → Promise
+onboardingRouter.post('/profile', verifySupabaseAuth, async (req, res) => {
+  const workerUrl = process.env.ROOT_WORKER_URL;
+  if (!workerUrl || !process.env.WORKER_SECRET) return res.status(503).json({ error: 'profile_unavailable' });
+  try {
+    const workspaceId = await resolveWorkspaceId(getSupabaseClient(), req.user, req.workspaceId);
+    if (!workspaceId || !req.internalUserId) return res.status(400).json({ error: 'workspaceId_required' });
+    const key = `${workspaceId}:${req.internalUserId}`;
+    let pending = firstLooks.get(key);
+    if (!pending) {
+      pending = fetch(`${workerUrl.replace(/\/+$/, '')}/internal/first-look`, {
+        method: 'POST',
+        headers: { 'x-worker-secret': process.env.WORKER_SECRET, 'content-type': 'application/json' },
+        body: JSON.stringify({ workspaceId, userId: req.internalUserId }),
+        signal: AbortSignal.timeout(90_000),
+      }).then(async (r) => ({ ok: r.ok, body: await r.json().catch(() => ({})) }))
+        .finally(() => setTimeout(() => firstLooks.delete(key), 5_000));
+      firstLooks.set(key, pending);
+    }
+    const r = await pending;
+    if (!r.ok) return res.status(502).json({ error: r.body?.error || 'profile_failed' });
+    return res.json(r.body);
+  } catch (err) {
+    console.error('[POST /api/onboarding/profile]', err?.message || err);
+    return res.status(502).json({ error: 'profile_failed' });
+  }
+});
+
+onboardingRouter.get('/first-run', verifySupabaseAuth, async (req, res) => {
+  try {
+    const supabase = getSupabaseClient();
+    const { user, team } = await ensureUserAndTeam(req.user);
+    if (!user) return res.status(409).json({ error: 'provisioning', retry: true });
+    const { count: teammates } = await supabase.from('team_members').select('id', { count: 'exact', head: true }).eq('team_id', team?.id ?? user.team_id);
+    const { data: me } = await supabase.from('team_members').select('role').eq('team_id', team?.id ?? user.team_id).eq('user_id', user.id).maybeSingle();
+    const creator = (teammates ?? 0) <= 1 && ['founder', 'owner'].includes(me?.role);
+    const join = creator ? await domainMatches(supabase, user).catch(() => ({ domain: null, matches: [] })) : { domain: null, matches: [] };
+    return res.json({ done: !!user.account_setup_completed_at, creator, domain: join.domain, join: join.matches });
+  } catch (err) {
+    console.error('[GET /api/onboarding/first-run]', err);
+    return res.status(500).json({ error: 'internal_error' });
+  }
+});
+
+// POST /api/onboarding/first-run/done — through the first pages; the app opens on Home from now on.
+onboardingRouter.post('/first-run/done', verifySupabaseAuth, async (req, res) => {
+  try {
+    const supabase = getSupabaseClient();
+    if (!req.internalUserId) return res.status(409).json({ error: 'provisioning', retry: true });
+    const { error } = await supabase.from('users').update({ account_setup_completed_at: new Date().toISOString() })
+      .eq('id', req.internalUserId).is('account_setup_completed_at', null);
+    if (error) throw error;
+    return res.json({ ok: true });
+  } catch (err) {
+    console.error('[POST /api/onboarding/first-run/done]', err);
+    return res.status(500).json({ error: 'internal_error' });
+  }
+});
+
+// POST /api/onboarding/join-by-domain { team_id } — join the company's workspace instead of the one
+// made at sign-up (GET-1191). Only someone alone in the workspace they made, with a proven address at
+// a domain that workspace matches (see lib/domainJoin.mjs). The empty workspace is left as it is.
+onboardingRouter.post('/join-by-domain', verifySupabaseAuth, async (req, res) => {
+  try {
+    const supabase = getSupabaseClient();
+    const teamId = String(req.body?.team_id ?? '');
+    if (!teamId) return res.status(400).json({ error: 'team_id_required' });
+    const { user, team } = await ensureUserAndTeam(req.user);
+    if (!user) return res.status(409).json({ error: 'provisioning', retry: true });
+    const { count: teammates } = await supabase.from('team_members').select('id', { count: 'exact', head: true }).eq('team_id', team?.id ?? user.team_id);
+    if ((teammates ?? 0) > 1) return res.status(403).json({ error: 'not_alone', message: 'Your workspace already has teammates.' });
+    const { matches } = await domainMatches(supabase, user);
+    if (!matches.some((m) => m.team_id === teamId)) return res.status(403).json({ error: 'no_match', message: "Your email doesn't match that workspace." });
+    if (!(await canClaimByEmailMatch(req.user?.id, user.email))) return res.status(403).json({ error: 'email_unverified', message: 'Verify your email first.' });
+    await addMemberToTeam(supabase, { user, authUserId: req.user?.id, teamId, role: 'member' });
+    captureProductEvent({ distinctId: user.id, event: 'joined_by_domain', properties: { team_id: teamId } });
+    const match = matches.find((m) => m.team_id === teamId);
+    return res.json({ ok: true, workspace_id: match?.workspace_id ?? null, name: match?.name ?? null });
+  } catch (err) {
+    console.error('[POST /api/onboarding/join-by-domain]', err);
     return res.status(500).json({ error: 'internal_error' });
   }
 });
@@ -343,20 +481,13 @@ async function firstCompletionSideEffects(supabase, { user, team, workspace, nam
 
   await supabase.from('users').update({ onboarding_completed_at: new Date().toISOString() }).eq('id', user.id);
 
-  // Guarantee the team has a subscription. ensureUserAndTeam puts new signups on Free on
+  // Guarantee the team has a subscription. ensureUserAndTeam puts new signups on the trial on
   // first auth; this is the belt-and-suspenders if that ever missed. It only fires when NO
   // row exists (ignoreDuplicates leaves any existing paid row untouched).
   try {
-    const now = new Date();
-    await supabase.from('subscriptions').upsert({
-      team_id: team.id,
-      plan_id: 'free',
-      plan_name: 'free',
-      status: 'active',
-      current_period_start: now.toISOString(),
-    }, { onConflict: 'team_id', ignoreDuplicates: true });
+    await supabase.from('subscriptions').upsert(newFreeSubscription(team.id), { onConflict: 'team_id', ignoreDuplicates: true });
   } catch (e) {
-    console.warn('[onboarding] free-plan upsert:', e?.message || e);
+    console.warn('[onboarding] trial upsert:', e?.message || e);
   }
 
   const fullName = (typeof name === 'string' && name.trim()) || user.name || '';
@@ -370,9 +501,9 @@ async function firstCompletionSideEffects(supabase, { user, team, workspace, nam
   (async () => {
     // No welcome email: onboarding sends no email at all (GET-517, product decision 2026-09-28).
 
-    // 2. Upsert this new user as a person in our own Nous workspace
+    // 2. Upsert this new user as a person in our own Root workspace
     if (recipientEmail) {
-      await upsertNousPerson({
+      await upsertRootPerson({
         email: recipientEmail,
         first_name: firstName || null,
         last_name: lastName,
@@ -383,10 +514,10 @@ async function firstCompletionSideEffects(supabase, { user, team, workspace, nam
       // 3. Log signup on their timeline. Also write state.pipeline_stage so the contact
       // detail view's Pipeline Stage field flips off the default 'identified' onto
       // whatever the founder named their signup stage in onboarding.
-      await logNousObservation(recipientEmail, [
+      await logRootObservation(recipientEmail, [
         { kind: 'event', property: 'interaction.signed_up',
           value: {
-            source: 'app.opennous.cloud',
+            source: 'app.useroothq.com',
             plan: 'free',
             business_type: workspace?.business_type || null,
             website: (typeof website === 'string' && website.trim()) || null,

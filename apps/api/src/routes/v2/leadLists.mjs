@@ -2,7 +2,7 @@
 // callers (e.g. Partner OS operating an agency's own workspace). verifyApiKey
 // populates req.workspaceId.
 import { Router } from 'express';
-import { getSupabaseClient, listLeadLists, createLeadList, deleteLeadList, selectLeadIdsByFilter, insertLeads } from '@nous/core';
+import { getSupabaseClient, listLeadLists, createLeadList, deleteLeadList, selectLeadIdsByFilter, insertLeads } from '@useroothq/core';
 import { learnedIcpModel } from '../../lib/icpScorer.mjs';
 import { enrichContact, getApolloEnrichmentKey, getFindymailEnrichmentKey, getProspeoEnrichmentKey } from '../../services/enrichment.mjs';
 import { getVerifier, listConnectedVerifiers, verifyLead } from '../../services/verification.mjs';
@@ -64,11 +64,11 @@ leadListsV2Router.post('/', async (req, res) => {
 
 // POST /v2/lead-lists/attach — the batch scoring path for a list the user built
 // ELSEWHERE (a Google Sheet, a CRM export, a Clay table). In ONE call: create (or
-// reuse) a Nous lead list, ingest the rows (resolving/creating each entity via the
+// reuse) a Root lead list, ingest the rows (resolving/creating each entity via the
 // identity waterfall, workspace-deduped), and score every row against the live ICP
 // model + intent axis so the judgment lands in the graph for agents to read.
 //
-// The list stays where the user built it; this just gives Nous the roster so the
+// The list stays where the user built it; this just gives Root the roster so the
 // scores can be kept fresh by the scoring cron and read back via score / get_context
 // / query. Rows with no scoreable claims yet come back `awaiting_enrichment` — run
 // an enrichment pass (signal-scan / a lead-builder) then re-attach or re-score.

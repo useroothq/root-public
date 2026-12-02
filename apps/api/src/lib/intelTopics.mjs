@@ -6,7 +6,7 @@
 
 import {
   loadIntelTopics, refreshIntelTopics, topicFacts, INTEL_TOPICS_MIN_FACTS, insightBoardModel,
-} from '@nous/core';
+} from '@useroothq/core';
 import { createMessage, messageText } from './llm.mjs';
 
 const inFlight = new Set();

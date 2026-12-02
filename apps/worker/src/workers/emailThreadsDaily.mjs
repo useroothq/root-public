@@ -3,7 +3,7 @@
 // The CRM sync pulls each night's email into observations (HubSpot, 02:00 UTC), and the Gmail scan
 // files a connected mailbox every half hour. Neither READS it: the thread reader that turns a
 // conversation into account facts and tasks (noema/gmailRead.mjs) only ever ran from
-// scripts/backfillGmailThreads.mjs, by hand. On a customer workspace the last read was days old, so
+// a one-off script, by hand. On a customer workspace the last read was days old, so
 // days of email — new asks, promises, risks — never reached an account or the Tasks page.
 //
 // Twice a day and on every worker boot (GET-503), per workspace with email: every thread with a
@@ -17,11 +17,13 @@
 // backfill on the same workspace.
 
 import { mayReadWorkspace, noteCreditsSpent } from '../lib/creditGate.mjs';
-import { getSupabaseClient, getInternalEntityIds, withBackfillLock, lockHolder, LockHeldError, CREDIT_SCALE, OWN_BACKFILL_OPEN } from '@nous/core';
+import { getSupabaseClient, getInternalEntityIds, withBackfillLock, lockHolder, LockHeldError, CREDIT_SCALE, OWN_BACKFILL_OPEN,
+  canReadMessage, loadMessageViewer } from '@useroothq/core';
 
 /** Reads between two product usages inside one batch (GET-700). */
 export const RECHECK_EVERY = 10;
 import { loadEmailThreads, hydrateThreadBodies, selectEmailThreads, lastAt } from '../noema/emailThreads.mjs';
+import { fillMissingBodies } from '../noema/missingBodies.mjs';
 import { readGmailThread, markThreadSkipped, threadSourceRef, SOURCE } from '../noema/gmailRead.mjs';
 
 const PAGE = 1000;
@@ -84,6 +86,25 @@ async function lastReadAt(supabase, workspaceId) {
   return at;
 }
 
+const ADDRESS_RE = /[^\s<>,;"']+@[^\s<>,;"']+/g;
+const addressesIn = (v) => (Array.isArray(v) ? v.join(',') : String(v ?? '')).match(ADDRESS_RE) ?? [];
+
+/**
+ * A thread as one person may read it on their own plan (GET-1269): only the messages they may read
+ * (their own mailbox, or one of their addresses on it, or the Raw data setting opened it). A
+ * teammate's message on the same thread, or one grouped in by subject, stays out of their model.
+ * Null when nothing is left. Pure.
+ */
+export function threadAsReadBy(thread, viewer) {
+  if (!viewer) return thread;
+  const messages = (thread.messages ?? []).filter(m => canReadMessage({
+    owner_user_id: m.owner_user_id ?? null, entity_id: m.entityId ?? null,
+    raw: { from: addressesIn(m.from), to: addressesIn(m.to), cc: addressesIn(m.cc), mailbox_owner_ids: m.mailboxOwners ?? [] },
+  }, viewer));
+  if (!messages.length) return null;
+  return messages.length === thread.messages.length ? thread : { ...thread, messages };
+}
+
 /** Whether a message on this thread came through this person's own mailbox. Pure. */
 export function threadIsTheirs(thread, ownerUserId) {
   return (thread.messages ?? []).some(m => m.owner_user_id === ownerUserId);
@@ -113,7 +134,7 @@ async function ownBackfillHolds(supabase, workspaceId) {
  * The threads due a read in one workspace: a message in the last `days`, and none of it read yet.
  * Newest first. Reads nothing and costs nothing — the model is only called in `readWorkspace`.
  */
-export async function threadsToRead(supabase, workspaceId, { days = 3, ownerUserId = null, ownBefore = null } = {}) {
+export async function threadsToRead(supabase, workspaceId, { days = 3, ownerUserId = null, ownBefore = null, excludeOwners = null } = {}) {
   const since = new Date(Date.now() - days * 86400000).toISOString();
   // A month of history, so a reply is read with the thread it answers, not on its own.
   const context = new Date(Date.now() - (days + 30) * 86400000).toISOString();
@@ -127,15 +148,22 @@ export async function threadsToRead(supabase, workspaceId, { days = 3, ownerUser
   const { units, skipped, skippedThreads } = selectEmailThreads({ threads, externalIds });
   const inWindow = (u) => { const last = lastAt(u); return !!last && last >= since; };
   const holds = ownerUserId ? [] : await ownBackfillHolds(supabase, workspaceId);
-  const due = units.filter(u => {
+  let due = units.filter(u => {
     const last = lastAt(u);
     if (!last || last < since) return false;
     // A person's own backfill reads their own threads, never a teammate's, and only what it holds
     // (GET-1085): the hourly reader takes the rest, so the two never meet and need no lock.
     if (ownerUserId && (!threadIsTheirs(u, ownerUserId) || (ownBefore != null && Date.parse(last) >= ownBefore))) return false;
     if (heldForOwnBackfill(u, holds)) return false;
+    // The people reading on their own plan (GET-1307): their runner reads their threads.
+    if (excludeOwners?.size && [...excludeOwners].some((o) => threadIsTheirs(u, o))) return false;
     return threadIsDue(last, readAt.get(threadSourceRef(u)) ?? null);
   });
+  // On a person's own plan, a thread carries only the messages they may read (GET-1269).
+  if (ownerUserId) {
+    const viewer = await loadMessageViewer(supabase, workspaceId, ownerUserId);
+    due = due.map(u => threadAsReadBy(u, viewer)).filter(Boolean);
+  }
   return {
     due, externalIds, skipped, reread: due.filter(u => readAt.has(threadSourceRef(u))).length,
     // The window's threads we will not read, with the rule that said so.
@@ -143,8 +171,35 @@ export async function threadsToRead(supabase, workspaceId, { days = 3, ownerUser
   };
 }
 
+/**
+ * Read these threads again now, whatever their watermark (GET-1157): a person's relationship was
+ * set, or a read that failed is retried, so Routing's re-read sweep asks for them by source_ref.
+ * Only threads with a message in the last `days` can be found (one load of that window). Returns
+ * the refs it read; a ref it could not find is left to the caller.
+ */
+export async function rereadThreadsByRef(supabase, workspaceId, refs = [], { days = 120, deps = {} } = {}) {
+  const want = new Set(refs);
+  if (!want.size) return { read: [], missing: [] };
+  const since = new Date(Date.now() - days * 86400000).toISOString();
+  const { threads } = await (deps.loadEmailThreads ?? loadEmailThreads)(supabase, workspaceId, { since });
+  const people = await pageAll((a, b) => supabase.from('entities')
+    .select('id').eq('workspace_id', workspaceId).eq('type', 'person').eq('status', 'active')
+    .order('id').range(a, b));
+  const internal = await getInternalEntityIds(supabase, workspaceId).catch(() => new Set());
+  const externalIds = new Set(people.map(p => p.id).filter(id => !internal.has(id)));
+  const { units } = selectEmailThreads({ threads, externalIds });
+  const batch = units.filter(u => want.has(threadSourceRef(u)));
+  if (batch.length) await hydrateThreadBodies(supabase, workspaceId, batch);
+  const read = [];
+  for (const u of batch) {
+    await (deps.readGmailThread ?? readGmailThread)({ supabase, workspaceId, thread: u });
+    read.push(threadSourceRef(u));
+  }
+  return { read, missing: [...want].filter(r => !read.includes(r)) };
+}
+
 /** Read one workspace's due threads. Returns counts. */
-export async function readWorkspace(supabase, workspaceId, { days = 3, maxThreads = 400, concurrency = 4, dryRun = false, markSkipsOnly = false, onProgress = null, countsAgainstMonth = true, ownerUserId = null, ownBefore = null, deps = {} } = {}) {
+export async function readWorkspace(supabase, workspaceId, { days = 3, maxThreads = 400, concurrency = 4, dryRun = false, markSkipsOnly = false, onProgress = null, countsAgainstMonth = true, ownerUserId = null, ownBefore = null, excludeOwners = null, fetchMissingBodies = false, deps = {} } = {}) {
   const gateFor = deps.mayReadWorkspace ?? mayReadWorkspace;
   const spent = deps.noteCreditsSpent ?? noteCreditsSpent;
   const readThread = deps.readGmailThread ?? readGmailThread;
@@ -177,7 +232,7 @@ export async function readWorkspace(supabase, workspaceId, { days = 3, maxThread
   const threadsLeft = (g) => (typeof g.untilStop === 'number' ? Math.floor(g.untilStop / CREDIT_SCALE) : Infinity);
   let budget = threadsLeft(gate);
 
-  const { due, externalIds, reread, skippedThreads } = await load(supabase, workspaceId, { days, ownerUserId, ownBefore });
+  const { due, externalIds, reread, skippedThreads } = await load(supabase, workspaceId, { days, ownerUserId, ownBefore, excludeOwners });
   const batch = due.slice(0, Math.min(maxThreads, budget));
   const cappedByCredits = budget < Math.min(maxThreads, due.length);
   const stats = { due: due.length, reread, read: 0, facts: 0, tasks: 0, failed: 0, skipped: skippedThreads.length, deferred: Math.max(0, due.length - batch.length) };
@@ -190,6 +245,8 @@ export async function readWorkspace(supabase, workspaceId, { days = 3, maxThread
   if (cappedByCredits) stats.paused = 'over_credit_limit';
   if (!batch.length) return stats;
   await hydrate(supabase, workspaceId, batch);
+  // A read chosen by someone fetches what the sync did not keep (GET-1087). The hourly reader does not.
+  if (fetchMissingBodies) await (deps.fillMissingBodies ?? fillMissingBodies)(supabase, workspaceId, batch);
   // The rule that needs a body is judged again now that there is one.
   const second = select({ threads: new Map(batch.map(u => [u.key, u])), externalIds });
   const { units } = second;

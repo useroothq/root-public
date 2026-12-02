@@ -9,7 +9,7 @@
  * raw Google refresh token. The pollers were unreliable — hourly gaps, silent token-refresh
  * failures — so we replaced the whole native path with Composio.
  *
- * Composio's "entity → connected accounts" model is a 1:1 fit for Nous's member-scoped
+ * Composio's "entity → connected accounts" model is a 1:1 fit for Root's member-scoped
  * ownership: the Composio *user id* is our member's `users.id`, so a connected account is
  * owned by exactly one member and ingestion is attributable without any email-matching hop.
  * Composio holds the token; our box holds only the connected-account id. Ingestion arrives
@@ -23,12 +23,13 @@
  *
  * ONE DOOR
  *
- * Both entry points — `nous connect gmail` (CLI) and the Integrations panel button — call
+ * Both entry points — `root connect gmail` (CLI) and the Integrations panel button — call
  * initiateComposioConnection() then finalizeComposioConnection(). Nothing else connects a
  * Composio provider.
  */
 
 import { Composio } from '@composio/core';
+import { getSupabaseClient, withGoogleSuper, composioToolkitOf, rememberComposioToolkit, GOOGLE_SUPER } from '@useroothq/core';
 import { decrypt } from './crypto.mjs';
 import { workerBaseUrl } from './webhooks.mjs';
 import { ingestOnConnect } from '../lib/connectIngest.mjs';
@@ -64,6 +65,16 @@ export const PROVIDER_MAP = {
     triggerSlugs:  ['GOOGLECALENDAR_GOOGLE_CALENDAR_EVENT_CREATED_TRIGGER'],
     source:        'google_calendar',
   },
+  // Gmail and Calendar on ONE Google consent (GET-1321): Composio's Google Super toolkit, saved as
+  // our usual two rows on one account, marked composio_toolkit. No triggers: its own trigger names
+  // differ, and the 30-minute mail and calendar scans read everything anyway.
+  google: {
+    toolkit:       GOOGLE_SUPER,
+    authConfigEnv: 'COMPOSIO_AUTHCONFIG_GOOGLESUPER',
+    triggerSlugs:  [],
+    source:        null,
+    saves:         ['gmail_oauth', 'google_calendar'],
+  },
 };
 
 export function isComposioProvider(name) {
@@ -95,6 +106,7 @@ export async function loadComposioConfig(supabase, workspaceId) {
     authConfigs: {
       gmail_oauth:     row?.authconfig_gmail || process.env.COMPOSIO_AUTHCONFIG_GMAIL || null,
       google_calendar: row?.authconfig_googlecalendar || process.env.COMPOSIO_AUTHCONFIG_GOOGLECALENDAR || null,
+      google:          process.env.COMPOSIO_AUTHCONFIG_GOOGLESUPER || null,
     },
   };
 }
@@ -123,6 +135,8 @@ export function getComposioClient(apiKey, baseUrl) {
       // rather than at each call site, and overridable when Composio moves it on.
       toolkitVersions: process.env.COMPOSIO_TOOLKIT_VERSION || '20250909_00',
     });
+    // Gmail and Calendar actions on a Google Super account go by its names (GET-1321).
+    withGoogleSuper(client, { toolkitOf: (id) => composioToolkitOf(getSupabaseClient(), id) });
     _clients.set(key, client);
   }
   return client;
@@ -135,7 +149,7 @@ export function getComposioClient(apiKey, baseUrl) {
  * connected-account id to poll on. The connected account exists in an INITIATED state until
  * the member finishes consent; finalizeComposioConnection() promotes it.
  */
-export async function initiateComposioConnection({ supabase, workspaceId, memberUserId, provider }) {
+export async function initiateComposioConnection({ supabase, workspaceId, memberUserId, provider, callbackUrl = null }) {
   const cfg = providerConfig(provider);
   if (!cfg) {
     return { ok: false, status: 404, error: 'unknown_provider', message: `No Composio provider named "${provider}".` };
@@ -168,7 +182,8 @@ export async function initiateComposioConnection({ supabase, workspaceId, member
     const connect = typeof composio.connectedAccounts.link === 'function'
       ? composio.connectedAccounts.link.bind(composio.connectedAccounts)
       : composio.connectedAccounts.initiate.bind(composio.connectedAccounts);
-    const req = await connect(String(memberUserId), authConfigId, { allowMultiple: true });
+    // callbackUrl: where Composio sends the browser after consent (our /connected.html, GET-1350).
+    const req = await connect(String(memberUserId), authConfigId, { allowMultiple: true, ...(callbackUrl ? { callbackUrl } : {}) });
     return { ok: true, redirectUrl: req.redirectUrl, connectionRequestId: req.id };
   } catch (err) {
     console.error('[COMPOSIO/initiate]', provider, err?.message || err);
@@ -188,7 +203,7 @@ export async function initiateComposioConnection({ supabase, workspaceId, member
  * enqueues a history backfill. On the first ACTIVE call it does the work; later calls just
  * return the already-saved connection.
  */
-export async function finalizeComposioConnection({ supabase, workspaceId, memberUserId, provider, connectionRequestId, userId }) {
+export async function finalizeComposioConnection({ supabase, workspaceId, memberUserId, provider, connectionRequestId, userId, toolkit = null }) {
   const cfg = providerConfig(provider);
   if (!cfg) return { ok: false, status: 404, error: 'unknown_provider' };
 
@@ -207,6 +222,18 @@ export async function finalizeComposioConnection({ supabase, workspaceId, member
   if (state === 'FAILED' || state === 'EXPIRED') return { ok: true, status: 'failed' };
   if (state !== 'ACTIVE') return { ok: true, status: 'pending' };
 
+  // One Google consent (GET-1321): the account is saved as Gmail AND Calendar, each its own row.
+  if (cfg.saves) {
+    rememberComposioToolkit(connectionRequestId, cfg.toolkit);
+    let first = null;
+    for (const each of cfg.saves) {
+      const r = await finalizeComposioConnection({ supabase, workspaceId, memberUserId, provider: each, connectionRequestId, userId, toolkit: cfg.toolkit });
+      if (!r.ok || r.status !== 'connected') return r;
+      first ??= r;
+    }
+    return first;
+  }
+
   // Look up our provider row (the catalogue seeds workflow_providers on boot).
   const { data: prow } = await supabase
     .from('workflow_providers')
@@ -221,7 +248,7 @@ export async function finalizeComposioConnection({ supabase, workspaceId, member
   const accountEmail = await composioAccountEmail({ composio, provider, account, memberUserId, connectionRequestId });
 
   const saved = await saveComposioConnectionRow(supabase, {
-    workspaceId, prow, memberUserId, userId, connectionRequestId, accountEmail,
+    workspaceId, prow, memberUserId, userId, connectionRequestId, accountEmail, toolkit,
   });
   if (saved.error) {
     console.error('[COMPOSIO/finalize save]', saved.error);
@@ -241,7 +268,7 @@ export async function finalizeComposioConnection({ supabase, workspaceId, member
   // Triggers are reconciled against COMPOSIO, never against what the row says. "The row
   // already lists trigger ids" is how a reconnected account ended up with none (GET-234):
   // the ids on the row belonged to the account it replaced.
-  await reconcileComposioTriggers({ supabase, composio, connection: { ...connection, owner_user_id: memberUserId, composio_connection_id: connectionRequestId }, provider });
+  if (!toolkit) await reconcileComposioTriggers({ supabase, composio, connection: { ...connection, owner_user_id: memberUserId, composio_connection_id: connectionRequestId }, provider });
 
   // Backfill recent history so a member's EXISTING inbox/calendar flows in on connect, not
   // just new events. The Composio fetch → logActivity path lives in the worker (it holds the
@@ -265,7 +292,7 @@ export async function finalizeComposioConnection({ supabase, workspaceId, member
     target_type: 'connection',
     target_id: connection.id,
     target_workspace_id: workspaceId,
-    metadata: { provider: String(provider).toLowerCase(), managed_by: 'composio' },
+    metadata: { provider: String(provider).toLowerCase(), managed_by: 'composio', ...(toolkit ? { toolkit } : {}) },
   });
 
   return { ok: true, status: 'connected', connection };
@@ -276,6 +303,7 @@ async function composioAccountEmail({ composio, provider, account, memberUserId,
   const fromAccount = (account?.data?.email || account?.data?.profile?.email || account?.params?.email || '').trim().toLowerCase();
   if (fromAccount) return fromAccount;
   if (String(provider).toLowerCase() !== 'gmail_oauth') return null;   // the calendar scan fills its own from Google's `self` flag
+  // (On a Google Super account the client renames GMAIL_GET_PROFILE: the connect remembered its toolkit.)
   try {
     const res = await composio.tools.execute('GMAIL_GET_PROFILE', {
       userId: String(memberUserId), connectedAccountId: connectionRequestId, arguments: {},
@@ -300,12 +328,13 @@ async function composioAccountEmail({ composio, provider, account, memberUserId,
  * updated (a reconnect), otherwise a new row is inserted. The name is the address when known,
  * so two people's rows can never collide on the (workspace, provider, name) constraint.
  */
-async function saveComposioConnectionRow(supabase, { workspaceId, prow, memberUserId, userId, connectionRequestId, accountEmail }) {
+async function saveComposioConnectionRow(supabase, { workspaceId, prow, memberUserId, userId, connectionRequestId, accountEmail, toolkit = null }) {
   const cols = 'id, workspace_id, provider_id, name, created_at, is_verified, composio_trigger_ids, composio_connection_id, owner_user_id';
 
   // Already recorded under this exact account (a repeat poll) → done.
+  // Per provider: one Google Super account is two rows, Gmail and Calendar (GET-1321).
   const { data: sameAccount } = await supabase.from('workflow_provider_connections').select(cols)
-    .eq('workspace_id', workspaceId).eq('composio_connection_id', connectionRequestId).maybeSingle();
+    .eq('workspace_id', workspaceId).eq('composio_connection_id', connectionRequestId).eq('provider_id', prow.id).maybeSingle();
 
   // This member reconnecting the SAME address (or, with no address to go on, their row that
   // never had one). A member may hold several accounts of one provider (initiate passes
@@ -324,6 +353,7 @@ async function saveComposioConnectionRow(supabase, { workspaceId, prow, memberUs
     encrypted_credentials:  {},                 // Composio holds the token; we store none.
     managed_by:             'composio',
     composio_connection_id: connectionRequestId,
+    composio_toolkit:       toolkit,
     owner_user_id:          memberUserId,
     is_verified:            true,
     last_test_at:           new Date().toISOString(),
@@ -416,6 +446,11 @@ export async function disconnectComposioConnection({ supabase, connection }) {
   for (const id of (connection.composio_trigger_ids || [])) {
     try { await composio.triggers.delete(id); } catch (err) { console.warn('[COMPOSIO/trigger delete]', err?.message); }
   }
+  // One Google consent (GET-1321): Gmail and Calendar share one account. While the other row still
+  // uses it, removing this one must not sign the other out.
+  const { data: others } = await supabase.from('workflow_provider_connections').select('id')
+    .eq('composio_connection_id', connection.composio_connection_id).neq('id', connection.id ?? '').limit(1);
+  if (others?.length) return { ok: true, shared: true };
   try { await composio.connectedAccounts.delete(connection.composio_connection_id); }
   catch (err) { console.warn('[COMPOSIO/account delete]', err?.message); }
   return { ok: true };

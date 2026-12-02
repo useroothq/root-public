@@ -1,5 +1,6 @@
+import { resolveFocusFor, entityVisibleToMember } from '../../lib/visibility.mjs';
 import { Router } from 'express';
-import { getSupabaseClient, resolveFocus, verifyClaim } from '@nous/core';
+import { getSupabaseClient, verifyClaim } from '@useroothq/core';
 
 export const verifyV2Router = Router();
 
@@ -15,10 +16,15 @@ verifyV2Router.post('/', async (req, res) => {
       return res.status(400).json({ error: 'focus_and_property_required' });
     }
 
-    const resolution = await resolveFocus(supabase, req.workspaceId, String(focus));
+    const resolution = await resolveFocusFor(req, supabase, req.workspaceId, String(focus));
     if (resolution.status === 'not_found') return res.status(404).json({ error: 'entity_not_found' });
     if (resolution.status === 'ambiguous') {
       return res.json({ status: 'ambiguous', candidates: resolution.candidates });
+    }
+
+    const viewerId = req.memberUserId ?? req.internalUserId ?? null;
+    if (!(await entityVisibleToMember(supabase, req.workspaceId, viewerId, resolution.entity_id, { isAdmin: req.viewerScope === 'admin' }))) {
+      return res.status(404).json({ error: 'entity_not_found' });
     }
 
     const { before, after } = await verifyClaim(supabase, req.workspaceId, resolution.entity_id, property);

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { pipelineFeatures } from '@nous/core';
+import { pipelineFeatures } from '@useroothq/core';
 
 // Slice 3 — pipeline-engagement features. Pure function: turns an activity log
 // into bucketed, discovery-mineable features (lead source, channel, inbound,

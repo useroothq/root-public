@@ -1,8 +1,8 @@
 // GET /api/instance/setup?workspaceId= — Settings → Instance setup on a self-hosted install
-// (GET-837): what the operator's nous.env has configured. Owners and admins only; 404 on Cloud,
+// (GET-837): what the operator's root.env has configured. Owners and admins only; 404 on Cloud,
 // where none of this is the customer's to set. Never returns a value, only whether it is set.
 import { Router } from 'express';
-import { getSupabaseClient } from '@nous/core';
+import { getSupabaseClient } from '@useroothq/core';
 import { isSelfHosted } from '../../lib/plans.mjs';
 import { modelSetupStatus } from '../../lib/llm.mjs';
 import { integrationStatus, emailStatus, addressStatus, SELF_HOST_GUIDE } from '../../lib/instanceSetup.mjs';

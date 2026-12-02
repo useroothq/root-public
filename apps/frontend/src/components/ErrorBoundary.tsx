@@ -1,6 +1,7 @@
 import React, { Component, ErrorInfo, ReactNode } from "react";
 import { AlertCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { t } from "@/i18n/i18n";
 
 interface Props {
   children: ReactNode;
@@ -24,6 +25,16 @@ export class ErrorBoundary extends Component<Props, State> {
 
   public componentDidCatch(error: Error, errorInfo: ErrorInfo) {
     console.error("ErrorBoundary caught an error:", error, errorInfo);
+    // A page file from before a deploy (a tab left open): reload once for the new build instead of
+    // showing "Something went wrong". The timestamp stops a loop when the cause is something else.
+    if (/dynamically imported module|Importing a module script failed|Loading chunk|reading 'default'/i.test(String(error?.message ?? ""))) {
+      try {
+        const last = Number(sessionStorage.getItem("chunk-reload-ts") || 0);
+        if (Date.now() - last < 10_000) return;
+        sessionStorage.setItem("chunk-reload-ts", String(Date.now()));
+      } catch { /* reload anyway */ }
+      window.location.reload();
+    }
   }
 
   private handleReset = () => {
@@ -39,21 +50,21 @@ export class ErrorBoundary extends Component<Props, State> {
       return (
         <div className="flex flex-col items-center justify-center min-h-screen p-8 bg-background">
           <AlertCircle className="h-12 w-12 text-destructive mb-4" />
-          <h2 className="text-2xl font-semibold mb-2">Something went wrong</h2>
+          <h2 className="text-2xl font-semibold mb-2">{t("logs.components.somethingWentWrong")}</h2>
           <p className="text-muted-foreground mb-4 text-center max-w-md">
-            {this.state.error?.message || "An unexpected error occurred"}
+            {this.state.error?.message || t("logs.components.unexpectedError")}
           </p>
           <div className="flex gap-2">
             <Button onClick={this.handleReset} variant="outline">
-              Try Again
+              {t("logs.components.tryAgain")}
             </Button>
             <Button onClick={() => window.location.reload()}>
-              Reload Page
+              {t("logs.components.reloadPage")}
             </Button>
           </div>
           {process.env.NODE_ENV === "development" && this.state.error && (
             <details className="mt-4 p-4 bg-muted rounded-md max-w-2xl w-full">
-              <summary className="cursor-pointer font-medium mb-2">Error Details</summary>
+              <summary className="cursor-pointer font-medium mb-2">{t("logs.components.errorDetails")}</summary>
               <pre className="text-xs overflow-auto">{this.state.error.stack}</pre>
             </details>
           )}

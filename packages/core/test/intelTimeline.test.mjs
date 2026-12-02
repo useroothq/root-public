@@ -1,7 +1,7 @@
 // The intel timeline (GET-794): an account's facts on a time axis by when they were SAID, in topic
 // lanes, with a link from each retired fact to the one that replaced it (GET-770).
 //
-// Run: pnpm --filter @nous/core build && node --test packages/core/test/intelTimeline.test.mjs
+// Run: pnpm --filter @useroothq/core build && node --test packages/core/test/intelTimeline.test.mjs
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

@@ -1,20 +1,23 @@
 import { Router } from 'express';
 import { requireEnrichmentQuota } from '../../lib/access.mjs';
+import { spendDataCredits } from '../../lib/meters.mjs';
+import { enrichmentCredits } from '@useroothq/core';
 import { enrichCompanyEntity } from '../../services/companyEnrich.mjs';
 import {
-  getSupabaseClient, getAccountRecord, resolveFocus, mergeEntities, unmergeEntities, readContextFromReq,
+  getSupabaseClient, getAccountRecord, mergeEntities, unmergeEntities, readContextFromReq,
   compressAccount, budgetForIntent, getLatestScorecard, accountStage, ALL_PIPELINE_STAGES, getEntity, listAccountSignals,
-  featureRequestsFor } from '@nous/core';
+  featureRequestsFor } from '@useroothq/core';
 import { icpFit, fetchIcpByEntity } from '../../lib/icpFit.mjs';
-import { entityVisibleToMember, viewerVisibleAccountSet } from '../../lib/visibility.mjs';
+import { resolveFocusFor, entityVisibleToMember, viewerVisibleAccountSet } from '../../lib/visibility.mjs';
 import { hasListRows, listRows, hasOwnershipColumns, personStagesForAccounts } from '../../lib/listRows.mjs';
 import { listAccountDeals } from '../../lib/accountDeals.mjs';
 import { dealOutlookList, dealOutlookForAccount } from '../../lib/dealOutlook.mjs';
-import { collectWindow } from './insights.mjs';
+import { collectWindow } from '../../lib/collectWindow.mjs';
 import {
   unknownParams, parsePaging, parseBool, parseDuration, resolveOwnerParam, viewerBook, loadWinOdds,
   shapeAccountDeals,
 } from '../../lib/publicApi.mjs';
+import { logView, viewKindOf } from '../../lib/viewLog.mjs';
 
 export const accountsV2Router = Router();
 
@@ -223,7 +226,7 @@ export async function sendAccountOutlook(req, res, idString) {
   try {
     const supabase = getSupabaseClient();
     const workspaceId = req.workspaceId;
-    const resolution = await resolveFocus(supabase, workspaceId, idString);
+    const resolution = await resolveFocusFor(req, supabase, workspaceId, idString);
     if (resolution.status === 'not_found') return res.status(404).json({ error: 'entity_not_found' });
     if (resolution.status === 'ambiguous') return res.json({ status: 'ambiguous', candidates: resolution.candidates });
 
@@ -259,7 +262,7 @@ accountsV2Router.post('/merge', async (req, res) => {
     if (!keep || !drop) return res.status(400).json({ error: 'keep_and_drop_required' });
 
     for (const [which, value] of [['keep', keep], ['drop', drop]]) {
-      const r = await resolveFocus(supabase, workspaceId, String(value));
+      const r = await resolveFocusFor(req, supabase, workspaceId, String(value));
       if (r.status === 'not_found') return res.status(404).json({ error: 'entity_not_found', which, value });
       if (r.status === 'ambiguous') return res.json({ status: 'ambiguous', which, candidates: r.candidates });
       if (which === 'keep') req._keepId = r.entity_id; else req._dropId = r.entity_id;
@@ -290,7 +293,7 @@ accountsV2Router.post('/unmerge', async (req, res) => {
     let dropId = drop_id;
     if (!dropId && keep) {
       // Resolve the survivor, then find its latest un-reversed merge.
-      const r = await resolveFocus(supabase, workspaceId, String(keep));
+      const r = await resolveFocusFor(req, supabase, workspaceId, String(keep));
       if (r.status === 'not_found') return res.status(404).json({ error: 'entity_not_found', which: 'keep', value: keep });
       if (r.status === 'ambiguous') return res.json({ status: 'ambiguous', which: 'keep', candidates: r.candidates });
       const { data: latest } = await supabase.from('entity_merge_log')
@@ -328,14 +331,14 @@ accountsV2Router.post('/unmerge', async (req, res) => {
 // consumer already reading `recent_observations` — a shape we published. New
 // callers ask for the good context; old ones keep what they were promised.
 // POST /v2/accounts/:id/enrich { force? } — enrich one company on the workspace's OWN Apollo or
-// Prospeo (GET-669): industry, size, location, keywords, description, tech stack. Nous supplies no
+// Prospeo (GET-669): industry, size, location, keywords, description, tech stack. Root supplies no
 // data: with neither connected it answers 409 no_enrichment_provider. :id is the account's entity id
 // or its domain. A company enriched in the last 90 days comes back from what we already hold.
 accountsV2Router.post('/:id/enrich', requireEnrichmentQuota, async (req, res) => {
   try {
     const supabase = getSupabaseClient();
     const workspaceId = req.workspaceId;
-    const resolution = await resolveFocus(supabase, workspaceId, req.params.id);
+    const resolution = await resolveFocusFor(req, supabase, workspaceId, req.params.id);
     if (resolution.status !== 'resolved') return res.status(404).json({ error: 'account_not_found' });
     const entity = await getEntity(supabase, workspaceId, resolution.entity_id);
     if (!entity || entity.type !== 'company') {
@@ -350,7 +353,7 @@ accountsV2Router.post('/:id/enrich', requireEnrichmentQuota, async (req, res) =>
     if (out.status === 'no_enrichment_provider') {
       return res.status(409).json({
         error: 'no_enrichment_provider',
-        detail: 'connect Apollo (with "use for enrichment" on) or Prospeo to enrich: it runs on your keys, Nous adds no data of its own',
+        detail: 'connect Apollo (with "use for enrichment" on) or Prospeo to enrich: it runs on your keys, Root adds no data of its own',
       });
     }
     if (out.status === 'no_domain') return res.status(422).json({ error: 'no_domain', detail: 'the account has no domain to look up' });
@@ -358,6 +361,10 @@ accountsV2Router.post('/:id/enrich', requireEnrichmentQuota, async (req, res) =>
       return res.json({ account_id: entity.id, enriched: false, cached: true, provider: out.provider, last_enriched_at: out.last_enriched_at, fields_added: [] });
     }
     if (out.status === 'no_match') return res.json({ account_id: entity.id, enriched: false, provider: out.provider, fields_added: [] });
+    await spendDataCredits(supabase, {
+      workspaceId, teamId: req.creditTeamId ?? null, category: 'research',
+      credits: enrichmentCredits({ kind: 'company' }), reason: 'enrich_company', ref: `enrich:${entity.id}:${Date.now()}`,
+    });
     return res.json({ account_id: entity.id, enriched: true, provider: out.provider, fields_added: out.fields_added, rescored_people: out.rescored });
   } catch (err) {
     if (err?.code === 'provider_rate_limited' || err?.code === 'provider_error') {
@@ -374,7 +381,7 @@ accountsV2Router.get('/:id/signals', async (req, res) => {
   try {
     const supabase = getSupabaseClient();
     const workspaceId = req.workspaceId;
-    const resolution = await resolveFocus(supabase, workspaceId, req.params.id);
+    const resolution = await resolveFocusFor(req, supabase, workspaceId, req.params.id);
     if (resolution.status === 'not_found') return res.status(404).json({ error: 'entity_not_found' });
     if (resolution.status === 'ambiguous') return res.json({ status: 'ambiguous', candidates: resolution.candidates });
     const viewerId = req.memberUserId ?? req.internalUserId ?? null;
@@ -394,7 +401,7 @@ accountsV2Router.get('/:id', async (req, res) => {
     const supabase = getSupabaseClient();
     const workspaceId = req.workspaceId;
 
-    const resolution = await resolveFocus(supabase, workspaceId, req.params.id);
+    const resolution = await resolveFocusFor(req, supabase, workspaceId, req.params.id);
     if (resolution.status === 'not_found') {
       return res.status(404).json({ error: 'entity_not_found' });
     }
@@ -412,10 +419,11 @@ accountsV2Router.get('/:id', async (req, res) => {
 
     const record = await getAccountRecord(supabase, workspaceId, resolution.entity_id, readContextFromReq(req));
     if (!record) return res.status(404).json({ error: 'entity_not_found' });
+    logView(req, viewKindOf(record), resolution.entity_id);
     const icp = await icpFit(supabase, workspaceId, resolution.entity_id);
     // Coaching v2 (GET-84): the latest call scorecard for this account, so the after-call skill can
     // write the coaching review out of what the app already scored rather than re-scoring.
-    const scorecard = await getLatestScorecard(supabase, workspaceId, resolution.entity_id).catch(() => null);
+    const scorecard = await getLatestScorecard(supabase, workspaceId, resolution.entity_id, readContextFromReq(req)).catch(() => null);
     // What they asked us to build (GET-1026): product feedback, kept apart from the facts about them so an
     // agent never reads "build us a recorder" as "they are shopping for a recorder".
     const feature_requests = await featureRequestsFor(supabase, workspaceId,

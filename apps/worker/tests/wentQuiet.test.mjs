@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { isSignOfLife, quietGroups } from '../src/workers/wentQuiet.mjs';
-import { stageForCallType } from '@nous/core';
+import { stageForCallType } from '@useroothq/core';
 
 test('their reply or a meeting is a sign of life; our send and a newsletter are not', () => {
   assert.equal(isSignOfLife({ property: 'interaction.email_received', raw: {} }), true);

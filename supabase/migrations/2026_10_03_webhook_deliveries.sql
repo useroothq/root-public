@@ -1,4 +1,4 @@
--- Webhook delivery log (GET-624): one row per HTTP attempt Nous makes against a customer's
+-- Webhook delivery log (GET-624): one row per HTTP attempt Northstar makes against a customer's
 -- outbound webhook, retries and manual resends included.
 --
 -- outbound_events (2026_05_27_triggers.sql) is the outbox: one row per (event, subscription)
@@ -21,7 +21,7 @@ create table if not exists public.webhook_deliveries (
   -- The outbox row this attempt sent: the payload reference Resend replays.
   outbound_event_id  uuid references public.outbound_events(id) on delete set null,
   event              text not null,             -- event type, e.g. deal.won
-  event_id           text,                      -- the X-Nous-Event-Id we sent
+  event_id           text,                      -- the X-Northstar-Event-Id we sent
   attempt            integer not null default 1,
   status_code        integer,                   -- null on a timeout / network error
   ok                 boolean not null,

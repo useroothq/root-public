@@ -18,7 +18,7 @@
 //     Only the Intelligence files (objection playbook, win/loss — api/src/lib/livingFiles.mjs) read them.
 //   - no event is emitted for them: saveNote emits none, and nothing here calls the event log.
 
-import { saveNote, normalizeOurSideCategory, OUR_SIDE, getWorkspaceTimezone, isoDateIn, resolveSaidAt } from '@nous/core';
+import { saveNote, normalizeOurSideCategory, OUR_SIDE, getWorkspaceTimezone, isoDateIn, resolveSaidAt } from '@useroothq/core';
 import { groundFacts, spokenByOurSide, speakerOfQuote } from '../noema/grounding.mjs';
 import { normalizeOccurred, occurredMetaFor } from './occurredDates.mjs';
 
@@ -107,8 +107,10 @@ export function ourSideMetadata(fact, { type = null, source = null, sourceRef = 
     quote: typeof fact.quote === 'string' && fact.quote ? fact.quote : null,
     speaker: typeof fact.speaker === 'string' && fact.speaker.trim() ? fact.speaker.trim().slice(0, 80) : null,
     // Who it was said TO: the buyer on the call or thread. Not voiced_by_contact_id — that field
-    // means "the buyer who said this" to every account reader.
-    said_to_contact_id: fact.contactId ?? null,
+    // means "the buyer who said this" to every account reader. Between ourselves (GET-1147) it was
+    // said to no buyer: it sits on the team's record and keeps the account it came up on.
+    said_to_contact_id: fact.betweenUs ? null : fact.contactId ?? null,
+    ...(fact.betweenUs ? { between_us: true, on_account_id: fact.onAccountId ?? null } : {}),
     // What our reply answered, in the buyer's terms, so the playbook can pair it to the objection.
     ...(fact.category === 'our_reply' && typeof fact.answers === 'string' && fact.answers.trim()
       ? { answers: fact.answers.trim().slice(0, 120) } : {}),

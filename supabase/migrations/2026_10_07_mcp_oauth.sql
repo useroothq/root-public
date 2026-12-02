@@ -1,6 +1,6 @@
 -- OAuth 2.1 for the hosted MCP server (GET-762).
 --
--- Lets Grok, Claude.ai, ChatGPT and other MCP clients add OpenNous by pasting
+-- Lets Grok, Claude.ai, ChatGPT and other MCP clients add Northstar by pasting
 -- https://mcp.opennous.cloud/mcp and signing in, instead of pasting a pk_ key.
 --
 -- Model: approving a client mints an ordinary api_keys row (oauth_client_id set),

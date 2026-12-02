@@ -1,9 +1,10 @@
+import { requestBook, inBook } from '../../lib/visibility.mjs';
 import { Router } from 'express';
-import { getSupabaseClient } from '@nous/core';
+import { getSupabaseClient } from '@useroothq/core';
 import { verifySupabaseAuth } from '../../middleware/supabaseAuth.mjs';
-import { isWorkspaceMember } from '../../lib/authz.mjs';
+import { isWorkspaceMember, canWrite } from '../../lib/authz.mjs';
 import { LIFECYCLE_STAGES, LIFECYCLE_OWNER, ownerDeptOf, isLifecycleStage, ROLE_DEPT } from '../../lib/lifecycle.mjs';
-import { getWorkspacePipelines, saveWorkspacePipelines } from '@nous/core';
+import { getWorkspacePipelines, saveWorkspacePipelines } from '@useroothq/core';
 import { proposeLifecycleMoves } from '../../lib/lifecycleRules.mjs';
 
 // The revenue lifecycle — handoffs between departments as an account travels the journey.
@@ -82,7 +83,7 @@ lifecycleApiRouter.post('/advance', verifySupabaseAuth, async (req, res) => {
     if (!workspaceId || !companyId || !stage) return res.status(400).json({ error: 'workspaceId, companyId, stage required' });
     if (!UUID.test(companyId)) return res.status(400).json({ error: 'invalid_company' });
     if (!isLifecycleStage(stage)) return res.status(400).json({ error: 'invalid_stage', valid: LIFECYCLE_STAGES });
-    if (!(await isWorkspaceMember(supabase, workspaceId, req.internalUserId))) return res.status(404).json({ error: 'not_found' });
+    if (!(await canWrite(supabase, workspaceId, req.internalUserId))) return res.status(404).json({ error: 'not_found' });
 
     const prior = await latestStages(supabase, workspaceId, [companyId]);
     const fromStage = prior.get(companyId) ?? null; // null = it was in sales_pipeline (derived)
@@ -157,6 +158,8 @@ lifecycleApiRouter.get('/handoffs', verifySupabaseAuth, async (req, res) => {
       const dept = await viewerDept(supabase, workspaceId, req.internalUserId);
       if (dept) rows = rows.filter((e) => e.to_dept === dept);
     }
+    const book = await requestBook(supabase, workspaceId, req);
+    rows = rows.filter((e) => inBook(book, e.company_id));
     const names = await companyNames(supabase, workspaceId, [...new Set(rows.map((e) => e.company_id))]);
     const handoffs = rows.map((e) => ({
       ...e,
@@ -177,7 +180,7 @@ lifecycleApiRouter.patch('/handoffs/:id', verifySupabaseAuth, async (req, res) =
     const { workspaceId } = req.body || {};
     const { id } = req.params;
     if (!workspaceId || !UUID.test(id)) return res.status(400).json({ error: 'workspaceId and valid id required' });
-    if (!(await isWorkspaceMember(supabase, workspaceId, req.internalUserId))) return res.status(404).json({ error: 'not_found' });
+    if (!(await canWrite(supabase, workspaceId, req.internalUserId))) return res.status(404).json({ error: 'not_found' });
     const { error } = await supabase.from('lifecycle_events')
       .update({ acknowledged_at: new Date().toISOString() })
       .eq('id', id).eq('workspace_id', workspaceId);

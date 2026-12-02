@@ -6,12 +6,12 @@
 // predictions that no event will ever fire for (accounts that went quiet past
 // their resolution window → 'no_opportunity', or qualified-but-stalled → lost),
 // and runs the late-revenue upgrade pass. The actual resolution logic lives in
-// one place — @nous/core resolveOpenPredictions() — so the disposition rules
+// one place — @useroothq/core resolveOpenPredictions() — so the disposition rules
 // never fork between the event path and this one.
 //
 // Idempotent — it only ever touches predictions whose state has changed.
 
-import { getSupabaseClient, logWorkerRun, resolveOpenPredictions } from '@nous/core';
+import { getSupabaseClient, logWorkerRun, resolveOpenPredictions } from '@useroothq/core';
 
 export async function resolveOutcomes() {
   const supabase = getSupabaseClient();

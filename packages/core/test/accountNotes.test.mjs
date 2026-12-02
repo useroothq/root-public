@@ -1,7 +1,7 @@
 // Account notes (GET-223): what an account record reads — the company's own notes plus its
 // people's DEAL facts, never their personal ones.
 //
-// Run: pnpm --filter @nous/core build && node --test packages/core/test/accountNotes.test.mjs
+// Run: pnpm --filter @useroothq/core build && node --test packages/core/test/accountNotes.test.mjs
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -19,9 +19,9 @@ const ROWS = [
   claim('c1', CO, 'pain', 'Harborline prospecting is manual.', '2026-09-02T10:00:00Z', 'signal_extraction', { about: 'company', voiced_by_contact_id: ROWAN }),
   claim('c2', CO, 'status_quo', 'Harborline has three full-cycle AEs.', '2026-09-02T09:00:00Z'),
   claim('d1', CO, 'meeting_notes', 'Call notes', '2026-09-01T09:00:00Z', 'fireflies', { doc_type: 'meeting_notes' }),
-  claim('p1', ROWAN, 'objection', 'Rowan Achterberg doubts Nous solves outbound.', '2026-09-02T11:00:00Z'),
+  claim('p1', ROWAN, 'objection', 'Rowan Achterberg doubts Root solves outbound.', '2026-09-02T11:00:00Z'),
   claim('p2', ROWAN, 'authority', 'Rowan Achterberg decides on GTM tools.', '2026-09-02T08:00:00Z'),
-  claim('p3', ROWAN, 'discovery', 'Rowan Achterberg found Nous on Hacker News.', '2026-09-02T12:00:00Z'),
+  claim('p3', ROWAN, 'discovery', 'Rowan Achterberg found Root on Hacker News.', '2026-09-02T12:00:00Z'),
   claim('p4', ROWAN, 'goal', 'Rowan Achterberg wants better lead quality.', '2026-09-02T07:00:00Z'),
   claim('p5', WREN, 'Timeline', 'Wren wants it live by Q4.', '2026-08-30T07:00:00Z'),
   claim('p6', WREN, 'Pain Points', 'Wren finds reporting slow.', '2026-08-29T07:00:00Z'),

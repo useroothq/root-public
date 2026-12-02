@@ -2,9 +2,9 @@
 // rail's categories, and what each tool's detail step may say. Pure, pinned by
 // tests/integrationCatalog.test.ts.
 //
-// The copy is deliberately thin. "What Nous reads" names only what the ingest code for that kind of
+// The copy is deliberately thin. "What Root reads" names only what the ingest code for that kind of
 // tool actually pulls in, and "What it never does" appears only where a rule in the code holds it
-// (a deal is born in the CRM; Nous never creates, edits or deletes one). Where nothing is
+// (a deal is born in the CRM; Root never creates, edits or deletes one). Where nothing is
 // demonstrable the section is left out rather than filled with a promise.
 
 export type CatalogCategory = "mail" | "notes" | "crm" | "outbound" | "chat" | "other";
@@ -24,7 +24,25 @@ export const railLabel = (k: RailKey) => RAIL.find((r) => r.key === k)?.label ??
 export type CatalogProvider = { name: string; display_name: string; category?: string | null; description?: string | null };
 
 const MAIL = new Set(["gmail_oauth", "gmail", "google_calendar", "outlook", "outlook_oauth", "smtp", "cal_com", "calendly"]);
-const CHAT = new Set(["linkedin", "slack", "slack_personal"]);
+const CHAT = new Set(["linkedin", "slack", "slack_personal", "whatsapp"]);
+
+// Tools the Add integration dialog never offers (GET-1141): our own product feed and the model
+// providers. Fellow is offered only to a workspace that already has a Fellow connection.
+const HIDDEN = new Set(["root", "openai", "anthropic", "claude"]);
+const ONLY_IF_CONNECTED = new Set(["fellow"]);
+
+/** Whether the Add dialog lists this tool, given how many connections the workspace has to it. */
+export function offeredInCatalog(p: CatalogProvider, connections = 0): boolean {
+  const name = p.name.toLowerCase();
+  if (HIDDEN.has(name) || (p.category ?? "").toLowerCase() === "ai") return false;
+  if (ONLY_IF_CONNECTED.has(name)) return connections > 0;
+  return true;
+}
+
+/** The tools for one Settings tab: Personal shows personal tools, Shared the team's. */
+export function forTab<T extends CatalogProvider>(ps: T[], tab: "personal" | "company" | null, scopeOf: (p: T) => "personal" | "company"): T[] {
+  return tab ? ps.filter((p) => scopeOf(p) === tab) : ps;
+}
 
 /** Which rail category a catalogue provider sits under. */
 export function catalogCategoryOf(p: CatalogProvider): CatalogCategory {
@@ -59,7 +77,7 @@ export function matchesSearch(p: CatalogProvider, q: string): boolean {
     || railLabel(catalogCategoryOf(p)).toLowerCase().includes(needle);
 }
 
-/** What Nous reads from this tool, as short lines. Empty when we can't say. */
+/** What Root reads from this tool, as short lines. Empty when we can't say. */
 export function readsFor(p: CatalogProvider): string[] {
   const name = p.name.toLowerCase();
   const cat = (p.category ?? "").toLowerCase();
@@ -70,12 +88,14 @@ export function readsFor(p: CatalogProvider): string[] {
   if (name === "linkedin") return ["Messages on the LinkedIn account you connect"];
   // A person's own Slack (GET-985): slackPersonalDms.mjs reads only DMs with someone matched to a customer.
   if (name === "slack_personal") return ["Your personal Slack messages and group DMs with customers", "The last 30 days when you connect, then new messages as they arrive"];
+  // A person's own WhatsApp (GET-1354): core/cloud/whatsapp.mjs files only 1:1 chats with people already in Root.
+  if (name === "whatsapp") return ["Your 1:1 WhatsApp chats with people already in Root, matched by phone number", "The last 30 days when you connect, then new messages as they arrive"];
   if (name === "stripe") return ["Payments, from the webhook you add in Stripe"];
-  if (name === "nous") return ["Signups and subscription events from your own product"];
+  if (name === "root") return ["Signups and subscription events from your own product"];
   if (cat === "meetings") return ["Meeting transcripts and summaries"];
   if (cat === "crm") return ["Companies, contacts and deals"];
   if (cat === "outbound") return ["Campaign replies and activity"];
-  if (cat === "enrichment") return ["Contact data, looked up with your key when Nous enriches"];
+  if (cat === "enrichment") return ["Contact data, looked up with your key when Root enriches"];
   if (cat === "verification") return ["Email validity, checked with your key"];
   return [];
 }
@@ -84,6 +104,7 @@ export function readsFor(p: CatalogProvider): string[] {
 export function neverFor(p: CatalogProvider): string | null {
   const cat = (p.category ?? "").toLowerCase();
   if (p.name.toLowerCase() === "slack_personal") return "Never reads chats with only teammates, and never posts or replies for you";
+  if (p.name.toLowerCase() === "whatsapp") return "Never reads group chats or chats with teammates, and never sends a message";
   if (cat === "crm") return "Never creates, edits or deletes a deal";
   return null;
 }

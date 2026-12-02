@@ -27,7 +27,7 @@ test('email is ready only with an SMTP host and sender', () => {
 });
 
 test('the public address: localhost and private names cannot receive webhooks, a real domain can', () => {
-  for (const d of ['localhost', 'api.localhost', '127.0.0.1', '192.168.1.20', 'nous.local', 'api.yourdomain.com', '']) {
+  for (const d of ['localhost', 'api.localhost', '127.0.0.1', '192.168.1.20', 'root.local', 'api.yourdomain.com', '']) {
     assert.equal(addressStatus({ API_DOMAIN: d }).public, false, d || '(unset)');
   }
   const s = addressStatus({ API_DOMAIN: 'api.acme.com' });

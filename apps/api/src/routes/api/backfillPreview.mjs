@@ -15,9 +15,11 @@
 
 import { Router } from 'express';
 import { captureProductEvent } from '../../lib/productEvents.mjs';
-import { getSupabaseClient } from '@nous/core';
+import { getSupabaseClient } from '@useroothq/core';
 import { verifySupabaseAuth } from '../../middleware/supabaseAuth.mjs';
 import { finishOnboarding } from './onboarding.mjs';
+import { workspaceMeters } from '../../lib/meters.mjs';
+import { countBackfill, parseBackfillDays, usageCovers } from '../../lib/backfillUsage.mjs';
 import { AWAITING, startAwaitingBackfill, rememberStartOnPayment, workspacePlanLive, workspaceOnFree, workspacePlanCredits, backfillOwnerFor, ownerJobFilter } from '../../lib/backfillStart.mjs';
 
 export const backfillRouter = Router();
@@ -184,6 +186,12 @@ backfillRouter.post('/dismiss', verifySupabaseAuth, async (req, res) => {
 
 /**
  * POST /api/backfill/confirm { workspaceId }
+ * POST /api/backfill/confirm { workspaceId, source: 'usage', days }  (GET-1446)
+ *
+ * With source 'usage' the backfill runs on our models and is paid from the workspace's usage: the
+ * window is counted and priced first (lib/backfillUsage.mjs), and a workspace whose usage does not
+ * cover the estimate gets 402 usage_short (the app sends them to Billing). The run then spends
+ * usage as it reads, and pauses if usage runs out.
  *
  * The yes. Flips the waiting job to pending so the worker picks it up on its next tick.
  *
@@ -200,16 +208,29 @@ backfillRouter.post('/confirm', verifySupabaseAuth, async (req, res) => {
     const short = req.body?.window === 'last_30_days';
     const ownerUserId = await backfillOwnerFor(supabase, workspaceId, req.internalUserId).catch(() => null);
 
+    // ON USAGE (GET-1446): count, price, and refuse when usage is short.
+    let usage = null;
+    if (req.body?.source === 'usage') {
+      const days = parseBackfillDays(req.body?.days);
+      if (!days) return res.status(400).json({ error: 'invalid_days' });
+      const quote = await countBackfill(supabase, workspaceId, days);
+      const covered = usageCovers(await workspaceMeters(supabase, workspaceId, { fresh: true }).catch(() => null), quote.usageUsd);
+      if (!covered.ok) return res.status(covered.status).json({ ...covered.body, conversations: quote.conversations });
+      usage = { days, estimateUsd: quote.usageUsd };
+    } else if (req.body?.source !== undefined && req.body?.source !== null) {
+      return res.status(400).json({ error: 'invalid_source', supported: ['usage'] });
+    }
+
     // PAY FIRST (GET-549). An unpaid workspace's yes is remembered on the job, which keeps
     // waiting; the subscription webhook starts it the moment the plan is live. Without this the
     // worker found no plan, read nothing, and marked the job done.
-    if (!(await workspacePlanLive(supabase, workspaceId))) {
+    if (!usage && !(await workspacePlanLive(supabase, workspaceId))) {
       const remembered = await rememberStartOnPayment(supabase, workspaceId, { short, ownerUserId });
       if (!remembered) return res.status(404).json({ error: 'nothing_awaiting_confirmation' });
       return res.status(402).json({ error: 'needs_plan', message: 'Choose a plan and your backfill starts as soon as it is paid.' });
     }
 
-    const r = await startAwaitingBackfill(supabase, workspaceId, { short, ownerUserId });
+    const r = await startAwaitingBackfill(supabase, workspaceId, { short, ownerUserId, ...(usage ? { windowDays: usage.days, usage } : {}) });
     if (!r.ok) {
       // Already started — by the payment webhook, usually, a second before the customer came
       // back from Checkout. That is the outcome they asked for, not an error.
@@ -230,7 +251,7 @@ backfillRouter.post('/confirm', verifySupabaseAuth, async (req, res) => {
     if (req.internalUserId) captureProductEvent({ distinctId: req.internalUserId, event: 'backfill_started', properties: { window_days: windowDays ?? null }, workspaceId });
     // Saying yes to the backfill is the end of onboarding (GET-517).
     finishOnboarding(supabase, req.user, workspaceId).catch(() => {});
-    return res.json({ ok: true, job_id: job.job_id, status: 'pending', window_days: windowDays });
+    return res.json({ ok: true, job_id: job.job_id, status: 'pending', window_days: windowDays, ...(usage ? { source: 'usage', estimate_usd: usage.estimateUsd } : {}) });
   } catch (err) {
     console.error('[POST /api/backfill/confirm]', err);
     return res.status(500).json({ error: 'internal_error' });

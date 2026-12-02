@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 import {
   canReadMessage, redactObservationForViewer, redactActivityForViewer, applyMessagePrivacyToActivities,
   isPrivateMessageType, messageParticipants, redactedMessageLabel,
-} from '@nous/core';
+} from '@useroothq/core';
 
 const THEO = { userId: 'u-theo', emails: new Set(['theo@bramwell.example', 'test.user.0002@gmail.com']) };
 const AVERY = { userId: 'u-avery', emails: new Set(['test.user.0001@gmail.com']) };
@@ -44,9 +44,10 @@ test('a copy in your own mailbox is enough (how a bcc is honoured)', () => {
   assert.equal(canReadMessage(bcc, THEO), true);
 });
 
-test('system jobs and company tooling are not privacy boundaries', () => {
+test('system jobs are not privacy boundaries; a message with no owner opens to its participants only (G14)', () => {
   assert.equal(canReadMessage(oneToOne, null), true);
-  assert.equal(canReadMessage({ ...oneToOne, owner_user_id: null }, THEO), true);
+  assert.equal(canReadMessage({ ...oneToOne, owner_user_id: null }, THEO), false);
+  assert.equal(canReadMessage({ ...oneToOne, owner_user_id: null }, AVERY), true);
 });
 
 test('a redacted observation keeps who and when, never the subject or body', () => {
@@ -74,7 +75,7 @@ test('activity rows follow the same rule', () => {
 
 test('meetings and other events are not messages', () => {
   assert.equal(isPrivateMessageType('interaction.meeting_held'), false);
-  const meeting = { property: 'interaction.meeting_held', owner_user_id: 'u-avery', value: { description: 'Harborline x OpenNous' }, raw: {} };
+  const meeting = { property: 'interaction.meeting_held', owner_user_id: 'u-avery', value: { description: 'Harborline x Root' }, raw: {} };
   assert.equal(redactObservationForViewer(meeting, THEO), meeting);
 });
 

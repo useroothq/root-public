@@ -1,12 +1,12 @@
 /**
  * Composio connect — one data-plane door, two callers.
  *
- *   CLI   `nous connect gmail`  → Authorization: Bearer pk_…   (verifyApiKey)
+ *   CLI   `root connect gmail`  → Authorization: Bearer pk_…   (verifyApiKey)
  *   Integrations panel  Connect → Authorization: Bearer <clerk> (verifySupabaseAuth)
  *
  * verifyAuthEither routes to the right one and both attach req.workspaceId + a viewer
  * identity, so the handlers don't care which door was used. The CLI needs NO device-code
- * dance (unlike `nous login`) — it already holds a member key, so it just starts a Composio
+ * dance (unlike `root login`) — it already holds a member key, so it just starts a Composio
  * consent and polls status.
  *
  *   POST /start   { provider }                         → { redirect_url, connection_request_id }
@@ -14,13 +14,14 @@
  */
 
 import { Router } from 'express';
-import { getSupabaseClient } from '@nous/core';
+import { getSupabaseClient } from '@useroothq/core';
 import { verifyAuthEither } from '../../middleware/authEither.mjs';
 import {
   isComposioProvider,
   initiateComposioConnection,
   finalizeComposioConnection,
 } from '../../providers/composio.mjs';
+import { safeCallbackUrl } from '../../lib/connectCallback.mjs';
 
 export const connectComposioRouter = Router();
 
@@ -60,7 +61,8 @@ connectComposioRouter.post('/start', async (req, res) => {
     const supabase = getSupabaseClient();
     const memberUserId = await resolveActingMember(supabase, req);
 
-    const result = await initiateComposioConnection({ supabase, workspaceId, memberUserId, provider });
+    const callbackUrl = safeCallbackUrl(req.body?.callback_url, req.get?.('origin'));
+    const result = await initiateComposioConnection({ supabase, workspaceId, memberUserId, provider, callbackUrl });
     if (!result.ok) return res.status(result.status).json({ error: result.error, message: result.message });
 
     return res.json({

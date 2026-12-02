@@ -27,7 +27,7 @@ const SECTIONS: ReportSection[] = [
         "**Of 120 lost deals, 30% took the same path** — no economic buyer → close date slips → pricing objection → competitor → silence. It starts before the first objection.",
         "**40 customers said they may leave, in their own words.** The CRM learned about Quarry Lane Clinics four weeks after they said they would not renew.",
         "**200 customers are asking for more** or carry a priced upgrade marked *Never Raised*: $100k/mo the CS team has never been shown.",
-        "**In the last 30 days alone OpenNous would have updated 200 accounts** — 20 tasks, 80 claims, 60 CRM fields — from conversations that are already in your systems.",
+        "**In the last 30 days alone Root would have updated 200 accounts** — 20 tasks, 80 claims, 60 CRM fields — from conversations that are already in your systems.",
       ]),
       takeaways([
         "Three operating changes cover most of the leakage: a calendared next step before discovery ends, an economic buyer before any proposal, and a CS call within two days of a tier-1 risk.",
@@ -100,7 +100,7 @@ const SECTIONS: ReportSection[] = [
       ] },
       brief([
         "400 of 1,000 conversations in the window came from Gmail, Fathom or LinkedIn and exist nowhere in HubSpot.",
-        "20 promises your team made on calls (\"I'll send the onboarding checklist by Friday\") are open in OpenNous and in nobody's task list.",
+        "20 promises your team made on calls (\"I'll send the onboarding checklist by Friday\") are open in Root and in nobody's task list.",
         "20 risks were said out loud — a competitor, a cancellation, an invoice dispute — and no CRM field can hold a sentence.",
         "15 accounts with an open deal have had no inbound for 30+ days; 10 deals had their close date pushed twice.",
       ]),
@@ -293,7 +293,7 @@ const SECTIONS: ReportSection[] = [
     ],
   },
   {
-    kicker: "What OpenNous would have done",
+    kicker: "What Root would have done",
     label: "In the last 30 days it would have updated 200 accounts, filed 20 tasks and raised 80 claims, and none of it reached the CRM",
     blocks: [
       { type: "metrics", items: [

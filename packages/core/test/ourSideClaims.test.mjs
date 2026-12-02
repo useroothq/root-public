@@ -1,10 +1,9 @@
 // Our side's words as their own facts (GET-1052): our replies, commitments and pitch lines are
 // stored as note.* claims with metadata.side = 'ours' and an our-side category, and NO buyer reader
 // sees them — not listNotes / listAccountNotes (the account page, get_account, deal health, the
-// brief), not the Intel taxonomy, not the facts search, and not the insight engine (founder's call:
-// not in Insights for now).
+// brief), not the Intel taxonomy and not the facts search.
 //
-// Run: pnpm --filter @nous/core build && node --test packages/core/test/ourSideClaims.test.mjs
+// Run: pnpm --filter @useroothq/core build && node --test packages/core/test/ourSideClaims.test.mjs
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -14,10 +13,10 @@ import {
   claimCategoryPromptBlock, claimCategoryLabel, ourSidePromptBlock,
 } from '../dist/db/claimCategories.js';
 import { listAccountNotes, listNotes } from '../dist/db/notes.js';
-import { loadMembers } from '../dist/db/insightEngine.js';
 
-test('the three our-side categories are their own group, outside the buyer taxonomy', () => {
-  assert.deepEqual(OUR_SIDE_CATEGORY_KEYS, ['our_reply', 'our_commitment', 'pitch_line']);
+test('the our-side categories are their own group, outside the buyer taxonomy', () => {
+  // our_decision (GET-1147): what our team decided between ourselves on a call with an outsider.
+  assert.deepEqual(OUR_SIDE_CATEGORY_KEYS, ['our_reply', 'our_commitment', 'pitch_line', 'our_decision']);
   assert.ok(OUR_SIDE_CATEGORIES.every(c => c.group === 'our_side'));
   for (const k of OUR_SIDE_CATEGORY_KEYS) {
     assert.ok(!CLAIM_CATEGORY_KEYS.includes(k), `${k} is not a buyer category`);
@@ -119,10 +118,4 @@ test('listNotes drops our side by default; the Intelligence files opt in', async
 test('the account record (deal health, get_account, the brief) never reads our side as a buyer fact', async () => {
   const notes = await listAccountNotes(fakeSupabase(), 'ws', CO, [INES]);
   assert.deepEqual(notes.map(n => n.id).sort(), ['b1', 'b2']);
-});
-
-test('the insight engine counts the buyer\'s objections and never ours', async () => {
-  const members = await loadMembers(fakeSupabase(), 'ws');
-  const ids = members.filter(m => m.table === 'claims').map(m => m.id).sort();
-  assert.deepEqual(ids, ['b1', 'b2']);
 });

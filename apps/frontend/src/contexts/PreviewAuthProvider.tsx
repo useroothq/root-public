@@ -2,7 +2,7 @@
 //
 // Mounted by App.tsx ONLY when lib/preview.ts PREVIEW is true (dev + no Clerk
 // key). Feeds the exact AuthContextType shape through the same AuthContext, so
-// useAuth(), ProtectedRoute, useOnboarding, usePlan and every page work
+// useAuth(), ProtectedRoute, usePlan and every page work
 // untouched. userData is a fixture /me body pointing at the mock API's
 // workspace; the Bearer token is a stub the mock server ignores.
 //
@@ -13,7 +13,7 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { AuthContext, type AuthContextType } from "./AuthContext";
 
-const ROLE_KEY = "nous.preview.role";
+const ROLE_KEY = "root.preview.role";
 
 function readRole(): "admin" | "member" {
   try {
@@ -37,12 +37,12 @@ export function PreviewAuthProvider({ children }: { children: ReactNode }) {
   // Manager previews as Avery (u1); rep previews as Jordan (u2) — matching the
   // fixture world's owners/assignees so "my commitments" style filters work.
   const previewUser = role === "admin"
-    ? { id: "u1", email: "avery@opennous.cloud", name: "Avery Castellan" }
-    : { id: "u2", email: "jordan@opennous.cloud", name: "Jordan Reyes" };
+    ? { id: "u1", email: "avery@useroothq.com", name: "Avery Castellan" }
+    : { id: "u2", email: "jordan@useroothq.com", name: "Jordan Reyes" };
 
   const value = useMemo<AuthContextType>(() => ({
     user: { id: previewUser.id, email: previewUser.email },
-    session: { access_token: "preview-token", user: { id: previewUser.id, email: previewUser.email } },
+    session: { access_token: `preview-token.${role}`, user: { id: previewUser.id, email: previewUser.email } },
     loading: false,
     userDataLoading: false,
     isAuthenticated: true,
@@ -50,9 +50,10 @@ export function PreviewAuthProvider({ children }: { children: ReactNode }) {
       user: {
         id: previewUser.id, email: previewUser.email, name: previewUser.name,
         profile_picture_url: null, is_admin: false,
+        account_setup_completed_at: "2026-11-01T00:00:00Z",
       },
-      team: { id: "team-preview", name: "Nous" },
-      workspace: { id: "ws-preview", name: "Nous", icon: null, business_type: "software" },
+      team: { id: "team-preview", name: "Root" },
+      workspace: { id: "ws-preview", name: "Root", icon: null, business_type: "software" },
       onboarding_completed: true,
       is_founder: role === "admin",
       workspace_role: role,   // ← the role switcher's output; roleOf() reads this

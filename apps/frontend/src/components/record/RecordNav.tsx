@@ -9,15 +9,20 @@ import { useTopBarSlot } from "@/components/shell/topBar";
 import { useHotkey } from "@/lib/hotkeys";
 import { num } from "@/lib/format";
 import { readRecordNav } from "./listOrder";
+import { useT } from "@/i18n";
 
 export function RecordNav() {
   const slot = useTopBarSlot();
   const location = useLocation();
   const navigate = useNavigate();
+  const t = useT();
   const nav = readRecordNav(location.state);
-  const i = nav ? nav.paths.indexOf(location.pathname) : -1;
+  // A Company Brain list keeps its space in the path (GET-1147): match the path with its query first.
+  const i = nav ? [location.pathname + location.search, location.pathname].map((p) => nav.paths.indexOf(p)).find((x) => x >= 0) ?? -1 : -1;
   const on = !!nav && i >= 0;
-  const what = /\/deals\//.test(location.pathname) ? "deal" : "account";
+  const isDeal = /\/deals\//.test(location.pathname);
+  const prevLabel = isDeal ? t("recordPage.nav.previousDeal") : t("recordPage.nav.previousAccount");
+  const nextLabel = isDeal ? t("recordPage.nav.nextDeal") : t("recordPage.nav.nextAccount");
 
   // Replace, not push: Back from the fifth record lands on the list, not on the fourth. Only the
   // list travels on; anything else the list handed the first record (its name) was about that one.
@@ -39,19 +44,19 @@ export function RecordNav() {
       <span className="flex items-center gap-0.5">
         <Tooltip>
           <TooltipTrigger asChild>
-            <button type="button" className={btn} disabled={!prev} onClick={() => go(-1)} aria-label={`Previous ${what}`}><ChevronUp /></button>
+            <button type="button" className={btn} disabled={!prev} onClick={() => go(-1)} aria-label={prevLabel}><ChevronUp /></button>
           </TooltipTrigger>
-          <TooltipContent shortcut={["K"]}>Previous {what}</TooltipContent>
+          <TooltipContent shortcut={["K"]}>{prevLabel}</TooltipContent>
         </Tooltip>
         <Tooltip>
           <TooltipTrigger asChild>
-            <button type="button" className={btn} disabled={!next} onClick={() => go(1)} aria-label={`Next ${what}`}><ChevronDown /></button>
+            <button type="button" className={btn} disabled={!next} onClick={() => go(1)} aria-label={nextLabel}><ChevronDown /></button>
           </TooltipTrigger>
-          <TooltipContent shortcut={["J"]}>Next {what}</TooltipContent>
+          <TooltipContent shortcut={["J"]}>{nextLabel}</TooltipContent>
         </Tooltip>
       </span>
       <span className="whitespace-nowrap text-xs tabular-nums text-muted-foreground">
-        {num(nav.start + i + 1)} of {num(nav.total)}
+        {t("recordPage.nav.position", { index: num(nav.start + i + 1), total: num(nav.total) })}
       </span>
     </div>,
     slot,

@@ -307,7 +307,7 @@ test('extractCase runs the production read into the in-memory database (fake mod
   scrubProductionEnv();
   for (const k of ['OPENROUTER_API_KEY', 'LLM_API_KEY', 'LLM_BASE_URL', 'EXTRACTION_MODEL', 'EXTRACTION_FALLBACK_MODEL', 'INSIGHT_BOARD_MODEL']) delete process.env[k];
   const { extractCase, extractorInfo, seedFor } = await import('../evals/extraction/extract.mjs');
-  const { registerAnthropicClient } = await import('@nous/core');
+  const { registerAnthropicClient } = await import('@useroothq/core');
   const prompts = [];
   registerAnthropicClient({
     messages: {

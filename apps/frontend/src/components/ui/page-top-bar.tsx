@@ -2,11 +2,12 @@ import * as React from "react";
 import { Link } from "react-router-dom";
 
 import { cn } from "@/lib/utils";
+import { useT } from "@/i18n";
 
 /**
  * The 48px bar at the top of every page's panel (GET-594, interface refresh).
  * Breadcrumb on the left — the last crumb is the current page, the ones before it are
- * links — and the page's actions on the right (Priorities and Ask Nous live here once the
+ * links — and the page's actions on the right (Priorities and Ask Root live here once the
  * shell lands, GET-598). It replaces the hand-rolled h1 each page drew for itself.
  */
 export interface Crumb {
@@ -23,6 +24,7 @@ export interface PageTopBarProps extends React.HTMLAttributes<HTMLElement> {
 }
 
 export function PageTopBar({ icon, crumbs, after, actions, className, ...props }: PageTopBarProps) {
+  const t = useT();
   return (
     <header
       className={cn(
@@ -31,7 +33,7 @@ export function PageTopBar({ icon, crumbs, after, actions, className, ...props }
       )}
       {...props}
     >
-      <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-2">
+      <nav aria-label={t("shell.breadcrumb")} className="flex min-w-0 items-center gap-2">
         {icon && <span className="flex shrink-0 text-muted-foreground/60 [&_svg]:size-[15px] [&_svg]:stroke-[1.75]">{icon}</span>}
         {crumbs.map((c, i) => {
           const last = i === crumbs.length - 1;

@@ -1,6 +1,6 @@
 // NOEMA — one extraction layer, measured.
 //
-// Nous is the mind. Noema is what it grasps. Every source — a meeting, an email, a LinkedIn thread,
+// Root is the mind. Noema is what it grasps. Every source — a meeting, an email, a LinkedIn thread,
 // a CRM note, a website — runs through here and comes out as claims, insights and reads.
 //
 // A READ declares four things, and this function is what makes that a contract rather than a

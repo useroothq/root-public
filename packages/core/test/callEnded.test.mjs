@@ -1,7 +1,7 @@
 // "When a call ends" (GET-706): the call reaches the email as {{call.*}}, including the transcript,
 // and an automation runs at most once per call, only for the recorders it names.
 //
-// Run: pnpm --filter @nous/core build && node --test packages/core/test/callEnded.test.mjs
+// Run: pnpm --filter @useroothq/core build && node --test packages/core/test/callEnded.test.mjs
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

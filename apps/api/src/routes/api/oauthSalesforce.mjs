@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { ingestOnConnect } from '../../lib/connectIngest.mjs';
 import crypto from 'crypto';
-import { getSupabaseClient } from '@nous/core';
+import { getSupabaseClient } from '@useroothq/core';
 import { verifySupabaseAuth } from '../../middleware/supabaseAuth.mjs';
 import { connectForbidden } from '../../providers/sourceScope.mjs';
 import { encrypt } from '../../utils/crypto.mjs';

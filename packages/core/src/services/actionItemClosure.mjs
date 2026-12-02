@@ -31,17 +31,25 @@ const COMPLETION_RULES = [
   },
   {
     kind: 'scheduling',
-    match: /schedule|book|invite|set up (?:a )?(?:call|meeting)|calendar/i,
+    // A meeting word next to the verb (GET-1174): "Invited Bennet to his workspace" or "book the
+    // flights" is no booking, and closed on the next meeting with them.
+    match: /\bschedul\w*\b|\b(?:book|set ?up|arrange|find)\s+(?:a |an |the )?(?:\w+\s+){0,2}(?:call|meeting|demo|session|chat|slot|time)\b|\b(?:send|share)\s+(?:a |an |the )?(?:calendar\s+)?invite\b|\bcalendar invite\b|\binvite\s+(?:\w+\s+){1,3}to\s+(?:a |an |the )?(?:\w+\s+)?(?:call|meeting|demo|session)\b/i,
     evidence: [/meeting_scheduled/, /meeting_held/],
     reason: 'a meeting appeared on the calendar afterwards',
   },
   {
     kind: 'meeting',
-    match: /join|attend|conduct .*(?:call|meeting)|hop on/i,
+    // Joining a call, never joining a workspace or a Slack (GET-1174).
+    match: /\b(?:join|attend|conduct|hop on|run)\s+(?:a |an |the |our |their )?(?:\w+\s+){0,2}(?:call|meeting|demo|session|webinar|workshop)\b/i,
     evidence: [/meeting_held/],
     reason: 'the meeting was held',
   },
 ];
+
+/** The rule a commitment's title closes by, or null when only the model can judge it. Pure. */
+export const closeRuleFor = (title) => ruleFor(title)?.kind ?? null;
+// A promise to book a meeting closes on a meeting, never on the recap email (GET-786).
+const ruleFor = (title) => COMPLETION_RULES.find(r => r.match.test(String(title ?? '')) && !(r.kind === 'email' && BOOKING_TITLE.test(String(title ?? ''))));
 
 // ─── Tier 2: read the evidence ──────────────────────────────────────────────
 //
@@ -293,8 +301,7 @@ export async function autoCloseActionItems(supabase, workspaceId, opts = {}) {
     // closed on an unrelated digest a day before the real email went out (GET-904). Those tasks
     // are judged on what their owner sent to the person they name, in the email tier below.
     if (isSelfFiled(row, internalIds)) continue;
-    // A promise to book a meeting closes on a meeting, never on the recap email (GET-786).
-    const rule = COMPLETION_RULES.find(r => r.match.test(v.title) && !(r.kind === 'email' && BOOKING_TITLE.test(v.title)));
+    const rule = ruleFor(v.title);
     // No rule fits → the model reads the evidence, but only for OUR own freeform
     // promises. A prospect's arbitrary commitment isn't ours to judge closed.
     if (!rule) { if (owner === 'user') unjudged.push(row); continue; }

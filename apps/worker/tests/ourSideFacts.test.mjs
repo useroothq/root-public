@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 
 for (const k of ['OPENROUTER_API_KEY', 'LLM_API_KEY', 'LLM_BASE_URL', 'EXTRACTION_MODEL', 'EXTRACTION_FALLBACK_MODEL', 'INSIGHT_BOARD_MODEL', 'OPENAI_API_KEY']) delete process.env[k];
 
-const { registerAnthropicClient, OUR_SIDE } = await import('@nous/core');
+const { registerAnthropicClient, OUR_SIDE } = await import('@useroothq/core');
 const {
   extractFactsFromText, buildActivitySignalsPrompt, buildMeetingSignalsMessages, extractionSystemPrompt, routeFacts, splitOurs, markOurs,
 } = await import('../src/signals/index.mjs');

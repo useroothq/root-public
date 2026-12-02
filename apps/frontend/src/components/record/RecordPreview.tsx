@@ -18,6 +18,7 @@ import { stageLabel } from "@/config/pipeline";
 import { money, when } from "@/lib/format";
 import type { DealSignal } from "./RecordParts";
 import { stageGroup } from "./stageGroup";
+import { useT, type TKey } from "@/i18n";
 
 const apiUrl = import.meta.env.VITE_API_URL ?? "";
 export const PREVIEW_DELAY = 300;
@@ -68,7 +69,7 @@ function Signal({ s }: { s: { text: string; tone: string } | null }) {
   );
 }
 
-const Loading = () => <p className="px-2 py-1.5 text-[12.5px] text-muted-foreground/70">Loading…</p>;
+const Loading = () => { const t = useT(); return <p className="px-2 py-1.5 text-[12.5px] text-muted-foreground/70">{t("common.loading")}</p>; };
 
 /** The card's head, a palette row: the 24px lead, the name at 13px, what it is in the quiet tone. */
 function Head({ lead, title, sub }: { lead: ReactNode; title: ReactNode; sub?: ReactNode }) {
@@ -86,8 +87,9 @@ function Head({ lead, title, sub }: { lead: ReactNode; title: ReactNode; sub?: R
 function DealCard({ companyId, dealId }: { companyId: string; dealId: string }) {
   const { data, isPending, isError } = useAccountDeal(companyId, dealId);
   const ladder = usePipelineStages(data?.deal.pipeline_id ?? "all").data;
+  const tr = useT();
   if (isPending) return <Loading />;
-  if (isError || !data) return <p className="px-2 py-1.5 text-[12.5px] text-muted-foreground/70">This deal could not be loaded.</p>;
+  if (isError || !data) return <p className="px-2 py-1.5 text-[12.5px] text-muted-foreground/70">{tr("recordPage.preview.dealError")}</p>;
   const d = data.deal;
   const g = stageGroup(d.status, d.stage, ladder);
   const last = data.activity.map((a: { occurred_at?: string; created_at?: string }) => a.occurred_at || a.created_at || "")
@@ -99,12 +101,12 @@ function DealCard({ companyId, dealId }: { companyId: string; dealId: string }) 
       <Head lead={<AccountLogo name={data.account.name ?? null} domain={data.account.domain} size={24} className="rounded-md" />}
         title={d.name} sub={data.account.name} />
       <div>
-        <Row label="Stage">
+        <Row label={tr("recordPage.preview.stage")}>
           <span className="inline-flex items-center gap-1.5"><span className="h-1.5 w-1.5 flex-shrink-0 rounded-full" style={{ background: g.color }} />{dealStageText(d) ?? g.label}</span>
         </Row>
-        <Row label="Amount"><span className="tabular-nums">{d.value != null ? money(d.value) : "—"}</span></Row>
-        <Row label="Owner">{owner ?? "—"}</Row>
-        <Row label="Last activity">{last ? when(last) : "—"}</Row>
+        <Row label={tr("recordPage.preview.amount")}><span className="tabular-nums">{d.value != null ? money(d.value) : "—"}</span></Row>
+        <Row label={tr("recordPage.preview.owner")}>{owner ?? "—"}</Row>
+        <Row label={tr("recordPage.preview.lastActivity")}>{last ? when(last) : "—"}</Row>
       </div>
       <Signal s={reason ? { text: reason, tone: (data.health.score ?? 100) < 40 ? "bad" : "warn" } : topSignal(data.health.smart)} />
     </div>
@@ -115,6 +117,7 @@ type AccountBrief = { company: { name?: string; domain?: string | null; pipeline
 
 function AccountCard({ companyId }: { companyId: string }) {
   const { session, userData } = useAuth();
+  const t = useT();
   const token = session?.access_token ?? "";
   const wsId = (userData as { workspace?: { id?: string } } | null)?.workspace?.id ?? "";
   const q = useQuery<AccountBrief>({
@@ -129,7 +132,7 @@ function AccountCard({ companyId }: { companyId: string }) {
   });
   const deals = useAccountDeals(companyId).data?.deals ?? [];
   if (q.isPending) return <Loading />;
-  if (q.isError || !q.data) return <p className="px-2 py-1.5 text-[12.5px] text-muted-foreground/70">This account could not be loaded.</p>;
+  if (q.isError || !q.data) return <p className="px-2 py-1.5 text-[12.5px] text-muted-foreground/70">{t("recordPage.preview.accountError")}</p>;
   const co = q.data.company;
   const open = deals.filter(d => d.status === "open" && countsAsDeal(d));
   const owner = co.owners?.[0]?.name ?? co.owner_name ?? null;
@@ -137,27 +140,31 @@ function AccountCard({ companyId }: { companyId: string }) {
     <div className="min-w-0">
       <Head lead={<AccountLogo name={co.name ?? null} domain={co.domain ?? null} size={24} className="rounded-md" />} title={co.name} sub={co.domain} />
       <div>
-        <Row label="Stage">{co.pipeline_stage ? stageLabel(co.pipeline_stage) : "—"}</Row>
-        <Row label="Open pipeline"><span className="tabular-nums">{money(open.reduce((s, d) => s + (d.value ?? 0), 0))}{open.length ? ` · ${open.length} ${open.length === 1 ? "deal" : "deals"}` : ""}</span></Row>
-        <Row label="Owner">{owner ?? "—"}</Row>
-        <Row label="Last activity">{co.last_activity_at ? when(co.last_activity_at) : "—"}</Row>
+        <Row label={t("recordPage.preview.stage")}>{co.pipeline_stage ? stageLabel(co.pipeline_stage) : "—"}</Row>
+        <Row label={t("recordPage.preview.openPipeline")}><span className="tabular-nums">{money(open.reduce((s, d) => s + (d.value ?? 0), 0))}{open.length ? ` · ${t("recordPage.preview.deals", { count: open.length })}` : ""}</span></Row>
+        <Row label={t("recordPage.preview.owner")}>{owner ?? "—"}</Row>
+        <Row label={t("recordPage.preview.lastActivity")}>{co.last_activity_at ? when(co.last_activity_at) : "—"}</Row>
       </div>
       <Signal s={topSignal(q.data.deal_health?.smart)} />
     </div>
   );
 }
 
-const ROLE: Record<string, string> = { decision_maker: "Decides", economic_buyer: "Budget", champion: "Champion", blocker: "Blocker", influencer: "Influencer" };
+const ROLE: Record<string, TKey> = {
+  decision_maker: "recordPage.role.decides", economic_buyer: "recordPage.role.budget", champion: "recordPage.role.champion",
+  blocker: "recordPage.role.blocker", influencer: "recordPage.role.influencer",
+};
 
 /** A contact: what the page already knows, no fetch. */
 function PersonCard({ name, title, role, lastActivityAt, signals }: Extract<Target, { kind: "person" }>) {
+  const t = useT();
   return (
     <div className="min-w-0">
       <Head lead={<PersonAvatar person={{ id: name, name }} size={24} />} title={name} sub={title} />
       <div className="pb-1">
-        <Row label="Role">{role && ROLE[role] ? ROLE[role] : "Contact"}</Row>
-        <Row label="Last activity">{lastActivityAt ? when(lastActivityAt) : "—"}</Row>
-        {signals != null && <Row label="Signals"><span className="tabular-nums">{signals}</span></Row>}
+        <Row label={t("recordPage.preview.role")}>{role && ROLE[role] ? t(ROLE[role]) : t("recordPage.role.contact")}</Row>
+        <Row label={t("recordPage.preview.lastActivity")}>{lastActivityAt ? when(lastActivityAt) : "—"}</Row>
+        {signals != null && <Row label={t("recordPage.preview.signals")}><span className="tabular-nums">{signals}</span></Row>}
       </div>
     </div>
   );

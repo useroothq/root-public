@@ -8,7 +8,7 @@
 // our own sends never do. A real reply later revives it, as for any lost deal.
 //
 // Only stages the funnel inferred. A stage the CRM set, or a person set by hand, is theirs to move.
-import { getSupabaseClient, moveToStage } from '@nous/core';
+import { getSupabaseClient, moveToStage } from '@useroothq/core';
 
 export const QUIET_DAYS = 60;
 // Closing deals by itself is new, so the nightly run only covers the workspaces listed here

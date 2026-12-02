@@ -307,7 +307,13 @@ export async function assembleContext(
     return +new Date(b.last_observed_at ?? 0) - +new Date(a.last_observed_at ?? 0);
   });
   const maxClaims = Math.max(6, Math.floor((budget * 0.5) / 25));   // ~25 tokens/claim
-  const claimsOut: ContextClaim[] = ranked.slice(0, maxClaims).map(slimClaim);
+  // The summary and its date always come back, outside the cap (GET-1273): the agent reads the
+  // summary first, and a summary without its date cannot say it was written before the newest call.
+  const SUMMARY_PROPS = new Set(['memory_summary', 'summary_generated_at', 'summary_stage']);
+  const claimsOut: ContextClaim[] = [
+    ...ranked.filter(c => SUMMARY_PROPS.has(c.property)),
+    ...ranked.filter(c => !SUMMARY_PROPS.has(c.property)).slice(0, maxClaims),
+  ].map(slimClaim);
 
   // timeline: window + temporal tiering, with a minimum-N safety net.
   //

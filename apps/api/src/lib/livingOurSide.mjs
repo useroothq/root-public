@@ -7,7 +7,7 @@
 //     conversation or after it, so it can state the answers given ("we answered: …");
 //   - win/loss lists, per closed deal, what we pitched and promised.
 // Kept out of livingFiles.mjs so the file's update path (GET-1054) and this read do not collide.
-import { OUR_SIDE } from '@nous/core';
+import { OUR_SIDE } from '@useroothq/core';
 
 const REPLIES_PER_OBJECTION = 3;
 const SAID_PER_DEAL = 6;

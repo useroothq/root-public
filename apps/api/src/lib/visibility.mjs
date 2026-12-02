@@ -1,57 +1,8 @@
-import { inTouchEntityIds } from '@nous/core';
+import { wholeWorkspacePath } from './routeAccess.mjs';
+import { getSupabaseClient, getVisibilityScope, resolveFocus, visibleBook, workspaceIsOpen, privateHiddenIds, withoutPrivate } from '@useroothq/core';
 
-// Workspace account-visibility policy.
-//
-// open (default)           : every member reads every account and its CLAIMS. Nous never
-//                            stores raw data (transcripts/emails live in the operator's
-//                            git) — it holds only structured claims (deal stage, objections,
-//                            facts), which are safe for the whole team to read. A 5-person
-//                            team needs the full pipeline, not just its own 10 accounts.
-// open === false (opt-in)  : a member sees only the accounts they own / are in touch with.
-//                            Owners and admins (viewerScope 'admin') always see all.
-//
-// Default is OPEN: only an explicit `open_account_visibility = false` closes a workspace.
-// Ownership is still tracked (relationship_owner / owner_user_id) — we always know WHO owns
-// an account; open just means everyone can READ it.
-//
-// `restrict` is the per-request answer: whether THIS caller's account/people reads should be
-// narrowed to their own book. Only true for a scoped member in an explicitly-closed workspace.
-
-export async function getVisibilityScope(supabase, workspaceId, req) {
-  const viewerUserId = req.internalUserId ?? req.memberUserId ?? null;
-  const { data: ws } = await supabase
-    .from('workspaces').select('open_account_visibility').eq('id', workspaceId).maybeSingle();
-  const open = ws?.open_account_visibility !== false; // default OPEN unless explicitly closed
-  const restrict = !open && req.viewerScope === 'member' && !!viewerUserId;
-  return { open, restrict, viewerUserId };
-}
-
-// Can THIS member see THIS account? The same Access-control dial the account reads use,
-// resolved for one entity — so the engine (memory, watches, autopilot) obeys governance too.
-// Open workspace, an admin, or no viewer (legacy) → always visible; otherwise the entity must
-// be in the member's own book.
-export async function entityVisibleToMember(supabase, workspaceId, viewerUserId, entityId, { isAdmin = false } = {}) {
-  if (!entityId) return false;
-  if (isAdmin || !viewerUserId) return true;
-  const { data: ws } = await supabase
-    .from('workspaces').select('open_account_visibility').eq('id', workspaceId).maybeSingle();
-  if (ws?.open_account_visibility !== false) return true;   // everyone sees all accounts
-  const { companyIds, contactIds } = await memberVisibleAccounts(supabase, workspaceId, viewerUserId);
-  return companyIds.has(entityId) || contactIds.has(entityId);
-}
-
-// The viewer's visible-account set as ONE resolved value, for callers that must test
-// many entities at once (e.g. redacting a whole shared transcript). Returns
-// { unrestricted: true } for an admin / open workspace / no viewer, else { ids: Set }.
-// Computed once so the caller doesn't hit entityVisibleToMember per row.
-export async function viewerVisibleAccountSet(supabase, workspaceId, viewerUserId, { isAdmin = false } = {}) {
-  if (isAdmin || !viewerUserId) return { unrestricted: true };
-  const { data: ws } = await supabase
-    .from('workspaces').select('open_account_visibility').eq('id', workspaceId).maybeSingle();
-  if (ws?.open_account_visibility !== false) return { unrestricted: true };
-  const { companyIds, contactIds } = await memberVisibleAccounts(supabase, workspaceId, viewerUserId);
-  return { unrestricted: false, ids: new Set([...companyIds, ...contactIds]) };
-}
+// The rule lives in core's policy module (GET-1060). These are the request-shaped helpers on top.
+export { getVisibilityScope, entityVisibleToMember, viewerVisibleAccountSet, memberVisibleAccounts, visibleBook, inBook, forgetPrivateIds, ExceptSet } from '@useroothq/core';
 
 // A webhook is a team destination: it is sent every account's events, whoever made it. On a closed
 // workspace that is more than a member may read, so only an admin may create or test one there
@@ -66,31 +17,75 @@ export async function refuseTeamFeedToMember(supabase, workspaceId, req, res) {
   return true;
 }
 
-// The caller's book as a Set of account and person ids, or null when they read the whole
-// workspace (admin, open workspace, no viewer). For readers that filter many rows at once: the
-// events feed, the graph, the observations log (GET-1066).
+// The caller's book as a Set of ids, or null when they read the whole workspace (admin, open
+// workspace, no viewer). For readers that filter many rows at once: see visibleBook in core. Auth
+// worked it out once for the request's own workspace.
+//
+// Whoever asks, someone else's personal records are not in it (GET-1143). An admin and an open
+// workspace read the whole workspace but those; a workspace key reads as the team, which owns none.
 export async function requestBook(supabase, workspaceId, req) {
-  const viewerId = req.memberUserId ?? req.internalUserId ?? null;
-  const set = await viewerVisibleAccountSet(supabase, workspaceId, viewerId, { isAdmin: req.viewerScope === 'admin' });
-  return set.unrestricted ? null : set.ids;
+  const hidden = await requestHidden(supabase, workspaceId, req);
+  if (req.viewerScope === 'admin') return withoutPrivate(null, hidden);
+  if (req.workspaceId === workspaceId && req.openVisibility === true) return withoutPrivate(null, hidden);
+  if (req.bookWorkspaceId === workspaceId) return withoutPrivate(req.book, hidden);
+  return withoutPrivate(await visibleBook(supabase, workspaceId, requestViewer(req)), hidden);
 }
 
-// The accounts a restricted member may see: the people they are in touch with (their
-// relationship_owner membership), plus the companies those people belong to. Only
-// called when getVisibilityScope().restrict is true.
-export async function memberVisibleAccounts(supabase, workspaceId, viewerUserId) {
-  const contactIds = await inTouchEntityIds(supabase, workspaceId, viewerUserId);
-  const companyIds = new Set();
-  // A company entity the member is directly attributed to is visible too.
-  for (const id of contactIds) companyIds.add(id);
-  if (contactIds.size) {
-    const ids = [...contactIds];
-    for (let i = 0; i < ids.length; i += 200) {
-      const { data } = await supabase
-        .from('contacts').select('company_id')
-        .in('id', ids.slice(i, i + 200)).not('company_id', 'is', null);
-      for (const c of data || []) if (c.company_id) companyIds.add(c.company_id);
-    }
+/** Who a request reads as: the person, or null for a workspace key (the team). */
+export function requestViewer(req) {
+  return req.noContent ? null : req.memberUserId ?? req.internalUserId ?? null;
+}
+
+/** The ids this request may not see because they are a teammate's personal records (GET-1143). */
+export async function requestHidden(supabase, workspaceId, req) {
+  return (await privateHiddenIds(supabase, workspaceId, requestViewer(req))).ids;
+}
+
+/** Can this request see this one record? For a detail page: answer 404 when not (GET-1143). */
+export async function requestSees(supabase, workspaceId, req, entityId) {
+  if (!entityId) return true;
+  return !(await requestHidden(supabase, workspaceId, req)).has(entityId);
+}
+
+// Read the dial and, on a closed workspace, the caller's book, once per request. Auth calls this, so
+// a failed read is answered there as a 503 rather than inside a route as an empty list.
+export async function attachBook(supabase, req) {
+  if (req.viewerScope === 'admin') return;
+  req.openVisibility = await workspaceIsOpen(supabase, req.workspaceId);
+  if (req.openVisibility) return;
+  req.book = await visibleBook(supabase, req.workspaceId, req.memberUserId ?? req.internalUserId ?? null);
+  req.bookWorkspaceId = req.workspaceId;
+}
+
+// After attachBook: a member of a closed workspace asking for a whole-workspace read. Sends the 403
+// and returns true.
+export function refuseWholeWorkspace(req, res) {
+  if (req.bookWorkspaceId !== req.workspaceId || !wholeWorkspacePath(req)) return false;
+  res.status(403).json({ error: 'admin_key_required', detail: 'This workspace is closed: this covers every account, so it takes an admin.' });
+  return true;
+}
+
+// resolveFocus for a caller: a name that matches several records only lists the ones they may see,
+// so an ambiguous answer can't name an account outside their book (GET-1060).
+export async function resolveFocusFor(req, supabase, workspaceId, focus) {
+  const r = await resolveFocus(supabase, workspaceId, focus);
+  if (r?.status !== 'ambiguous') return r;
+  const book = await requestBook(supabase, workspaceId, req);
+  if (!book) return r;
+  const candidates = (r.candidates ?? []).filter(c => book.has(c.entity_id));
+  if (!candidates.length) return { status: 'not_found' };
+  return { ...r, candidates };
+}
+
+// A queue with no account on it can't be cut to a book, so on a closed workspace it takes an admin.
+// Sends the 403 and returns true when the caller is a member.
+export async function refuseTeamQueueToMember(supabase, workspaceId, req, res) {
+  if (!workspaceId) {
+    res.status(400).json({ error: 'workspace_required' });
+    return true;
   }
-  return { contactIds, companyIds };
+  const { restrict } = await getVisibilityScope(supabase, workspaceId, req);
+  if (!restrict) return false;
+  res.status(403).json({ error: 'admin_key_required', detail: 'This workspace is closed: this covers every account, so it takes an admin.' });
+  return true;
 }

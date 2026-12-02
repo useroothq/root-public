@@ -1,4 +1,4 @@
--- Who a Nous member is, in the CRM's terms.
+-- Who a Northstar member is, in the CRM's terms.
 --
 -- Every list that says "yours" needs this one join and there is nowhere to put it today. A deal
 -- says `owner_name: 'Corin Ashdale'` and an account says the same; a session says a Supabase user

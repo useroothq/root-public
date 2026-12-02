@@ -8,20 +8,17 @@ import {
   API_NOTIF_KEYS, defaultNotifPrefs, effectiveNotifPrefs, isOn, modeOf, notifRowsFor, setMode, setOn,
 } from "../src/components/settings/notificationPrefs.ts";
 
-test("the API plan shows its own four rows; Custom never shows the API alerts", () => {
-  assert.deepEqual(notifRowsFor(true).map((r) => r.key),
-    ["account_signals", "sync_failures", "webhook_failures", "credits_low"]);
-  assert.deepEqual(notifRowsFor(true).slice(2).map((r) => r.label),
-    ["Webhook failures", "Credits running low"]);
-  assert.equal(notifRowsFor(false).length, 5);
-  for (const k of ["webhook_failures", "credits_low"]) {
-    assert.ok(!notifRowsFor(false).some((r) => r.key === k));
-    assert.ok(API_NOTIF_KEYS.includes(k));
-  }
+test("every plan shows the same five rows (GET-1447, GET-1446)", () => {
+  assert.deepEqual(notifRowsFor().map((r) => r.key),
+    ["account_signals", "sync_failures", "webhook_failures", "usage_low", "credits_low"]);
+  assert.deepEqual(notifRowsFor().slice(2).map((r) => r.label),
+    ["Webhook failures", "Usage running low", "Credits running low"]);
+  for (const k of ["webhook_failures", "usage_low", "credits_low"]) assert.ok(API_NOTIF_KEYS.includes(k));
 });
 
-test("webhook failures default on for owners and admins only, credits low for everyone (what the api sends)", () => {
-  for (const k of ["webhook_failures", "credits_low"]) {
+test("webhook failures default on for owners and admins only, usage and credits low for everyone (what the api sends)", () => {
+  assert.equal(isOn(defaultNotifPrefs({ admin: false }), "usage_low"), true);
+  for (const k of ["webhook_failures", "usage_low", "credits_low"]) {
     assert.equal(isOn(defaultNotifPrefs(), k), true);
     assert.equal(isOn(defaultNotifPrefs({ admin: true }), k), true);
   }

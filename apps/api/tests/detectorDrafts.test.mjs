@@ -317,7 +317,7 @@ function fakeDeps(over = {}) {
     createMessage: async (req) => { calls.model += 1; calls.last = req; return { model: 'claude-sonnet-5', usage: { input_tokens: 10, output_tokens: 20 }, text: 'Subject Picking things back up\n\nHi there,\n\nShort note.\n\nTheo' }; },
     messageText: (r) => r.text,
     trackLlmUsage: (_s, row) => { calls.usage.push(row); },
-    requireAiCredits: async () => ({ ok: true }),
+    requireUsage: async () => ({ ok: true }),
     loadMemberProfile: async () => ({ name: 'Theo' }),
     buildMemberBlock: () => 'You are writing as Theo.',
     ...over,
@@ -479,7 +479,7 @@ test('dry run writes nothing and calls no model', async () => {
 
 test('no credits, no drafts; a sender who switched drafting off is skipped', async () => {
   const s1 = world();
-  const a = fakeDeps({ requireAiCredits: async () => ({ ok: false, status: 402 }) });
+  const a = fakeDeps({ requireUsage: async () => ({ ok: false, status: 402 }) });
   const r1 = await run(s1, a.deps);
   assert.equal(r1.skipped.credits, 3);
   assert.equal(a.calls.model, 0);

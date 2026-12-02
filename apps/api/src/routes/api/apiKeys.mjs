@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import crypto from 'crypto';
 import { captureProductEvent } from '../../lib/productEvents.mjs';
-import { getSupabaseClient, isUUID } from '@nous/core';
+import { getSupabaseClient, isUUID } from '@useroothq/core';
 import { apiKeyScopeFor, grantCapability, keyExpiry } from '../../lib/apiKeyScope.mjs';
 import { auditFromReq } from '../../lib/audit.mjs';
 import { canSeeKey } from '../../lib/apiKeyUsage.mjs';

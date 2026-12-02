@@ -16,8 +16,8 @@ const MUTED = '#6f6961';
 const RULE = '#e6e2d8';
 
 /**
- * The OpenNous mark, drawn rather than embedded: four orange blocks. Same path as
- * apps/frontend/public/nous-logo.svg (viewBox 143 96 1040 1040), so it is sharp at any zoom and needs
+ * The Root mark, drawn rather than embedded: four orange blocks. Same path as
+ * apps/frontend/public/root-logo.svg (viewBox 143 96 1040 1040), so it is sharp at any zoom and needs
  * no image file in the worker image.
  */
 const MARK_PATH = 'M236 272H481A46 46 0 0 1 527 318V542A46 46 0 0 1 481 588H236A46 46 0 0 1 190 542V318A46 46 0 0 1 236 272ZM621 120H1121A46 46 0 0 1 1167 166V646A46 46 0 0 1 1121 692H768A46 46 0 0 1 722 646V574A34 34 0 0 0 688 540H621A46 46 0 0 1 575 494V166A46 46 0 0 1 621 120ZM206 635H474A46 46 0 0 1 520 681V738A34 34 0 0 0 554 772H642A46 46 0 0 1 688 818V1066A46 46 0 0 1 642 1112H206A46 46 0 0 1 160 1066V681A46 46 0 0 1 206 635ZM774 740H1058A46 46 0 0 1 1104 786V1017A46 46 0 0 1 1058 1063H774A46 46 0 0 1 728 1017V786A46 46 0 0 1 774 740Z';
@@ -73,7 +73,7 @@ export function renderDocumentPdf(doc, { writtenAt = new Date() } = {}) {
     const pdf = new PDFDocument({
       size: 'LETTER',
       margins: { top: 64, bottom: 72, left: 68, right: 68 },
-      info: { Title: printable(title), Author: 'OpenNous' },
+      info: { Title: printable(title), Author: 'Root' },
       // Pages stay in memory so the footer, which needs the page count, is drawn at the end.
       bufferPages: true,
     });
@@ -88,7 +88,7 @@ export function renderDocumentPdf(doc, { writtenAt = new Date() } = {}) {
     // HEADER: the mark and the name on the left, what this is on the right, a hairline under.
     const top = pdf.page.margins.top - 26;
     drawMark(pdf, left, top - 1, 18);
-    pdf.font('Helvetica-Bold').fontSize(11).fillColor(INK).text('OpenNous', left + 24, top + 3, { lineBreak: false });
+    pdf.font('Helvetica-Bold').fontSize(11).fillColor(INK).text('Root', left + 24, top + 3, { lineBreak: false });
     const date = new Date(writtenAt).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
     pdf.font('Helvetica').fontSize(9).fillColor(MUTED)
       .text(date, left, top + 5, { width, align: 'right', lineBreak: false });
@@ -145,7 +145,7 @@ export function renderDocumentPdf(doc, { writtenAt = new Date() } = {}) {
       pdf.moveTo(left, y - 10).lineTo(left + width, y - 10).lineWidth(0.6).strokeColor(RULE).stroke();
       drawMark(pdf, left, y - 3, 10);
       pdf.font('Helvetica').fontSize(8).fillColor(MUTED)
-        .text('OpenNous  ·  opennous.cloud', left + 14, y - 1, { lineBreak: false });
+        .text('Root  ·  useroothq.com', left + 14, y - 1, { lineBreak: false });
       pdf.text(`${i - range.start + 1} / ${range.count}`, left, y - 1, { width, align: 'right', lineBreak: false });
       pdf.page.margins.bottom = bottom;
     }

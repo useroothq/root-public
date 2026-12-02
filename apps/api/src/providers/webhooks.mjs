@@ -33,7 +33,7 @@
 
 import crypto from 'crypto';
 import { publicApiBase } from '../lib/publicApiBase.mjs';
-import { posthogSettings, posthogRequest, posthogDestination, TOKENED_PROVIDERS, inboundToken } from '@nous/core';
+import { posthogSettings, posthogRequest, posthogDestination, TOKENED_PROVIDERS, inboundToken } from '@useroothq/core';
 import { assertPublicUrl } from '../lib/ssrf.mjs';
 
 export function workerBaseUrl() {
@@ -175,14 +175,14 @@ async function unsubscribeCalCom(pat, creds) {
 //
 // No signing secret in their API, so the URL carries the inbound token (GET-1088).
 const HEYREACH_EVENTS = [
-  { type: 'CONNECTION_REQUEST_SENT', name: 'Nous · CR Sent' },
-  { type: 'MESSAGE_SENT',            name: 'Nous · Msg Sent' },
-  { type: 'INMAIL_SENT',             name: 'Nous · InMail Sent' },
-  { type: 'FOLLOW_SENT',             name: 'Nous · Follow' },
-  { type: 'LIKED_POST',              name: 'Nous · Liked Post' },
-  { type: 'VIEWED_PROFILE',          name: 'Nous · Viewed Profile' },
-  { type: 'CAMPAIGN_COMPLETED',      name: 'Nous · Campaign Done' },
-  { type: 'LEAD_TAG_UPDATED',        name: 'Nous · Tag Updated' },
+  { type: 'CONNECTION_REQUEST_SENT', name: 'Root · CR Sent' },
+  { type: 'MESSAGE_SENT',            name: 'Root · Msg Sent' },
+  { type: 'INMAIL_SENT',             name: 'Root · InMail Sent' },
+  { type: 'FOLLOW_SENT',             name: 'Root · Follow' },
+  { type: 'LIKED_POST',              name: 'Root · Liked Post' },
+  { type: 'VIEWED_PROFILE',          name: 'Root · Viewed Profile' },
+  { type: 'CAMPAIGN_COMPLETED',      name: 'Root · Campaign Done' },
+  { type: 'LEAD_TAG_UPDATED',        name: 'Root · Tag Updated' },
 ];
 
 async function subscribeHeyReach(apiKey, workspaceId) {
@@ -309,7 +309,7 @@ async function subscribeInstantly(apiKey, workspaceId) {
       method: 'POST',
       headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        name:            'Nous',
+        name:            'Root',
         target_hook_url: inboundUrl('instantly', workspaceId),
         event_type:      'all_events',
         campaign:        null,
@@ -469,7 +469,7 @@ async function subscribeFellow(apiKey, workspaceId, credentials = {}) {
     body: JSON.stringify({
       url:            inboundUrl('fellow', workspaceId),
       enabled_events: ['ai_note.generated'],
-      description:    'Nous — meeting notes and transcripts',
+      description:    'Root — meeting notes and transcripts',
       status:         'active',
       scope,
     }),
@@ -538,7 +538,7 @@ async function unsubscribeFellow(apiKey, creds) {
 //
 // An HTTP Webhook destination in their project (PostHog's own template-webhook), filtered to the
 // signup event and their key events, posting to our inbound URL with a secret we generate as the
-// X-Nous-Secret header. Needs the key's Hog function write scope; without it the connection is
+// X-Root-Secret header. Needs the key's Hog function write scope; without it the connection is
 // still worth keeping, because the daily usage pull only needs Query read.
 
 /**

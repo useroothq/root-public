@@ -20,17 +20,19 @@
 // ICP builds ICP scoring from it and the ICP file's text is mirrored into the workspace ICP (GET-878,
 // lib/icpContextFile.mjs). All of it is open source since 2026-10-29. Where the learned scorer is not
 // turned on (an open-source build), the ICP file is kept and mirrored, and the answer says scoring
-// does not read it. RevBox tags are the library's own seam (registerContextBoxes in @nous/core).
+// does not read it. RevBox tags are the library's own seam (registerContextBoxes in @useroothq/core).
+import { wikiWriters } from '../../lib/keptCurrentDocs.mjs';
 import { Router } from 'express';
 import {
   getSupabaseClient, getDocument, listContextLibrary, loadContextFile, createContextFile, updateContextFile,
   deleteContextFile, validateContextFile, listContextVersions, restoreContextVersion,
-} from '@nous/core';
+} from '@useroothq/core';
 import { viewerVisibleAccountSet } from '../../lib/visibility.mjs';
 import { mirrorAboutFile } from '../../lib/aboutContextFile.mjs';
 import { loadContextRepo, repoOut, connectContextRepo, disconnectContextRepo, pullContextRepo, pushContextFile } from '../../lib/contextRepo.mjs';
 import { markIcpFile, mirrorIcpFile } from '../../lib/icpContextFile.mjs';
 import { listLivingFiles, setLivingFile } from '../../lib/livingFiles.mjs';
+import { logView } from '../../lib/viewLog.mjs';
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const invalid = (message, status = 400) => { throw Object.assign(new Error(message), { status }); };
@@ -118,7 +120,12 @@ contextRouter.get('/library', knowledgeRoute(async (req, res, sb) => {
   const library = await listContextLibrary(sb, req.workspaceId, req.internalUserId);
   const icp = library.files.find(f => f.kind === 'icp') ?? null;
   const about = library.files.find(f => f.kind === 'about') ?? null;
-  res.json({ ...library, files: await withDocumentBodies(sb, req, library.files), icp_file_id: icp?.id ?? null, about_file_id: about?.id ?? null });
+  // What writes to each page (GET-1184): the Wiki's Updates column.
+  const writers = await wikiWriters(sb, req.workspaceId, req.internalUserId).catch(() => new Map());
+  const files = (await withDocumentBodies(sb, req, library.files)).map(f => ({ ...f, writers: writers.get(f.id) ?? [] }));
+  // The Wiki reads every page it may show in this one call: one list view, not one per page.
+  logView(req, 'document', null, { count: files.length });
+  res.json({ ...library, files, icp_file_id: icp?.id ?? null, about_file_id: about?.id ?? null });
 }));
 contextRouter.post('/files', knowledgeRoute(async (req, res, sb) => {
   const { confirm_scorer_switch: confirm, ...input } = req.body ?? {};
@@ -134,7 +141,7 @@ contextRouter.post('/files', knowledgeRoute(async (req, res, sb) => {
     return res.status(201).json({ file: await readableContextFile(file, opener(sb, req)) });
   }
   // Marked ICP on creation (GET-878): on an 'external' workspace this is confirmed first (409, nothing
-  // written), then Nous scores from the file. Otherwise the first scorecard if there is none.
+  // written), then Root scores from the file. Otherwise the first scorecard if there is none.
   const error = validateContextFile(body); if (error) invalid(error);
   const { result: file, icp } = await markIcp(sb, req.workspaceId, { confirm: confirm === true, admin: !req.workspaceRole || admin(req.workspaceRole) }, create);
   commit(sb, req, file.id, input.changelog || 'Created');
@@ -147,7 +154,7 @@ contextRouter.patch('/files/:fileId', knowledgeRoute(async (req, res, sb) => {
   await contextFileDocumentGate(before.file, opener(sb, req));
   const update = () => updateContextFile(sb, req.workspaceId, req.internalUserId, req.params.fileId, body);
   if (icpMarking(body, before.file)) {
-    // Marked now (GET-878): confirmed first on an 'external' workspace, then Nous scores from it.
+    // Marked now (GET-878): confirmed first on an 'external' workspace, then Root scores from it.
     const error = validateContextFile(body, { partial: true }); if (error) invalid(error);
     const { result: file, icp } = await markIcp(sb, req.workspaceId, { confirm: confirm === true, admin: admin(before.role) }, update);
     commit(sb, req, file.id, body.changelog || 'Marked as ICP');
@@ -200,7 +207,7 @@ contextRouter.delete('/repo', knowledgeRoute(async (req, res, sb) => {
   res.json({ ok: true });
 }));
 
-// Intelligence (GET-1039, GET-1044): files OpenNous writes and keeps current. Owners/admins turn them on.
+// Intelligence (GET-1039, GET-1044): files Root writes and keeps current. Owners/admins turn them on.
 contextRouter.get('/living-files', knowledgeRoute(async (req, res, sb) => {
   res.json({ files: await listLivingFiles(sb, req.workspaceId), can_manage: repoAdmin(req) });
 }));

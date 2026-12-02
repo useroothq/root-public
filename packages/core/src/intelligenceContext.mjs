@@ -1,7 +1,7 @@
 // What the workspace has learned, for the next action (GET-1042).
 //
 // Intelligence files (Win/loss, the Objection playbook, Battlecards, the ICP's learned block) are
-// written by Nous Cloud from every close and every objection. They only compound when the next
+// written by Root Cloud from every close and every objection. They only compound when the next
 // action reads them: call prep, follow-up drafts, the agent and MCP. Those readers are public code,
 // the files are Cloud's, so the Cloud layer registers a source here and public code asks through it.
 // Without one (a self-hosted install) there is no Intelligence, and every reader works as before.

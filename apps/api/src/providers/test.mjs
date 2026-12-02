@@ -14,7 +14,7 @@
 
 import { fellowApiBase } from './webhooks.mjs';
 import { normalizeCredentials } from './credentials.mjs';
-import { ringCentralAuth, ringCentralToken, ringCentralGet, RingCentralError, posthogSettings, posthogRequest } from '@nous/core';
+import { ringCentralAuth, ringCentralToken, ringCentralGet, RingCentralError, posthogSettings, posthogRequest } from '@useroothq/core';
 import { assertPublicUrl } from '../lib/ssrf.mjs';
 
 // Cal.com's v2 API requires a dated cal-api-version header on every request.
@@ -457,7 +457,7 @@ export async function testNamedProvider(name, apiKey) {
  */
 async function testRingCentral(credentials) {
   if (!String(credentials.jwt || '').trim()) return { verified: false, message: 'Paste the JWT credential from the RingCentral Developer Console.' };
-  if (credentials.client_id && !credentials.client_secret) return { verified: false, message: 'You entered a client ID — add its client secret too, or leave both empty to connect through the OpenNous app.' };
+  if (credentials.client_id && !credentials.client_secret) return { verified: false, message: 'You entered a client ID — add its client secret too, or leave both empty to connect through the Root app.' };
   const auth = ringCentralAuth(credentials);
   if (!auth) return { verified: false, message: 'RingCentral is not set up on this server yet (no RingCentral app configured). Enter your own app\'s client ID and secret, or ask us to enable it.' };
 
@@ -465,8 +465,8 @@ async function testRingCentral(credentials) {
     await ringCentralToken(auth, { fresh: true });
   } catch (e) {
     const code = e instanceof RingCentralError ? e.code : null;
-    if (code === 'invalid_client') return { verified: false, message: 'RingCentral rejected the app credentials. Check the client ID and secret, or leave both empty to connect through the OpenNous app.' };
-    if (code === 'unauthorized_client') return { verified: false, message: 'This JWT is not allowed for this app. When creating the JWT, restrict it to the OpenNous app (or to your own app, if you entered its client ID) — or allow all apps in your organization.' };
+    if (code === 'invalid_client') return { verified: false, message: 'RingCentral rejected the app credentials. Check the client ID and secret, or leave both empty to connect through the Root app.' };
+    if (code === 'unauthorized_client') return { verified: false, message: 'This JWT is not allowed for this app. When creating the JWT, restrict it to the Root app (or to your own app, if you entered its client ID) — or allow all apps in your organization.' };
     return { verified: false, message: `RingCentral rejected this JWT (${e.message}). Check it was copied whole and has not expired or been revoked.` };
   }
 

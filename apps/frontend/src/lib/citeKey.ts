@@ -1,6 +1,6 @@
 // The same token the server derives, computed independently on this side.
 //
-// It has to be a COPY rather than an import: the server derives it in @nous/core, which the
+// It has to be a COPY rather than an import: the server derives it in @useroothq/core, which the
 // browser bundle does not pull in. Twelve lines duplicated is the right trade against
 // shipping a backend package to the client — but they must stay identical, so if one moves
 // the other does. See packages/core/src/evidenceDetail.ts.

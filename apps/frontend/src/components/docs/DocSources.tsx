@@ -12,13 +12,14 @@ import { ChevronDown } from "lucide-react";
 import { SystemMark } from "@/components/SystemMark";
 import { cn } from "@/lib/utils";
 import type { DocSource } from "./api";
+import { appLocale } from "@/i18n/languages";
 
 /** "2026-09-23" → "Sep 23, 2026". Undated sources simply say nothing. */
 function when(iso: string | null): string | null {
   if (!iso) return null;
   const t = Date.parse(iso);
   if (!Number.isFinite(t)) return null;
-  return new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+  return new Date(t).toLocaleDateString(appLocale(), { month: "short", day: "numeric", year: "numeric" });
 }
 
 /**

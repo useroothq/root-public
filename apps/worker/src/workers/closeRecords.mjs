@@ -16,7 +16,7 @@
 import {
   getSupabaseClient, buildCloseRecord, CLOSE_RECORD_PROPERTY, assertClaims,
   withBackfillLock, lockHolder, LockHeldError,
-} from '@nous/core';
+} from '@useroothq/core';
 
 const PAGE = 1000;
 const DEALS_PER_RUN = 400;

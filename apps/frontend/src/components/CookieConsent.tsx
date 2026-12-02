@@ -2,8 +2,9 @@ import { useState, useEffect } from 'react';
 import { X } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { posthog, posthogReady } from '@/lib/posthog';
+import { useT } from '@/i18n';
 
-const COOKIE_CONSENT_KEY = 'nous_cookie_consent';
+const COOKIE_CONSENT_KEY = 'root_cookie_consent';
 
 type ConsentType = 'all' | 'essential' | null;
 
@@ -15,6 +16,7 @@ interface CookieConsent {
 export function CookieConsentBanner() {
   const [showBanner, setShowBanner] = useState(false);
   const [showDetails, setShowDetails] = useState(false);
+  const t = useT();
 
   useEffect(() => {
     // No analytics key in this build (the self-host default): nothing to consent to.
@@ -85,23 +87,23 @@ export function CookieConsentBanner() {
 
   if (!showBanner) return null;
 
-  const NOUS_BG = 'oklch(99.2% 0.002 80)';
-  const NOUS_BG_SOFT = 'oklch(97.5% 0.003 80)';
-  const NOUS_FG = 'oklch(14% 0.008 280)';
-  const NOUS_FG_SOFT = 'oklch(40% 0.008 280)';
-  const NOUS_FG_MUTE = 'oklch(58% 0.006 280)';
-  const NOUS_BORDER = 'oklch(93% 0.004 280)';
-  const NOUS_BORDER_STRONG = 'oklch(85% 0.005 280)';
-  const NOUS_ACCENT = 'oklch(62% 0.16 38)';
-  const NOUS_ACCENT_INK = 'oklch(26% 0.07 35)';
+  const ROOT_BG = 'oklch(99.2% 0.002 80)';
+  const ROOT_BG_SOFT = 'oklch(97.5% 0.003 80)';
+  const ROOT_FG = 'oklch(14% 0.008 280)';
+  const ROOT_FG_SOFT = 'oklch(40% 0.008 280)';
+  const ROOT_FG_MUTE = 'oklch(58% 0.006 280)';
+  const ROOT_BORDER = 'oklch(93% 0.004 280)';
+  const ROOT_BORDER_STRONG = 'oklch(85% 0.005 280)';
+  const ROOT_ACCENT = 'oklch(62% 0.16 38)';
+  const ROOT_ACCENT_INK = 'oklch(26% 0.07 35)';
 
   return (
     <div className="fixed bottom-0 left-0 right-0 z-50 p-4 md:p-6">
       <div
         className="max-w-2xl mx-auto overflow-hidden"
         style={{
-          background: NOUS_BG,
-          border: `1px solid ${NOUS_BORDER}`,
+          background: ROOT_BG,
+          border: `1px solid ${ROOT_BORDER}`,
           borderRadius: '12px',
           boxShadow: '0 10px 30px -12px rgba(0,0,0,0.18), 0 2px 6px rgba(0,0,0,0.04)',
         }}
@@ -113,33 +115,33 @@ export function CookieConsentBanner() {
                 className="mb-3 text-[10.5px] uppercase tracking-[0.14em]"
                 style={{
                   fontFamily: 'ui-monospace, "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace',
-                  color: NOUS_FG_MUTE,
+                  color: ROOT_FG_MUTE,
                 }}
               >
-                # cookies
+                {t('logs.components.cookies.tag')}
               </div>
               <p
                 className="text-[15px] font-semibold mb-1.5"
-                style={{ color: NOUS_FG, letterSpacing: '-0.01em' }}
+                style={{ color: ROOT_FG, letterSpacing: '-0.01em' }}
               >
-                We use cookies
+                {t('logs.components.cookies.title')}
               </p>
-              <p className="text-[13px] leading-[1.55] mb-4" style={{ color: NOUS_FG_SOFT }}>
-                To improve your experience and analyze traffic. You can accept all cookies or only essential ones.{' '}
+              <p className="text-[13px] leading-[1.55] mb-4" style={{ color: ROOT_FG_SOFT }}>
+                {t('logs.components.cookies.body')}{' '}
                 <Link
                   to="/cookies"
                   className="underline underline-offset-2 hover:opacity-80"
-                  style={{ color: NOUS_ACCENT_INK, textDecorationColor: NOUS_BORDER_STRONG }}
+                  style={{ color: ROOT_ACCENT_INK, textDecorationColor: ROOT_BORDER_STRONG }}
                 >
-                  Cookie Policy
+                  {t('logs.components.cookies.cookiePolicy')}
                 </Link>
                 {' · '}
                 <Link
                   to="/privacy"
                   className="underline underline-offset-2 hover:opacity-80"
-                  style={{ color: NOUS_ACCENT_INK, textDecorationColor: NOUS_BORDER_STRONG }}
+                  style={{ color: ROOT_ACCENT_INK, textDecorationColor: ROOT_BORDER_STRONG }}
                 >
-                  Privacy Policy
+                  {t('logs.components.cookies.privacyPolicy')}
                 </Link>
               </p>
 
@@ -147,31 +149,31 @@ export function CookieConsentBanner() {
                 <div
                   className="p-4 mb-4 text-[12.5px] space-y-2"
                   style={{
-                    background: NOUS_BG_SOFT,
-                    border: `1px solid ${NOUS_BORDER}`,
+                    background: ROOT_BG_SOFT,
+                    border: `1px solid ${ROOT_BORDER}`,
                     borderRadius: '8px',
                   }}
                 >
                   <div>
                     <span
                       className="font-mono text-[10.5px] uppercase tracking-[0.12em] mr-2"
-                      style={{ color: NOUS_FG }}
+                      style={{ color: ROOT_FG }}
                     >
-                      essential
+                      {t('logs.components.cookies.essential')}
                     </span>
-                    <span style={{ color: NOUS_FG_SOFT }}>
-                      Auth, security, core functionality. Always on.
+                    <span style={{ color: ROOT_FG_SOFT }}>
+                      {t('logs.components.cookies.essentialHint')}
                     </span>
                   </div>
                   <div>
                     <span
                       className="font-mono text-[10.5px] uppercase tracking-[0.12em] mr-2"
-                      style={{ color: NOUS_FG }}
+                      style={{ color: ROOT_FG }}
                     >
-                      analytics
+                      {t('logs.components.cookies.analytics')}
                     </span>
-                    <span style={{ color: NOUS_FG_SOFT }}>
-                      PostHog. Helps us improve the product.
+                    <span style={{ color: ROOT_FG_SOFT }}>
+                      {t('logs.components.cookies.analyticsHint')}
                     </span>
                   </div>
                 </div>
@@ -182,31 +184,31 @@ export function CookieConsentBanner() {
                   onClick={handleAcceptAll}
                   className="px-4 py-2 text-[13px] font-medium transition-opacity hover:opacity-90"
                   style={{
-                    background: NOUS_ACCENT,
+                    background: ROOT_ACCENT,
                     color: 'oklch(99% 0.005 60)',
                     borderRadius: '8px',
                   }}
                 >
-                  Accept all
+                  {t('logs.components.cookies.acceptAll')}
                 </button>
                 <button
                   onClick={handleAcceptEssential}
                   className="px-4 py-2 text-[13px] font-medium transition-colors hover:bg-[oklch(95%_0.005_280)]"
                   style={{
                     background: 'transparent',
-                    border: `1px solid ${NOUS_BORDER_STRONG}`,
-                    color: NOUS_FG,
+                    border: `1px solid ${ROOT_BORDER_STRONG}`,
+                    color: ROOT_FG,
                     borderRadius: '8px',
                   }}
                 >
-                  Essential only
+                  {t('logs.components.cookies.essentialOnly')}
                 </button>
                 <button
                   onClick={() => setShowDetails(!showDetails)}
                   className="ml-1 font-mono text-[11px] uppercase tracking-[0.12em] transition-opacity hover:opacity-100"
-                  style={{ color: NOUS_FG_MUTE, opacity: 0.85 }}
+                  style={{ color: ROOT_FG_MUTE, opacity: 0.85 }}
                 >
-                  {showDetails ? 'less' : 'details'}
+                  {showDetails ? t('logs.components.cookies.less') : t('logs.components.cookies.details')}
                 </button>
               </div>
             </div>
@@ -214,8 +216,8 @@ export function CookieConsentBanner() {
             <button
               onClick={handleAcceptEssential}
               className="p-1 flex-shrink-0 transition-opacity hover:opacity-70"
-              style={{ color: NOUS_FG_MUTE }}
-              aria-label="Close"
+              style={{ color: ROOT_FG_MUTE }}
+              aria-label={t('common.close')}
             >
               <X className="w-4 h-4" />
             </button>

@@ -49,24 +49,16 @@ test('the company page filters on documents, not on who wrote the fact', () => {
     'the company page must not hide plugin-written or health-read facts');
 });
 
-test('every capped list on the company page reports its full size', () => {
+test('a capped list on the account page says how much it hides', () => {
   // A list sliced to N with a heading that says nothing reads as "there are N". That is the same
-  // failure as the get_account 15-fact cap, on a different surface, and it is what made an account
-  // with 24 facts look like an account with 6.
-  assert.match(COMPANY_VIEW, /const moreThan = /, 'the helper must exist');
-  for (const [name, all] of [['What we know', 'allKnown'], ['What they want', 'allGoals'], ['Key concerns', 'allConcerns']]) {
-    const section = COMPANY_VIEW.match(new RegExp(`${name}\\{moreThan\\(\\w+\\.length, ${all}\\.length\\)\\}`));
-    assert.ok(section, `"${name}" must report its total via moreThan(shown, ${all}.length)`);
-  }
-});
-
-test('moreThan stays silent when nothing is hidden', () => {
-  // Extracted verbatim so the assertion tests the shipped expression, not a copy of it.
-  const src = COMPANY_VIEW.match(/const moreThan = \(shown: number, total: number\) =>([\s\S]*?);/);
-  assert.ok(src, 'could not find moreThan');
-  const moreThan = new Function('shown', 'total', `return ${src[1].trim()};`);
-  assert.equal(moreThan(6, 24), ' 6 of 24');
-  assert.equal(moreThan(6, 6), '', 'a whole list must not be annotated');
-  assert.equal(moreThan(3, 2), '', 'never claim to show more than exists');
-  assert.equal(moreThan(0, 0), '');
+  // failure as the get_account 15-fact cap, and it made an account with 24 facts look like one
+  // with 6. The three capped Overview lists are gone (GET-792); the facts live on the Profile tab
+  // (GET-1170), whose sections show the first few and then name how many more there are.
+  const PROFILE = readFileSync(
+    join(here, '..', '..', '..', 'apps', 'frontend', 'src', 'components', 'record', 'Profile.tsx'), 'utf8');
+  const section = PROFILE.match(/export function DocSection[\s\S]*?\n\}/);
+  assert.ok(section, 'could not find DocSection');
+  assert.match(section[0], /const shown = all \? lines : lines\.slice\(0, first\)/);
+  assert.match(section[0], /lines\.length > first &&/, 'the "more" control shows only when something is hidden');
+  assert.match(section[0], /count: lines\.length - first/, 'it must say how many are hidden');
 });

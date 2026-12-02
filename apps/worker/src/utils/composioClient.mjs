@@ -6,6 +6,7 @@
 // the worker failed the same way (GET-221). Build clients here, nowhere else.
 
 import { Composio } from '@composio/core';
+import { withGoogleSuper, composioToolkitOf } from '@useroothq/core';
 import { decrypt } from './encryption.mjs';
 
 const _clients = new Map();
@@ -30,6 +31,8 @@ export async function workspaceComposio(supabase, workspaceId) {
       ...(baseUrl ? { baseURL: baseUrl } : {}),
       toolkitVersions: process.env.COMPOSIO_TOOLKIT_VERSION || '20250909_00',
     });
+    // Gmail and Calendar actions on a Google Super account go by its names (GET-1321).
+    withGoogleSuper(client, { toolkitOf: (id) => composioToolkitOf(supabase, id) });
     _clients.set(key, client);
   }
   return client;

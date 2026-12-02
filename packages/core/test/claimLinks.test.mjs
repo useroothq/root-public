@@ -2,7 +2,7 @@
 // never a self-link, archived when an end is already retired), what is read (live links touching
 // the ids, in chunks), the fail-safe without the migration, and the migration's retire trigger.
 //
-// Run: pnpm --filter @nous/core build && node --test packages/core/test/claimLinks.test.mjs
+// Run: pnpm --filter @useroothq/core build && node --test packages/core/test/claimLinks.test.mjs
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

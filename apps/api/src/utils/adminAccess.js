@@ -6,7 +6,7 @@
 // default. This is the deliberate, open-source-safe lock that keeps self-hosters
 // out of the platform-operator surface (CMS, Roadmap, Changelog, Updates,
 // Resources, VIP plan access): with no env set, no account is ever an operator,
-// regardless of any users.is_admin flag in a self-hosted database. Only the Nous
+// regardless of any users.is_admin flag in a self-hosted database. Only the Root
 // Cloud deployment sets ADMIN_EMAILS / VIP_EMAILS in its own environment.
 //
 // Format: comma-separated, e.g. ADMIN_EMAILS=founder@example.com,ops@example.com

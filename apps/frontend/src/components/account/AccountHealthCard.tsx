@@ -72,7 +72,7 @@ export function AccountHealthCard({ health }: { health: AccountHealth | undefine
   return (
     <ListCard className="min-w-0">
       <div className="flex min-h-8 items-center gap-2 px-2 pb-1 pt-0.5">
-        {/* "Customer health" since GET-800: "Account health" is now the Nous score card above it. */}
+        {/* "Customer health" since GET-800: "Account health" is now the Root score card above it. */}
         <H3>Customer health</H3>
         <span className="flex-1" />
         <span className={cn("text-[12.5px] font-medium", st.tone)}>{st.label}</span>

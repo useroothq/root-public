@@ -16,7 +16,7 @@
 //
 // Read by GET /readyz/workers on the API, which an external uptime monitor polls.
 
-import { getSupabaseClient, logWorkerRun } from '@nous/core';
+import { getSupabaseClient, logWorkerRun } from '@useroothq/core';
 
 export const HEARTBEAT_WORKER = 'heartbeat';
 

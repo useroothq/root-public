@@ -26,6 +26,7 @@ import {
 } from "@/lib/apiKeys";
 import { day, inDays, num, time, toDate, when } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { useT } from "@/i18n";
 
 const apiUrl = import.meta.env.VITE_API_URL ?? "";
 
@@ -95,6 +96,7 @@ export default function KeyDetail({ id: givenId, embedded = false }: { id?: stri
   const id = givenId ?? params.id ?? "";
   const listHref = embedded ? "/settings?section=api-keys" : "/keys";
   const hrefOf = (keyId: string) => (embedded ? `/settings?section=api-keys&key=${keyId}` : `/keys/${keyId}`);
+  const t = useT();
   const api = useKeyApi();
   const navigate = useNavigate();
   const inShell = useInApiShell();
@@ -146,7 +148,7 @@ export default function KeyDetail({ id: givenId, embedded = false }: { id?: stri
     setSummary((s) => (s ? { ...s, name: next } : s));
     try {
       await api.rename(summary.id, next);
-      toast("Key renamed", { description: `${prev} is now ${next}` });
+      toast(t("settings.keys.renamed"), { description: t("settings.keys.renamedDesc", { prev, next }) });
     } catch (e) {
       setSummary((s) => (s && s.name === next ? { ...s, name: prev } : s));
       toast.error(renameErrorMessage(e instanceof KeyApiError ? e.code : null));
@@ -161,7 +163,7 @@ export default function KeyDetail({ id: givenId, embedded = false }: { id?: stri
     try {
       const out = await api.extend(summary.id, days);
       setSummary((s) => (s ? { ...s, expires_at: out.expires_at } : s));
-      toast("Key extended", { description: `${summary.name} now expires ${day(out.expires_at)}` });
+      toast(t("settings.keys.extended"), { description: t("settings.keys.extendedDesc", { name: summary.name, date: day(out.expires_at) }) });
     } catch (e) {
       setSummary((s) => (s && s.expires_at === guess ? { ...s, expires_at: prev } : s));
       toast.error(extendErrorMessage(e instanceof KeyApiError ? e.code : null));
@@ -181,20 +183,20 @@ export default function KeyDetail({ id: givenId, embedded = false }: { id?: stri
 
   // Outside the API plan's bar (GET-660) the app's top bar carries the same thing: API keys / name,
   // and the name renames in place from there.
-  useTopBarCrumbs(inShell || embedded ? null : editingName ? [{ label: "API keys", href: "/keys" }] : [{ label: "API keys", href: "/keys" }, { label: summary?.name ?? "Key" }]);
+  useTopBarCrumbs(inShell || embedded ? null : editingName ? [{ label: t("settings.keyDetail.apiKeys"), href: "/keys" }] : [{ label: t("settings.keyDetail.apiKeys"), href: "/keys" }, { label: summary?.name ?? t("settings.keyDetail.key") }]);
   const topBarSlot = useTopBarSlot();
   const renameInBar = !inShell && !embedded && canRename && topBarSlot ? createPortal(
     editingName && summary ? (
       <span className="flex min-w-0 items-center gap-2">
         <span aria-hidden className="text-muted-foreground/30">/</span>
         <InlineEditInput
-          value={summary.name} label="Name" validate={keyNameError} maxLength={80}
+          value={summary.name} label={t("settings.keyDetail.name")} validate={keyNameError} maxLength={80}
           onSave={(n) => void rename(n)} onCancel={() => setEditingName(false)}
           className="w-[40vw] sm:w-[280px]"
         />
       </span>
     ) : (
-      <button type="button" onClick={() => setEditingName(true)} title="Rename" aria-label="Rename"
+      <button type="button" onClick={() => setEditingName(true)} title={t("settings.keyDetail.rename")} aria-label={t("settings.keyDetail.rename")}
         className="-ml-1 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted-foreground/60 outline-none transition-colors duration-fast hover:bg-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
         <Pencil className="h-3 w-3" strokeWidth={1.8} />
       </button>
@@ -210,7 +212,7 @@ export default function KeyDetail({ id: givenId, embedded = false }: { id?: stri
       setRequests((rs) => [...rs, ...page.requests]);
       setNextBefore(page.next_before);
     } catch {
-      toast.error("Couldn't load more requests.");
+      toast.error(t("settings.keyDetail.loadMoreFailed"));
     } finally {
       setLoadingMore(false);
     }
@@ -226,7 +228,7 @@ export default function KeyDetail({ id: givenId, embedded = false }: { id?: stri
       // The old key is revoked; the new one carries its name, access and the rest of its life.
       navigate(hrefOf(created.id), { replace: true });
     } catch {
-      toast.error("Couldn't rotate the key. The current one still works.");
+      toast.error(t("settings.keys.rotateFailed"));
     }
   };
 
@@ -239,7 +241,7 @@ export default function KeyDetail({ id: givenId, embedded = false }: { id?: stri
       revokedToast(summary.name, { id: summary.id, restore: api.restore });
       navigate(listHref);
     } catch {
-      toast.error("Couldn't revoke the key. It still works.");
+      toast.error(t("settings.keys.revokeFailed"));
     }
   };
 
@@ -256,21 +258,21 @@ export default function KeyDetail({ id: givenId, embedded = false }: { id?: stri
   // rename, the way the settings rail's own back arrow works.
   const header = embedded ? (
     <div className="flex min-h-8 items-center gap-1.5">
-      <Link to={listHref} aria-label="API keys" title="API keys"
+      <Link to={listHref} aria-label={t("settings.keyDetail.apiKeys")} title={t("settings.keyDetail.apiKeys")}
         className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground/70 transition-colors duration-fast hover:bg-hover hover:text-foreground">
         <ChevronLeft className="h-4 w-4" strokeWidth={1.75} />
       </Link>
       {editingName && summary ? (
         <InlineEditInput
-          value={summary.name} label="Name" validate={keyNameError} maxLength={80}
+          value={summary.name} label={t("settings.keyDetail.name")} validate={keyNameError} maxLength={80}
           onSave={(n) => void rename(n)} onCancel={() => setEditingName(false)}
           className="w-full max-w-[280px]"
         />
       ) : (
         <>
-          <span className="min-w-0 truncate text-[14px] font-medium">{summary?.name ?? "Key"}</span>
+          <span className="min-w-0 truncate text-[14px] font-medium">{summary?.name ?? t("settings.keyDetail.key")}</span>
           {canRename && (
-            <button type="button" onClick={() => setEditingName(true)} title="Rename" aria-label="Rename"
+            <button type="button" onClick={() => setEditingName(true)} title={t("settings.keyDetail.rename")} aria-label={t("settings.keyDetail.rename")}
               className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted-foreground/60 outline-none transition-colors duration-fast hover:bg-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
               <Pencil className="h-3 w-3" strokeWidth={1.8} />
             </button>
@@ -288,33 +290,33 @@ export default function KeyDetail({ id: givenId, embedded = false }: { id?: stri
       ) : state === "missing" || !summary ? (
         <EmptyState
           icon={<KeyRound strokeWidth={1.7} />}
-          title="This key doesn't exist or was revoked"
-          action={<Button variant="outline" asChild><Link to={listHref}>All keys</Link></Button>}
+          title={t("settings.keyDetail.missing")}
+          action={<Button variant="outline" asChild><Link to={listHref}>{t("settings.keyDetail.allKeys")}</Link></Button>}
         />
       ) : (
         <>
           {revoked && (
             <p className="rounded-[10px] border border-risk/25 bg-risk/[0.06] px-3 py-2.5 text-[13px] text-risk">
-              Revoked {day(summary.revoked_at)}. Requests with this key return 401.
+              {t("settings.keyDetail.revokedOn", { date: day(summary.revoked_at) })}
             </p>
           )}
 
           <div className={cn(card, "grid grid-cols-2 lg:grid-cols-4")}>
-            <Cell label="Access">
+            <Cell label={t("settings.keyDetail.access")}>
               <span className="flex flex-wrap items-center gap-2">
                 <span className="inline-flex h-5 items-center rounded-md bg-muted px-[7px] text-[11.5px] text-ink-2">{accessLabel(summary.access)}</span>
                 <span className="font-mono text-[12px] text-ink-2">{maskedKey(summary.prefix)}</span>
               </span>
             </Cell>
-            <Cell label="Created">
+            <Cell label={t("settings.keyDetail.created")}>
               {day(summary.created_at)}
-              {createdBy && <span className="text-muted-foreground"> by {createdBy}</span>}
+              {createdBy && <span className="text-muted-foreground">{t("settings.keyDetail.by", { name: createdBy })}</span>}
             </Cell>
-            <Cell label="Last used">
-              {summary.last_used_at ? when(summary.last_used_at) : "Never"}
+            <Cell label={t("settings.keyDetail.lastUsed")}>
+              {summary.last_used_at ? when(summary.last_used_at) : t("settings.keyDetail.never")}
               {summary.last_client && <span className="text-muted-foreground"> · {summary.last_client}</span>}
             </Cell>
-            <Cell label="Expires">
+            <Cell label={t("settings.keyDetail.expires")}>
               {summary.expires_at ? (
                 <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
                   <span>
@@ -324,9 +326,9 @@ export default function KeyDetail({ id: givenId, embedded = false }: { id?: stri
                   {summary.can_manage && !revoked && (
                     <DropdownMenu modal={false}>
                       <DropdownMenuTrigger asChild>
-                        <button type="button" aria-label="Extend expiry"
+                        <button type="button" aria-label={t("settings.keyDetail.extendExpiry")}
                           className="inline-flex h-[22px] items-center gap-1 rounded-md border border-border bg-card px-1.5 text-[12px] font-medium text-ink-2 transition-colors hover:bg-hover hover:text-foreground">
-                          Extend<ChevronDown className="h-3 w-3" strokeWidth={2} />
+                          {t("settings.keyDetail.extend")}<ChevronDown className="h-3 w-3" strokeWidth={2} />
                         </button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="start" className="w-36 rounded-[10px] p-1">
@@ -337,28 +339,28 @@ export default function KeyDetail({ id: givenId, embedded = false }: { id?: stri
                     </DropdownMenu>
                   )}
                 </span>
-              ) : "Never"}
+              ) : t("settings.keyDetail.never")}
             </Cell>
           </div>
 
           {state === "unavailable" ? (
-            <EmptyState title="Usage for this key isn't available right now" />
+            <EmptyState title={t("settings.keyDetail.unavailable")} />
           ) : noCalls ? (
             <EmptyState
               icon={<SquareTerminal strokeWidth={1.7} />}
-              title="No calls yet — connect an agent"
-              action={openConnect && !revoked ? <Button onClick={() => openConnect("mcp")}>Connect agent</Button> : undefined}
+              title={t("settings.keyDetail.noCalls")}
+              action={openConnect && !revoked ? <Button onClick={() => openConnect("mcp")}>{t("settings.keyDetail.connectAgent")}</Button> : undefined}
             />
           ) : (
             <>
               <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
                 <section className={cn(card, "p-4")}>
                   <div className="mb-3.5 flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                    <h3 className="section-title m-0 flex-1 whitespace-nowrap">Calls, last 14 days</h3>
+                    <h3 className="section-title m-0 flex-1 whitespace-nowrap">{t("settings.keyDetail.calls14")}</h3>
                     <span className="text-[20px] font-medium tabular-nums tracking-[-0.02em]">{num(total)}</span>
-                    {rate && <span className={label}>{rate} errors this week</span>}
+                    {rate && <span className={label}>{t("settings.keyDetail.errorsWeek", { rate })}</span>}
                   </div>
-                  <div className="flex h-[140px] items-end gap-1 border-b border-border sm:gap-1.5" role="img" aria-label={`Calls per day, last 14 days, ${num(total)} in all`}>
+                  <div className="flex h-[140px] items-end gap-1 border-b border-border sm:gap-1.5" role="img" aria-label={t("settings.keyDetail.callsPerDay", { total: num(total) })}>
                     {perDay.map((d, i) => (
                       <div key={d.day} className="flex h-full flex-1 flex-col items-center justify-end gap-1" title={`${day(d.day)}: ${num(d.calls)}`}>
                         <span className="hidden text-[10px] tabular-nums text-muted-foreground sm:block">{d.calls || ""}</span>
@@ -377,43 +379,43 @@ export default function KeyDetail({ id: givenId, embedded = false }: { id?: stri
                 </section>
 
                 <section className={cn(card, "p-4")}>
-                  <h3 className="section-title m-0 mb-3">By tool</h3>
+                  <h3 className="section-title m-0 mb-3">{t("settings.keyDetail.byTool")}</h3>
                   {usage?.by_route.length ? (
                     <div className="flex flex-col gap-3">
-                      {usage.by_route.map((t) => (
-                        <div key={`${t.surface}:${t.route}`} className="flex flex-col gap-[5px]">
+                      {usage.by_route.map((rt) => (
+                        <div key={`${rt.surface}:${rt.route}`} className="flex flex-col gap-[5px]">
                           <div className="flex items-center gap-2">
-                            <span className="min-w-0 flex-1 truncate font-mono text-[12px]">{t.route}</span>
-                            <span className="text-[13px] tabular-nums">{num(t.calls)}</span>
+                            <span className="min-w-0 flex-1 truncate font-mono text-[12px]">{rt.route}</span>
+                            <span className="text-[13px] tabular-nums">{num(rt.calls)}</span>
                           </div>
                           <span className="block h-1 overflow-hidden rounded-sm bg-muted">
-                            <span className="block h-1 rounded-sm bg-foreground" style={{ width: `${Math.round((t.calls / topTool) * 100)}%` }} />
+                            <span className="block h-1 rounded-sm bg-foreground" style={{ width: `${Math.round((rt.calls / topTool) * 100)}%` }} />
                           </span>
                         </div>
                       ))}
                     </div>
                   ) : (
-                    <p className="text-[12.5px] text-muted-foreground">No calls in the last 14 days</p>
+                    <p className="text-[12.5px] text-muted-foreground">{t("settings.keyDetail.noCalls14")}</p>
                   )}
                 </section>
               </div>
 
               <section className={cn(card, "overflow-hidden")}>
                 <div className="flex items-center px-4 pb-2.5 pt-3.5">
-                  <h3 className="section-title m-0 flex-1">Recent requests</h3>
-                  <Link to={inShell ? "/" : "/activity"} className="text-[12px] font-medium text-foreground hover:underline">All activity</Link>
+                  <h3 className="section-title m-0 flex-1">{t("settings.keyDetail.recent")}</h3>
+                  <Link to={inShell ? "/" : "/activity"} className="text-[12px] font-medium text-foreground hover:underline">{t("settings.keyDetail.allActivity")}</Link>
                 </div>
                 {requests.length ? (
                   <div className="relative overflow-x-auto">
                     <table className="w-full min-w-[720px] border-collapse text-[13px]">
                       <thead>
                         <tr className="border-b border-border text-left text-[12px] text-muted-foreground">
-                          <th className="h-[34px] whitespace-nowrap px-3 pl-4 font-medium">Time</th>
-                          <th className="h-[34px] whitespace-nowrap px-3 font-medium">Surface</th>
-                          <th className="h-[34px] whitespace-nowrap px-3 font-medium">Route</th>
-                          <th className="h-[34px] whitespace-nowrap px-3 font-medium">Target</th>
-                          <th className="h-[34px] whitespace-nowrap px-3 font-medium">Status</th>
-                          <th className="h-[34px] whitespace-nowrap px-3 pr-4 text-right font-medium">Latency</th>
+                          <th className="h-[34px] whitespace-nowrap px-3 pl-4 font-medium">{t("settings.keyDetail.time")}</th>
+                          <th className="h-[34px] whitespace-nowrap px-3 font-medium">{t("settings.keyDetail.surface")}</th>
+                          <th className="h-[34px] whitespace-nowrap px-3 font-medium">{t("settings.keyDetail.route")}</th>
+                          <th className="h-[34px] whitespace-nowrap px-3 font-medium">{t("settings.keyDetail.target")}</th>
+                          <th className="h-[34px] whitespace-nowrap px-3 font-medium">{t("settings.keyDetail.status")}</th>
+                          <th className="h-[34px] whitespace-nowrap px-3 pr-4 text-right font-medium">{t("settings.keyDetail.latency")}</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -437,12 +439,12 @@ export default function KeyDetail({ id: givenId, embedded = false }: { id?: stri
                     </table>
                   </div>
                 ) : (
-                  <p className="px-4 pb-4 text-[12.5px] text-muted-foreground">No requests logged yet</p>
+                  <p className="px-4 pb-4 text-[12.5px] text-muted-foreground">{t("settings.keyDetail.noRequests")}</p>
                 )}
                 {nextBefore && (
                   <div className="border-t border-hairline px-4 py-2.5">
                     <Button variant="ghost" size="sm" onClick={loadMore} disabled={loadingMore}>
-                      {loadingMore ? "Loading…" : "Load more"}
+                      {loadingMore ? t("common.loading") : t("settings.keyDetail.loadMore")}
                     </Button>
                   </div>
                 )}
@@ -459,19 +461,19 @@ export default function KeyDetail({ id: givenId, embedded = false }: { id?: stri
               )}
               <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-hairline px-4 py-3.5">
                 <div className="min-w-[200px] flex-1">
-                  <div className="font-medium">Rotate key</div>
-                  <div className={label}>Issues a new secret with the same name and access. This one stops working immediately.</div>
+                  <div className="font-medium">{t("settings.keyDetail.rotateKey")}</div>
+                  <div className={label}>{t("settings.keyDetail.rotateHint")}</div>
                 </div>
-                <Button variant="outline" onClick={() => setRotating(true)}>Rotate key</Button>
+                <Button variant="outline" onClick={() => setRotating(true)}>{t("settings.keyDetail.rotateKey")}</Button>
               </div>
               <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3.5">
                 <div className="min-w-[200px] flex-1">
-                  <div className="font-medium">Revoke key</div>
+                  <div className="font-medium">{t("settings.keyDetail.revokeKey")}</div>
                   <div className={label}>
-                    {summary.last_client ? `${summary.last_client} loses access at once.` : "Anything using it loses access at once."}
+                    {summary.last_client ? t("settings.keyDetail.losesAccess", { client: summary.last_client }) : t("settings.keyDetail.anythingLoses")}
                   </div>
                 </div>
-                <Button variant="destructive" onClick={() => setRevoking(true)}>Revoke key</Button>
+                <Button variant="destructive" onClick={() => setRevoking(true)}>{t("settings.keyDetail.revokeKey")}</Button>
               </div>
             </section>
           )}

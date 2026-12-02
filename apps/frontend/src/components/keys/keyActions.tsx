@@ -140,7 +140,7 @@ export function lastUsedPhrase(at: string): string {
 }
 
 /** Fired after a key comes back, so a keys list on screen (even one mounted after the revoke) reloads. */
-export const KEYS_CHANGED_EVENT = "nous:api-keys-changed";
+export const KEYS_CHANGED_EVENT = "root:api-keys-changed";
 
 /**
  * "Key revoked", with Undo for ten seconds (E2). The toast outlives the page that revoked the key

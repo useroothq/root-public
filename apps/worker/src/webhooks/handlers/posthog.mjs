@@ -2,7 +2,7 @@
 //
 // The destination we create on connect (apps/api/src/providers/webhooks.mjs, subscribePostHog)
 // posts the customer's signup event and their key events here, one delivery per event, with the
-// connection's secret in X-Nous-Secret. The body is PostHog's {event} and {person} globals.
+// connection's secret in X-Root-Secret. The body is PostHog's {event} and {person} globals.
 //
 // Each event with an email:
 //   · resolves the person, creating them (and their company, from a work-email domain) if new.
@@ -14,7 +14,7 @@
 // members' sign-in emails), are acknowledged and dropped.
 
 import crypto from 'crypto';
-import { getSupabaseClient, parsePostHogDelivery, recordObservation, loadOwnDomains, advancePipelineStage, POSTHOG_DEFAULT_SIGNUP_EVENT } from '@nous/core';
+import { getSupabaseClient, parsePostHogDelivery, recordObservation, loadOwnDomains, advancePipelineStage, POSTHOG_DEFAULT_SIGNUP_EVENT } from '@useroothq/core';
 import { logActivity } from '../../utils/activity.mjs';
 import { resolveContact } from '../../utils/resolveContact.mjs';
 import { enqueueForRetry } from '../../utils/webhookInbox.mjs';
@@ -133,7 +133,7 @@ export async function handlePostHog(req, res, workspaceId) {
   const supabase = getSupabaseClient();
   const conns = (await loadPostHogConnections(supabase, workspaceId)).filter(c => c.secret);
   if (!conns.length) return res.status(401).json({ error: 'posthog_not_connected' });
-  const conn = conns.find(c => secretMatches(req.headers['x-nous-secret'], c.secret));
+  const conn = conns.find(c => secretMatches(req.headers['x-root-secret'], c.secret));
   if (!conn) return res.status(401).json({ error: 'invalid_secret' });
   try {
     const result = await reprocessPostHog(supabase, workspaceId, req.body, { signupEvent: conn.signupEvent });

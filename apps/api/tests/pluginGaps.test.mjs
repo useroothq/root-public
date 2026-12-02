@@ -34,18 +34,17 @@ test('the write door accepts a stated preference', async () => {
   assert.match(src, /opts\.userId \?\? v\.user_id/);
 });
 
-test('save_document still speaks the shape /v2/documents returns', async () => {
+test('/v2/documents still answers in the shape save_document clients read', async () => {
   // Pages moved fast — renamed, re-styled, re-sidebar'd. The MCP tool reads five fields off the
   // response and a drift in any of them turns a successful save into a confusing failure
   // message, which is worse than an error because the document IS filed.
   const route = await read('apps/api/src/routes/v2/documents.mjs');
-  const mcp = await read('apps/mcp/src/server.js');
+  // The MCP tool itself went when the surface folded to one tool per job (GET-1498); plugin skills
+  // and published clients still call the route, so its answer keeps the same five fields.
   for (const field of ['document_id', 'title', 'version', 'url', 'sources']) {
     assert.match(route, new RegExp(`${field}:`), `POST /v2/documents must return ${field}`);
-    assert.ok(mcp.includes(`r.${field}`), `save_document reads r.${field}`);
   }
   // The ambiguous-account branch is a contract too: the tool prints candidates and asks the
   // agent to call again with an entity id.
   assert.match(route, /status: 'ambiguous', candidates/);
-  assert.ok(mcp.includes('r.status === "ambiguous"'));
 });

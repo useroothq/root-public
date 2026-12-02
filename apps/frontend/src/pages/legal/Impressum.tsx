@@ -1,4 +1,4 @@
-import { NousPageLayout, Theme } from "@/components/NousPageLayout";
+import { RootPageLayout, Theme } from "@/components/RootPageLayout";
 import { legalEntity, legalAddress } from "@/config/legal";
 
 const S = {
@@ -18,9 +18,9 @@ function Section({ t, title, children }: { t: Theme; title: string; children: Re
 
 export default function Impressum() {
   return (
-    <NousPageLayout
-      seoTitle="Impressum | Nous"
-      seoDescription="Legal notice and company information for Nous — the context graph for agentic GTM teams."
+    <RootPageLayout
+      seoTitle="Impressum | Root"
+      seoDescription="Legal notice and company information for Root — the context graph for agentic GTM teams."
     >
       {(t) => (
         <>
@@ -32,7 +32,7 @@ export default function Impressum() {
 
           <Section t={t} title="Company Information">
             <div style={{ fontFamily: "Inter, sans-serif", fontSize: "14px", color: t.muted, lineHeight: 1.9 }}>
-              <p><span style={{ color: t.text, fontFamily: "JetBrains Mono, monospace" }}>Nous</span> — {legalEntity.operatorName}</p>
+              <p><span style={{ color: t.text, fontFamily: "JetBrains Mono, monospace" }}>Root</span> — {legalEntity.operatorName}</p>
               <p>{legalAddress}</p>
               <p style={{ marginTop: "8px" }}>Email: <a href={`mailto:${legalEntity.email}`} style={S.link(t)}>{legalEntity.email}</a></p>
               <p>Phone: {legalEntity.phone}</p>
@@ -68,6 +68,6 @@ export default function Impressum() {
           </Section>
         </>
       )}
-    </NousPageLayout>
+    </RootPageLayout>
   );
 }

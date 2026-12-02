@@ -4,20 +4,22 @@
 // stays put.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { Check, Copy } from "lucide-react";
+import { AlignLeft, Building2, Calendar, Check, Copy, Radio, Users, type LucideIcon } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { Button } from "@/components/ui/button";
 import { ListEmpty, listRowClass } from "@/components/ui/list";
 import { cn } from "@/lib/utils";
+import { HEAD_ICON, TABLE_HEAD } from "@/components/ui/data-table";
 import { AccountTile } from "@/components/pipeline/DealBits";
 import { avatarTint, initialsOf } from "@/components/ui/owner-filter";
-import { TONE_DOT, eventDay, eventLabel, eventSummary, eventTone, eventsUrl, filterLabel, laterNote, mergeNewer, needsSubscription, type EventsPage, type NousEvent } from "@/lib/events";
+import { TONE_DOT, eventDay, eventLabel, eventSummary, eventTone, eventsUrl, filterLabel, laterNote, mergeNewer, needsSubscription, type EventsPage, type RootEvent } from "@/lib/events";
+import { appLocale } from "@/i18n/languages";
 
 const apiUrl = import.meta.env.VITE_API_URL ?? "";
 const PAGE = 25;
 
 function EventRow({ e, open, onToggle, showAccount, copied, onCopy }: {
-  e: NousEvent; open: boolean; onToggle: () => void; showAccount: boolean;
+  e: RootEvent; open: boolean; onToggle: () => void; showAccount: boolean;
   copied: boolean; onCopy: (v: string) => void;
 }) {
   const summary = eventSummary(e);
@@ -36,19 +38,19 @@ function EventRow({ e, open, onToggle, showAccount, copied, onCopy }: {
           {later && <span title={e.later?.now?.text ?? e.later?.why ?? undefined} className="max-w-[45%] flex-shrink-0 truncate rounded-md bg-hover px-1.5 py-0.5 text-[12px] text-ink-2 max-sm:hidden">{later}</span>}
         </button>
         {showAccount && e.account?.name && (
-          <Link to={`/accounts/${e.account.entity_id}`}
+          <Link to={`/companies/${e.account.entity_id}`}
             className="hidden max-w-[200px] flex-shrink-0 truncate rounded-md px-1.5 py-0.5 text-[12.5px] text-ink-2 underline-offset-2 hover:text-foreground hover:underline sm:inline">
             {e.account.name}
           </Link>
         )}
-        <span title={new Date(e.occurred_at).toLocaleString()} className="w-[76px] flex-shrink-0 text-right text-[12px] tabular-nums text-muted-foreground/70">{new Date(e.occurred_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>
+        <span title={new Date(e.occurred_at).toLocaleString(appLocale())} className="w-[76px] flex-shrink-0 text-right text-[12px] tabular-nums text-muted-foreground/70">{new Date(e.occurred_at).toLocaleTimeString(appLocale(), { hour: "2-digit", minute: "2-digit" })}</span>
       </div>
       {open && (
         <div id={panel} className="space-y-2 px-2 pb-3">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-muted-foreground/70">
             <span className="font-mono text-foreground/80">{e.type}</span>
             <span className="font-mono">{e.id}</span>
-            <span>{new Date(e.occurred_at).toLocaleString()}</span>
+            <span>{new Date(e.occurred_at).toLocaleString(appLocale())}</span>
             <span className="flex-1" />
             <Button variant="ghost" size="sm" className="h-6 gap-1 px-1.5 text-[12px] text-ink-2 [&_svg]:size-3.5" onClick={() => onCopy(json)}>
               {copied ? <><Check className="text-positive" />Copied</> : <><Copy />Copy JSON</>}
@@ -64,7 +66,7 @@ function EventRow({ e, open, onToggle, showAccount, copied, onCopy }: {
 /** "26 Oct, 08:11 PM": the table has no day headings, so each row carries its date. */
 function rowWhen(iso: string): string {
   const d = new Date(iso);
-  return `${d.toLocaleDateString([], { day: "numeric", month: "short" })}, ${d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
+  return `${d.toLocaleDateString(appLocale(), { day: "numeric", month: "short" })}, ${d.toLocaleTimeString(appLocale(), { hour: "2-digit", minute: "2-digit" })}`;
 }
 
 // The Events page draws the feed in the Accounts table's exact measures (components/ui/data-table):
@@ -73,13 +75,17 @@ function rowWhen(iso: string): string {
 // account's Events tab keeps the compact list above.
 const COLS = { event: 180, account: 170, contacts: 90, when: 150 };
 const cell = (i: number) => (i === 0 ? "pl-5 pr-3" : "px-3");
-const HdrCell = ({ label, w, i, grow }: { label: string; w?: number; i: number; grow?: boolean }) => (
-  <span className={cn("truncate text-[11.5px] font-normal text-muted-foreground/70", cell(i), grow ? "min-w-0 flex-1" : "flex-shrink-0")}
-    style={w ? { width: w } : undefined}>{label}</span>
+// The records-table look (GET-1113): an icon before each header, a hairline between columns.
+const line = "self-stretch flex items-center border-r border-hairline";
+const HdrCell = ({ label, w, i, grow, icon: Icon, last }: { label: string; w?: number; i: number; grow?: boolean; icon?: LucideIcon; last?: boolean }) => (
+  <span className={cn("inline-flex items-center gap-1.5 truncate", TABLE_HEAD, cell(i), grow ? "min-w-0 flex-1" : "flex-shrink-0", !last && line)}
+    style={w ? { width: w } : undefined}>
+    {Icon && <Icon className={HEAD_ICON} strokeWidth={1.75} aria-hidden />}{label}
+  </span>
 );
 
 function EventTableRow({ e, open, onToggle, copied, onCopy }: {
-  e: NousEvent; open: boolean; onToggle: () => void; copied: boolean; onCopy: (v: string) => void;
+  e: RootEvent; open: boolean; onToggle: () => void; copied: boolean; onCopy: (v: string) => void;
 }) {
   const summary = eventSummary(e);
   const later = laterNote(e.later);
@@ -91,18 +97,18 @@ function EventTableRow({ e, open, onToggle, copied, onCopy }: {
       <div role="button" tabIndex={0} onClick={onToggle} aria-expanded={open} aria-controls={panel}
         onKeyDown={(ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); onToggle(); } }}
         className="flex h-[42px] w-full cursor-pointer items-center text-left text-[13px] tabular-nums transition-colors duration-fast hover:bg-hover">
-        <div className={cn("flex flex-shrink-0 items-center gap-2.5", cell(0))} style={{ width: COLS.event }}>
+        <div className={cn("flex flex-shrink-0 items-center gap-2.5", cell(0), line)} style={{ width: COLS.event }}>
           <span aria-hidden className={cn("h-1.5 w-1.5 flex-shrink-0 rounded-full", TONE_DOT[eventTone(e.type)])} />
           <span className="truncate text-foreground">{eventLabel(e.type)}</span>
         </div>
-        <div className={cn("flex min-w-0 flex-1 items-center gap-2", cell(1))}>
+        <div className={cn("flex min-w-0 flex-1 items-center gap-2", cell(1), line)}>
           {summary ? <span className={cn("min-w-0 truncate text-ink-2", later && "text-muted-foreground/70")}>{summary}</span>
             : <span className="text-muted-foreground/40">—</span>}
           {later && <span title={e.later?.now?.text ?? e.later?.why ?? undefined} className="max-w-[45%] flex-shrink-0 truncate rounded-md bg-hover px-1.5 py-0.5 text-[12px] text-ink-2 max-sm:hidden">{later}</span>}
         </div>
-        <div className={cn("flex min-w-0 flex-shrink-0 items-center", cell(2))} style={{ width: COLS.account }}>
+        <div className={cn("flex min-w-0 flex-shrink-0 items-center", cell(2), line)} style={{ width: COLS.account }}>
           {e.account?.name ? (
-            <Link to={`/accounts/${e.account.entity_id}`} onClick={(ev) => ev.stopPropagation()}
+            <Link to={`/companies/${e.account.entity_id}`} onClick={(ev) => ev.stopPropagation()}
               className="flex min-w-0 items-center gap-2.5 underline-offset-2 hover:underline">
               <AccountTile name={e.account.name} domain={e.account.domain ?? null} size={20} />
               <span className="truncate text-foreground">{e.account.name}</span>
@@ -110,7 +116,7 @@ function EventTableRow({ e, open, onToggle, copied, onCopy }: {
           ) : <span className="text-muted-foreground/40">—</span>}
         </div>
         {/* Contacts as the Accounts table draws them: up to three overlapping initials, then +N. */}
-        <div className={cn("flex flex-shrink-0 items-center", cell(3))} style={{ width: COLS.contacts }}>
+        <div className={cn("flex flex-shrink-0 items-center", cell(3), line)} style={{ width: COLS.contacts }}>
           {people.length ? (
             <>
               {people.slice(0, 3).map((p, i) => (
@@ -129,7 +135,7 @@ function EventTableRow({ e, open, onToggle, copied, onCopy }: {
             </>
           ) : <span className="text-muted-foreground/40">—</span>}
         </div>
-        <span title={new Date(e.occurred_at).toLocaleString()} className={cn("flex-shrink-0 truncate text-ink-2", cell(4))} style={{ width: COLS.when }}>
+        <span title={new Date(e.occurred_at).toLocaleString(appLocale())} className={cn("flex-shrink-0 truncate text-ink-2", cell(4))} style={{ width: COLS.when }}>
           {rowWhen(e.occurred_at)}
         </span>
       </div>
@@ -172,7 +178,7 @@ export function EventFeed({ type = null, since = null, accountId = null, showAcc
   tokenRef.current = session?.access_token ?? "";
   const signedIn = !!session?.access_token;
 
-  const [events, setEvents] = useState<NousEvent[] | null>(null);
+  const [events, setEvents] = useState<RootEvent[] | null>(null);
   const [next, setNext] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -276,11 +282,11 @@ export function EventFeed({ type = null, since = null, accountId = null, showAcc
     return (
       <div className="min-w-[820px]">
         <div className="sticky top-0 z-20 flex h-[34px] items-center whitespace-nowrap border-b border-hairline bg-card">
-          <HdrCell label="Event" w={COLS.event} i={0} />
-          <HdrCell label="Details" i={1} grow />
-          <HdrCell label="Account" w={COLS.account} i={2} />
-          <HdrCell label="Contacts" w={COLS.contacts} i={3} />
-          <HdrCell label="Date" w={COLS.when} i={4} />
+          <HdrCell label="Event" icon={Radio} w={COLS.event} i={0} />
+          <HdrCell label="Details" icon={AlignLeft} i={1} grow />
+          <HdrCell label="Account" icon={Building2} w={COLS.account} i={2} />
+          <HdrCell label="Contacts" icon={Users} w={COLS.contacts} i={3} />
+          <HdrCell label="Date" icon={Calendar} w={COLS.when} i={4} last />
         </div>
         {events.map((e) => (
           <EventTableRow key={e.id} e={e} open={open === e.id} onToggle={() => setOpen((o) => (o === e.id ? null : e.id))}

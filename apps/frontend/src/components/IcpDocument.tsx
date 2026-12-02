@@ -14,6 +14,7 @@ import { avatarTint, initialsOf } from "@/components/ui/owner-filter";
 import { accountPath } from "@/components/record/listOrder";
 import { when } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { appLocale } from "@/i18n/languages";
 
 const IcpModel = lazy(() => import("@/components/IcpModel"));
 
@@ -67,7 +68,7 @@ const IMPACT: Record<Impact, { label: string; style?: React.CSSProperties; class
 const ACCURACY_COLOR: Record<Backtest["accuracy"]["key"], string | undefined> = { validated: WON, weak: ACCENT, not_validated: ACCENT, insufficient: undefined };
 
 const pct = (r: number | null | undefined) => (r == null ? "—" : `${Math.round(r * 1000) / 10}%`);
-const num = (n: number) => n.toLocaleString("en-US");
+const num = (n: number) => n.toLocaleString(appLocale("en-US"));
 // Ratios are capped at 10 when the other side has no wins (core RATIO_CAP): read as "10× or more".
 const times = (x: number) => (x >= 10 ? "10×+" : `${x}×`);
 const money = (n: number | null | undefined) => {
@@ -76,8 +77,8 @@ const money = (n: number | null | undefined) => {
   if (n >= 1_000) return `$${Math.round(n / 1_000)}K`;
   return `$${Math.round(n)}`;
 };
-const shortDate = (iso: string) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: new Date(iso).getFullYear() === new Date().getFullYear() ? undefined : "numeric" });
-const fileLink = (id: string | null | undefined) => (id ? `/knowledge?file=${id}` : "/knowledge");
+const shortDate = (iso: string) => new Date(iso).toLocaleDateString(appLocale("en-US"), { month: "short", day: "numeric", year: new Date(iso).getFullYear() === new Date().getFullYear() ? undefined : "numeric" });
+const fileLink = (id: string | null | undefined) => (id ? `/wiki?file=${id}` : "/wiki");
 
 // `embedded`: drawn inside Settings > Knowledge (GET-1076), which scrolls and pads the page itself.
 export default function IcpDocument({ embedded = false }: { embedded?: boolean } = {}) {
@@ -289,6 +290,7 @@ function Table({ head, right, children }: { head: string[]; right: number[]; chi
 function WonLost({ won, lost }: { won: number; lost: number }) {
   const n = won + lost;
   return <><span className="inline-flex h-1.5 w-24 gap-px overflow-hidden rounded-full bg-border align-middle">
+    {/* metric-ok: the width of the won part of a bar, not a number shown */}
     {n > 0 && <><span style={{ width: `${(won / n) * 100}%`, background: WON }} /><span className="flex-1" style={{ background: LOST }} /></>}
   </span><span className="ml-2 text-[12px] text-muted-foreground">{num(won)}/{num(lost)}</span></>;
 }

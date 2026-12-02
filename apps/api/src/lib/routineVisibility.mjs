@@ -1,4 +1,4 @@
-// Personal and shared RevPlays (GET-1087), the one rule behind /api/automations, /v2/workflows and
+// Personal and shared workflows (GET-1087), the one rule behind /api/automations, /v2/workflows and
 // /v2/rev-plays. Pure.
 //
 //   shared    every member sees it and its runs; admins edit it. What every row was before this.
@@ -21,8 +21,8 @@ export function viewerOf(req) {
 export const canSeeRoutine = (row, viewer) => !isPersonal(row) || (!!viewer.userId && row.user_id === viewer.userId);
 export const canEditRoutine = (row, viewer) => (isPersonal(row) ? canSeeRoutine(row, viewer) : viewer.admin);
 
-const ADMIN_ONLY = { status: 403, body: { error: 'admin_required', message: 'Only an admin can share a RevPlay with the team.' } };
-const READ_ONLY = { status: 403, body: { error: 'rev_play_read_only', message: 'This RevPlay is shared with the team. Only an admin can change it.' } };
+const ADMIN_ONLY = { status: 403, body: { error: 'admin_required', message: 'Only an admin can share a workflow with the team.' } };
+const READ_ONLY = { status: 403, body: { error: 'rev_play_read_only', message: 'This workflow is shared with the team. Only an admin can change it.' } };
 export const readOnlyRefusal = () => READ_ONLY;
 
 /** The visibility a new row gets: personal, unless an admin shares it or the key has no person. */
@@ -32,7 +32,7 @@ export function createVisibility(requested, viewer) {
   }
   if (requested === SHARED && !viewer.admin) return { fail: ADMIN_ONLY };
   if (requested === PERSONAL && !viewer.userId) {
-    return { fail: { status: 400, body: { error: 'member_required', message: 'A personal RevPlay belongs to a person: use a member API key.' } } };
+    return { fail: { status: 400, body: { error: 'member_required', message: 'A personal workflow belongs to a person: use a member API key.' } } };
   }
   return { visibility: requested ?? (viewer.userId ? PERSONAL : SHARED) };
 }

@@ -27,8 +27,10 @@ import {
 } from "@/lib/apiKeys";
 import { day, when } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { sectionHintCls, sectionTitleCls, settingsCardCls, settingsTableCls, settingsTdCls, settingsThCls, settingsTrCls } from "@/components/settings/SettingsKit";
 import { useAuth } from "@/contexts/AuthContext";
 import { isWorkspaceAdmin } from "@/lib/roles";
+import { useT } from "@/i18n";
 
 const field =
   "h-[30px] rounded-lg border border-border bg-card px-2.5 text-[12.5px] text-foreground shadow-none outline-none placeholder:text-muted-foreground focus:border-foreground focus:shadow-[0_0_0_3px_rgba(20,20,18,0.06)] focus:ring-0 focus:ring-offset-0";
@@ -40,6 +42,7 @@ function rowOf(created: ApiKeyRow & { key?: string }): ApiKeyRow {
 }
 
 export default function ApiKeys({ embedded = false }: { embedded?: boolean } = {}) {
+  const t = useT();
   const api = useKeyApi();
   const navigate = useNavigate();
   // The page itself (GET-629) on every plan since GET-660; the API plan's bar or the app's top bar
@@ -75,7 +78,7 @@ export default function ApiKeys({ embedded = false }: { embedded?: boolean } = {
     if (!api.ready) return;
     setLoading(true);
     try { setKeys(await api.list()); }
-    catch { toast.error("Couldn't load your keys."); }
+    catch { toast.error(t("settings.keys.loadFailed")); }
     finally { setLoading(false); }
   }, [api]);
 
@@ -109,7 +112,7 @@ export default function ApiKeys({ embedded = false }: { embedded?: boolean } = {
       const copied = await handoff(created.key, createdMessage(row), setUnshown);
       setFresh({ id: row.id, copied });
     } catch {
-      toast.error("Couldn't create the key. Nothing changed.");
+      toast.error(t("settings.keys.createFailed"));
     } finally {
       setCreating(false);
     }
@@ -125,7 +128,7 @@ export default function ApiKeys({ embedded = false }: { embedded?: boolean } = {
       const copied = await handoff(created.key, rotatedMessage(row.name), setUnshown);
       setFresh({ id: row.id, copied });
     } catch {
-      toast.error("Couldn't rotate the key. The current one still works.");
+      toast.error(t("settings.keys.rotateFailed"));
     }
   };
 
@@ -137,7 +140,7 @@ export default function ApiKeys({ embedded = false }: { embedded?: boolean } = {
       setRevoking(null);
       revokedToast(key.name, { id: key.id, restore: api.restore });
     } catch {
-      toast.error("Couldn't revoke the key. It still works.");
+      toast.error(t("settings.keys.revokeFailed"));
     }
   };
 
@@ -148,7 +151,7 @@ export default function ApiKeys({ embedded = false }: { embedded?: boolean } = {
     setKeys((ks) => ks.map((k) => (k.id === key.id ? { ...k, name: next } : k)));
     try {
       await api.rename(key.id, next);
-      toast("Key renamed", { description: `${prev} is now ${next}` });
+      toast(t("settings.keys.renamed"), { description: t("settings.keys.renamedDesc", { prev, next }) });
     } catch (e) {
       setKeys((ks) => ks.map((k) => (k.id === key.id && k.name === next ? { ...k, name: prev } : k)));
       toast.error(renameErrorMessage(e instanceof KeyApiError ? e.code : null));
@@ -164,7 +167,7 @@ export default function ApiKeys({ embedded = false }: { embedded?: boolean } = {
     try {
       const out = await api.extend(key.id, days);
       setKeys((ks) => ks.map((k) => (k.id === key.id ? { ...k, expires_at: out.expires_at } : k)));
-      toast("Key extended", { description: `${key.name} now expires ${day(out.expires_at)}` });
+      toast(t("settings.keys.extended"), { description: t("settings.keys.extendedDesc", { name: key.name, date: day(out.expires_at) }) });
     } catch (e) {
       setKeys((ks) => ks.map((k) => (k.id === key.id && k.expires_at === guess ? { ...k, expires_at: prev } : k)));
       toast.error(extendErrorMessage(e instanceof KeyApiError ? e.code : null));
@@ -174,17 +177,17 @@ export default function ApiKeys({ embedded = false }: { embedded?: boolean } = {
   const soon = expiringSoon(keys);
 
   const body = (
-    <div className={cn("flex min-h-0 flex-col", !inShell && "overflow-hidden rounded-2xl border border-border/70 bg-card")}>
-      <form onSubmit={create} className="flex flex-wrap items-center gap-2 border-b border-hairline px-4 py-4 sm:px-5">
-        <label htmlFor="key-name" className="sr-only">Key name</label>
+    <div className={cn("flex min-h-0 flex-col", !inShell && settingsCardCls)}>
+      <form onSubmit={create} className="flex flex-wrap items-center gap-2 border-b border-border/60 px-4 py-4 sm:px-5">
+        <label htmlFor="key-name" className="sr-only">{t("settings.keys.keyName")}</label>
         <input
           id="key-name" ref={nameRef} value={name} onChange={(e) => { setName(e.target.value); setNeedName(false); }}
           aria-invalid={needName || undefined}
-          placeholder="e.g. claude-code" autoComplete="off" spellCheck={false}
+          placeholder={t("settings.keys.namePlaceholder")} autoComplete="off" spellCheck={false}
           className={cn(field, "min-w-0 flex-1 basis-[200px] sm:max-w-[320px]", needName && "border-destructive/60")}
         />
         <Select value={capability} onValueChange={(v) => setCapability(v as Capability)}>
-          <SelectTrigger aria-label="Access" className={cn(field, "w-auto gap-2")}>
+          <SelectTrigger aria-label={t("settings.keys.access")} className={cn(field, "w-auto gap-2")}>
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -192,17 +195,17 @@ export default function ApiKeys({ embedded = false }: { embedded?: boolean } = {
           </SelectContent>
         </Select>
         <Select value={String(expiry)} onValueChange={(v) => setExpiry(Number(v))}>
-          <SelectTrigger aria-label="Expires" className={cn(field, "w-auto gap-2 text-ink-2")}>
+          <SelectTrigger aria-label={t("settings.keys.expires")} className={cn(field, "w-auto gap-2 text-ink-2")}>
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
             {EXPIRY_OPTIONS.filter((o) => o.days > 0 || canSkipExpiry).map((o) => <SelectItem key={o.days} value={String(o.days)} className="text-[12.5px]">{o.label}</SelectItem>)}
           </SelectContent>
         </Select>
-        <Button type="submit" disabled={creating || !api.ready}>Create key</Button>
+        <Button type="submit" disabled={creating || !api.ready}>{t("settings.keys.createKey")}</Button>
         {needName
-          ? <span className="ml-1 text-[12px] text-destructive">Name the key first, e.g. claude-code.</span>
-          : <span className="ml-1 hidden text-[12px] text-muted-foreground md:inline">Copied to your clipboard when created.</span>}
+          ? <span className="ml-1 text-[12px] text-destructive">{t("settings.keys.nameFirst")}</span>
+          : <span className="ml-1 hidden text-[12px] text-muted-foreground md:inline">{t("settings.keys.copiedOnCreate")}</span>}
         {unshown && <SecretOnce secret={unshown} onDone={() => setUnshown(null)} className="mt-2 w-full" />}
       </form>
 
@@ -217,7 +220,7 @@ export default function ApiKeys({ embedded = false }: { embedded?: boolean } = {
                 <span className="text-ink-2">{expiresInLabel(k.expires_at!)}</span>
               </Link>
               {canManageKey(k) && (
-                <Button size="sm" variant="outline" className="shrink-0" onClick={() => void extend(k, 90)}>Extend 90 days</Button>
+                <Button size="sm" variant="outline" className="shrink-0" onClick={() => void extend(k, 90)}>{t("settings.keys.extend90")}</Button>
               )}
             </div>
           ))}
@@ -231,15 +234,15 @@ export default function ApiKeys({ embedded = false }: { embedded?: boolean } = {
             {[0, 1, 2].map((i) => <div key={i} className="h-12 animate-pulse border-b border-hairline bg-muted/40" />)}
           </div>
         ) : keys.length ? (
-          <table className={cn("w-full border-collapse text-[13px]", embedded ? "min-w-[560px]" : "min-w-[760px]")}>
+          <table className={cn(settingsTableCls, embedded ? "min-w-[560px]" : "min-w-[760px]")}>
             <thead>
-              <tr className="border-b border-hairline text-left text-[11.5px] font-normal text-muted-foreground/70">
-                <th className="h-[34px] w-[22%] whitespace-nowrap px-3 pl-4 font-medium sm:pl-5">Name</th>
-                <th className="h-[34px] whitespace-nowrap px-3 font-medium">Key</th>
-                <th className="h-[34px] whitespace-nowrap px-3 font-medium">Access</th>
-                <th className="h-[34px] whitespace-nowrap px-3 font-medium">Last used</th>
-                {!embedded && <th className="h-[34px] whitespace-nowrap px-3 font-medium">Created</th>}
-                <th className="h-[34px] w-9 px-3 pr-4"><span className="sr-only">Actions</span></th>
+              <tr>
+                <th className={cn(settingsThCls, "w-[22%]")}>{t("settings.keys.name")}</th>
+                <th className={settingsThCls}>{t("settings.keys.key")}</th>
+                <th className={settingsThCls}>{t("settings.keys.access")}</th>
+                <th className={settingsThCls}>{t("settings.keys.lastUsed")}</th>
+                {!embedded && <th className={settingsThCls}>{t("settings.keys.created")}</th>}
+                <th className={cn(settingsThCls, "w-9")}><span className="sr-only">{t("settings.keys.actions")}</span></th>
               </tr>
             </thead>
             <tbody>
@@ -250,9 +253,9 @@ export default function ApiKeys({ embedded = false }: { embedded?: boolean } = {
                   <tr
                     key={k.id}
                     onClick={() => navigate(keyHref(k.id))}
-                    className={cn("cursor-pointer border-b border-hairline last:border-b-0 transition-colors duration-fast hover:bg-hover", isFresh && "bg-hover")}
+                    className={cn("cursor-pointer", settingsTrCls, isFresh && "bg-hover")}
                   >
-                    <td className="h-12 whitespace-nowrap px-3 pl-4 sm:pl-5">
+                    <td className={cn(settingsTdCls, "whitespace-nowrap")}>
                       {renamingId === k.id ? (
                         <KeyNameInput
                           name={k.name} className="-ml-2 w-full max-w-[220px]"
@@ -264,28 +267,28 @@ export default function ApiKeys({ embedded = false }: { embedded?: boolean } = {
                         </Link>
                       )}
                     </td>
-                    <td className="h-12 whitespace-nowrap px-3">
+                    <td className={cn(settingsTdCls, "whitespace-nowrap")}>
                       <span className="font-mono text-[12px] text-ink-2">{maskedKey(k.key_prefix)}</span>
                       {isFresh && fresh.copied && (
                         <span className="ml-2 inline-flex items-center gap-1 text-[12px] font-medium text-positive">
-                          <Check className="h-3 w-3" strokeWidth={2.4} />Copied to your clipboard
+                          <Check className="h-3 w-3" strokeWidth={2.4} />{t("settings.keys.copied")}
                         </span>
                       )}
                     </td>
-                    <td className="h-12 whitespace-nowrap px-3">
+                    <td className={cn(settingsTdCls, "whitespace-nowrap")}>
                       <span className="inline-flex h-5 items-center rounded-md bg-muted px-[7px] text-[11.5px] text-ink-2">{accessLabel(k.capability)}</span>
                       {k.expires_at && (
                         <span className={cn("ml-2 text-[12px]", expired ? "text-risk" : "text-muted-foreground")}>
-                          {expired ? "Expired" : `Expires ${day(k.expires_at)}`}
+                          {expired ? t("settings.keys.expired") : t("settings.keys.expiresOn", { date: day(k.expires_at) })}
                         </span>
                       )}
                     </td>
-                    <td className="h-12 whitespace-nowrap px-3 text-muted-foreground">{k.last_used_at ? when(k.last_used_at) : "Never"}</td>
-                    {!embedded && <td className="h-12 whitespace-nowrap px-3 text-muted-foreground">{when(k.created_at)}</td>}
-                    <td className="h-12 px-3 pr-4 text-right" onClick={(e) => e.stopPropagation()}>
+                    <td className={cn(settingsTdCls, "whitespace-nowrap text-muted-foreground")}>{k.last_used_at ? when(k.last_used_at) : t("settings.keys.never")}</td>
+                    {!embedded && <td className={cn(settingsTdCls, "whitespace-nowrap text-muted-foreground")}>{when(k.created_at)}</td>}
+                    <td className={cn(settingsTdCls, "text-right")} onClick={(e) => e.stopPropagation()}>
                       <DropdownMenu modal={false}>
                         <DropdownMenuTrigger asChild>
-                          <button type="button" aria-label={`More actions for ${k.name}`}
+                          <button type="button" aria-label={t("settings.keys.moreFor", { name: k.name })}
                             className="inline-flex h-[26px] w-[26px] items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground">
                             <MoreHorizontal className="h-4 w-4" strokeWidth={1.8} />
                           </button>
@@ -299,13 +302,13 @@ export default function ApiKeys({ embedded = false }: { embedded?: boolean } = {
                             renameNext.current = null;
                           }}
                         >
-                          <DropdownMenuItem className="text-[12.5px]" onSelect={() => navigate(keyHref(k.id))}>Open</DropdownMenuItem>
+                          <DropdownMenuItem className="text-[12.5px]" onSelect={() => navigate(keyHref(k.id))}>{t("settings.keys.open")}</DropdownMenuItem>
                           {canManageKey(k) && (
                             <>
-                              <DropdownMenuItem className="text-[12.5px]" onSelect={() => { renameNext.current = k.id; }}>Rename</DropdownMenuItem>
-                              <DropdownMenuItem className="text-[12.5px]" onSelect={() => setRotating(k)}>Rotate</DropdownMenuItem>
+                              <DropdownMenuItem className="text-[12.5px]" onSelect={() => { renameNext.current = k.id; }}>{t("settings.keys.rename")}</DropdownMenuItem>
+                              <DropdownMenuItem className="text-[12.5px]" onSelect={() => setRotating(k)}>{t("settings.keys.rotate")}</DropdownMenuItem>
                               <DropdownMenuSeparator />
-                              <DropdownMenuItem className="text-[12.5px] text-risk focus:text-risk" onSelect={() => setRevoking(k)}>Revoke</DropdownMenuItem>
+                              <DropdownMenuItem className="text-[12.5px] text-risk focus:text-risk" onSelect={() => setRevoking(k)}>{t("settings.keys.revoke")}</DropdownMenuItem>
                             </>
                           )}
                         </DropdownMenuContent>
@@ -320,8 +323,8 @@ export default function ApiKeys({ embedded = false }: { embedded?: boolean } = {
           // The form above already makes a key; the empty state just says so (round 2).
           <EmptyState
             bordered={false}
-            title="No API keys yet"
-            body="Name one above to create it."
+            title={t("settings.keys.empty")}
+            body={t("settings.keys.emptyBody")}
           />
         )}
       </div>
@@ -342,6 +345,15 @@ export default function ApiKeys({ embedded = false }: { embedded?: boolean } = {
     </div>
   );
 
-  if (embedded) return body;
+  // In Settings › Developers (GET-1158): the kit's section heading over the card.
+  if (embedded) return (
+    <section>
+      <div className="mb-4">
+        <h2 className={sectionTitleCls}>{t("settings.keys.yourKeys")}</h2>
+        <p className={sectionHintCls}>{t("settings.keys.yourKeysHint")}</p>
+      </div>
+      {body}
+    </section>
+  );
   return <div className="h-full overflow-y-auto bg-background">{body}</div>;
 }

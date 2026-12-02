@@ -29,6 +29,15 @@ export async function revokeConnectionTokens(conn) {
           headers: { Authorization: 'Bearer ' + token },
         });
       }
+    } else if (name === 'whatsapp' && creds.unipile_account_id && process.env.UNIPILE_DSN && process.env.UNIPILE_API_KEY) {
+      // A member's WhatsApp is a linked device in Unipile (GET-1354): stop its webhook, then delete
+      // the account, which unlinks the device from their phone and ends what we pay for it.
+      const base = `https://${process.env.UNIPILE_DSN}/api/v1`;
+      const headers = { 'X-API-KEY': process.env.UNIPILE_API_KEY, accept: 'application/json' };
+      if (creds.webhook_id) {
+        await fetch(`${base}/webhooks/${encodeURIComponent(creds.webhook_id)}`, { method: 'DELETE', headers }).catch(() => {});
+      }
+      await fetch(`${base}/accounts/${encodeURIComponent(creds.unipile_account_id)}`, { method: 'DELETE', headers });
     }
     // Other providers are API-key based (no OAuth grant to revoke) — deleting the
     // row + tearing down the webhook (disconnectProvider) is the full severance.

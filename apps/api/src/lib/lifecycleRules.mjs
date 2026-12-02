@@ -18,7 +18,7 @@
 // always mean what they say, because the failure of a DSL is silent: the rule looks right and
 // never fires. Every feature below is something the graph genuinely computes today.
 
-import { getSupabaseClient, getWorkspacePipelines } from '@nous/core';
+import { getSupabaseClient, getWorkspacePipelines } from '@useroothq/core';
 
 /**
  * What a condition may test. Adding one means adding its resolver below — there is no generic
@@ -98,7 +98,7 @@ async function resolveFacts(supabase, workspaceId, companyIds) {
       const days = Math.floor((now - t) / 86400000);
       f.days_since_activity = Math.min(f.days_since_activity ?? Infinity, days);
     }
-    if (/meeting|call|transcript|fireflies|fathom|granola|fellow|ringcentral/i.test(`${o.source ?? ''} ${o.kind ?? ''}`)) {
+    if (/meeting|call|transcript|fireflies|fathom|granola|wispr|fellow|ringcentral/i.test(`${o.source ?? ''} ${o.kind ?? ''}`)) {
       f.has_meeting = 'yes';
     }
   }

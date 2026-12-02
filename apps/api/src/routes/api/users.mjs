@@ -1,18 +1,21 @@
 import { Router } from 'express';
-import { getSupabaseClient } from '@nous/core';
+import { getSupabaseClient } from '@useroothq/core';
 import { verifySupabaseAuth } from '../../middleware/supabaseAuth.mjs';
-import { ensureUserAndTeam } from '../../lib/auth.mjs';
+import { ensureUserAndTeam, invalidateAuthCache } from '../../lib/auth.mjs';
 import { getAuthProvider } from '../../lib/authProvider/index.mjs';
 import { revokeConnectionTokens } from '../../providers/revoke.mjs';
 import { auditFromReq, recordConnectionRemovals, connectionsOfWorkspaces } from '../../lib/audit.mjs';
 
 export const usersRouter = Router();
 
+// The languages the app is written in (GET-1216). Mirrors APP_LANGUAGES in the frontend's i18n.
+export const APP_LANGUAGES = ['en', 'de'];
+
 // PATCH /api/users/me
 usersRouter.patch('/me', verifySupabaseAuth, async (req, res) => {
   try {
     const supabase = getSupabaseClient();
-    const { name, profile_picture_url, first_name, last_name, how_heard_about_us, use_cases, product_email_consent } = req.body;
+    const { name, profile_picture_url, first_name, last_name, how_heard_about_us, use_cases, product_email_consent, language } = req.body;
     const { user } = await ensureUserAndTeam(req.user);
 
     const updateData = {};
@@ -33,10 +36,25 @@ usersRouter.patch('/me', verifySupabaseAuth, async (req, res) => {
       updateData.use_cases = use_cases;
     }
     if (product_email_consent !== undefined) updateData.product_email_consent = Boolean(product_email_consent);
+    // The language the app speaks to this person (GET-1216). Per user, so it follows them.
+    if (language !== undefined) {
+      if (!APP_LANGUAGES.includes(language)) return res.status(400).json({ error: 'invalid language value' });
+      updateData.language = language;
+    }
     if (!Object.keys(updateData).length) return res.status(400).json({ error: 'no_updates_provided' });
 
     const { data: updatedUser, error } = await supabase.from('users').update(updateData).eq('id', user.id).select().single();
-    if (error) throw error;
+    if (error) {
+      // Before the users.language migration is applied, PostgREST rejects the column. Say so
+      // plainly instead of a bare 500; the app keeps showing English until it is applied.
+      if (updateData.language !== undefined && /language/.test(String(error.message ?? ''))) {
+        return res.status(503).json({ error: 'language_not_available' });
+      }
+      throw error;
+    }
+    // The signed-in user is cached for 30s (lib/auth). Forget it, or the /me that follows a save
+    // answers with the old picture or name and the change looks like it never happened (GET-1160).
+    invalidateAuthCache(req.user?.id);
     return res.json({ user: updatedUser });
   } catch (err) {
     return res.status(500).json({ error: 'internal_error', ...(process.env.NODE_ENV !== 'production' && { detail: String(err.message) }) });
@@ -63,7 +81,7 @@ usersRouter.post('/me/default-signature', verifySupabaseAuth, async (req, res) =
 
 // GET /api/users/me/export (GDPR Art. 15/20)
 //
-// A real DSAR export of the personal data Nous holds ABOUT THIS USER (the data
+// A real DSAR export of the personal data Root holds ABOUT THIS USER (the data
 // subject): their profile, memberships, the workspaces they belong to, the
 // integrations/keys they own (metadata only — never the encrypted secrets), the
 // routines and playground chats they created, and any feedback they submitted.
@@ -98,7 +116,7 @@ usersRouter.get('/me/export', verifySupabaseAuth, async (req, res) => {
     const exportData = {
       export_date: new Date().toISOString(),
       user_id: uid,
-      note: 'This export contains the personal data Nous holds about you. Integration credentials and other members\' data are excluded by design.',
+      note: 'This export contains the personal data Root holds about you. Integration credentials and other members\' data are excluded by design.',
       personal_data: {
         profile: profile || {},
         team_memberships: teamMemberships || [],
@@ -112,7 +130,7 @@ usersRouter.get('/me/export', verifySupabaseAuth, async (req, res) => {
       },
     };
 
-    res.setHeader('Content-Disposition', `attachment; filename="nous-export-${uid}.json"`);
+    res.setHeader('Content-Disposition', `attachment; filename="root-export-${uid}.json"`);
     res.setHeader('Content-Type', 'application/json');
     return res.json(exportData);
   } catch (err) {

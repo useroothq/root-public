@@ -1,6 +1,6 @@
 # Self-host with the bundled database and auth
 
-`docker-compose.selfhost.yaml` runs Nous with its own Postgres and its own auth
+`docker-compose.selfhost.yaml` runs Root with its own Postgres and its own auth
 server, so you do not need a Supabase account. It sits on top of
 `docker-compose.yaml`; that file on its own still runs the app against an external
 Supabase project, unchanged.
@@ -9,7 +9,7 @@ Supabase project, unchanged.
 
 | Service | Image | Job |
 |---|---|---|
-| `db` | `pgvector/pgvector:pg17` | Postgres 17 with pgvector. Data in the `nous_pgdata` volume. |
+| `db` | `pgvector/pgvector:pg17` | Postgres 17 with pgvector. Data in the `root_pgdata` volume. |
 | `auth` | `supabase/gotrue` | Supabase's auth server: sign-up, sign-in, password reset, magic links. |
 | `db-schema` | `pgvector/pgvector:pg17` | One-shot, every start. Applies `supabase/schema.sql` to a fresh database, then any new `supabase/migrations` files, then grants. Exits. |
 | `postgrest` | `postgrest/postgrest` | The REST layer `supabase-js` talks to. Internal only. |
@@ -22,7 +22,7 @@ Routing:
   `https://$APP_DOMAIN`. Everything else on that domain is the frontend.
 - `https://$API_DOMAIN` is the API (`/inbound/*` goes to the worker). `/internal/*` answers
   404 from outside: those routes are for the worker, which calls the API on the compose
-  network (`NOUS_API_INTERNAL_URL=http://api:3000`), never through Caddy.
+  network (`ROOT_API_INTERNAL_URL=http://api:3000`), never through Caddy.
 - `https://$MCP_DOMAIN` is the hosted MCP server.
 - `http://supabase:8000` exists only inside the compose network. The API, worker
   and MCP use it as `SUPABASE_URL`: `/rest/v1` goes to PostgREST, `/auth/v1` to GoTrue.
@@ -30,45 +30,111 @@ Routing:
 
 ## Run it
 
-You need Docker with Compose v2.24 or newer, Node 18+ (for the key script), three
-DNS records (`app`, `api`, `mcp`) pointing at the server, and an AI provider key: one
-OpenRouter key runs every model (recommended), or Anthropic, or any OpenAI-compatible endpoint.
+You need Docker with Compose v2.24 or newer, Node 18+, three DNS records (`app`, `api`,
+`mcp`) pointing at the server, and an AI provider key: one OpenRouter key runs every model
+(recommended), or Anthropic, or any OpenAI-compatible endpoint.
 
 ```bash
-git clone https://github.com/NousC/opennous.git && cd opennous
-cp nous.env.example nous.env
-# edit nous.env: APP_DOMAIN, API_DOMAIN, MCP_DOMAIN, OPENROUTER_API_KEY (or ANTHROPIC_API_KEY)
-node scripts/selfhost-keys.mjs nous.env
-docker compose --env-file nous.env up -d --build
+npx @useroothq/cli selfhost
 ```
 
-The key script ends by printing the owner's setup link,
+That's the whole install. It:
+
+1. checks Docker and Compose,
+2. asks for your domain (it uses `app.`, `api.` and `mcp.` under it) and your AI key,
+3. warns when a domain doesn't point at this machine yet,
+4. writes the stack into `./root` (the compose files, Caddy's config, the database scripts,
+   the schema and its migrations),
+5. writes `root.env` with every secret (the same code as `scripts/selfhost-keys.mjs`, below),
+6. pulls the images `ghcr.io/useroothq/root-{api,worker,mcp,frontend}` and starts the stack,
+7. waits until api, worker, mcp and frontend are healthy, and prints your owner setup link.
+
+To ask nothing, pass everything as flags:
+
+```bash
+npx @useroothq/cli selfhost --domain root.acme.com --openrouter-key sk-or-... --yes
+```
+
+`--anthropic-key` instead of `--openrouter-key`, `--app-domain`/`--api-domain`/`--mcp-domain`
+for hostnames that don't share a parent, `--dir` for another folder, `--version 1.2.3` to pin a
+release (default `latest`), `--dry-run` to see every step and the files without starting
+anything. Then:
+
+```bash
+npx @useroothq/cli selfhost status   # containers, versions, and the setup link while there's no owner
+npx @useroothq/cli update            # the newest images; --version 1.2.3 for a given one
+```
+
+Run both in the stack folder, or pass `--dir`.
+
+The prebuilt images are private for now, so a pull is refused. `root selfhost` says so and
+suggests building from source instead, which needs read access to the repo:
+
+```bash
+npx @useroothq/cli selfhost --source
+```
+
+That clones the repo into `./root` and builds the images on your server (a few minutes the
+first time). `npx @useroothq/cli update` then runs `./update.sh` for you.
+
+### By hand
+
+The same install without the CLI, from a clone:
+
+```bash
+git clone https://github.com/useroothq/root.git && cd root
+cp root.env.example root.env
+# edit root.env: APP_DOMAIN, API_DOMAIN, MCP_DOMAIN, OPENROUTER_API_KEY (or ANTHROPIC_API_KEY)
+node scripts/selfhost-keys.mjs root.env
+docker compose --env-file root.env up -d --build
+```
+
+`root selfhost` and the key script both end by printing the owner's setup link,
 `https://$APP_DOMAIN/signup?setup=<SELFHOST_SETUP_TOKEN>`. Open it and create the first
 account; it becomes the owner. A sign-up without that token is refused, even on an
 empty instance, so whoever reaches the page first cannot take it over. Lost the link?
-The token is `SELFHOST_SETUP_TOKEN` in `nous.env`, and
-`docker compose --env-file nous.env logs db-schema` prints the link for as long as
+`npx @useroothq/cli selfhost status` shows it, the token is `SELFHOST_SETUP_TOKEN` in `root.env`, and
+`docker compose --env-file root.env logs db-schema` prints the link for as long as
 there is no owner. After that the instance is closed: nobody else gets an account
 unless you invite them with a join link (Settings → Members → Create invite). See
 [Who can sign up](#who-can-sign-up).
 
-`./update.sh` works the same way: it runs `docker compose --env-file nous.env`,
-and `nous.env` names both compose files through `COMPOSE_FILE`. The `db-schema`
+`./update.sh` works the same way: it runs `docker compose --env-file root.env`,
+and `root.env` names both compose files through `COMPOSE_FILE`. The `db-schema`
 service applies new database migrations during that run (see [Database](#database)).
 
-The key script refuses an env file that looks like a Nous Cloud or external-Supabase
+The key script refuses an env file that looks like a Root Cloud or external-Supabase
 one (`SUPABASE_URL` on `*.supabase.co`, or any `CLERK_*` key set), since it would
 overwrite its URL, auth provider and secrets. Give the bundled stack its own file.
-It leaves `nous.env` readable by its owner only (mode 600).
+It leaves `root.env` readable by its owner only (mode 600).
 
 One install, one workspace per team: creating a second workspace is refused
 (`self_hosted_workspace_limit`). The fictional demo workspace (`supabase/seed/demo.sql`,
 removed again by `supabase/seed/demo-reset.sql`) has its own team, so it does not count.
 
+### Connect your agent
+
+Root is used from an agent. Once the owner account exists, add the MCP server; the agent opens a
+sign-in page in the browser the first time.
+
+```bash
+claude mcp add --transport http root https://$MCP_DOMAIN/mcp          # Claude Code
+```
+
+Cursor, Codex and other MCP clients take the same URL as an HTTP server. claude.ai and ChatGPT take
+it as a custom connector, but only on a domain: they run in the cloud and cannot reach `localhost`.
+On a localhost install, give Claude Code the certificate first (`NODE_EXTRA_CA_CERTS`, see
+[Trying it on a laptop](#trying-it-on-a-laptop)).
+
+Then ask the agent to set Root up. It reads `whoami` and walks the onboarding: the company website,
+the GTM Brain (you decide what goes in), then email and meeting notes, which you can also skip and
+connect later in the app. The GTM audit, its roadmap and readout are part of Root Cloud, so a
+self-hosted install does not offer them.
+
 ### Ports
 
 Caddy publishes 80 and 443 on the host. If something else already holds them, set
-`HTTP_PORT` and `HTTPS_PORT` in `nous.env` (for example `8080` and `8443`). The app still
+`HTTP_PORT` and `HTTPS_PORT` in `root.env` (for example `8080` and `8443`). The app still
 builds every link, redirect and email URL as `https://$APP_DOMAIN` (and `https://$API_DOMAIN`,
 `https://$MCP_DOMAIN`), with no port, so on another HTTPS port those links only work when
 something in front (a load balancer, a router port-forward) serves them on 443.
@@ -78,7 +144,7 @@ The api, worker, mcp and frontend containers have health checks (`docker compose
 
 ## Environment
 
-`scripts/selfhost-keys.mjs` writes these into `nous.env`. It keeps values that are
+`scripts/selfhost-keys.mjs` writes these into `root.env`. It keeps values that are
 already set, so running it twice is safe. `--force` regenerates everything; do not
 use that on an install that already has data.
 
@@ -93,7 +159,8 @@ use that on an install that already has data.
 | `SUPABASE_URL` | `http://supabase:8000`, the internal gateway. |
 | `VITE_SUPABASE_URL` | `https://$APP_DOMAIN`. |
 | `SELF_HOSTED`, `AUTH_PROVIDER`, `VITE_AUTH_PROVIDER` | `true`, `supabase`, `supabase`. |
-| `COMPOSE_FILE` | `docker-compose.yaml:docker-compose.selfhost.yaml`. |
+| `COMPOSE_FILE` | `docker-compose.yaml:docker-compose.selfhost.yaml`. `root selfhost` (prebuilt images) adds `:docker-compose.release.yaml`. |
+| `ROOT_VERSION` | Only from `root selfhost` (prebuilt images): the image release to run, `latest` unless you pass `--version`. `root update` moves it. |
 | `COMPOSE_PATH_SEPARATOR` | `:`, so the same `COMPOSE_FILE` line works on Windows. |
 | `DISABLE_SIGNUPS` | `true` (only if unset). Only the setup-token sign-up becomes the owner; after that only invitees. |
 | `GOTRUE_MAILER_AUTOCONFIRM` | Only if unset: `false` when `SMTP_HOST` is set, else `true`. |
@@ -107,7 +174,7 @@ Optional, read by the compose file:
 | `GOTRUE_MAILER_AUTOCONFIRM` | `true` | New accounts are confirmed at once and sign-up returns a session. Also passed to the API (as `AUTH_EMAIL_AUTOCONFIRM`), which then never trusts an email address on its own. |
 | `GOTRUE_DISABLE_SIGNUP` | `false` | `true` closes sign-up at the auth server, which also stops the owner and invitees from creating their login. Leave it `false`; `DISABLE_SIGNUPS` is the gate. |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` | unset, `587` | Mail server GoTrue sends through. |
-| `SMTP_ADMIN_EMAIL`, `SMTP_SENDER_NAME` | unset, `Nous` | From address and name. |
+| `SMTP_ADMIN_EMAIL`, `SMTP_SENDER_NAME` | unset, `Root` | From address and name. |
 | `HTTP_PORT`, `HTTPS_PORT` | `80`, `443` | Host ports Caddy listens on. See [Ports](#ports). |
 | `VITE_EXTERNAL_IMAGES` | `true` | Company favicons (Google) and people photos (Gravatar). `false` keeps every image request on your host. Rebuild the frontend after changing it. |
 
@@ -123,7 +190,7 @@ create their login there. What a login gets is decided by the API:
   invitation gets no account: no team, no workspace, nothing that spends your
   AI keys. The login page shows no "Create account" link.
 - A teammate joins with a join token: Settings → Members → Create invite gives a
-  `npx @opennous/cli join <token>` command (add `--url https://$API_DOMAIN`). They
+  `npx @useroothq/cli join <token>` command (add `--url https://$API_DOMAIN`). They
   run it, the browser opens on the approval page, they create a login there (the
   sign-up page stays reachable from it), approve, and land in your workspace. The
   token is the proof; nothing is decided by their email address. (Email invites into
@@ -143,7 +210,7 @@ Treat the join link itself as the secret. With SMTP and
 
 Someone who signs up with a teammate's address first takes that login (they still
 cannot join without a token). Delete it with
-`docker compose --env-file nous.env exec db psql -U postgres -c "delete from auth.users where email = '...'"`.
+`docker compose --env-file root.env exec db psql -U postgres -c "delete from auth.users where email = '...'"`.
 
 ## Email
 
@@ -159,9 +226,9 @@ in. Links in those emails point at `https://$APP_DOMAIN/auth/v1/verify`.
 ### Adding SMTP later
 
 1. Set `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` and `SMTP_ADMIN_EMAIL` in
-   `nous.env`, and change `GOTRUE_MAILER_AUTOCONFIRM` to `false` (the key script does
+   `root.env`, and change `GOTRUE_MAILER_AUTOCONFIRM` to `false` (the key script does
    not change a value that is already set).
-2. `docker compose --env-file nous.env up -d`. Both `auth` and `api` read the new value.
+2. `docker compose --env-file root.env up -d`. Both `auth` and `api` read the new value.
 
 Accounts created while autoconfirm was on keep their "confirmed" stamp in GoTrue, but
 the API does not count it: GoTrue never sent them an email, so the stamp proves
@@ -175,7 +242,7 @@ keep working for sign-in and keep whatever they already joined.
 
 ## AI models
 
-OpenNous runs its background AI work on your own keys: reading calls and email, writing
+Root runs its background AI work on your own keys: reading calls and email, writing
 summaries and reports, and the Insights board. Each job has its own model:
 
 | Job | Setting | Default |
@@ -197,11 +264,11 @@ How a model id is served:
 So OpenRouter alone is one key for everything (the defaults work as they are), Anthropic alone
 is one key (set the models to `claude-…` ids), and you can mix them.
 **Settings → Instance setup** shows which model runs each job, whether its key is set, and
-recommended setups to copy. Change the settings in `nous.env`, then
-`docker compose --env-file nous.env up -d`.
+recommended setups to copy. Change the settings in `root.env`, then
+`docker compose --env-file root.env up -d`.
 
 A Claude Pro or Max subscription cannot run these jobs: Anthropic allows it only inside its own
-apps. Your agent in Claude Code does use it, since it talks to OpenNous over MCP.
+apps. Your agent in Claude Code does use it, since it talks to Root over MCP.
 
 Search embeddings are separate and optional: `OPENAI_API_KEY` (OpenAI `text-embedding-3-small`).
 Without it, search falls back to structured retrieval.
@@ -218,6 +285,7 @@ registered in your name with that vendor, so they stay off until you set one up.
 | HubSpot | Nothing. A HubSpot admin creates a private app and pastes its access token. |
 | Attio | Nothing. An Attio admin creates an access token and pastes it. |
 | Fireflies, Granola, Fathom | Nothing. Each person pastes their own API key. |
+| Wispr Flow | Nothing. Each person signs in. The install needs a public HTTPS address (`API_DOMAIN`) for the sign-in to return to, or set `WISPR_REDIRECT_URI`. |
 | Gmail and Google Calendar | Your Google OAuth app (below). |
 | Salesforce | Your Salesforce connected app (below). |
 
@@ -230,9 +298,9 @@ registered in your name with that vendor, so they stay off until you set one up.
    app is in *Testing*, add every person who will connect as a test user.
 3. **Credentials → Create credentials → OAuth client ID**, type *Web application*. Authorized
    redirect URI: `https://<API_DOMAIN>/api/oauth/google/callback`.
-4. Put the client ID and secret in `nous.env` as `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`
+4. Put the client ID and secret in `root.env` as `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`
    (leave `GOOGLE_OAUTH_REDIRECT_URI` empty to derive it from `API_DOMAIN`), then
-   `docker compose --env-file nous.env up -d`.
+   `docker compose --env-file root.env up -d`.
 
 Members then see **Connect with Google** on the Integrations page.
 
@@ -243,10 +311,10 @@ Members then see **Connect with Google** on the Integrations page.
 2. Callback URL: `https://<API_DOMAIN>/api/workflow-providers/salesforce/oauth/callback`.
    Scopes: *Manage user data via APIs (api)* and *Perform requests at any time
    (refresh_token, offline_access)*. Require PKCE.
-3. Put the consumer key and secret in `nous.env` as `SALESFORCE_CLIENT_ID` and
+3. Put the consumer key and secret in `root.env` as `SALESFORCE_CLIENT_ID` and
    `SALESFORCE_CLIENT_SECRET`, and `SALESFORCE_REDIRECT_URI` as the callback above. For a
    sandbox, set `SALESFORCE_LOGIN_URL=https://test.salesforce.com`.
-4. `docker compose --env-file nous.env up -d`. An owner or admin connects it from
+4. `docker compose --env-file root.env up -d`. An owner or admin connects it from
    **Shared integrations**.
 
 ## What is not bundled
@@ -255,7 +323,7 @@ Members then see **Connect with Google** on the Integrations page.
   best-effort: without Storage the run still returns its text output, just no
   download link. Sandbox skills are part of the Cloud-only Workspace layer anyway.
 - Realtime and edge functions. The app uses neither.
-- Studio (the Supabase dashboard). Use `docker compose --env-file nous.env exec db psql -U postgres`.
+- Studio (the Supabase dashboard). Use `docker compose --env-file root.env exec db psql -U postgres`.
 - OAuth sign-in providers (Google, GitHub) on GoTrue. Email and password only, unless
   you add the `GOTRUE_EXTERNAL_*` settings yourself.
 
@@ -276,23 +344,24 @@ Members then see **Connect with Google** on the Integrations page.
   target an earlier schema and would undo later changes.
 - The ledger is by filename. A migration file that is edited after it ran on this
   database is never run again; changes go in a new file.
-  `docker compose --env-file nous.env logs db-schema` shows what ran.
+  `docker compose --env-file root.env logs db-schema` shows what ran.
 - A database first set up from a release of 2026-10-15 or earlier can hold a few
-  tables that belong to Nous Cloud features and are no longer in this schema. They
+  tables that belong to Root Cloud features and are no longer in this schema. They
   are left in place (nothing drops them), unused, and their files stay in the ledger.
 - A migration that fails stops `db-schema`, and the API does not start until it
   passes, so the app never runs against a half-migrated database. Nothing from the
-  failed file is kept. Fix the cause and run `docker compose --env-file nous.env up -d`
+  failed file is kept. Fix the cause and run `docker compose --env-file root.env up -d`
   again.
-- Backup: `docker compose --env-file nous.env exec -T db pg_dump -U postgres postgres > backup.sql`.
-- `docker compose down -v` deletes the `nous_pgdata` volume, which is the whole database.
+- Backup: `docker compose --env-file root.env exec -T db pg_dump -U postgres postgres > backup.sql`.
+- `docker compose down -v` deletes the `root_pgdata` volume, which is the whole database.
 
 ## Trying it on a laptop
 
 Works on macOS (Docker Desktop, Colima or OrbStack), Windows (Docker Desktop with WSL2) and
-Linux, on Intel and ARM. Set `APP_DOMAIN=localhost`, `API_DOMAIN=api.localhost`,
-`MCP_DOMAIN=mcp.localhost`. On macOS and Linux nothing else changes: `*.localhost` points at
-your own machine.
+Linux, on Intel and ARM. Run `npx @useroothq/cli selfhost` and pick "On this machine" at the first
+question (or pass `--local`, or `--domain localhost`), or by hand set
+`APP_DOMAIN=localhost`, `API_DOMAIN=api.localhost`, `MCP_DOMAIN=mcp.localhost`. On macOS and
+Linux nothing else changes: `*.localhost` points at your own machine.
 
 Windows resolves only `localhost` itself. Chrome and Edge open `https://localhost` anyway, but
 the CLI and MCP clients can't find `api.localhost` until the hosts file names it. Once, in
@@ -308,10 +377,10 @@ not trust yet. So the browser warns the first time (continue past it, or trust t
 certificate. Copy it out of the Caddy container once:
 
 ```bash
-docker compose --env-file nous.env cp caddy:/data/caddy/pki/authorities/local/root.crt caddy-root.crt
+docker compose --env-file root.env cp caddy:/data/caddy/pki/authorities/local/root.crt caddy-root.crt
 ```
 
-Point Node at it (the CLI, `npx @opennous/cli init --url https://api.localhost`, any MCP client).
+Point Node at it (the CLI, `npx @useroothq/cli init --url https://api.localhost`, any MCP client).
 Until you do, the CLI stops with a one-line "certificate isn't trusted" message that links here:
 
 ```bash
@@ -330,6 +399,14 @@ Import-Certificate -FilePath caddy-root.crt -CertStoreLocation Cert:\LocalMachin
 sudo cp caddy-root.crt /usr/local/share/ca-certificates/caddy-local.crt && sudo update-ca-certificates
 ```
 
-On Windows, clone the repo inside WSL2 (`~/opennous`, not `/mnt/c/...`): builds are much
+To check the whole install end to end (owner sign-up, demo data, an API key, MCP, a teammate
+joining), run the smoke test on a fresh install, before you create the owner yourself. It
+loads the demo workspace, so use a throwaway install:
+
+```bash
+NODE_EXTRA_CA_CERTS="$PWD/caddy-root.crt" node scripts/selfhost-smoke.mjs root.env
+```
+
+On Windows, clone the repo inside WSL2 (`~/root`, not `/mnt/c/...`): builds are much
 faster and line endings stay LF. A clone on the Windows side also works; the repo's
 `.gitattributes` keeps the scripts the containers run in LF either way.

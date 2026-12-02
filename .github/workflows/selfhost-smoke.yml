@@ -6,7 +6,7 @@ name: Self-host smoke
 #             /v2/context, MCP, teammate join, cloud_only answers, api -> worker wiring).
 #   platform  Windows, macOS and Linux: what an operator runs on their own machine before
 #             Docker takes over. The checkout keeps the container scripts LF, the keys script
-#             writes nous.env, update.sh's secret step runs, and Compose reads the files.
+#             writes root.env, update.sh's secret step runs, and Compose reads the files.
 # GitHub's macOS and Windows runners cannot run Linux containers, so the full stack runs on
 # Linux only; arm64 is covered by the multi-arch base images (checked on Apple Silicon).
 # In the private repo the stack is built from the public edition (scripts/export-preview.mjs),
@@ -22,7 +22,7 @@ on:
       - 'deploy/selfhost/**'
       - 'docker-compose*.yaml'
       - 'Caddyfile'
-      - 'nous.env.example'
+      - 'root.env.example'
       - 'update.sh'
       - '.gitattributes'
       - 'scripts/selfhost-keys.mjs'
@@ -61,20 +61,20 @@ jobs:
             echo "dir=$GITHUB_WORKSPACE" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: nous.env, as the README says
+      - name: root.env, as the README says
         working-directory: ${{ steps.tree.outputs.dir }}
         run: |
-          cp nous.env.example nous.env
+          cp root.env.example root.env
           sed -i -e 's/^APP_DOMAIN=.*/APP_DOMAIN=localhost/' \
                  -e 's/^API_DOMAIN=.*/API_DOMAIN=api.localhost/' \
                  -e 's/^MCP_DOMAIN=.*/MCP_DOMAIN=mcp.localhost/' \
-                 -e 's/^OPENROUTER_API_KEY=.*/OPENROUTER_API_KEY=sk-or-ci-placeholder/' nous.env
-          node scripts/selfhost-keys.mjs nous.env
+                 -e 's/^OPENROUTER_API_KEY=.*/OPENROUTER_API_KEY=sk-or-ci-placeholder/' root.env
+          node scripts/selfhost-keys.mjs root.env
           grep -q '^127.0.0.1 api.localhost' /etc/hosts || echo '127.0.0.1 api.localhost mcp.localhost' | sudo tee -a /etc/hosts
 
       - name: docker compose up --build
         working-directory: ${{ steps.tree.outputs.dir }}
-        run: docker compose --env-file nous.env up -d --build
+        run: docker compose --env-file root.env up -d --build
 
       - name: Wait for the stack
         working-directory: ${{ steps.tree.outputs.dir }}
@@ -83,19 +83,19 @@ jobs:
             curl -skf https://localhost/api/auth/config >/dev/null && curl -skf https://api.localhost/health >/dev/null && exit 0
             sleep 4
           done
-          docker compose --env-file nous.env ps -a
+          docker compose --env-file root.env ps -a
           exit 1
 
       - name: Smoke test (with Caddy's CA, as docs/self-host-bundled.md says)
         working-directory: ${{ steps.tree.outputs.dir }}
         run: |
-          docker compose --env-file nous.env cp caddy:/data/caddy/pki/authorities/local/root.crt caddy-root.crt
-          NODE_EXTRA_CA_CERTS="$PWD/caddy-root.crt" node scripts/selfhost-smoke.mjs nous.env
+          docker compose --env-file root.env cp caddy:/data/caddy/pki/authorities/local/root.crt caddy-root.crt
+          NODE_EXTRA_CA_CERTS="$PWD/caddy-root.crt" node scripts/selfhost-smoke.mjs root.env
 
       - name: Logs on failure
         if: failure()
         working-directory: ${{ steps.tree.outputs.dir }}
-        run: docker compose --env-file nous.env logs --tail=200
+        run: docker compose --env-file root.env logs --tail=200
 
   platform:
     if: ${{ !startsWith(github.head_ref, 'public-pr/') && !startsWith(github.ref_name, 'public-pr/') }}
@@ -118,16 +118,16 @@ jobs:
         shell: bash
         run: |
           bad=0
-          for f in deploy/selfhost/db/*.sh apps/frontend/docker/*.sh update.sh Caddyfile deploy/selfhost/Caddyfile nous.env.example; do
+          for f in deploy/selfhost/db/*.sh apps/frontend/docker/*.sh update.sh Caddyfile deploy/selfhost/Caddyfile root.env.example; do
             if grep -q $'\r' "$f"; then echo "CRLF in $f"; bad=1; fi
           done
           exit $bad
 
-      - name: Keys script writes nous.env (native shell)
+      - name: Keys script writes root.env (native shell)
         run: |
-          node -e "const fs=require('fs');let t=fs.readFileSync('nous.env.example','utf8');t=t.replace(/^APP_DOMAIN=.*$/m,'APP_DOMAIN=localhost').replace(/^API_DOMAIN=.*$/m,'API_DOMAIN=api.localhost').replace(/^MCP_DOMAIN=.*$/m,'MCP_DOMAIN=mcp.localhost');fs.writeFileSync('nous.env',t)"
-          node scripts/selfhost-keys.mjs nous.env
-          node -e "const t=require('fs').readFileSync('nous.env','utf8');for(const k of ['POSTGRES_PASSWORD','SUPABASE_JWT_SECRET','SUPABASE_ANON_KEY','ENCRYPTION_KEY','WORKER_SECRET','SELFHOST_SETUP_TOKEN']){if(!new RegExp('^'+k+'=.+','m').test(t)){console.error('missing '+k);process.exit(1)}}if(t.includes('\r')){console.error('CRLF in nous.env');process.exit(1)}console.log('nous.env ok')"
+          node -e "const fs=require('fs');let t=fs.readFileSync('root.env.example','utf8');t=t.replace(/^APP_DOMAIN=.*$/m,'APP_DOMAIN=localhost').replace(/^API_DOMAIN=.*$/m,'API_DOMAIN=api.localhost').replace(/^MCP_DOMAIN=.*$/m,'MCP_DOMAIN=mcp.localhost');fs.writeFileSync('root.env',t)"
+          node scripts/selfhost-keys.mjs root.env
+          node -e "const t=require('fs').readFileSync('root.env','utf8');for(const k of ['POSTGRES_PASSWORD','SUPABASE_JWT_SECRET','SUPABASE_ANON_KEY','ENCRYPTION_KEY','WORKER_SECRET','SELFHOST_SETUP_TOKEN']){if(!new RegExp('^'+k+'=.+','m').test(t)){console.error('missing '+k);process.exit(1)}}if(t.includes('\r')){console.error('CRLF in root.env');process.exit(1)}console.log('root.env ok')"
 
       - name: Keys script tests
         run: node --test apps/api/tests/selfhostKeys.test.mjs
@@ -136,17 +136,17 @@ jobs:
         shell: bash
         run: |
           bash -n update.sh
-          sed -i.bak '/^WORKER_SECRET=/d' nous.env && rm -f nous.env.bak
+          sed -i.bak '/^WORKER_SECRET=/d' root.env && rm -f root.env.bak
           awk '/^# Installs set up before WORKER_SECRET/,/^fi$/' update.sh > ws-step.sh
           bash ws-step.sh && bash ws-step.sh
-          test "$(grep -cE '^WORKER_SECRET=[0-9a-f]{64}$' nous.env)" = 1
+          test "$(grep -cE '^WORKER_SECRET=[0-9a-f]{64}$' root.env)" = 1
 
-      - name: Compose reads the files with this nous.env
+      - name: Compose reads the files with this root.env
         if: runner.os != 'macOS'
         shell: bash
         run: |
           if ! docker compose version >/dev/null 2>&1; then echo "no docker compose on this runner"; exit 0; fi
-          docker compose --env-file nous.env config --quiet
+          docker compose --env-file root.env config --quiet
 
       # Windows resolves only "localhost" itself; docs/self-host-bundled.md has Windows operators
       # add the subdomains to the hosts file, so do the same here (GET-1015).

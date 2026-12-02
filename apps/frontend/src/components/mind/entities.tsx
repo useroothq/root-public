@@ -41,6 +41,8 @@ export interface ContactInfo {
   /** Marked personal/network — a friend or connection, not a deal. Stays in the
    *  graph and the list; excluded from pipeline/deal logic. */
   isPersonal: boolean;
+  isShared: boolean;
+  inCrm: boolean;
   /** A CRM is connected and this person has no CRM record linked (GET-788): a meeting note-taker
    *  created them. False when linked, and when there is no CRM to be linked to. */
   notInCrm: boolean;
@@ -235,11 +237,11 @@ export function ActivityIcon({ source, type }: { source: string | null; type: st
   );
   // Dogfood checks first — `welcome_email_sent` contains "email", so the generic
   // email-icon check below would otherwise win and we'd render the Gmail logo.
-  // `nous-mark.svg` is the brand mark; pinning a versioned filename also forces
+  // `root-mark.svg` is the brand mark; pinning a versioned filename also forces
   // a fresh download when the underlying svg gets updated.
   // PostHog first (GET-751): its signup is the customer's own product, not ours.
   if (s === "posthog"         || t.includes("product_used"))      return logo("/provider-logos/posthog.svg");
-  if (t.includes("signed_up") || t.includes("welcome_email"))     return logo("/provider-logos/nous-mark.svg");
+  if (t.includes("signed_up") || t.includes("welcome_email"))     return logo("/provider-logos/root-mark.svg");
   if (s === "stripe"          || t.includes("subscription"))      return logo("/provider-logos/stripe.svg");
   // Outbound-tool sources own their events before the generic email/linkedin
   // checks below — otherwise a cold-email reply (source=instantly, type=email_received)
@@ -249,6 +251,7 @@ export function ActivityIcon({ source, type }: { source: string | null; type: st
   if (s === "emailbison")                                         return logo("/provider-logos/emailbison.png");
   if (s === "lemlist")                                            return logo("/provider-logos/lemlist.svg");
   if (s === "heyreach")                                           return logo("/provider-logos/heyreach.png");
+  if (s === "whatsapp"        || t.includes("whatsapp"))          return logo("/provider-logos/whatsapp.svg");
   if (s === "linkedin"        || t.includes("linkedin"))          return <img src="/provider-logos/linkedin.png" alt="" className="w-3.5 h-3.5 rounded-sm object-contain flex-shrink-0" />;
   if (s === "gmail"           || s === "email" || s === "smtp" || t.includes("email")) return logo("/provider-logos/gmail.svg");
   if (s === "google_calendar" || s === "google-calendar"       || t.includes("calendar")) return logo("/provider-logos/google-calendar.svg");
@@ -256,6 +259,7 @@ export function ActivityIcon({ source, type }: { source: string | null; type: st
   if (s === "hubspot"         || t.includes("hubspot"))           return logo("/provider-logos/hubspot.svg");
   if (s === "fireflies"       || t.includes("fireflies"))         return logo("/provider-logos/fireflies.svg");
   if (s === "granola"         || t.includes("granola"))           return logo("/provider-logos/granola.svg");
+  if (s === "wispr"           || t.includes("wispr"))             return logo("/provider-logos/wispr.png");
   if (s === "fellow"          || t.includes("fellow"))            return logo("/provider-logos/fellow.png");
   if (s === "ringcentral"     || t.includes("ringcentral"))       return logo("/provider-logos/ringcentral.svg");
   if (s === "fathom"          || t.includes("fathom"))            return logo("/provider-logos/fathom.svg");
@@ -284,6 +288,7 @@ const LOGO_FALLBACK: Record<string, string> = {
   "google-calendar": "/provider-logos/google-calendar.svg",
   salesforce: "/provider-logos/salesforce.svg",
   linkedin: "/provider-logos/linkedin.png",
+  whatsapp: "/provider-logos/whatsapp.svg",
   hubspot: "/provider-logos/hubspot.svg",
   pipedrive: "/provider-logos/pipedrive.svg",
   attio: "/provider-logos/attio.svg",
@@ -296,6 +301,7 @@ const LOGO_FALLBACK: Record<string, string> = {
   fireflies: "/provider-logos/fireflies.svg",
   fathom: "/provider-logos/fathom.svg",
   granola: "/provider-logos/granola.svg",
+  wispr: "/provider-logos/wispr.png",
   fellow: "/provider-logos/fellow.png",
   ringcentral: "/provider-logos/ringcentral.svg",
   posthog: "/provider-logos/posthog.svg",
@@ -310,11 +316,13 @@ const LOGO_FALLBACK: Record<string, string> = {
 };
 
 // Logos whose marks are predominantly black/dark — they need a light tile.
-const DARK_LOGOS = new Set(["apollo", "cal_com", "calcom", "cal.com", "notion", "linear", "anthropic"]);
+const DARK_LOGOS = new Set(["apollo", "cal_com", "calcom", "cal.com", "notion", "anthropic"]);
+// Our own file wins over the catalogue's logo_url, where that one doesn't load.
+const LOGO_OVERRIDE: Record<string, string> = { linear: "/provider-logos/linear.svg" };
 
 export function IntegrationLogo({ url, name, size=28 }: { url?: string; name: string; size?: number }) {
   const key = name.toLowerCase().replace(/[^a-z0-9._]/g, "");
-  const src = url || LOGO_FALLBACK[key] || LOGO_FALLBACK[key.split(".")[0]];
+  const src = LOGO_OVERRIDE[key] || url || LOGO_FALLBACK[key] || LOGO_FALLBACK[key.split(".")[0]];
   const isDark = DARK_LOGOS.has(key) || DARK_LOGOS.has(key.split(".")[0]);
   if (src) {
     if (isDark) {
@@ -344,7 +352,7 @@ export function IntegrationLogo({ url, name, size=28 }: { url?: string; name: st
 // (a Fireflies transcript, a Fathom recap) shows that provider's logo; anything
 // the user or an agent wrote (briefs, hand notes) falls back to the file icon.
 
-const PLAIN_DOC_SOURCES = new Set(["", "agent", "manual", "user", "nous", "system", "signal_extraction"]);
+const PLAIN_DOC_SOURCES = new Set(["", "agent", "manual", "user", "root", "system", "signal_extraction"]);
 
 export function DocIcon({ source }: { source?: string | null }) {
   const key = (source || "").toLowerCase().replace(/[^a-z0-9._]/g, "");
@@ -392,6 +400,8 @@ export function mapContact(c: any): ContactInfo {
     createdAt: c.created_at ?? null,
     isInternal: c.is_internal === true,
     isPersonal: c.is_personal === true,
+    isShared: c.is_shared === true,
+    inCrm: c.in_crm === true,
     notInCrm: c.in_crm === false,
     productUser: c.product_user === true,
     ownerUserId: c.owner_user_id ?? null,

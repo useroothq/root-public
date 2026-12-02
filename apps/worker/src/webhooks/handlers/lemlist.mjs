@@ -24,7 +24,7 @@
 // specific events we already handle, so we skip those too.
 
 import crypto from 'crypto';
-import { getSupabaseClient, upsertCampaignMessage, replySignalToSentiment } from '@nous/core';
+import { getSupabaseClient, upsertCampaignMessage, replySignalToSentiment } from '@useroothq/core';
 import { decrypt } from '../../utils/encryption.mjs';
 import { logActivity } from '../../utils/activity.mjs';
 import { resolveContact } from '../../utils/resolveContact.mjs';

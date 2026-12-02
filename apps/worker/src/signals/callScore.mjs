@@ -16,12 +16,13 @@
 
 import {
   writesTasks, getCoachingRubric, buildCallScorePrompt, buildCallTypePrompt, parseCallType, callTypeAgainstRoom, parseCallScoreJson, isGradedCallType, buildHealthReadPrompt, parseHealthReadJson, buildCommitmentsPrompt, parseCommitmentsJson, writeHealthPage, healthSignalsToSave, HEALTH_SIGNAL, saveNote, recordObservation, resolveDuePhrase, dueDateAgreeingWith, getWorkspaceTimezone, enqueueGithubDispatches, callScoreFromStored, saveDocument, talkShareFromTranscript, sidesOfCall, resolveCallTarget, storeCallReview, emptyTaskProvenance, provenanceFromModel, matchPersonByName, dealForTask, companyOfContact, isAutoNotification, AUTO_NOTIFICATION_REASON, notACommitment, previousMeetingTasks, carriedOver, retirePreviousMeetingTasks, retireMeetingNotes, repeatsFiledTask, emitEvent, runCallEndedAutomations, advanceStageForCall,
-  isSyncOnly,
-} from '@nous/core';
+  isSyncOnly, isSellingCall,
+} from '@useroothq/core';
 import { createMessage, pipelineModel } from '../lib/llm.mjs';
 import { spokenByOurSide } from '../noema/grounding.mjs';
 import { meterLLM } from '../utils/meterLLM.mjs';
 import { logSysEvent } from '../utils/systemLog.mjs';
+import { engineV2Live } from './engineV2Live.mjs';
 
 /** `a@b.co` → `b.co`. Empty for anything that is not an address. */
 const emailDomain = (email) => String(email ?? '').toLowerCase().split('@')[1]?.trim() || '';
@@ -69,7 +70,7 @@ async function runScoreModel(prompt, supabase, workspaceId, accept = usableRevie
 }
 
 // Who is on the call, the second-recording merge, the scorecard write and the Call page live in
-// @nous/core (callReviewStore.ts): the revenue plugin's reviews land through the same path (GET-260).
+// @useroothq/core (callReviewStore.ts): the revenue plugin's reviews land through the same path (GET-260).
 
 /**
  * Review one call: score it, store the scorecard, and file the call page in Pages (GET-236).
@@ -125,8 +126,21 @@ export function callPlan(callType, { skipCoaching = false } = {}) {
  * previous read retired (GET-400, 410). One function for the health read, the commitments-only
  * read on every other call type (GET-418), and the backfill's --commitments-only mode (GET-420).
  */
+/** The ref a call's tasks carry: `source://wispr/abc`, the pointer every other row uses (GET-1268). Pure. */
+export const meetingTaskRef = (source, meetingId) => (source && meetingId != null ? `source://${source}/${meetingId}` : null);
+
+/**
+ * Does the call scorer file a call's tasks? Not while engine v2 reads calls (GET-1268): v2 files them
+ * as it reads, and two writers on one call filed every commitment twice. The scorer still scores.
+ */
+export const scorerFilesTasks = (v2Live = engineV2Live()) => !v2Live;
+
 export async function fileMeetingCommitments(ctx, commitmentsToFile) {
   const { supabase, workspaceId, meetingId, source, title, sourceUrl, at, contacts, recorder, account, primary } = ctx;
+  if (!scorerFilesTasks(ctx.v2Live)) {
+    if ((commitmentsToFile ?? []).length) console.log(`[call-tasks] ${source} ${meetingId}: engine v2 files this call's tasks, skipping ${commitmentsToFile.length}`);
+    return 0;
+  }
   // Tasks only from a call in the last 30 days (GET-514); an older call still gives its claims.
   if (!writesTasks(at)) return 0;
   const subjectEntityId = account || primary;
@@ -254,6 +268,7 @@ export async function fileMeetingCommitments(ctx, commitmentsToFile) {
       due_at:      dueDateAgreeingWith(resolveDuePhrase(c.due, new Date(at), timeZone), c.text),
       source_type: 'meeting',
       source_id:   String(meetingId),
+      source_ref:  meetingTaskRef(source, meetingId),
       quote:       c.quote || null,
       // Carried over from the last read: a closed task stays closed, a reopen keeps its line.
       ...carriedOver(previous, entityId, `action_item.meeting_${meetingId}_${i}`, c.text),
@@ -312,6 +327,13 @@ export async function scoreCall({
   if (isSyncOnly()) return null;   // scored by the backfill that replays it (GET-1087)
   try {
     if (!transcript || transcript.length < 200) return null; // too thin to score honestly
+    // Who the call was with decides whether it is coached (GET-1147): a friend, an investor or a
+    // candidate is never graded as a sale, and no after-call draft goes out. A call read before
+    // routing existed has no verdict and is scored as before.
+    if (!(await isSellingCall(supabase, workspaceId, sourceRef).catch(() => true))) {
+      console.log(`[call-score] ${sourceRef}: not a sales call by its route, not scored`);
+      return null;
+    }
     const at = occurredAt || new Date().toISOString();
 
     // Who is on the call, on which side (when the handler passed the resolved contacts).

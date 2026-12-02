@@ -3,9 +3,14 @@
 //
 // A file is a row in workspace_living_files (key, enabled, file_id, doc) pointing at its
 // workspace_context_files row, whose body is the markdown people see. `doc` is the structure
-// OpenNous last wrote: sections with stable block ids (api cloud lib/livingDoc.mjs). When someone
+// Root last wrote: sections with stable block ids (api cloud lib/livingDoc.mjs). When someone
 // edited the body by hand since, the body wins, read the same way, with the stored ids kept for the
 // blocks whose text is unchanged.
+//
+// The objection handbook is the GTM Brain's Objections section (GET-1409; the Objection playbook page,
+// GET-1384, or the old file only while the brain has none, read only), not a living file any more. Before GET-1409 its
+// sections were read from the page (series page:objection-playbook), seeded once from the old file when a
+// workspace has that and no page yet. Its points keep the `objections:` prefix.
 //
 // For an account, the sections are picked by what is open on it: its unresolved objections and the
 // competitors named on it (by their canonical market-entity names when they have one). Win/loss is
@@ -13,6 +18,7 @@
 // (which signals predict a win) comes last.
 import { registerIntelligenceSource } from '../intelligenceContext.mjs';
 import { learnedBlockOf } from './library.mjs';
+import { objectionAnswers } from '../services/objections.mjs';
 
 // The order a reader sees them in, and what each file is for.
 const FILES = [
@@ -100,6 +106,17 @@ export function renderSection(key, title, s, room) {
   return blocks.length ? { text: lines.join('\n\n'), blocks } : null;
 }
 
+/**
+ * The Objection playbook page's sections in the reader's shape: a heading per page section, a block
+ * per paragraph, each block's id its content hash. Pure.
+ */
+export function playbookSections(page) {
+  return (page?.sections ?? []).map(s => ({
+    id: slug(s.label ?? ''), heading: String(s.label ?? '').trim(),
+    blocks: String(s.body ?? '').split(/\n{2,}/).map(t => t.trim()).filter(Boolean).map(t => ({ id: `h${hash(t)}`, text: t })),
+  })).filter(s => s.heading && s.blocks.length);
+}
+
 /** What is open on the account: words per open objection, per competitor named on it. */
 async function openOnAccount(sb, ws, companyId) {
   const { data: rels } = await sb.from('relationships').select('from_entity_id').eq('workspace_id', ws)
@@ -131,9 +148,13 @@ async function openOnAccount(sb, ws, companyId) {
 
 /** The registered source: see intelligenceFor in ../intelligenceContext.mjs. */
 export async function readIntelligence(sb, ws, { companyId = null, purpose = 'brief', budget = 3500 } = {}) {
-  const { data: rows, error } = await sb.from('workspace_living_files').select('key, enabled, file_id, doc').eq('workspace_id', ws).eq('enabled', true);
-  if (error) { if (missing(error)) return null; throw error; }
-  const byKey = new Map((rows ?? []).filter(r => r.file_id).map(r => [r.key, r]));
+  const { data: found, error } = await sb.from('workspace_living_files').select('key, enabled, file_id, doc').eq('workspace_id', ws).eq('enabled', true);
+  if (error && !missing(error)) throw error;
+  const rows = error ? [] : found;
+  // The old objection file is never read (GET-1384); the page is.
+  const byKey = new Map((rows ?? []).filter(r => r.file_id && r.key !== 'objections').map(r => [r.key, r]));
+  // The GTM Brain's Objections first (GET-1409): the one source. The old page only when the brain has none, read only.
+  const playbook = await objectionAnswers(sb, ws).catch(() => null);
   const fileIds = [...byKey.values()].map(r => r.file_id);
   const { data: files } = fileIds.length
     ? await sb.from('workspace_context_files').select('id, body').eq('workspace_id', ws).in('id', fileIds)
@@ -146,8 +167,9 @@ export async function readIntelligence(sb, ws, { companyId = null, purpose = 'br
   let room = budget;
   for (const f of FILES) {
     const row = byKey.get(f.key);
-    if (!row || room < 200) continue;
-    const sections = sectionsOf(row.doc, bodyOf.get(row.file_id));
+    const fromPage = f.key === 'objections';
+    if ((fromPage ? !playbook : !row) || room < 200) continue;
+    const sections = fromPage ? playbookSections(playbook) : sectionsOf(row.doc, bodyOf.get(row.file_id));
     // For an account: the objection and competitor sections it bears on; nothing open, nothing
     // picked. Without an account, or for Win/loss: the file from the top.
     const picked = open && f.pick !== 'top' ? pickSections(sections, open[f.pick]) : sections.filter(s => s.heading);

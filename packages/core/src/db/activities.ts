@@ -4,7 +4,7 @@ import {
   buildPersonSnapshot, buildInteractionPayload,
 } from './triggers.js';
 import { ownerScoped, NO_CONTENT_VIEWER, type ReadContext } from './readContext.js';
-import { isPrivateMessageType, applyMessagePrivacyToActivities, loadMessageViewer, TEAM_VIEWER } from '../privacy/messagePrivacy.mjs';
+import { isPrivateMessageType, applyMessagePrivacyToActivities, loadMessageViewer, TEAM_VIEWER, redactMeetingRowsForViewer } from '../privacy/messagePrivacy.mjs';
 import { recordObservation, deriveSourceRef, hashRaw } from './observations.js';
 import { EVIDENCE_SNAPSHOT_TYPES } from '../services/engagement.mjs';
 
@@ -50,7 +50,7 @@ export interface LogActivityParams {
 // ── activity → downstream hooks (context-graph decouple #1) ──────────────────────────────────
 // The substrate records the event; WHAT happens next (advance a pipeline stage, resolve an
 // outcome) is PRODUCT-specific and registered as a hook. The open context graph is stage-agnostic:
-// it imposes no ladder. Nous registers its funnel via registerActivityHook (see db/pipelineStage.ts)
+// it imposes no ladder. Root registers its funnel via registerActivityHook (see db/pipelineStage.ts)
 // at api + worker boot. The substrate never imports the product; it just invokes the hooks.
 
 // Won/churn type sets stay here (substrate): they feed the customer-lifecycle axis (auto-reconcile),
@@ -168,7 +168,7 @@ export async function logActivity(
   }
 
   // Run registered product hooks (pipeline-stage advance, outcome resolution, …). The substrate
-  // is stage-agnostic; Nous registers its funnel via registerActivityHook at boot. If nothing is
+  // is stage-agnostic; Root registers its funnel via registerActivityHook at boot. If nothing is
   // registered, activities still record — stages just won't move (warn once so a missed boot
   // registration is loud, never silent).
   if (activityHooks.length === 0 && contactId && !skipStageAdvance && !warnedNoHook) {
@@ -342,7 +342,7 @@ export async function listActivities(
 ): Promise<ActivityRow[]> {
   let q = supabase
     .from('observations')
-    .select('id, workspace_id, entity_id, property, value, source, observed_at, ingested_at, raw, owner_user_id');
+    .select('id, workspace_id, entity_id, property, value, source, observed_at, ingested_at, raw, owner_user_id, external_id');
 
   if (opts.types?.length) {
     q = q.in('property', opts.types.map(t => `interaction.${t}`));
@@ -377,8 +377,24 @@ export async function listActivities(
     }
     const viewer = await loadMessageViewer(supabase, ctx.workspaceId || opts.workspaceId || '', viewerUserId);
     rows = applyMessagePrivacyToActivities(rows, viewer) as ActivityRow[];
+    // A meeting's summary is what was said: it follows the call (GET-1269).
+    rows = await redactMeetingActivities(supabase, ctx.workspaceId || opts.workspaceId || '', rows, data ?? [], viewer);
   }
   return rows;
+}
+
+/** Meeting rows on the activity feed, with what was said taken out where the viewer may not read the call. */
+async function redactMeetingActivities(
+  supabase: SupabaseClient, workspaceId: string, rows: ActivityRow[], source: unknown[], viewer: unknown,
+): Promise<ActivityRow[]> {
+  if (!rows.some(r => r.activity_type === 'meeting_held')) return rows;
+  const external = new Map((source as { id: string; external_id?: string | null }[]).map(o => [o.id, o.external_id ?? null]));
+  const shaped = rows.map(r => (r.activity_type === 'meeting_held'
+    ? { id: r.id, property: 'interaction.meeting_held', source: r.source, external_id: external.get(r.id) ?? null, owner_user_id: r.owner_user_id,
+        entity_id: r.contact_id, raw: r.raw_data, value: { description: r.description, summary: r.summary } }
+    : { id: r.id, property: null }));
+  const judged = await redactMeetingRowsForViewer(supabase, workspaceId, shaped, viewer) as { redacted?: boolean; raw?: unknown }[];
+  return rows.map((r, i) => (judged[i]?.redacted ? { ...r, summary: null, raw_data: judged[i].raw ?? null, redacted: true } : r));
 }
 
 /** Count activities for an entity (or set) — `{ count: number }` for head() compat. */
@@ -531,7 +547,7 @@ type CrmPushHandler = (evt: {
   rawData?: Record<string, unknown> | null;
   /** The activity's source connector, so the push layer can skip the CRM it came from. */
   source?: string;
-  /** Nous deal entity ids this activity was about (a human's answer, or a mirrored
+  /** Root deal entity ids this activity was about (a human's answer, or a mirrored
    *  association). The push layer associates the engagement to these deals in the CRM. */
   dealIds?: string[];
 }) => Promise<void> | void;

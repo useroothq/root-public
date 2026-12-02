@@ -5,7 +5,7 @@
 // lost deals contribute nothing, and an unrecognised stage is treated as closed rather than
 // open because inflating a forecast is worse than understating it.
 //
-// Run: pnpm --filter @nous/core build && node --test packages/core/test/dealRollup.test.mjs
+// Run: pnpm --filter @useroothq/core build && node --test packages/core/test/dealRollup.test.mjs
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -117,9 +117,10 @@ test('no deals rolls up to nulls', () => {
 
 test('mixed currencies are FLAGGED, never summed', () => {
   // We hold no FX rates. Adding dollars to euros would produce a confident wrong number,
-  // so the caller is told to leave the amount unset instead.
+  // so the caller is told to leave the amount unset instead. ('$' alone is the fetchers'
+  // placeholder for "no currency given", so a real dollar deal is spelled USD here.)
   const r = rollupDeals([
-    { value: 50000, currency: '$', stage: 'discovery' },
+    { value: 50000, currency: 'USD', stage: 'discovery' },
     { value: 30000, currency: '€', stage: 'discovery' },
   ]);
   assert.equal(r.mixedCurrency, true);

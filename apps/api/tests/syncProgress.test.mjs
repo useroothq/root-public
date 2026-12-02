@@ -101,3 +101,14 @@ test('syncProgressByConnection: an error or a slow read is all-null, never a thr
   assert.equal(slow.get('c-gmail'), null);
   assert.ok(Date.now() - t0 < 1000);
 });
+
+test('a sync from connecting one tool shows on that tool and no other', () => {
+  const j = job({ reason: 'connect:fireflies', contacts: contacts({ gmail: [lane('pending')], fireflies: [lane('pending'), lane('done')] }) });
+  assert.equal(progressForConnection(gmail, [j], NOW), null);
+  assert.equal(progressForConnection(fireflies, [j], NOW).percent, 50);
+});
+
+test('connecting a CRM rereads the other sources, so they do show', () => {
+  const j = job({ reason: 'connect:hubspot', contacts: contacts({ gmail: [lane('pending'), lane('done')] }) });
+  assert.equal(progressForConnection(gmail, [j], NOW).percent, 50);
+});

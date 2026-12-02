@@ -4,7 +4,7 @@
 // counts — on the cards or on the Personal / Shared tabs. Presentational only; Integrations.tsx owns the data and the flows.
 import * as React from "react";
 import { Link } from "react-router-dom";
-import { Plus, SlidersVertical } from "lucide-react";
+import { Copy, Plus, SlidersVertical } from "lucide-react";
 import { IntegrationLogo } from "@/components/mind/entities";
 import { Button } from "@/components/ui/button";
 import {
@@ -46,17 +46,24 @@ const chipClass: Record<SourceStatus["kind"], string> = {
   live: "bg-[hsl(var(--positive)/0.1)] text-positive",
   syncing: "bg-muted text-ink-2",
   warn: "bg-[hsl(var(--warning-dot)/0.14)] text-warning",
+  idle: "bg-muted text-muted-foreground",
 };
 const dotClass: Record<SourceStatus["kind"], string> = {
   live: "bg-positive",
   syncing: "bg-brand",
   warn: "bg-warning-dot",
+  idle: "bg-muted-foreground/50",
 };
 
-export function SourceCard({ logoUrl, name, account, status, synced, actions, manageHint, progress, children }: {
+export function SourceCard({ logoUrl, logo, name, account, status, synced, actions, manageHint, progress, backfill, onBackfill, children }: {
   logoUrl?: string; name: string; account: string; status: SourceStatus; synced: string;
+  /** A tile of its own in place of the provider logo (a built-in like the Meeting bot). */
+  logo?: React.ReactNode;
   /** A running sync's progress: a thin bar under the account line while the chip says Syncing (in the gap, so the card keeps its height). */
   progress?: SyncProgress | null;
+  /** The foot's backfill line. With `onBackfill` it is a button: something is left to read. */
+  backfill?: string | null;
+  onBackfill?: () => void;
   /** The manage menu. Empty: the button shows disabled with `manageHint` as its tooltip. */
   actions: (ManageAction | "separator" | { note: string })[];
   manageHint?: string;
@@ -67,7 +74,7 @@ export function SourceCard({ logoUrl, name, account, status, synced, actions, ma
   return (
     <article className="flex min-w-0 flex-col gap-3 rounded-xl border border-hairline bg-card pb-2.5 pl-4 pr-3 pt-3.5 shadow-[0_1px_2px_rgba(20,20,18,0.03)]">
       <div className="flex items-start gap-[11px]">
-        <IntegrationLogo url={logoUrl} name={name} size={32} />
+        {logo ?? <IntegrationLogo url={logoUrl} name={name} size={32} />}
         <div className="relative flex min-w-0 flex-1 flex-col leading-[1.3]">
           <span className="truncate text-[13px] font-medium text-foreground">{name}</span>
           <span className="truncate text-[12px] text-muted-foreground">{account}</span>
@@ -86,6 +93,11 @@ export function SourceCard({ logoUrl, name, account, status, synced, actions, ma
       {children}
       <div className="flex items-center gap-2 border-t border-hairline pt-2 text-[12px] text-muted-foreground">
         <span className="truncate">{synced}</span>
+        {backfill && (onBackfill
+          ? <button type="button" onClick={onBackfill} title="Copy the command" className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap font-medium text-foreground underline decoration-border underline-offset-2 transition-colors duration-fast hover:decoration-foreground">
+              <Copy className="size-3" strokeWidth={1.8} />{backfill}
+            </button>
+          : <span className="shrink-0 whitespace-nowrap">· {backfill}</span>)}
         <span className="flex-1" />
         {canManage ? (
           <DropdownMenu modal={false}>
@@ -119,18 +131,19 @@ export function SourceCard({ logoUrl, name, account, status, synced, actions, ma
   );
 }
 
-/** The dashed card that ends every grid. */
-export function AddSourceCard({ onClick }: { onClick: () => void }) {
-  return (
-    <button type="button" onClick={onClick}
-      className="flex min-h-[110px] flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border bg-card/60 text-[13px] font-medium text-ink-2 transition-colors duration-fast hover:bg-hover hover:text-foreground">
+/** The dashed card that ends every grid. Forwards its ref so a popover can open from it (Webhooks). */
+export const AddSourceCard = React.forwardRef<HTMLButtonElement, React.ButtonHTMLAttributes<HTMLButtonElement> & { label?: string }>(
+  ({ label = "Add integration", className, ...props }, ref) => (
+    <button ref={ref} type="button" {...props}
+      className={cn("flex min-h-[110px] flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border bg-card/60 text-[13px] font-medium text-ink-2 transition-colors duration-fast hover:bg-hover hover:text-foreground disabled:opacity-50", className)}>
       <span className="inline-flex size-8 items-center justify-center rounded-[9px] bg-muted">
         <Plus className="size-[15px]" strokeWidth={1.7} />
       </span>
-      Add integration
+      {label}
     </button>
-  );
-}
+  ),
+);
+AddSourceCard.displayName = "AddSourceCard";
 
 export function SourceGrid({ children }: { children: React.ReactNode }) {
   return <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-3">{children}</div>;

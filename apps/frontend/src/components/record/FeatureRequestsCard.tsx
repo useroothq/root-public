@@ -3,6 +3,7 @@
 // they want from us. A quote from a private message comes without its words (GET-985).
 import { ListCard, ListHeader } from "@/components/ui/list";
 import { when } from "@/lib/format";
+import { useT, t as tr } from "@/i18n";
 
 export type FeatureRequest = {
   id: string; what: string | null; content: string; use_case: string | null; quote: string | null;
@@ -10,13 +11,17 @@ export type FeatureRequest = {
 };
 
 const SOURCE: Record<string, string> = { slack: "Slack", gmail: "Email", email: "Email", outlook: "Email", linkedin: "LinkedIn" };
-const sourceLabel = (s: string | null) => (s ? SOURCE[s.toLowerCase()] ?? (/meet|call|fireflies|granola|gong|zoom|fathom/i.test(s) ? "Call" : null) : null);
+const sourceLabel = (s: string | null) => {
+  const out = s ? SOURCE[s.toLowerCase()] ?? (/meet|call|fireflies|granola|wispr|gong|zoom|fathom/i.test(s) ? "Call" : null) : null;
+  return out === "Email" ? tr("recordPage.tasks.email") : out === "Call" ? tr("recordPage.activity.call") : out;
+};
 
 export function FeatureRequestsCard({ requests }: { requests?: FeatureRequest[] | null }) {
+  const t = useT();
   if (!requests?.length) return null;
   return (
     <ListCard className="min-w-0">
-      <ListHeader title="Feature requests" count={requests.length} />
+      <ListHeader title={t("recordPage.overview.featureRequests")} count={requests.length} />
       <div className="divide-y divide-hairline">
         {requests.map((r) => {
           const meta = [r.speaker, sourceLabel(r.source_system), r.occurred_at ? when(r.occurred_at) : null].filter(Boolean).join(" · ");

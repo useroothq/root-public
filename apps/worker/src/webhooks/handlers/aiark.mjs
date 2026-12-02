@@ -4,7 +4,7 @@
 // emails to a webhook (it is webhook-only — there is no synchronous return).
 // The lookalike-builder skill points that webhook at:
 //   /inbound/aiark/:workspaceId/:leadListId?token=... (the token from GET /api/webhooks/urls)
-// so we know which Nous lead list to write into.
+// so we know which Root lead list to write into.
 //
 // We pre-inserted the leads (no email) during the people-search step, so this
 // handler's job is just to SET each lead's email. AI-Ark gives us the person's
@@ -15,7 +15,7 @@
 // The exact webhook envelope is not in AI-Ark's public docs, so extraction is
 // deliberately tolerant and the raw payload is logged on the first hits.
 
-import { getSupabaseClient } from '@nous/core';
+import { getSupabaseClient } from '@useroothq/core';
 import { enqueueForRetry } from '../../utils/webhookInbox.mjs';
 import { logSysEvent } from '../../utils/systemLog.mjs';
 

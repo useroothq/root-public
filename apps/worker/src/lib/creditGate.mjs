@@ -25,7 +25,8 @@
 //     Failing open means not stopping on a billing hiccup; it does not mean forgetting a stop we
 //     already measured.
 
-import { ownModelActive } from '@nous/core';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { ownModelActive, loadReading, hostedReadAllowed, getSupabaseClient } from '@useroothq/core';
 import { apiInternalBase } from './apiInternal.mjs';
 
 const TTL_MS = 5 * 60_000;
@@ -62,6 +63,13 @@ export async function mayReadWorkspace(workspaceId, { fresh = false } = {}) {
   if (paidBackfills.has(workspaceId)) return { ...OPEN };
   // A read on the person's own plan spends none of ours (GET-1085). The plan was checked at the door.
   if (ownModelActive()) return { ...OPEN };
+  // A workspace that reads on its people's own plans (GET-1289) never reads on ours here: what this
+  // would have read is filed unread, and the person's runner reads it. Asked before credits, because
+  // own-plan reading spends no credits at all.
+  // Except a hosted read of the people with no runner (GET-1307): it holds their teammates' runners'
+  // conversations out itself, and is billed as hosted reading always was.
+  const own = hostedForTheRest.getStore() ? null : await ownPlanHolds(workspaceId, { fresh });
+  if (own) return own;
 
   const hit = cache.get(workspaceId);
   // Near a hard cap a cached yes goes stale in a few threads, so it is not served (GET-700). An
@@ -146,4 +154,76 @@ export function noteCreditsSpent(workspaceId, credits) {
 export function forgetCreditGate(workspaceId) {
   cache.delete(workspaceId);
   logged.delete(workspaceId);
+}
+
+// ── The rest of an own-plan workspace (GET-1307) ──────────────────────────────────────────────
+// Reading on your own plan is each person's: whoever connected a runner reads on their plan, and
+// everyone else reads on credits, as before. This run is that second part: inside it the own-plan
+// hold is lifted, and the reader leaves out the runner people's conversations itself.
+const hostedForTheRest = new AsyncLocalStorage();
+export function withHostedForTheRest(fn) { return hostedForTheRest.run(true, fn); }
+
+// ── Own-plan mode (GET-1289) ─────────────────────────────────────────────────────────────────
+// Read from the database directly, not through the api: billing can fail open, but this answer
+// decides whether we pay for a read the workspace said its people pay for. Cached a minute, so a
+// switch in Settings takes effect within one. A lookup that fails serves the last answer it had,
+// and only a workspace never looked up reads as hosted.
+const OWN_TTL_MS = 60_000;
+const ownCache = new Map();   // workspaceId → { at, closed: {allowed:false,…} | null }
+const ownLogged = new Map();
+
+/** The gate's answer when own-plan mode holds hosted reading shut, else null. */
+export async function ownPlanHolds(workspaceId, { fresh = false, supabase = null, now = Date.now } = {}) {
+  // A process with no database (a script, a test) has no setting to read: it reads as before.
+  if (!supabase && !(process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY)) return null;
+  const hit = ownCache.get(workspaceId);
+  if (hit && !fresh && now() - hit.at < OWN_TTL_MS) return hit.closed;
+  let closed = hit?.closed ?? null;
+  try {
+    const { reading, lastSeenAt } = await loadReading(supabase ?? getSupabaseClient(), workspaceId);
+    const a = hostedReadAllowed(reading, lastSeenAt, now());
+    closed = a.allowed ? null : { allowed: false, reason: a.reason, hardCap: false, untilStop: null };
+    if ((ownLogged.get(workspaceId) ?? null) !== (closed?.reason ?? a.reason ?? null)) {
+      if (closed) console.log(`[CREDIT-GATE] ws=${workspaceId} reads on its people's own plans: hosted reading off`);
+      else if (a.reason === 'fallback') console.log(`[CREDIT-GATE] ws=${workspaceId} own plan: every runner away, reading on credits (fallback)`);
+      ownLogged.set(workspaceId, closed?.reason ?? a.reason ?? null);
+    }
+  } catch (err) {
+    console.warn('[CREDIT-GATE] reading mode lookup failed, keeping the last answer:', err?.message || err);
+  }
+  ownCache.set(workspaceId, { at: now(), closed });
+  return closed;
+}
+
+/** Tests only. */
+export function _resetOwnPlanCache() { ownCache.clear(); ownLogged.clear(); }
+
+// ── Data credits (GET-1446) ───────────────────────────────────────────────────────────────────
+// Signals on tracked accounts spend data credits. With none left, monitors file nothing on an
+// account. The same rules as reading: asked of the api, cached five minutes, fails open.
+const dataCache = new Map();
+export async function mayUseDataCredits(workspaceId, { fresh = false } = {}) {
+  if (!workspaceId) return { ...OPEN };
+  const hit = dataCache.get(workspaceId);
+  if (hit && !fresh && Date.now() - hit.at < TTL_MS) return { allowed: hit.allowed, reason: hit.reason };
+  const secret = process.env.WORKER_INTERNAL_SECRET;
+  const apiUrl = apiInternalBase();
+  if (!secret || !apiUrl) return { ...OPEN };
+  let answer = { allowed: true, reason: null };
+  try {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
+    const r = await fetch(`${apiUrl}/internal/credits/data-allowed?workspaceId=${encodeURIComponent(workspaceId)}`, {
+      headers: { 'X-Internal-Secret': secret }, signal: ctrl.signal,
+    });
+    clearTimeout(t);
+    if (r.ok) {
+      const d = await r.json();
+      if (d && d.allowed === false) answer = { allowed: false, reason: d.reason ?? 'credits_paused' };
+    }
+  } catch (err) {
+    if (err?.name !== 'AbortError') console.warn('[CREDIT-GATE] data credit check failed, allowing:', err?.message || err);
+  }
+  dataCache.set(workspaceId, { at: Date.now(), ...answer });
+  return answer;
 }

@@ -13,11 +13,13 @@ import {
   countHygieneProposals,
   listHygieneProposals,
   updateHygieneProposalStatus,
-  syncCrmProvider,
+  syncCrmProvider, crmCursorAfterRun,
   getWorkspaceStages,
   saveWorkspaceStages,
   writePrimaryPipelineRef,
-} from '@nous/core';
+  readContextFromReq, principalFromReq, toolsFor,
+  adoptWebsiteDomain,
+} from '@useroothq/core';
 import { writeIcp } from '../../lib/icp.mjs';
 import { requireAdminKey } from '../../lib/v2Query.mjs';
 import { refuseTeamFeedToMember } from '../../lib/visibility.mjs';
@@ -26,6 +28,9 @@ import { markWorkspaceActivated } from '../../lib/onboardingState.mjs';
 import { hasLiveWebhook } from '../../lib/webhookStatus.mjs';
 import { resolveWhoami } from '../../lib/whoami.mjs';
 import { loadWhoamiSetup } from '../../lib/whoamiSetup.mjs';
+import { setupSteps } from '../../lib/setupSteps.mjs';
+import { appUrl } from '../../lib/oauth.mjs';
+import { toolsOnThisBuild } from '../../lib/cloud.mjs';
 import { requireFeature, resolveTeamAndPlan, resolveRequestTeam, hasFeature, isSelfHosted } from '../../lib/access.mjs';
 import { loadTeamUsage, usageBudget } from '../../lib/usageSummary.mjs';
 import { connectProvider } from '../../providers/connect.mjs';
@@ -37,7 +42,7 @@ import { nativeGoogleConfigured } from '../../providers/googleNative.mjs';
 
 // ── Workspace status + onboarding — the agent's setup surface ──────────────────
 //
-// Nous is built for the agent to operate, not the human to click. Two routes:
+// Root is built for the agent to operate, not the human to click. Two routes:
 //
 //   GET  /v2/workspace/status      — the "one main call". Returns the whole
 //                                    state of the workspace in one shot: is it
@@ -78,7 +83,7 @@ workspaceStatusV2Router.get('/status', async (req, res) => {
             .maybeSingle();
           return data || null;
         }),
-        safe(() => listNotes(supabase, workspaceId, {}), []),
+        safe(() => listNotes(supabase, workspaceId, {}, readContextFromReq(req)), []),
         safe(async () => {
           const { count } = await supabase
             .from('scorecard_signals')
@@ -133,7 +138,7 @@ workspaceStatusV2Router.get('/status', async (req, res) => {
     const crmSyncAvailable  = isSelfHosted() || (!!plan && hasFeature(plan.id, 'crmSync'));
     const leadListsAvailable = isSelfHosted() || (!!plan && hasFeature(plan.id, 'leadLists'));
     // CRM sync and lead lists are open on self-host (GET-576); on cloud they are plan-gated.
-    // ICP scoring is too, where the build has the learned scorer: it is Nous Cloud's model
+    // ICP scoring is too, where the build has the learned scorer: it is Root Cloud's model
     // (GET-754 slice 8), so an open-source build reports it unavailable and scores accounts
     // with the workspace's own model (POST /v2/scores). Mirrors requireFeature('icpScoring').
     const icpScoringAvailable = hasLearnedIcpScorer() && (isSelfHosted() || (!!plan && hasFeature(plan.id, 'icpScoring')));
@@ -151,10 +156,10 @@ workspaceStatusV2Router.get('/status', async (req, res) => {
     if (!workspace?.business_type) profileMissing.push('business_type');
     const onboardingDone = !!(workspace?.website && workspace?.business_type);
 
-    // ── Foundations — ICP only (2026-08-22). Nous holds the ICP and nothing else;
-    // positioning, voice, outreach and the rest are not foundations Nous tracks.
+    // ── Foundations — ICP only (2026-08-22). Root holds the ICP and nothing else;
+    // positioning, voice, outreach and the rest are not foundations Root tracks.
     // Runtime-agnostic: the slot can be mirrored from a file (source 'claude_code')
-    // or stored in Nous ('nous').
+    // or stored in Root ('root').
     const PB_KINDS = ['icp'];
     const foundationRows = await safe(async () => {
       const { data } = await supabase.from('foundations')
@@ -254,7 +259,7 @@ workspaceStatusV2Router.get('/status', async (req, res) => {
     //
     //    This step exists because the setup used to open by interrogating the user for a
     //    business type while an icp.md sat unread in their repo two directories away. The
-    //    people who install Nous are the people who write these files. Asking them to
+    //    people who install Root are the people who write these files. Asking them to
     //    describe, out loud, something they already wrote down is the fastest way to look
     //    like every other tool they've abandoned.
     //
@@ -264,13 +269,13 @@ workspaceStatusV2Router.get('/status', async (req, res) => {
       next_steps.push({
         id: 'discover_context',
         title: 'Find the context they already have — BEFORE asking them anything',
-        why: 'Most people who install Nous have already written their ICP down somewhere. That file IS the ICP. Drafting a second one next to it is worse than useless: now there are two, and they disagree.',
+        why: 'Most people who install Root have already written their ICP down somewhere. That file IS the ICP. Drafting a second one next to it is worse than useless: now there are two, and they disagree.',
         how: [
           'SCAN FIRST. Do not ask a single setup question until you have looked.',
           'WHERE: context/, .claude/, gtm/, docs/, and the repo root.',
           'WHAT: files named icp*, positioning*, pricing*, competitors*, market* — the inputs to the ICP.',
           'ALSO INSIDE: read CLAUDE.md and README.md — an ICP is often a heading in there ("## Who we sell to", "## Ideal customer") rather than a file of its own.',
-          'THEN MAP the ICP onto the ONE thing Nous keeps: icp. Positioning, voice, outreach, messaging and the rest are NOT foundations Nous tracks; do not sync them here.',
+          'THEN MAP the ICP onto the ONE thing Root keeps: icp. Positioning, voice, outreach, messaging and the rest are NOT foundations Root tracks; do not sync them here.',
           '(a) EXACT MATCH — context/icp.md exists and is real: sync it AS-IS with sync_foundation(kind, body, file_path). DO NOT REWRITE IT. It is already the thing we wanted; your job is to mirror it, not to improve it. Their repo stays the author.',
           '(b) DIFFERENT SHAPE — it lives in a CLAUDE.md heading, or docs/who-we-sell-to.md: extract it, write the canonical context/<kind>.md in THEIR repo, sync that, and TELL THEM what you moved and where from. Never silently.',
           '(c) NOTHING FOUND — say so, then go to the profile step and draft from their website.',
@@ -301,11 +306,11 @@ workspaceStatusV2Router.get('/status', async (req, res) => {
       next_steps.push({
         id: 'context_files',
         title: 'Sync the ICP & GTM context from the user\'s files (or scaffold them)',
-        why: 'The ICP scoring model is seeded from the user\'s own ICP/positioning/pricing. Keeping it in their repo means they edit it in one place and Nous learns from it — no second copy to maintain.',
+        why: 'The ICP scoring model is seeded from the user\'s own ICP/positioning/pricing. Keeping it in their repo means they edit it in one place and Root learns from it — no second copy to maintain.',
         how: 'CLAUDE CODE: first SCAN the project for existing context — folders like context/, .claude/, gtm/ and files named icp*, positioning*, pricing*, competitors*, market*. '
           + 'If found, read them and call sync_icp with each file mapped to a section (and its source_path). '
           + 'If NONE exist, SCAFFOLD a context/ folder — icp.md, positioning.md, pricing.md, market.md, competitors.md, gtm-motion.md — filled from the profile research you already did plus a short interview, then call sync_icp on them. '
-          + 'For icp.md, use the CANONICAL ICP TEMPLATE below as the exact skeleton — keep every section heading (The buyer, Who is a fit, Who is NOT a fit, Trigger signals, Anchors) and the nous:icp block, and replace each <!-- guidance --> with the workspace\'s real answers. The buyer section is not optional: it is the qualitative context the scoring model and every agent read. '
+          + 'For icp.md, use the CANONICAL ICP TEMPLATE below as the exact skeleton — keep every section heading (The buyer, Who is a fit, Who is NOT a fit, Trigger signals, Anchors) and the root:icp block, and replace each <!-- guidance --> with the workspace\'s real answers. The buyer section is not optional: it is the qualitative context the scoring model and every agent read. '
           + 'sync_icp builds the scoring model on first sync, so after this accounts start getting scored. '
           + 'OTHER CLIENTS (Codex / claude.ai, no repo): skip the files — the ICP you set in set_workspace_profile is enough to seed the model; build_icp_model from there.\n\n'
           + '--- CANONICAL ICP TEMPLATE (context/icp.md) ---\n'
@@ -313,23 +318,23 @@ workspaceStatusV2Router.get('/status', async (req, res) => {
       });
     }
 
-    // 2b. Foundation — the ICP, the one policy Nous keeps (it scores every account).
+    // 2b. Foundation — the ICP, the one policy Root keeps (it scores every account).
     // Positioning, voice, outreach etc. are company knowledge now (company repo), not
     // foundations. Only the ICP slot is checked — a half-finished setup resumes here.
     if (onboardingDone && !foundationsComplete) {
       next_steps.push({
         id: 'setup_foundations',
         title: `Set up the ICP foundation (${PB_KINDS.length - foundationsMissing.length}/${PB_KINDS.length} done — missing: ${foundationsMissing.join(', ')})`,
-        why: 'The ICP is the one policy Nous keeps — it scores every account, and every agent reads the same versioned ICP via get_foundation. Positioning, voice, outreach and the rest are NOT foundations anymore; they live in the company repo as company knowledge.',
+        why: 'The ICP is the one policy Root keeps — it scores every account, and every agent reads the same versioned ICP via get_foundation. Positioning, voice, outreach and the rest are NOT foundations anymore; they live in the company repo as company knowledge.',
         how: [
-          'FRAME IT FIRST: tell the user you are bringing in their ICP — the one rule-doc Nous holds, because it scores accounts. (Positioning, voice, messaging etc. belong in the company repo, not here — do not set them up as foundations.)',
-          'DETECT THE ENVIRONMENT: check your OWN tools. Can you read/write files? If yes, look for a context/ folder + an ICP file (icp*). No file tools (Claude Desktop / claude.ai) = store the ICP in Nous only, no files.',
+          'FRAME IT FIRST: tell the user you are bringing in their ICP — the one rule-doc Root holds, because it scores accounts. (Positioning, voice, messaging etc. belong in the company repo, not here — do not set them up as foundations.)',
+          'DETECT THE ENVIRONMENT: check your OWN tools. Can you read/write files? If yes, look for a context/ folder + an ICP file (icp*). No file tools (Claude Desktop / claude.ai) = store the ICP in Root only, no files.',
           'FOR THE ICP, pick a posture by how much content already exists:',
           '(a) CONTENT EXISTS — a real icp file, or a doc the user pastes: MIRROR it. Read it, confirm with the user ("found your ICP, bringing it in as-is, good?"), then sync_foundation(kind:"icp", body, file_path). If it looks stale/thin or conflicts with their recent deals, FLAG it — do not blindly copy.',
           '(b) INFERABLE — no doc but a website / a few customers: DRAFT the ICP from research, then CONFIRM. "I read your site, here is a draft ICP, two things to check: ..." then sync_foundation(kind:"icp").',
           '(c) BLANK — nothing to go on: INTERVIEW. Ask together: ICP (industry, size, buyer role, the trigger). Co-create, then sync_foundation(kind:"icp").',
-          'WRITE IT: file-capable runtime -> write the ICP file in that runtime\'s convention (Claude Code: context/icp.md; Codex: AGENTS.md; else a nous/ folder) AND sync_foundation with file_path. No filesystem -> sync_foundation with NO file_path (stored in Nous).',
-          'DO NOT set up positioning, voice, outreach or messaging here — those are not foundations Nous tracks.',
+          'WRITE IT: file-capable runtime -> write the ICP file in that runtime\'s convention (Claude Code: context/icp.md; Codex: AGENTS.md; else a root/ folder) AND sync_foundation with file_path. No filesystem -> sync_foundation with NO file_path (stored in Root).',
+          'DO NOT set up positioning, voice, outreach or messaging here — those are not foundations Root tracks.',
           'RULES: never silently create — always confirm the draft with the user first. When the ICP exists, you are done.',
         ].join(' '),
       });
@@ -344,7 +349,7 @@ workspaceStatusV2Router.get('/status', async (req, res) => {
         title: 'Connect email (Gmail, recommended)',
         why: 'Email is the main channel of record. Without it the account timeline stays empty.',
         how: selfHosted
-          ? `Self-hosted: Gmail and Google Calendar connect with the operator's own Google OAuth app — GOOGLE_CLIENT_ID + GOOGLE_CLIENT_SECRET in nous.env (the redirect URI defaults to https://<API_DOMAIN>/api/oauth/google/callback)${googleOauthEnv ? ' (set ✓ — the user clicks Connect with Google on the Integrations page)' : ' (NOT set — the operator creates the OAuth client, adds them + restarts first)'}. Custom SMTP/IMAP works with no env. You cannot set env vars — tell the operator.`
+          ? `Self-hosted: Gmail and Google Calendar connect with the operator's own Google OAuth app — GOOGLE_CLIENT_ID + GOOGLE_CLIENT_SECRET in root.env (the redirect URI defaults to https://<API_DOMAIN>/api/oauth/google/callback)${googleOauthEnv ? ' (set ✓ — the user clicks Connect with Google on the Integrations page)' : ' (NOT set — the operator creates the OAuth client, adds them + restarts first)'}. Custom SMTP/IMAP works with no env. You cannot set env vars — tell the operator.`
           : 'Gmail uses Google OAuth, so the user connects it on the Integrations page (you cannot do OAuth). If they are not on Google, they can add custom SMTP/IMAP there. Point them to it.',
       });
     }
@@ -352,10 +357,10 @@ workspaceStatusV2Router.get('/status', async (req, res) => {
       next_steps.push({
         id: 'connect_linkedin',
         title: 'Connect LinkedIn (recommended)',
-        why: 'LinkedIn is a core GTM channel. Nous has a native LinkedIn integration.',
+        why: 'LinkedIn is a core GTM channel. Root has a native LinkedIn integration.',
         how: selfHosted
-          ? `Self-hosted: LinkedIn runs on Unipile at the INSTANCE level — UNIPILE_API_KEY + UNIPILE_DSN in nous.env${unipileEnv ? ' (set ✓ — the user connects their account on the Integrations page)' : ' (NOT set — the operator must add these first; Unipile is a paid third-party account, then restart)'}. There is no public LinkedIn API; you cannot set env vars — tell the operator.`
-          : 'There is NO public LinkedIn API — Nous connects it natively (via Unipile) and the user configures it on the Integrations page in the app. Tell them to set it up there; you cannot connect it programmatically. (Apify / HeyReach etc. are not needed — the native one covers it.)',
+          ? `Self-hosted: LinkedIn runs on Unipile at the INSTANCE level — UNIPILE_API_KEY + UNIPILE_DSN in root.env${unipileEnv ? ' (set ✓ — the user connects their account on the Integrations page)' : ' (NOT set — the operator must add these first; Unipile is a paid third-party account, then restart)'}. There is no public LinkedIn API; you cannot set env vars — tell the operator.`
+          : 'There is NO public LinkedIn API — Root connects it natively (via Unipile) and the user configures it on the Integrations page in the app. Tell them to set it up there; you cannot connect it programmatically. (Apify / HeyReach etc. are not needed — the native one covers it.)',
       });
     }
     if (onboardingDone && !meetingConnected) {
@@ -382,8 +387,8 @@ workspaceStatusV2Router.get('/status', async (req, res) => {
       next_steps.push({
         id: 'webhooks',
         title: 'Set up webhooks for the tools you connected',
-        why: 'Several tools (Instantly, Fireflies, Calendly, …) only deliver events via webhook, so without one their data never reaches Nous.',
-        how: 'For each connected tool that pushes events, set up its webhook (set_trigger for outbound, or point the tool at the Nous inbound webhook on the Webhooks page). Especially the sequencer + note-taker.',
+        why: 'Several tools (Instantly, Fireflies, Calendly, …) only deliver events via webhook, so without one their data never reaches Root.',
+        how: 'For each connected tool that pushes events, set up its webhook (set_trigger for outbound, or point the tool at the Root inbound webhook on the Webhooks page). Especially the sequencer + note-taker.',
       });
     }
 
@@ -414,13 +419,13 @@ workspaceStatusV2Router.get('/status', async (req, res) => {
       next_steps.push({
         id: 'gtm_playbook',
         title: 'Build the ICP scoring model and sharpen it on real outcomes',
-        why: 'No ICP scoring model yet, so accounts are not scored for fit. This is what makes Nous prioritise — and it is only as good as the context behind it.',
+        why: 'No ICP scoring model yet, so accounts are not scored for fit. This is what makes Root prioritise — and it is only as good as the context behind it.',
         how: 'The GTM context comes from the user\'s files (step 2, sync_icp), which usually builds the model on first sync. If it has not, OR to make it real: '
           + '(1) CONTEXT: make sure their context files are filled and synced (sync_icp) — a one-line ICP is not enough. Do REAL research of their website (home, product, pricing, about, case studies) to fill any gaps before syncing. '
           + '(2) CONFIRM: show the user the drafted context and let them correct it BEFORE you build anything — never build silently off your own guesses. '
           + '(3) OUTCOMES (ask EARLY): get a handful of closed-WON and closed-LOST customer domains and call train_icp_model — a model trained on real outcomes beats one from a description, and the won-vs-lost contrast sharpens the ICP. '
           + '(4) BUILD: if no model exists yet, call build_icp_model. '
-          + '(5) WRITE BACK: call export_icp_model and write the learned model into the user\'s context/icp.md so their file reflects what Nous learned.',
+          + '(5) WRITE BACK: call export_icp_model and write the learned model into the user\'s context/icp.md so their file reflects what Root learned.',
       });
     }
 
@@ -431,7 +436,7 @@ workspaceStatusV2Router.get('/status', async (req, res) => {
         id: 'icp_writeback',
         title: 'Write the updated ICP model back to the file',
         why: `The scoring model has evolved since ${icpSync.synced_from} was last synced — the learned block in that file is out of date.`,
-        how: `Call export_icp_model and write the returned block into ${icpSync.synced_from} (replace the existing block between the nous:icp markers). If the user has edited that file, re-run sync_icp first to pull their changes back in.`,
+        how: `Call export_icp_model and write the returned block into ${icpSync.synced_from} (replace the existing block between the root:icp markers). If the user has edited that file, re-run sync_icp first to pull their changes back in.`,
       });
     }
 
@@ -442,7 +447,7 @@ workspaceStatusV2Router.get('/status', async (req, res) => {
       next_steps.push({
         id: 'routing_preferences',
         title: 'Set routing preferences (Claude Code, optional)',
-        why: 'So GTM questions default to Nous even when the user does not say "Nous" — instead of the agent reaching for raw CRM/HubSpot/Salesforce/Gong/Granola.',
+        why: 'So GTM questions default to Root even when the user does not say "Root" — instead of the agent reaching for raw CRM/HubSpot/Salesforce/Gong/Granola.',
         how: 'ONLY if you are Claude Code: call get_routing_preferences and write the text to the user\'s CLAUDE.md (ask: this project ./CLAUDE.md, or all projects ~/.claude/CLAUDE.md). Not applicable to Codex/other clients — skip it there.',
       });
     }
@@ -485,7 +490,7 @@ workspaceStatusV2Router.get('/status', async (req, res) => {
         icp_scoring: icpScoringAvailable,
       },
       self_hosted: selfHosted,
-      // On self-host, these channels are wired via nous.env (instance-level), not
+      // On self-host, these channels are wired via root.env (instance-level), not
       // per-workspace. true = the env vars are set; the agent guides the operator
       // to set the missing ones + restart (it cannot set env itself).
       env_integrations: selfHosted
@@ -571,8 +576,11 @@ workspaceStatusV2Router.post('/onboarding', requireAdminKey, async (req, res) =>
     }
 
     if (Object.keys(updates).length) {
+      const { data: before } = updates.website
+        ? await supabase.from('workspaces').select('website').eq('id', workspaceId).maybeSingle() : { data: null };
       const { error } = await supabase.from('workspaces').update(updates).eq('id', workspaceId);
       if (error) throw error;
+      if (updates.website) await adoptWebsiteDomain(supabase, workspaceId, updates.website, before?.website).catch(() => {});
     }
 
     // Mirror the website + ICP as memory facts (the canonical sources the
@@ -590,7 +598,7 @@ workspaceStatusV2Router.post('/onboarding', requireAdminKey, async (req, res) =>
     // — and /api/onboarding/status, which gates on the Vault, would still say the
     // workspace wasn't set up. See lib/icp.mjs.
     if (typeof icp === 'string' && icp.trim()) {
-      await safe(() => writeIcp(supabase, workspaceId, { body_md: icp.trim(), source: 'nous' }));
+      await safe(() => writeIcp(supabase, workspaceId, { body_md: icp.trim(), source: 'root' }));
     }
 
     const { data: workspace } = await supabase
@@ -800,7 +808,13 @@ workspaceStatusV2Router.get('/whoami', async (req, res) => {
       workspaceId: req.workspaceId, scope: req.viewerScope || 'admin',
       memberUserId: req.noContent ? null : req.memberUserId ?? null, usage, teamUsage,
     }), {});
-    return res.json({ ...answer, setup: { ...answer.setup, ...more }, usage });
+    // What this caller's role can use, so MCP lists only that (GET-1111).
+    // Only the tools this build serves: a self-hosted (open-source) install has no Cloud tools (GET-1716).
+    const tools = toolsOnThisBuild(toolsFor(principalFromReq(req)));
+    const setup = { ...answer.setup, ...more };
+    // Where setup stands and the one thing to do next (GET-1666). None on a workspace that is set up.
+    const next_steps = setupSteps(setup, { tools, appUrl: appUrl(), admin: (req.viewerScope || 'admin') === 'admin' });
+    return res.json({ ...answer, setup, you: { ...answer.you, tools }, usage, next_step: next_steps[0] ?? null, next_steps });
   } catch (err) {
     console.error('[GET /v2/workspace/whoami]', err);
     return res.status(500).json({ error: 'internal_error' });
@@ -886,8 +900,8 @@ workspaceStatusV2Router.post('/crm-sync', requireAdminKey, requireFeature('crmSy
       connection_id: match.id,
       provider: String(provider).toLowerCase(),
       auto_sync:       typeof autoSync       === 'boolean' ? autoSync       : (existing?.auto_sync       ?? false),
-      push_activities: typeof pushActivities === 'boolean' ? pushActivities : (existing?.push_activities ?? true),
-      create_in_crm:          typeof createInCrm         === 'boolean' ? createInCrm         : (existing?.create_in_crm          ?? true),
+      push_activities: typeof pushActivities === 'boolean' ? pushActivities : (existing?.push_activities ?? false),
+      create_in_crm:          typeof createInCrm         === 'boolean' ? createInCrm         : (existing?.create_in_crm          ?? false),
       create_trigger:         CREATE_TRIGGERS.includes(createTrig)     ? createTrig         : (existing?.create_trigger          ?? 'positive_reply_or_meeting'),
       create_require_icp_fit: typeof createRequireIcpFit === 'boolean' ? createRequireIcpFit : (existing?.create_require_icp_fit ?? true),
       create_icp_threshold:   Number.isFinite(createIcpThreshold)      ? Math.max(0, Math.min(100, Math.round(createIcpThreshold))) : (existing?.create_icp_threshold ?? 70),
@@ -933,18 +947,20 @@ workspaceStatusV2Router.post('/crm-sync-now', requireFeature('crmSync'), async (
     const since = full ? null : (cfg.last_synced_at || null);
     let result;
     try {
-      result = await syncCrmProvider(supabase, workspaceId, provider, token, since);
+      result = await syncCrmProvider(supabase, workspaceId, provider, token, since, { trigger: 'agent' });
     } catch (err) {
       return res.status(502).json({ error: 'provider_fetch_failed', message: err.message });
     }
 
-    // Advance the cursor only on a clean run, so a partial failure retries the
-    // same window next time (no missed records).
+    // Advance the cursor only on a clean run, so a partial failure retries the same window next
+    // time; a run that hit the page cap resumes from the newest record it saw (this route used to
+    // jump to "now" and skip the rest). One rule with the worker: crmCursorAfterRun.
     const patch = {
       contacts_synced: (cfg.contacts_synced || 0) + result.contacts.inserted + result.companies.inserted,
       updated_at: new Date().toISOString(),
     };
-    if (result.errors.length === 0) patch.last_synced_at = startedAt;
+    const next = crmCursorAfterRun(result, startedAt, { since });
+    if (next) patch.last_synced_at = next;
     await supabase.from('crm_sync_configs').update(patch).eq('id', cfg.id);
     // Separate write, so an un-migrated column can never reject the sync cursor above.
     await writePrimaryPipelineRef(supabase, workspaceId, provider, result.primaryPipelineRef);
@@ -974,7 +990,7 @@ workspaceStatusV2Router.get('/crm-sync', requireFeature('crmSync'), async (req, 
     const supabase = getSupabaseClient();
     const workspaceId = req.workspaceId;
 
-    // Connected CRM providers (the OAuth connect is a human step in Nous).
+    // Connected CRM providers (the OAuth connect is a human step in Root).
     const CRM_PROVIDERS = ['hubspot', 'pipedrive', 'attio', 'salesforce'];
     const { data: conns } = await supabase
       .from('workflow_provider_connections')
@@ -1109,12 +1125,12 @@ export async function recordClosedDeals(req, res) {
 workspaceStatusV2Router.post('/closed-deals', requireAdminKey, recordClosedDeals);
 
 // ── POST /v2/workspace/icp/import ─────────────────────────────────────────────
-// The file→Nous direction of the ICP symbiosis (sync_icp). The agent reads the
+// The file→Root direction of the ICP symbiosis (sync_icp). The agent reads the
 // user's EXISTING ICP/positioning files (context/icp.md, etc.) and posts each
-// section's content + the file it came from. Nous mirrors each section as a GTM
+// section's content + the file it came from. Root mirrors each section as a GTM
 // context fact (recording source_path so the write-back knows the target file),
 // then rebuilds the scoring model from the freshly synced context. Their file
-// stays the source of truth for the prose; Nous keeps a served copy + the model.
+// stays the source of truth for the prose; Root keeps a served copy + the model.
 // NOT gated on icpScoring: importing the ICP prose is the finish line of onboarding and
 // must work everywhere, including self-host. Only the LEARNED scoring model below is the
 // Cloud feature — on self-host we still record the ICP, we just skip the model.
@@ -1152,7 +1168,7 @@ workspaceStatusV2Router.post('/icp/import', requireAdminKey, async (req, res) =>
       if (name === 'ICP') {
         await safe(() => writeIcp(supabase, req.workspaceId, {
           body_md: content,
-          source: sourcePath ? 'claude_code' : 'nous',
+          source: sourcePath ? 'claude_code' : 'root',
           file_path: sourcePath,
         }));
 
@@ -1178,7 +1194,7 @@ workspaceStatusV2Router.post('/icp/import', requireAdminKey, async (req, res) =>
     }
 
     // Rebuild the model from the freshly synced context (force — the context just changed).
-    // The learned scoring model is Nous Cloud's (GET-754 slice 8): an open-source build has
+    // The learned scoring model is Root Cloud's (GET-754 slice 8): an open-source build has
     // none to rebuild, imports the context all the same, and reports model_status
     // 'not_available' (its accounts are scored by the workspace's own model, POST /v2/scores).
     const learned = await learnedIcpModel();
@@ -1218,9 +1234,9 @@ workspaceStatusV2Router.post('/icp/import', requireAdminKey, async (req, res) =>
 });
 
 // ── GET /v2/workspace/icp/model ───────────────────────────────────────────────
-// The Nous→file direction of the ICP symbiosis (export_icp_model). Returns the
+// The Root→file direction of the ICP symbiosis (export_icp_model). Returns the
 // learned scoring model (signals + lift + calibration) rendered as the fenced
-// <!-- nous:icp --> block, plus the target file path Nous recorded at import.
+// <!-- root:icp --> block, plus the target file path Root recorded at import.
 // The agent writes the block back into that file with its native editor.
 // The model is the learned scorer's (lib/icpModel.mjs, open source since 2026-10-29; Cloud turns it on, GET-754 slice 8). Without it there
 // is no learned model: GET /v2/icp reports has_model false, and this endpoint is Cloud-only.

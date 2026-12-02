@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  domainRoot, emailDomain, normalizeCompanyToken, corroboratesIdentity, FREE_EMAIL_DOMAINS,
+  domainRoot, emailDomain, normalizeCompanyToken, corroboratesIdentity, FREE_EMAIL_DOMAINS, sameFreeMailPerson, firstNamesAgree,
 } from '../src/utils/identityMatch.mjs';
 
 test('domainRoot extracts the second-level label', () => {
@@ -66,7 +66,7 @@ test('missing incoming domain is safe', () => {
   assert.equal(corroboratesIdentity({ company: 'NORTHWIND' }, ''), false);
 });
 
-import { companyDomainFromEmail, isFreeEmailDomain } from '@nous/core';
+import { companyDomainFromEmail, isFreeEmailDomain } from '@useroothq/core';
 
 test('companyDomainFromEmail suppresses free/personal mailboxes', () => {
   assert.equal(companyDomainFromEmail('test.user.0004@gmail.com'), null);
@@ -90,4 +90,18 @@ test('isFreeEmailDomain', () => {
   assert.equal(isFreeEmailDomain('gmail.com'), true);
   assert.equal(isFreeEmailDomain('WWW.Gmail.com'), true);
   assert.equal(isFreeEmailDomain('acme.example'), false);
+});
+
+test('two personal mailboxes on one name are one person, a work address is not proof', () => {
+  assert.equal(sameFreeMailPerson(['gmail.com'], 'gmail.com'), true);
+  assert.equal(sameFreeMailPerson(['gmail.com', 'northwind.example'], 'gmail.com'), false);
+  assert.equal(sameFreeMailPerson(['gmail.com'], 'northwind.example'), false);
+  assert.equal(sameFreeMailPerson([], 'gmail.com'), false);
+});
+
+test('a short first name opens the long one, and two letters is not enough', () => {
+  assert.equal(firstNamesAgree('Dom', 'Dominic'), true);
+  assert.equal(firstNamesAgree('Dominic', 'dom'), true);
+  assert.equal(firstNamesAgree('Jo', 'Joanna'), false);
+  assert.equal(firstNamesAgree('Tom', 'Tim'), false);
 });

@@ -2,7 +2,7 @@
 // list does not, so a polled call has one signal only: the attendee on our own email domain.
 //
 // This is the shape of the case that produced the bug worth writing down. Sorrel hosted "Pellham
-// Group x Harborline.example" on sorrel@harborline.example and has no Nous seat, so the call landed with no owner and
+// Group x Harborline.example" on sorrel@harborline.example and has no Root seat, so the call landed with no owner and
 // she was read as a buyer-side attendee — no evidence file, no relationship, nothing for
 // coaching to attribute. Picking the host by our own domain fixes the side; storing the host
 // EMAIL (whether or not it maps to a seat) is what lets it attach the day she gets one.
@@ -20,24 +20,24 @@ const PELLHAM = [
 ];
 
 test('a polled call takes the host from our own email domain', () => {
-  assert.equal(pickHostEmail(PELLHAM, null, 'nous@harborline.example'), 'sorrel@harborline.example');
+  assert.equal(pickHostEmail(PELLHAM, null, 'root@harborline.example'), 'sorrel@harborline.example');
 });
 
 test('the calendar organizer wins whenever Fellow names one', () => {
-  assert.equal(pickHostEmail(PELLHAM, 'perrin@harborline.example', 'nous@harborline.example'), 'perrin@harborline.example');
+  assert.equal(pickHostEmail(PELLHAM, 'perrin@harborline.example', 'root@harborline.example'), 'perrin@harborline.example');
 });
 
 test('no host at all, rather than one from the buyer side', () => {
   // An internal-only recording of a customer call, and a workspace whose Fellow account we
   // could not read: both must leave the call unowned instead of crowning an attendee.
-  assert.equal(pickHostEmail([{ email: 'raldous@pellhamgroup.example' }], null, 'nous@harborline.example'), null);
+  assert.equal(pickHostEmail([{ email: 'raldous@pellhamgroup.example' }], null, 'root@harborline.example'), null);
   assert.equal(pickHostEmail(PELLHAM, null, null), null);
-  assert.equal(pickHostEmail([], null, 'nous@harborline.example'), null);
+  assert.equal(pickHostEmail([], null, 'root@harborline.example'), null);
 });
 
 test('domains compare case-insensitively, and a subdomain is a different company', () => {
-  assert.equal(pickHostEmail([{ email: 'Sorrel@Harborline.example' }], null, 'nous@harborline.example'), 'Sorrel@Harborline.example');
-  assert.equal(pickHostEmail([{ email: 'x@mail.harborline.example' }], null, 'nous@harborline.example'), null);
+  assert.equal(pickHostEmail([{ email: 'Sorrel@Harborline.example' }], null, 'root@harborline.example'), 'Sorrel@Harborline.example');
+  assert.equal(pickHostEmail([{ email: 'x@mail.harborline.example' }], null, 'root@harborline.example'), null);
   assert.equal(domainOf('a@b.example'), 'b.example');
   assert.equal(domainOf('no-at-sign'), null);
   assert.equal(domainOf(null), null);
@@ -83,7 +83,7 @@ test('a recording with no note still lands, keyed on the recording', async () =>
 // read as a buyer, and the call page filed itself on Harborline instead of the customer.
 test('the account a call belongs to is the CUSTOMER, not us', async () => {
   const { domainOf } = await import('../src/webhooks/handlers/fellow.mjs');
-  const ours = domainOf('nous@harborline.example');
+  const ours = domainOf('root@harborline.example');
   const onTheCall = [
     { email: 'perrin@harborline.example',        company: 'Harborline.example',      company_id: 'co-harborline' },
     { email: 'test.customer.0003@gmail.com', company: 'Quillmoor Logistics', company_id: 'co-quillmoor' },   // fake local part on free mail,
@@ -97,7 +97,7 @@ test('the account a call belongs to is the CUSTOMER, not us', async () => {
 test('without a known domain nothing changes — the seat check still decides', async () => {
   const { domainOf } = await import('../src/webhooks/handlers/fellow.mjs');
   assert.equal(domainOf(null), null);
-  assert.equal(domainOf('nous@harborline.example'), 'harborline.example');
+  assert.equal(domainOf('root@harborline.example'), 'harborline.example');
 });
 
 // A call page belongs to the ACCOUNT (GET-288). Filed on a person, the Accounts list reads as a

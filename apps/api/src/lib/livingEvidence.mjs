@@ -222,11 +222,11 @@ export async function countNew(sb, ws, key, since) {
   return count ?? data?.length ?? 0;
 }
 
-/** The item ids the latest OpenNous version says it read (GET-1054 based_on). [] before the column. */
+/** The item ids the latest Root version says it read (GET-1054 based_on). [] before the column. */
 async function latestBasedOn(sb, ws, fileId) {
   if (!fileId) return [];
   try {
-    const { data, error } = await sb.from('workspace_context_file_versions').select('based_on').eq('workspace_id', ws).eq('file_id', fileId).eq('author_kind', 'opennous').order('created_at', { ascending: false }).limit(1);
+    const { data, error } = await sb.from('workspace_context_file_versions').select('based_on').eq('workspace_id', ws).eq('file_id', fileId).eq('author_kind', 'root').order('created_at', { ascending: false }).limit(1);
     if (error) return [];
     const b = data?.[0]?.based_on ?? {};
     return [...(b.claims ?? []), ...(b.deals ?? [])].map(String);

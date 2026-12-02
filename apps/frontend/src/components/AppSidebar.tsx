@@ -1,176 +1,165 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { VersionWidget } from "@/components/VersionWidget";
 import {
   Home as HomeIcon,
+  Inbox,
+  ListChecks,
   Search,
   PanelLeft,
-  Network,
   Building2,
-  Radio,
-  ChevronRight,
-  Zap,
-  ArrowUpRight,
+  Workflow,
   UserRound,
-  Inbox,
+  Layers,
   Brain,
+  Database,
+  ChevronRight,
+  Settings as SettingsIcon,
+  LogOut,
+  Sun,
+  Moon,
+  Monitor,
+  Check,
+  SquareTerminal,
+  UserPlus,
 } from "lucide-react";
-import { usePref } from "@/hooks/usePref";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { useTheme } from "@/contexts/ThemeContext";
 import { usePlan } from "@/hooks/usePlan";
-import { spaceOf, type SpaceId } from "@/components/shell/spaces";
-import { KnowledgeTree } from "@/components/knowledge/KnowledgeTree";
-import { BackfillPill } from "@/components/BackfillPill";
 import { InviteMemberButton } from "@/components/InviteMemberButton";
-import { isApiTier, planTier } from "@/config/plans";
-import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
+import { LogsRow } from "@/components/logdrawer/LogsRow";
+import { useLogs } from "@/components/logdrawer/logsState";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip";
 import { NavLink } from "@/components/NavLink";
 import { useAuth } from "@/contexts/AuthContext";
-import { activeTeam } from "@/lib/activeTeam";
 import { SidebarWorkspaceSelector } from "@/components/SidebarWorkspaceSelector";
-import { useCredits } from "@/hooks/useCredits";
-import { cloud, type CloudNavItem } from "@/lib/cloud";
+import { usePref } from "@/hooks/usePref";
+import { useFields } from "@/hooks/useFields";
+import { objectIcon } from "@/components/table/fieldIcons";
 import { RAIL_STROKE, RAIL_TINT, railActive, railGroupLabel, railIcon, railIconActive, railIdle, railLabel, railLabelActive, railRow } from "@/components/shell/rail";
+import { UserAvatar } from "@/components/ui/character-avatar";
+import { useT, type TKey } from "@/i18n";
+import { PLAYS_COMING_SOON } from "@/lib/comingSoon";
 
-// Three spaces, not one long rail (GET-1082): the top row's Home, Inbox and Context Graph are each
-// their own sidebar, and the URL says which one shows (shell/spaces.ts). Home is the book (Accounts,
-// Rev Plays, Events, the Views), Inbox is what you owe (Inbox, Tasks), Context Graph is what we know
-// (the graph, Insights, and the Intelligence tree with the repo).
-//
-// Before that, the sidebar read top to bottom as one idea: ASK → SPACES → SURFACES.
-//   ASK    — Home (the agent front door), Accounts, People. Chat is NOT a nav item:
-//            you start a conversation from the composer on Home, and the ones you've
-//            already had are listed under RECENTS below Spaces. Two doors to the same
-//            room read as two rooms, so there's one.
-//   BRAINS — the company's knowledge, one row per brain (GET-431; was SPACES).
-//   RECENTS — your last conversations with the agent, straight into /chat.
-//   FOOT   — quiet per-person surfaces (Activity · Graph · Reporting · ICP, plus
-//            Coaching for SDR/BDR) and the profile row into Settings. Reporting + ICP
-//            live here because they are per-person surfaces (Reporting is framed by
-//            your role); the Company space keeps the founder's org-wide cut.
-// Colours stay deliberately quiet — grey ink on our warm near-white surface — so
-// the content, not the chrome, carries the weight. The rail collapses to an icon
-// strip via the top-left toggle; the choice sticks per browser.
 type NavItem = { title: string; url: string; icon: React.ElementType; end?: boolean; children?: NavItem[]; action?: React.ReactNode };
 
-// PEOPLE IS NOT A DESTINATION (GET-426). It was a nav row whose list view rendered the
-// Accounts page — the only real thing behind it was /contacts/:id, and you reach a person the
-// way you think of one: through the account they work at. A top-level row that opens someone
-// else's page is a row that teaches the wrong model of the product.
+/** `settings`: the settings groups, drawn in place of the space's rows while Settings is open
+ *  (GET-1154). Settings mounts the sidebar itself and hands them in; given the sidebar's
+ *  collapsed state and tooltip so the rows collapse with it. */
 
-// Custom (teams) plan — the full in-app experience: Home worklist + conversational agent.
-// Accounts is a place you look things up. The rest of this rail — Tasks and Insights after
-// Accounts, the Views group (Pipeline, Handoff, Customers) and Reporting at the top of Workspace —
-// is the Workspace layer's (cloud.nav, GET-754), so a build without it shows only what it has.
-// The workspace rail is split by JOB, not by data type (the market-ready redesign, Oct 2026):
-// the places a rep or a CSM spends the day on top, the read on the business under "Team".
-// Home is not a row any more: it leads the top row, beside the Graph and Invite (sidebar redesign, Oct 2026).
-// People opens under Accounts while you are on either page, and folds away elsewhere.
-const ACCOUNTS_ITEM: NavItem = { title: "Accounts", url: "/accounts", icon: Building2, children: [{ title: "Contacts", url: "/contacts", icon: UserRound }] };
-const workNavItemsCustom: NavItem[] = [ACCOUNTS_ITEM];
-// The Graph is an icon in the top row on every plan, not a rail row.
-const GRAPH_ITEM: NavItem = { title: "Context", url: "/graph", icon: Network };
-// The API plan's Inbox (2026-10-29); Cloud's Inbox and Tasks are cloud.nav.main.
-const INBOX_ITEM: NavItem = { title: "Inbox", url: "/inbox", icon: Inbox };
-// Collapsed, the Intelligence tree is this one icon.
-const KNOWLEDGE_ITEM: NavItem = { title: "Files", url: "/knowledge", icon: Brain };
-// Events sits in the Home space on every plan, after Rev Plays: what happened, as events an engineer
-// can pull or subscribe to (GET-939).
-const EVENTS_ITEM: NavItem = { title: "Events", url: "/events", icon: Radio };
+/** The Database group (workspace tables) is hidden from the sidebar for now (Bennet, 2026-11-17). */
+const SHOW_DATABASE = false;
+/** Artifacts and Tasks are hidden from the sidebar for now, to keep the app to one job
+ *  (Bennet, 2026-11-22, GET-1489). Nothing is removed: both pages still open at their own URLs,
+ *  the docs still describe Artifacts, and each comes back by flipping its flag. */
+export const SHOW_ARTIFACTS = false;
+export const SHOW_TASKS = false;
+export type SidebarSettingsSlot = (ctx: { collapsed: boolean; withTip: (node: React.ReactNode, label: string) => React.ReactNode }) => React.ReactNode;
 
-type ViewItem = NavItem & { swatch: string; match: (path: string, view: string | null) => boolean };
+const NAV_KEYS: Record<string, TKey> = {
+  "/companies": "shell.nav.companies",
+  "/contacts": "shell.nav.people",
+  "/": "shell.nav.home",
+  "/memory": "shell.nav.memory",
+  // No "/brain" key: that row is named after the workspace, not translated (GET-1495).
+  "/graph": "shell.nav.graph",
+  "/wiki": "shell.nav.wiki",
+  "/workflows": "shell.nav.workflows",
+};
 
-/** The Workspace layer's rows for this plan tier, in the sidebar's shape. */
-function cloudRows(items: CloudNavItem[] | undefined, tier: string): CloudNavItem[] {
-  return (items ?? []).filter((i) => !i.tiers || i.tiers.includes(tier));
-}
-
-// Automations are back in the rail on every plan that has them, right under Insights (GTM insights
-// on the API plan). GET-864 had taken the row out when RevBoxes arrived; RevBox jobs stay out of the
-// Automations list (GET-868), so the two never show the same thing.
-const AUTOMATIONS_ITEM: NavItem = { title: "Rev Plays", url: "/rev-plays", icon: Zap };
-// Core (plugin) plan — the agent lives in the operator's own coding tool, so there is no
-// in-app chat. Sources moved into Settings with every other plan's (GET-426): connecting one
-// is something you do at the start and then twice a year, which is a setting, not a rail row.
-// Home is the FEED of everything the engine wrote, with the setup checklist on top of it
-// until setup is done.
-// API plan — the operator brings their own agent, so the app is not where the work
-// happens: it is where you see what we connected to and what we read (GET-482). Home is
-// the activity ledger, Accounts is the record, and your sources are the two rows that
-// change what either of them contains. No inbox, no tasks — those are the app
-// doing the work for you, which is the Workspace plan (GET-908).
-const workNavItemsApi: NavItem[] = [
-  ACCOUNTS_ITEM,
-];
-// Integrations (Personal, Shared) and Webhooks are in Settings now, on every plan (GET-1043).
-
-// OpenNous v1 (GET-211): Reporting (/reporting) and Coaching (/coaching) are off the footer.
-// Their pages and the extraction feeding them keep running — flip to true to bring one back.
-
-const Recents = cloud.nav?.recents;
-
-export function AppSidebar() {
-  const { session, userData } = useAuth();
+export function AppSidebar({ settings }: { settings?: SidebarSettingsSlot } = {}) {
+  const { userData } = useAuth();
+  const t = useT();
+  const navTitle = (item: { title: string; url: string }) => (NAV_KEYS[item.url] ? t(NAV_KEYS[item.url]) : item.title);
   const location = useLocation();
   const navigate = useNavigate();
 
   // Custom (teams) plan gets the full in-app nav; everyone else is on the Core (plugin)
   // plan — Install + Workflows instead of Home + Chat, and no in-app agent.
-  const { plan, selfHosted, can } = usePlan();
-  const automationsRow = can("automations") ? [AUTOMATIONS_ITEM] : [];
-  // Three plans now (GET-480): the API rail is its own shape, Workspace and Custom share
-  // the full one.
-  const api = isApiTier(plan);
-  // Recents are the in-app agent's thread list, so they follow the agent: Custom is the plan
-  // where it runs in the app.
-  const tier = planTier(plan);
-  const showRecents = tier === "custom";
-  // Each space's rows (GET-1082). The two Insights are different pages: the API plan's is GTM
-  // insights (/gtm-insights, cloud.nav.api), Cloud's its own (/insights, cloud.nav.workspace).
-  const inboxItems = api ? [INBOX_ITEM] : cloudRows(cloud.nav?.main, tier);
-  const spaceItems: Record<SpaceId, NavItem[]> = {
-    home: [...(api ? workNavItemsApi : workNavItemsCustom), ...automationsRow, EVENTS_ITEM],
-    inbox: inboxItems,
-    graph: [GRAPH_ITEM, ...(api ? cloud.nav?.api ?? [] : cloudRows(cloud.nav?.workspace, tier))],
-  };
-  const space = spaceOf(location.pathname);
-  const mainItems = spaceItems[space];
-  const homeSpace = space === "home";
-  const showKnowledge = space === "graph" && can("knowledge");
-  const viewNavItems = cloudRows(cloud.nav?.views, tier).filter((v): v is ViewItem => !!v.swatch && !!v.match);
-  const showViews = homeSpace && !api && viewNavItems.length > 0;
-  const viewParam = new URLSearchParams(location.search).get("view");
-
-  // Group folds stick per workspace (usePref, GET-595).
-  const [viewsOpen, setViewsOpen] = usePref<boolean>("sidebar.views.open", true, (v): v is boolean => typeof v === "boolean");
-  // The credits card in the foot, from the same payload the Usage page reads: the API plan only.
-  // Cloud keeps usage in Settings → Usage and billing.
-  const credits = useCredits(api && !selfHosted);
+  const { selfHosted, can } = usePlan();
+  const settingsSpace = location.pathname.startsWith("/settings");
+  // GET-1364: the Relationships group (Organizations, Contacts, Pipeline, custom objects) is hidden
+  // from the rail for now; its routes still open by link. Home is a row; the Workspace group keeps its
+  // foldable heading.
+  // The main rail (Bennet, 2026-11-20, GET-1456): Home, Inbox, then
+  // the Brain group: the workspace's own name (GTM Brain), then Companies and People. No Deals; Database,
+  // Tasks and Artifacts stay hidden (GET-1489); Skills live inside Artifacts.
+  const navItems: NavItem[] = [
+    { title: "Home", url: "/", icon: HomeIcon, end: true },
+    // Who to go back to, and why (GET-1399).
+    { title: "Inbox", url: "/inbox", icon: Inbox },
+    ...(SHOW_TASKS && can("tasks") ? [{ title: "Tasks", url: "/tasks", icon: ListChecks }] : []),
+  ];
+  // The Build group (GET-1612), under Brain and folding: what you build GTM systems on. The Data model
+  // (GET-1617): every table the workspace has and its records, built-in, its own and synced; Plays
+  // moved down from the top rows.
+  const buildItems: NavItem[] = [
+    { title: "Data model", url: "/data", icon: Database },
+    ...(can("automations") ? [{ title: "Plays", url: "/workflows", icon: Workflow,
+      // Behind Coming soon for now (GET-1658): the row stays, tagged, and opens the Coming soon page.
+      action: PLAYS_COMING_SOON ? <span className="pointer-events-none rounded-full border border-border px-1.5 py-px text-[10.5px] leading-[16px] text-muted-foreground">Soon</span> : undefined }] : []),
+  ];
+  const [buildOpen, setBuildOpen] = usePref<boolean>("sidebar.build.open", true, (v): v is boolean => typeof v === "boolean");
+  // The group is headed "Brain" and the row inside it carries the workspace's own company name
+  // (Bennet, 2026-11-22, GET-1495) — the reverse of GET-1489, which headed the group with the
+  // company name and called the row "Brain". The rail's top selector names the TEAM, so no two
+  // lines say the same thing.
+  const workspaceLabel: string = userData?.workspace?.name?.trim() || "Workspace";
+  const workspaceItems: NavItem[] = [
+    // The GTM Brain (GET-1400): opening it opens its own panel next to this rail (GET-1410).
+    // The row is named after the workspace, under a group headed "Brain" (GET-1495).
+    { title: workspaceLabel, url: "/brain", icon: Brain },
+    // Companies and People live in the Brain group, right under the brain row: no separate
+    // foldable Companies group any more (Bennet, 2026-11-25).
+    { title: "Companies", url: "/companies", icon: Building2 },
+    { title: "People", url: "/contacts", icon: UserRound },
+    ...(SHOW_ARTIFACTS && (can("knowledge") || can("dashboards")) ? [{ title: "Artifacts", url: "/artifacts", icon: Layers }] : []),
+  ];
+  const { signOut } = useAuth();
+  const { mode, setMode } = useTheme();
+  // Database (GET-1372): the workspace's own tables (objects other than the built-in organizations,
+  // contacts and deals), e.g. what a workflow saves rows to. Always shown (Bennet, 2026-11-16): with no
+  // tables yet it says so, since tables are made by your agent's workflows, not here.
+  const fieldsState = useFields();
+  const databaseItems: NavItem[] = (can("accounts") ? fieldsState.data?.object_list ?? [] : [])
+    .filter((o) => !o.standard && !o.archived_at && !["company", "companies", "organization", "organizations", "person", "contact", "contacts", "deal", "deals"].includes(o.key))
+    .map((o) => ({ title: o.plural || o.label, url: `/objects/${o.key}`, icon: objectIcon(o.icon) }));
+  const [databaseOpen, setDatabaseOpen] = usePref<boolean>("sidebar.database.open", true, (v): v is boolean => typeof v === "boolean");
 
   // A choice you made sticks. With no choice yet, a narrow window starts collapsed: the open rail
   // is 232px, which on a phone leaves the page about a third of the screen.
-  const [collapsed, setCollapsed] = useState(() => {
+  const [storedCollapsed, setCollapsed] = useState(() => {
     const narrow = typeof window !== "undefined" && window.innerWidth < 900;
     try {
-      const v = localStorage.getItem("nous.sidebar.collapsed");
+      const v = localStorage.getItem("root.sidebar.collapsed");
       return v === null ? narrow : v === "1";
     } catch { return narrow; }
   });
+  // In the GTM Brain the rail folds to icons so the Brain panel has the room (GET-1410), without
+  // touching your own choice; the toggle opens it for as long as you stay, and leaving puts it back.
+  const inBrain = location.pathname === "/brain" || (location.pathname.startsWith("/brain/") && !location.pathname.startsWith("/brain/setup"));
+  const [brainWide, setBrainWide] = useState(false);
+  useEffect(() => { if (!inBrain) setBrainWide(false); }, [inBrain]);
+  const collapsed = inBrain ? !brainWide : storedCollapsed;
   const toggleCollapsed = () => {
+    if (inBrain) { setBrainWide((w) => !w); return; }
     setCollapsed((c) => {
       const next = !c;
-      try { localStorage.setItem("nous.sidebar.collapsed", next ? "1" : "0"); } catch { /* ignore */ }
+      try { localStorage.setItem("root.sidebar.collapsed", next ? "1" : "0"); } catch { /* ignore */ }
       return next;
     });
   };
 
   const openSearch = () => window.dispatchEvent(new CustomEvent("open-command-palette"));
 
-  // An open chat lives at "/" too (?thread / ?chat / ?ask); the chat's own row is the active one
-  // then, not Home.
-  const inChat = location.pathname === "/" && ["thread", "chat", "ask"].some((k) => new URLSearchParams(location.search).has(k));
-  const isItemActive = (url: string, end?: boolean) => {
-    if (url === "/" && inChat) return false;
+  const isItemActive = (target: string, end?: boolean) => {
+    const url = target.split("?")[0];
+    // Personal and workspace records share routes, but keep separate navigation states.
+    if (["/companies", "/contacts"].includes(url)) {
+      const companyTarget = new URLSearchParams(target.split("?")[1]).get("space") === "company";
+      const companyCurrent = new URLSearchParams(location.search).get("space") === "company";
+      if (companyTarget !== companyCurrent) return false;
+    }
     if (end || url === "/") return location.pathname === url;
     return location.pathname === url || location.pathname.startsWith(url + "/");
   };
@@ -180,7 +169,7 @@ export function AppSidebar() {
   //    marks its highlighted result, with no ring, shadow or bolding. Labels in full ink, icons a
   //    step quieter. Collapsed drops the label and rides a tooltip. ──
   const rowBase = railRow;
-  const rowPad = collapsed ? "justify-center px-0 py-[7px]" : "gap-2.5 px-2 py-[6px]";
+  const rowPad = collapsed ? "justify-center px-0 py-[8px]" : "gap-2.5 px-2 py-[7px]";
   const idleBg = railIdle;
   const activeBg = railActive;
   const iconIdle = railIcon;
@@ -196,35 +185,35 @@ export function AppSidebar() {
       </Tooltip>
     ) : node;
 
-  const renderOpenItem = (item: NavItem, activeOverride?: boolean, lead?: React.ReactNode) => {
-    const active = activeOverride ?? isItemActive(item.url, item.end);
+  const renderOpenItem = (item: NavItem) => {
+    const active = item.url === "/artifacts" ? ["/artifacts", "/wiki", "/knowledge", "/dashboards"].some(path => isItemActive(path)) : isItemActive(item.url, item.end);
     return (
       <li key={item.url} className={item.action && !collapsed ? "group relative" : undefined}>
         {withTip(
           <NavLink
             to={item.url}
+            aria-current={active ? "page" : false}
             end={item.end || item.url === "/"}
             className={`${rowBase} ${rowPad} ${item.action && !collapsed ? "pr-8" : ""} ${active ? activeBg : idleBg}`}
             activeClassName=""
           >
-            {lead && !collapsed ? lead : (
-              <item.icon className={`h-[15px] w-[15px] flex-shrink-0 transition-colors ${RAIL_TINT[item.url] ?? (active ? iconActive : iconIdle)}`} strokeWidth={RAIL_STROKE} />
-            )}
-            <span className={`truncate text-[13px] leading-tight transition-all duration-[220ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${collapsed ? "w-0 opacity-0" : "opacity-100"} ${active ? labelActive : labelIdle}`}>{item.title}</span>
+            <item.icon className={`h-[15px] w-[15px] flex-shrink-0 transition-colors ${RAIL_TINT[item.url.split("?")[0]] ?? (active ? iconActive : iconIdle)}`} strokeWidth={RAIL_STROKE} />
+            <span className={`truncate text-[13px] leading-tight transition-all duration-[220ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${collapsed ? "w-0 opacity-0" : "opacity-100"} ${active ? labelActive : labelIdle}`}>{navTitle(item)}</span>
           </NavLink>,
-          item.title
+          navTitle(item)
         )}
         {/* A row's own actions (a RevBox's ⋯ menu, GET-997), on the right edge, shown on hover. */}
         {item.action && !collapsed && <div className="absolute right-1 top-[3px]">{item.action}</div>}
+        {/* Children hang off a thin guide line under the parent's icon, only while you are in that section. */}
         {item.children && !collapsed && (active || item.children.some((c) => isItemActive(c.url, c.end))) && (
-          <ul className="mt-0.5 flex flex-col gap-0.5 pl-[24px]">
+          <ul className="ml-[15px] mt-0.5 flex flex-col gap-0.5 border-l border-hairline pl-1.5">
             {item.children.map((child) => {
               const ca = isItemActive(child.url, child.end);
               return (
                 <li key={child.title}>
                   <NavLink to={child.url} className={`${rowBase} ${rowPad} ${ca ? activeBg : idleBg}`} activeClassName="">
-                    <child.icon className={`h-[14px] w-[14px] flex-shrink-0 transition-colors ${RAIL_TINT[child.url] ?? (ca ? iconActive : iconIdle)}`} strokeWidth={RAIL_STROKE} />
-                    <span className={`truncate text-[12.5px] leading-tight transition-colors ${ca ? labelActive : labelIdle}`}>{child.title}</span>
+                    <child.icon className={`h-[15px] w-[15px] flex-shrink-0 transition-colors ${RAIL_TINT[child.url.split("?")[0]] ?? (ca ? iconActive : iconIdle)}`} strokeWidth={RAIL_STROKE} />
+                    <span className={`truncate text-[13px] leading-tight transition-colors ${ca ? labelActive : labelIdle}`}>{navTitle(child)}</span>
                   </NavLink>
                 </li>
               );
@@ -235,55 +224,39 @@ export function AppSidebar() {
     );
   };
 
-  // A group heading. Foldable groups carry a chevron and remember their state; collapsed, the
-  // heading becomes a hairline between groups.
-  const sectionLabel = (text: string, fold?: { open: boolean; toggle: () => void }, action?: React.ReactNode) =>
+  // A plain group heading, no fold (GET-1496); collapsed, a hairline.
+  const plainLabel = (text: string) =>
     collapsed ? (
-      <div className="mx-2 my-2.5 border-t border-border" />
+      <div className="mx-2 my-3 border-t border-hairline" />
     ) : (
-      <div className="group/label flex items-center gap-1 pb-1 pl-2 pr-1 pt-4">
-        {fold ? (
-          <button
-            onClick={fold.toggle}
-            aria-expanded={fold.open}
-            className={`-ml-1 flex items-center gap-1 rounded px-1 py-0.5 transition-colors duration-fast hover:text-foreground ${railGroupLabel}`}
-          >
-            {text}
-            {/* The chevron shows on hover, and stays while the group is folded so it can be found. */}
-            <ChevronRight className={`h-3 w-3 transition-[transform,opacity] duration-fast ${fold.open ? "rotate-90 opacity-0 group-hover/label:opacity-100" : ""}`} strokeWidth={2} />
-          </button>
-        ) : (
-          <span className={railGroupLabel}>{text}</span>
-        )}
-        <span className="flex-1" />
-        {action}
+      <div className="flex items-center pb-1 pl-2 pr-2 pt-5">
+        <span className={railGroupLabel}>{text}</span>
       </div>
     );
 
-  const userName = userData?.user?.name || userData?.user?.email?.split("@")[0] || "Account";
+  // A group heading with a fold chevron that remembers its state; collapsed, a hairline.
+  const sectionLabel = (text: string, fold: { open: boolean; toggle: () => void }) =>
+    collapsed ? (
+      <div className="mx-2 my-3 border-t border-hairline" />
+    ) : (
+      <div className="group/label flex items-center pb-1 pt-5">
+        {/* Label left, fold chevron on the right edge (GET-1630), the way T3 draws "Working ⌄". */}
+        <button
+          onClick={fold.toggle}
+          aria-expanded={fold.open}
+          className={`flex flex-1 items-center justify-between rounded-md px-2 py-0.5 transition-colors duration-fast hover:text-foreground ${railGroupLabel}`}
+        >
+          {text}
+          {/* The chevron stays on show while a group is open (GET-1495): hidden until hover, the
+              heading read as plain text and nothing said the group folds. Dimmed open, full on hover. */}
+          <ChevronRight className={`h-3 w-3 transition-[transform,opacity] duration-fast group-hover/label:opacity-100 ${fold.open ? "rotate-90 opacity-50" : "opacity-70"}`} strokeWidth={2} />
+        </button>
+      </div>
+    );
+
+  const userName = userData?.user?.name || userData?.user?.email?.split("@")[0] || t("shell.account");
   const userEmail = userData?.user?.email || "";
 
-  // The top row's tabs (GET-1082): the open space wears its name, the other two are icons with
-  // their name on hover. A tab opens its space on the space's first page.
-  const spaceTab = (id: SpaceId, label: string, Icon: React.ElementType, url: string) => {
-    const open = space === id;
-    return (
-      <Tooltip key={id} delayDuration={200}>
-        <TooltipTrigger asChild>
-          <button
-            onClick={() => navigate(url)}
-            aria-label={label}
-            aria-current={open ? "true" : undefined}
-            className={`flex h-8 flex-shrink-0 items-center rounded-lg transition-colors duration-fast ${open && !collapsed ? "gap-2 px-2.5" : "w-8 justify-center"} ${open ? activeBg : `${idleBg} hover:text-foreground`}`}
-          >
-            <Icon className={`h-[15px] w-[15px] flex-shrink-0 ${open ? iconActive : iconIdle}`} strokeWidth={RAIL_STROKE} />
-            {open && !collapsed && <span className={`whitespace-nowrap text-[13px] leading-tight ${labelActive}`}>{label}</span>}
-          </button>
-        </TooltipTrigger>
-        {(collapsed || !open) && <TooltipContent side={collapsed ? "right" : "bottom"} sideOffset={6}>{label}</TooltipContent>}
-      </Tooltip>
-    );
-  };
 
 
   return (
@@ -294,177 +267,152 @@ export function AppSidebar() {
       // quickly and SETTLES, which is what makes a slow motion read as weight rather than
       // lag. The labels fade over the first half so they are gone before the edge reaches
       // them, rather than being clipped on the way past.
-      className={`flex h-screen flex-shrink-0 flex-col overflow-hidden bg-frame transition-[width] duration-[420ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${
+      className={`brand-rail flex h-screen flex-shrink-0 flex-col overflow-hidden bg-rail transition-[width] duration-[420ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${
         collapsed ? "w-[52px]" : "w-[232px]"
       }`}
     >
-      {/* Header: workspace switcher + collapse toggle. */}
+      {/* Header: the workspace's logo and name (one team, one workspace: no picker, GET-1416) + collapse toggle. */}
       <div className={`flex items-center px-2.5 pb-1 pt-2.5 ${collapsed ? "flex-col gap-1.5" : "gap-1"}`}>
-        {!collapsed && <div className="min-w-0 flex-1"><SidebarWorkspaceSelector /></div>}
+        {!collapsed && <div className="min-w-0 flex-1"><SidebarWorkspaceSelector picker={false} /></div>}
         <Tooltip delayDuration={200}>
           <TooltipTrigger asChild>
             <button
               onClick={toggleCollapsed}
-              aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+              aria-label={collapsed ? t("shell.expandSidebar") : t("shell.collapseSidebar")}
               className={`flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-lg ${iconIdle} transition-colors duration-fast hover:text-foreground ${idleBg}`}
             >
               <PanelLeft className="h-4 w-4" strokeWidth={RAIL_STROKE} />
             </button>
           </TooltipTrigger>
-          <TooltipContent side="right" sideOffset={8}>{collapsed ? "Expand" : "Collapse"}</TooltipContent>
+          <TooltipContent side="right" sideOffset={8}>{collapsed ? t("shell.expand") : t("shell.collapse")}</TooltipContent>
         </Tooltip>
       </div>
       {collapsed && (
         <div className="flex justify-center px-2 pb-1">
-          <SidebarWorkspaceSelector collapsed />
+          <SidebarWorkspaceSelector collapsed picker={false} />
         </div>
       )}
 
-      {/* A hairline between the workspace and the top row. */}
-      <div className="mx-2.5 mt-1.5 border-t border-border/60" />
-
-      {/* TOP ROW — the three spaces. Collapsed, a column. */}
-      <div className={`flex items-center gap-0.5 px-2.5 pt-1.5 ${collapsed ? "flex-col" : ""}`}>
-        {spaceTab("home", "Home", HomeIcon, "/")}
-        {inboxItems.length > 0 && spaceTab("inbox", INBOX_ITEM.title, INBOX_ITEM.icon, INBOX_ITEM.url)}
-        {spaceTab("graph", GRAPH_ITEM.title, GRAPH_ITEM.icon, GRAPH_ITEM.url)}
-      </div>
-
       {/* Search — opens the ⌘K command palette (people, accounts, jump-to). */}
-      <div className="px-2.5 pb-1.5 pt-1.5">
+      <div className="px-2.5 pb-1 pt-2">
         {collapsed ? (
           <Tooltip delayDuration={200}>
             <TooltipTrigger asChild>
-              <button onClick={openSearch} aria-label="Search"
+              <button onClick={openSearch} aria-label={t("shell.search")}
                 className={`mx-auto flex h-8 w-8 items-center justify-center rounded-lg ${iconIdle} transition-colors duration-fast hover:text-foreground ${idleBg}`}>
                 <Search className="h-[15px] w-[15px]" strokeWidth={RAIL_STROKE} />
               </button>
             </TooltipTrigger>
-            <TooltipContent side="right" sideOffset={8}>Search</TooltipContent>
+            <TooltipContent side="right" sideOffset={8}>{t("shell.search")}</TooltipContent>
           </Tooltip>
         ) : (
-          // The palette's own input, closed: no shadow, a quiet glass and placeholder, the key in
-          // the same outlined chip as the palette's ESC.
+          // A plain row, like the nav under it (GET-1630): no boxed input. The key shows on hover.
           <button onClick={openSearch}
-            className="group flex h-8 w-full items-center gap-2 rounded-lg border border-border/70 bg-card pl-2 pr-1.5 text-left transition-colors duration-fast hover:border-border">
-            <Search className="h-[14px] w-[14px] flex-shrink-0 text-muted-foreground/50" strokeWidth={RAIL_STROKE} />
-            <span className="flex-1 truncate text-[13px] text-muted-foreground/60">Search</span>
-            <kbd aria-hidden className="flex-shrink-0 rounded-md border border-border px-1.5 py-px text-[10.5px] font-medium text-muted-foreground/50">⌘K</kbd>
+            className={`${rowBase} ${rowPad} ${idleBg} text-left`}>
+            <Search className={`h-[15px] w-[15px] flex-shrink-0 ${iconIdle}`} strokeWidth={RAIL_STROKE} />
+            <span className={`flex-1 truncate text-[13px] ${iconIdle} group-hover:text-foreground`}>{t("shell.search")}</span>
+            <kbd aria-hidden className="flex-shrink-0 font-sans text-[11px] text-muted-foreground/0 transition-colors duration-fast group-hover:text-muted-foreground">⌘K</kbd>
           </button>
         )}
       </div>
 
       <div className="flex-1 overflow-y-auto px-2.5 pb-2">
-        {/* MAIN — the open space's rows. */}
-        <nav aria-label="Main" className="pt-1">
-          <ul className="flex flex-col gap-px">{mainItems.map((i) => renderOpenItem(i))}</ul>
-        </nav>
+        {settingsSpace ? <>
+          {/* Settings draws its own groups; Home stays on top as the way back. */}
+          <ul className="flex flex-col gap-0.5 pt-1">{renderOpenItem({ title: "Home", url: "/", icon: HomeIcon, end: true })}</ul>
+          {settings?.({ collapsed, withTip })}
+        </> : <>
+          <nav aria-label="Main" className="pt-1"><ul className="flex flex-col gap-0.5">{navItems.map(i => renderOpenItem(i))}</ul></nav>
+          {workspaceItems.length > 0 && plainLabel("Brain")}
+          {workspaceItems.length > 0 && <nav aria-label="Brain"><ul className="flex flex-col gap-0.5">{workspaceItems.map(i => renderOpenItem(i))}</ul></nav>}
+          {/* Build folds and remembers it; the icon rail always shows its rows. */}
+          {sectionLabel("Build", { open: buildOpen || collapsed, toggle: () => setBuildOpen(o => !o) })}
+          {(buildOpen || collapsed) && <nav aria-label="Build"><ul className="flex flex-col gap-0.5">{buildItems.map(i => renderOpenItem(i))}</ul></nav>}
+          {/* Database is hidden from the sidebar for now (Bennet, 2026-11-17); tables still open at /objects/:key. */}
+          {SHOW_DATABASE && can("accounts") && sectionLabel("Database", { open: databaseOpen || collapsed, toggle: () => setDatabaseOpen(o => !o) })}
+          {SHOW_DATABASE && can("accounts") && (databaseOpen || collapsed) && (databaseItems.length > 0
+            ? <nav aria-label="Database"><ul className="flex flex-col gap-0.5">{databaseItems.map(i => renderOpenItem(i))}</ul></nav>
+            : !collapsed && <p className="px-2 pb-1 pt-0.5 text-[12.5px] leading-tight text-muted-foreground">No tables yet</p>)}
+        </>}
 
-        {/* INTELLIGENCE — the Context Graph space's tree, with the repo on top. */}
-        {showKnowledge && (collapsed
-          ? <ul className="mt-px flex flex-col gap-px">{renderOpenItem(KNOWLEDGE_ITEM)}</ul>
-          : <KnowledgeTree />)}
-
-        {/* VIEWS — Pipeline, Handoff, Customers: the lists you live in. */}
-        {showViews && sectionLabel("Views", { open: viewsOpen || collapsed, toggle: () => setViewsOpen((o) => !o) })}
-        {showViews && (viewsOpen || collapsed) && (
-          <ul className="flex flex-col gap-px">
-            {viewNavItems.map((v) =>
-              renderOpenItem(
-                v,
-                v.match(location.pathname, viewParam),
-                <span className="flex h-4 w-[15px] flex-shrink-0 items-center justify-center">
-                  <span className={`h-2 w-2 rounded-[2.5px] shadow-[inset_0_0_0_1px_rgba(20,20,18,0.08)] ${v.swatch}`} />
-                </span>,
-              ),
-            )}
-          </ul>
-        )}
-
-        {/* The Workspace layer's groups after the views (cloud.nav.groups); the API plan has none. */}
-        {homeSpace && !api && cloud.nav?.groups?.map((Group, i) => (
-          <Group key={i} tier={tier} collapsed={collapsed} sectionLabel={sectionLabel} withTip={withTip}
-            renderItem={(item) => renderOpenItem(item)} />
-        ))}
-
-        {/* No Brains group any more (sidebar redesign, Oct 2026): brains are gone from the product. */}
-
-        {/* CHATS — your conversations with Ask Nous: the Workspace layer's (GET-754). Mounted on the
-            workspace plans, shown where the agent runs in the app (Custom). */}
-        {/* Hidden for now (GET-872); chats come back once there's a better place for them. */}
-        {false && !api && Recents && <Recents show={showRecents} collapsed={collapsed} sectionLabel={sectionLabel} />}
       </div>
 
       {/* Self-host version / update status (only renders when self_hosted) */}
       <VersionWidget collapsed={collapsed} />
 
-      {/* FOOT — the history import while it runs, invite, then you. */}
+      {/* FOOT (GET-1630): one line, you on the left and the small tools as icons on the right (invite,
+          the Logs drawer), the way T3 ends its rail. Collapsed, they stack. */}
       <div className="px-2.5 pb-3 pt-1">
-        {/* The backfill, wherever you are (GET-517). Not on the API plan: its progress sits next
-            to Get started on Activity (GET-549), and two of the same pill is one too many. */}
-        {tier !== "api" && (
-          <div className="pb-1.5">
-            <BackfillPill collapsed={collapsed} reviewHref="/settings?section=billing" />
-          </div>
-        )}
-        {/* The month's credits (GET-620), on the API plan; it opens Usage and billing. The API
-            docs stay off the rail: they are in the API plan's top bar (ApiTopBar). */}
-        {api && credits && !collapsed && !selfHosted && (
-          // Over the allowance (GET-733): red, and "Upgrade needed" opens Usage on the bundles. No
-          // pop-up at sign-in: the card is where it is said, on every page.
-          <NavLink
-            to={credits.over ? "/usage?upgrade=1" : "/usage"}
-            className={`mb-1.5 block rounded-[10px] bg-card px-[11px] pb-[11px] pt-2.5 transition-shadow duration-fast ${credits.over
-              ? "shadow-[0_0_0_1px_hsl(var(--risk)/0.45),0_1px_2px_rgba(20,20,18,0.04)] hover:shadow-[0_0_0_1px_hsl(var(--risk)/0.8),0_1px_2px_rgba(20,20,18,0.04)]"
-              : "shadow-[0_0_0_1px_hsl(var(--border)),0_1px_2px_rgba(20,20,18,0.04)] hover:shadow-[0_0_0_1px_hsl(var(--foreground)/0.2),0_1px_2px_rgba(20,20,18,0.04)]"}`}
-            activeClassName=""
-          >
-            <span className="flex items-baseline gap-1.5 text-[12px]">
-              <span className="flex-1 font-medium text-foreground">Credits</span>
-              <span className="tabular-nums">
-                <span className={`font-medium ${credits.over ? "text-risk" : "text-foreground"}`}>{credits.used}</span>
-                {credits.included && <span className="text-muted-foreground"> / {credits.included}</span>}
-              </span>
-            </span>
-            {credits.included && (
-              <span className="mt-[9px] block h-[3px] overflow-hidden rounded-full bg-muted" aria-hidden>
-                <span className={`block h-full rounded-full ${credits.over ? "bg-risk" : "bg-foreground"}`} style={{ width: `${credits.pct}%` }} />
-              </span>
+        {collapsed && <InviteMemberButton collapsed className="mt-1" />}
+        {collapsed && !settingsSpace && <LogsRow collapsed />}
+        <div className={`mt-1 flex items-center gap-0.5 ${collapsed ? "flex-col" : ""}`}>
+          <DropdownMenu>
+            {withTip(
+              <DropdownMenuTrigger asChild>
+                <button
+                  aria-label={t("shell.account")}
+                  className={`${rowBase} ${collapsed ? "justify-center px-0 py-1.5" : "min-w-0 flex-1 gap-[9px] px-1.5 py-1"} ${idleBg}`}
+                >
+                  <UserAvatar id={userData?.user?.id} email={userData?.user?.email} name={userName} src={userData?.user?.profile_picture_url} size={24} />
+                  {!collapsed && (
+                    <span className="truncate text-left text-[13px] leading-tight text-[hsl(var(--rail-ink))]">{userName}</span>
+                  )}
+                </button>
+              </DropdownMenuTrigger>,
+              userName
             )}
-            {credits.over ? (
-              <span className="mt-[7px] flex items-center justify-between text-[11px]">
-                <span className="font-medium text-risk">{credits.stopped ? "Paused · Upgrade needed" : "Upgrade needed"}</span>
-                <ArrowUpRight className="h-3 w-3 text-risk" strokeWidth={1.8} />
-              </span>
-            ) : credits.resets && <span className="mt-[7px] block text-[11px] text-muted-foreground">{credits.resets}</span>}
-          </NavLink>
-        )}
-        {/* Invite a member (GET-571), just above you; admins only, so it is not drawn for anyone else. */}
-        <InviteMemberButton collapsed={collapsed} className="mt-1" />
-        {/* You: the profile row opens Settings. */}
-        <div className={`mt-1.5 flex items-center gap-1 border-t border-border/60 pt-1.5 ${collapsed ? "flex-col" : ""}`}>
-          {withTip(
-            <button
-              onClick={() => navigate("/settings")}
-              className={`${rowBase} ${collapsed ? "justify-center px-0 py-1.5" : "min-w-0 flex-1 gap-[9px] px-1.5 py-1"} ${idleBg}`}
-            >
-              <Avatar className="h-6 w-6 flex-shrink-0 shadow-[inset_0_0_0_1px_hsl(var(--border)/0.6)]">
-                <AvatarImage src={userData?.user?.profile_picture_url || undefined} alt={userName} />
-                <AvatarFallback className="bg-card text-[11px] font-medium text-muted-foreground/80">
-                  {userName.charAt(0).toUpperCase()}
-                </AvatarFallback>
-              </Avatar>
-              {!collapsed && (
-                <span className="flex min-w-0 flex-col text-left leading-tight">
-                  <span className="truncate text-[13px] text-foreground">{userName}</span>
-                  {userEmail && <span className="truncate text-[11.5px] text-muted-foreground/60">{userEmail}</span>}
-                </span>
-              )}
-            </button>,
-            userName
+            <DropdownMenuContent side="top" align="start" sideOffset={6} className="w-56">
+              {userEmail && <DropdownMenuLabel className="truncate text-[11.5px] font-normal text-muted-foreground" title={userEmail}>{userEmail}</DropdownMenuLabel>}
+              <DropdownMenuItem onSelect={() => navigate("/settings")} className="gap-2 text-[13px]">
+                <SettingsIcon className="h-3.5 w-3.5" />{t("shell.nav.settings")}
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuLabel className="text-[11.5px] font-normal text-muted-foreground">{t("preferences.theme")}</DropdownMenuLabel>
+              {([["light", Sun, t("preferences.light")], ["dark", Moon, t("preferences.dark")], ["system", Monitor, t("preferences.system")]] as const).map(([m, Icon, label]) => (
+                <DropdownMenuItem key={m} onSelect={(e) => { e.preventDefault(); setMode(m); }} className="gap-2 text-[13px]">
+                  <Icon className="h-3.5 w-3.5" /><span className="flex-1">{label}</span>{mode === m && <Check className="h-3.5 w-3.5" />}
+                </DropdownMenuItem>
+              ))}
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={() => { void signOut().then(() => navigate("/")); }} className="gap-2 text-[13px]">
+                <LogOut className="h-3.5 w-3.5" />{t("shell.signOut")}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+          {!collapsed && (
+            <InviteMemberButton trigger={(open) => open && (
+              <FootIcon label={t("settings.invite.title")} onClick={open}><UserPlus className="h-[15px] w-[15px]" strokeWidth={RAIL_STROKE} /></FootIcon>
+            )} />
           )}
+          {!collapsed && !settingsSpace && <LogsIcon />}
         </div>
       </div>
     </aside>
+  );
+}
+
+/** A footer tool: a 28px icon button with a tooltip, pressed when it is on. */
+function FootIcon({ label, onClick, pressed, children }: { label: string; onClick: () => void; pressed?: boolean; children: React.ReactNode }) {
+  return (
+    <Tooltip delayDuration={200}>
+      <TooltipTrigger asChild>
+        <button type="button" aria-label={label} aria-pressed={pressed} onClick={onClick}
+          className={`flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-md transition-colors duration-fast hover:text-foreground ${pressed ? `${railActive} text-foreground` : `${railIcon} ${railIdle}`}`}>
+          {children}
+        </button>
+      </TooltipTrigger>
+      <TooltipContent side="top" sideOffset={6}>{label}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+/** The Logs drawer's switch (GET-1155) as a footer icon: pressed while the drawer is open. */
+function LogsIcon() {
+  const { open, setOpen } = useLogs();
+  const t = useT();
+  return (
+    <FootIcon label={open ? t("logs.hideLogs") : t("logs.showLogs")} pressed={open} onClick={() => setOpen(!open)}>
+      <SquareTerminal className="h-[15px] w-[15px]" strokeWidth={RAIL_STROKE} />
+    </FootIcon>
   );
 }

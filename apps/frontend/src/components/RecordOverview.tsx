@@ -22,20 +22,22 @@ import { cn } from "@/lib/utils";
 import { day, money } from "@/lib/format";
 import { OwnerBadge } from "@/components/OwnerBadge";
 import { ALL_PIPELINE_STAGES, normalizeStage, stageLabel } from "@/config/pipeline";
+import { appLocale } from "@/i18n/languages";
+import { useT, getAppLanguage, type TKey } from "@/i18n";
 
 // The latest inbound reply's disposition, rendered as a chip next to Intent. This
 // is a DIFFERENT axis from intent: intent = how ready-to-buy they are, reply = how
 // they last answered. Staked as a reply_signal claim by the worker on every reply.
 // Colour on the word only (GET-658): no filled chip, the search palette's quiet way.
-const REPLY_UI: Record<string, { label: string; text: string }> = {
-  positive:       { label: "Positive",       text: "text-positive" },
-  objection:      { label: "Objection",      text: "text-warning" },
-  neutral:        { label: "Neutral",        text: "text-muted-foreground" },
-  negative:       { label: "Negative",       text: "text-risk" },
-  unsubscribe:    { label: "Unsubscribed",   text: "text-risk" },
-  do_not_contact: { label: "Do not contact", text: "text-risk" },
-  auto_reply:     { label: "Out of office",  text: "text-muted-foreground" },
-  bounce:         { label: "Bounced",        text: "text-muted-foreground" },
+const REPLY_UI: Record<string, { label: TKey; text: string }> = {
+  positive:       { label: "recordPage.reply.positive",     text: "text-positive" },
+  objection:      { label: "recordPage.reply.objection",    text: "text-warning" },
+  neutral:        { label: "recordPage.reply.neutral",      text: "text-muted-foreground" },
+  negative:       { label: "recordPage.reply.negative",     text: "text-risk" },
+  unsubscribe:    { label: "recordPage.reply.unsubscribe",  text: "text-risk" },
+  do_not_contact: { label: "recordPage.reply.doNotContact", text: "text-risk" },
+  auto_reply:     { label: "recordPage.reply.autoReply",    text: "text-muted-foreground" },
+  bounce:         { label: "recordPage.reply.bounce",       text: "text-muted-foreground" },
 };
 
 // ── The activity year ────────────────────────────────────────────────────────
@@ -46,6 +48,7 @@ export function ActivityYear({ acts }: { acts: any[] }) {
   // least useful end of itself — what you want to know is whether this account is warm
   // NOW, and "now" is the last column.
   const scroller = useRef<HTMLDivElement>(null);
+  const t = useT();
   useEffect(() => { const el = scroller.current; if (el) el.scrollLeft = el.scrollWidth; }, [acts]);
 
   const { cells, months, max, total } = useMemo(() => {
@@ -76,7 +79,7 @@ export function ActivityYear({ acts }: { acts: any[] }) {
         col.push({ k, n, d });
       }
       const m = col[0].d.getMonth();
-      if (m !== seen) { seen = m; months.push({ col: w, label: col[0].d.toLocaleString("en", { month: "short" }) }); }
+      if (m !== seen) { seen = m; months.push({ col: w, label: col[0].d.toLocaleString(appLocale("en"), { month: "short" }) }); }
       cells.push(col);
     }
     return { cells, months, max, total };
@@ -94,9 +97,9 @@ export function ActivityYear({ acts }: { acts: any[] }) {
   return (
     <div>
       <div className="flex items-baseline justify-between mb-3">
-        <h3 className="section-title">Activity</h3>
+        <h3 className="section-title">{t("recordPage.activity.activity")}</h3>
         <span className="text-[12px] text-muted-foreground/60 tabular-nums">
-          {total} {total === 1 ? "touch" : "touches"} in 12 months
+          {t("recordPage.overview.touches", { count: total })}
         </span>
       </div>
       <div ref={scroller} className="overflow-x-auto pb-1">
@@ -122,7 +125,7 @@ export function ActivityYear({ acts }: { acts: any[] }) {
       </div>
       {total === 0 && (
         <p className="text-[12.5px] text-muted-foreground/60 mt-3">
-          Nothing has happened on this account in a year.
+          {t("recordPage.overview.nothingInYear")}
         </p>
       )}
     </div>
@@ -133,7 +136,7 @@ type F = { label: string; key: string; val: string | null; type?: "select" | "nu
 
 export function RecordOverview({
   contact, company, prediction, activities, pipelineStages, onPatch, onMarkLost, lostState,
-  onTogglePersonal, personalSaving, rightTop, recordOnly,
+  onTogglePersonal, personalSaving, rightTop, recordOnly, salesHidden = false,
 }: {
   contact: any; company: any; prediction: any; activities: any[];
   pipelineStages: string[];
@@ -146,11 +149,15 @@ export function RecordOverview({
   rightTop?: ReactNode;
   /** Render ONLY the record card (for a persistent left column, Attio-style). */
   recordOnly?: boolean;
+  /** Not someone we sell to (GET-1147: a teammate, investor, partner… on the personal page): no pipeline, ICP or intent. */
+  salesHidden?: boolean;
 }) {
   const isPersonal = !!contact?.is_personal;
+  const hideSales = isPersonal || salesHidden;
   const [editing, setEditing] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [detailsOpen, setDetailsOpen] = useState(true);
+  const t = useT();
   const c = contact ?? {};
 
   const score = prediction?.score ?? (c.icp_score != null ? Number(c.icp_score) : null);
@@ -178,26 +185,26 @@ export function RecordOverview({
 
   // The whole record, in one column. The patch keys are the API's, not the column names.
   const FIELDS: F[] = [
-    { label: "First name",  key: "firstName",      val: c.first_name ?? null },
-    { label: "Last name",   key: "lastName",       val: c.last_name ?? null },
-    { label: "Title",       key: "jobTitle",       val: c.job_title ?? null },
-    { label: "Company",     key: "company",        val: company?.name ?? c.company ?? null },
-    { label: "Email",       key: "email",          val: c.email ?? null },
-    { label: "Phone",       key: "phone",          val: c.phone ?? null },
+    { label: t("recordPage.field.firstName"),  key: "firstName",      val: c.first_name ?? null },
+    { label: t("recordPage.field.lastName"),   key: "lastName",       val: c.last_name ?? null },
+    { label: t("recordPage.field.title"),      key: "jobTitle",       val: c.job_title ?? null },
+    { label: t("recordPage.field.company"),    key: "company",        val: company?.name ?? c.company ?? null },
+    { label: t("recordPage.field.email"),      key: "email",          val: c.email ?? null },
+    { label: t("recordPage.field.phone"),      key: "phone",          val: c.phone ?? null },
     { label: "LinkedIn",    key: "linkedinUrl",    val: c.linkedin_url ?? null, type: "link" },
     // Network (GET-1017): someone we know, not a deal, so none of the pipeline fields.
-    ...(isPersonal ? [] : [
-      { label: "Stage",       key: "pipeline_stage", val: stageVal, type: "select", opts: STAGE_OPTS },
-      { label: "Deal stage",  key: "dealStage",      val: c.deal_stage ?? null },
-      { label: "Deal value",  key: "dealValue",      val: c.deal_value != null ? String(c.deal_value) : null, type: "number" },
-      { label: "Source",      key: "lead_source",    val: c.lead_source ?? null },
+    ...(hideSales ? [] : [
+      { label: t("recordPage.field.stage"),      key: "pipeline_stage", val: stageVal, type: "select", opts: STAGE_OPTS },
+      { label: t("recordPage.field.dealStage"),  key: "dealStage",      val: c.deal_stage ?? null },
+      { label: t("recordPage.field.dealValue"),  key: "dealValue",      val: c.deal_value != null ? String(c.deal_value) : null, type: "number" },
+      { label: t("recordPage.field.source"),     key: "lead_source",    val: c.lead_source ?? null },
     ] as F[]),
-    { label: "Industry",    key: "industry",       val: c.industry ?? null },
-    { label: "Department",  key: "department",     val: c.department ?? null },
-    { label: "Seniority",   key: "seniority",      val: c.seniority ?? null },
-    { label: "City",        key: "city",           val: c.city ?? null },
-    { label: "Country",     key: "country",        val: c.country ?? null },
-    { label: "Notes",       key: "notes",          val: c.notes ?? null, type: "textarea" },
+    { label: t("recordPage.field.industry"),   key: "industry",       val: c.industry ?? null },
+    { label: t("recordPage.field.department"), key: "department",     val: c.department ?? null },
+    { label: t("recordPage.field.seniority"),  key: "seniority",      val: c.seniority ?? null },
+    { label: t("recordPage.field.city"),       key: "city",           val: c.city ?? null },
+    { label: t("recordPage.field.country"),    key: "country",        val: c.country ?? null },
+    { label: t("recordPage.field.notes"),      key: "notes",          val: c.notes ?? null, type: "textarea" },
   ];
 
   const recordCard = (
@@ -206,16 +213,16 @@ export function RecordOverview({
           /* On the person record it's the left pane's section heading, not a toggle: the
              fields are always shown. */
           <div className="flex min-h-7 min-w-0 items-center gap-1.5 px-2 text-[11.5px] font-medium text-muted-foreground/60">
-            <span>Details</span>
-            {isPersonal && <span className="ml-auto font-normal">Network</span>}
+            <span>{t("recordPage.overview.details")}</span>
+            {isPersonal && <span className="ml-auto font-normal">{t("recordPage.overview.network")}</span>}
           </div>
         ) : (
           <button onClick={() => setDetailsOpen(v => !v)} className="flex items-center gap-1.5 mb-2 w-full text-left">
             {detailsOpen ? <ChevronDown className="h-4 w-4 text-muted-foreground/40" /> : <ChevronRight className="h-4 w-4 text-muted-foreground/40" />}
-            <span className="text-[13.5px] font-medium text-foreground">Details</span>
+            <span className="text-[13.5px] font-medium text-foreground">{t("recordPage.overview.details")}</span>
             {isPersonal && (
               <span className="ml-1 inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium bg-muted text-muted-foreground/80">
-                Network
+                {t("recordPage.overview.network")}
               </span>
             )}
           </button>
@@ -224,37 +231,37 @@ export function RecordOverview({
         {/* Who on the team owns this person — the same co-attendance ownership an
             account shows, so a person record answers "whose is this?" too. */}
         {c.owner_name && (
-          <Row label="Owner">
+          <Row label={t("recordPage.preview.owner")}>
             <OwnerBadge name={c.owner_name} avatar={c.owner_avatar} />
           </Row>
         )}
         {/* Read-only, because the model owns it. A score you can type over is not a score. */}
-        {!isPersonal && (<>
+        {!hideSales && (<>
         <Row label="ICP">
           {score != null ? (
             <span className="inline-flex items-center gap-2">
               <span className="tabular-nums font-medium">{Math.round(score)}</span>
               {tier && <span className="text-[12px] text-muted-foreground/70">{TIER_UI[tier].label}</span>}
             </span>
-          ) : <span className="text-muted-foreground/40">never scored</span>}
+          ) : <span className="text-muted-foreground/40">{t("recordPage.overview.neverScored")}</span>}
         </Row>
-        <Row label="Intent">
+        <Row label={t("recordPage.overview.intent")}>
           {c.intent_band && c.intent_band !== "Dormant"
             ? <span>{c.intent_band}{c.intent_score != null && <span className="text-muted-foreground/60 tabular-nums"> · {Math.round(Number(c.intent_score))}</span>}</span>
             : <span className="text-muted-foreground/40">—</span>}
         </Row>
         </>)}
-        {c.reply_signal && !isPersonal && (
-          <Row label="Reply">
+        {c.reply_signal && !hideSales && (
+          <Row label={t("recordPage.overview.reply")}>
             <span className="inline-flex items-center gap-2">
               <span className={REPLY_UI[c.reply_signal]?.text ?? "text-muted-foreground"}>
-                {REPLY_UI[c.reply_signal]?.label ?? c.reply_signal}
+                {REPLY_UI[c.reply_signal] ? t(REPLY_UI[c.reply_signal].label) : c.reply_signal}
               </span>
               {c.reply_at && <span className="text-muted-foreground/70 text-[12px]">{day(c.reply_at)}</span>}
             </span>
           </Row>
         )}
-        <Row label="First seen">
+        <Row label={t("recordPage.overview.firstSeen")}>
           {c.created_at ? day(c.created_at) : <span className="text-muted-foreground/60">—</span>}
         </Row>
 
@@ -284,38 +291,38 @@ export function RecordOverview({
             ) : f.type === "link" && f.val ? (
               // LinkedIn: the icon IS the link. A blue "in" reads faster than the word
               // "Profile" and it is the mark everyone already scans for.
-              <a href={f.val} target="_blank" rel="noreferrer" title="Open LinkedIn profile"
+              <a href={f.val} target="_blank" rel="noreferrer" title={t("recordPage.overview.openLinkedIn")}
                  className="inline-flex items-center text-[#0A66C2] hover:opacity-80 transition-opacity">
                 <Linkedin className="h-[17px] w-[17px]" strokeWidth={1.9} />
               </a>
             ) : f.key === "pipeline_stage" && f.val ? (
               // Stage as a coloured tag — the same colours the People table uses, so a
               // stage reads the same way wherever you see it. Click to change.
-              <button onClick={() => start(f.key, f.val)} title="Click to change"
+              <button onClick={() => start(f.key, f.val)} title={t("recordPage.overview.clickToChange")}
                 className="-mx-1.5 inline-flex items-center gap-1.5 rounded-md px-1.5 py-0.5 transition-colors duration-fast hover:bg-hover">
                 <span className="h-1.5 w-1.5 flex-shrink-0 rounded-full" style={{ background: stageColor(f.val) }} />
                 {stageLabel(f.val)}
               </button>
             ) : (
-              <span onClick={() => start(f.key, f.val)} title="Click to edit"
+              <span onClick={() => start(f.key, f.val)} title={t("recordPage.overview.clickToEdit")}
                 className={cn(
                   "block cursor-text rounded-md -mx-1.5 px-1.5 py-0.5 transition-colors duration-fast hover:bg-hover [overflow-wrap:anywhere]",
                   f.val ? "text-foreground" : "text-muted-foreground/40",
                 )}>
-                {f.val == null ? `Add ${f.label.toLowerCase()}` : f.key === "dealValue" && Number.isFinite(Number(f.val)) ? money(Number(f.val)) : f.val}
+                {f.val == null ? t("recordPage.overview.addField", { field: getAppLanguage() === "de" ? f.label : f.label.toLowerCase() }) : f.key === "dealValue" && Number.isFinite(Number(f.val)) ? money(Number(f.val)) : f.val}
               </span>
             )}
           </Row>
         ))}
 
         <div className="mt-5 flex items-center gap-4">
-          {onMarkLost && !isPersonal && (
+          {onMarkLost && !hideSales && (
             <button
               onClick={onMarkLost}
               disabled={lostState?.marking || lostState?.marked}
               className="text-[12px] text-muted-foreground/50 hover:text-red-600 disabled:hover:text-muted-foreground/50 transition-colors"
             >
-              {lostState?.marked ? "Marked closed-lost" : lostState?.marking ? "Marking…" : "Mark closed-lost"}
+              {lostState?.marked ? t("recordPage.overview.markedLost") : lostState?.marking ? t("recordPage.overview.marking") : t("recordPage.overview.markLost")}
             </button>
           )}
           {onTogglePersonal && (
@@ -326,7 +333,7 @@ export function RecordOverview({
               disabled={personalSaving}
               className="text-[12px] text-muted-foreground/50 hover:text-foreground/70 disabled:opacity-50 transition-colors"
             >
-              {personalSaving ? "Saving…" : isPersonal ? "Mark as a deal" : "Mark as network"}
+              {personalSaving ? t("common.saving") : isPersonal ? t("recordPage.overview.markDeal") : t("recordPage.overview.markNetwork")}
             </button>
           )}
         </div>

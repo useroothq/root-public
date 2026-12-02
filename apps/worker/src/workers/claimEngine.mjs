@@ -4,9 +4,9 @@
 // trigger (observations_enqueue_recompute). This worker drains that queue and
 // re-derives each affected claim from its observations. This is the
 // self-healing loop: a new observation always pulls the belief back toward
-// truth. The derivation logic itself lives in @nous/core (recomputeClaim).
+// truth. The derivation logic itself lives in @useroothq/core (recomputeClaim).
 
-import { getSupabaseClient, recomputeClaim, logWorkerRun, listSignals, rescoreEntityFromClaims, rescoreCompanyMembers, normalizeStage, isScoreAffectingProperty, isListRowProperty } from '@nous/core';
+import { getSupabaseClient, recomputeClaim, logWorkerRun, listSignals, rescoreEntityFromClaims, rescoreCompanyMembers, normalizeStage, isScoreAffectingProperty, isListRowProperty } from '@useroothq/core';
 import { runIntentScoring } from '../intentScore.mjs';
 
 // Sized for a client import, not a demo workspace: one large CRM import can queue close to a million
@@ -33,7 +33,7 @@ const LIST_ROWS_PER_TICK = Number(process.env.CLAIM_ENGINE_LIST_ROWS_PER_TICK ??
 // recomputed for an entity that already has an OPEN prediction, we re-score that
 // prediction from current claims so enrichment (job title, seniority,
 // firmographics) flows straight into the score and the account trail — not just
-// at model-change time. The list lives in @nous/core because the import's settle
+// at model-change time. The list lives in @useroothq/core because the import's settle
 // step (GET-299) must leave exactly these jobs queued for this follow-up.
 const isScoreAffecting = isScoreAffectingProperty;
 

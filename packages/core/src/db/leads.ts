@@ -55,28 +55,6 @@ export async function createLeadList(
   return data as unknown as LeadList;
 }
 
-// Replace a list's user-defined column set.
-export async function updateLeadListColumns(
-  supabase: SupabaseClient,
-  workspaceId: string,
-  id: string,
-  columns: LeadColumn[],
-): Promise<LeadList | null> {
-  if (!isUUID(id)) return null;
-  const clean = columns
-    .filter(c => c && typeof c.key === 'string' && c.key.trim())
-    .map(c => ({ key: c.key.trim(), label: String(c.label || c.key).trim() }));
-  const { data, error } = await supabase
-    .from('lead_lists')
-    .update({ columns: clean })
-    .eq('id', id)
-    .eq('workspace_id', workspaceId)
-    .select(LEAD_LIST_COLUMNS)
-    .maybeSingle();
-  if (error) throw error;
-  return (data as unknown as LeadList) ?? null;
-}
-
 export async function listLeadLists(
   supabase: SupabaseClient,
   workspaceId: string,
@@ -372,26 +350,6 @@ export async function selectLeadIdsByFilter(
   return ((data || []) as { id: string }[]).map(r => r.id);
 }
 
-// Like selectLeadIdsByFilter but also returns email + domain — the minimum
-// needed to resolve the EFFECTIVE domain and to join predictions for tier
-// counting/filtering, WITHOUT pulling the heavy `fields` jsonb per row. This is
-// what keeps tier counts + the tier/domain filters fast across a whole list.
-export async function selectLeadsLite(
-  supabase: SupabaseClient,
-  workspaceId: string,
-  leadListId: string,
-  filter: LeadFilterOpts = {},
-  cap = 5000,
-): Promise<{ id: string; email: string | null; domain: string | null }[]> {
-  if (!isUUID(leadListId)) return [];
-  let query = supabase.from('leads').select('id, email, domain')
-    .eq('workspace_id', workspaceId).eq('lead_list_id', leadListId);
-  query = applyLeadFilters(query, filter);
-  const { data, error } = await query.order('created_at', { ascending: false }).limit(cap);
-  if (error) throw error;
-  return (data || []) as { id: string; email: string | null; domain: string | null }[];
-}
-
 export async function listLeads(
   supabase: SupabaseClient,
   workspaceId: string,
@@ -451,30 +409,6 @@ export async function countLeadsByIcp(
     base().filter('fields->>icp', 'eq', 'false'),
   ]);
   return { icp: icpRes.count ?? 0, non_icp: nonRes.count ?? 0 };
-}
-
-// Connect → message → reply funnel counts for a list (drives the LinkedIn
-// Connections header stat: "Connected 100 · Messaged 90 · Replied 5"). Cumulative:
-// `messaged` includes those who later replied; `connected` is the whole list (in
-// the connections list everyone is at least a connection).
-export async function countLeadFunnel(
-  supabase: SupabaseClient,
-  workspaceId: string,
-  leadListId: string,
-): Promise<{ connected: number; messaged: number; replied: number }> {
-  if (!isUUID(leadListId)) return { connected: 0, messaged: 0, replied: 0 };
-  const base = () =>
-    supabase
-      .from('leads')
-      .select('*', { count: 'exact', head: true })
-      .eq('workspace_id', workspaceId)
-      .eq('lead_list_id', leadListId);
-  const [totalRes, msgRes, replyRes] = await Promise.all([
-    base(),
-    base().in('status', ['messaged', 'sent', 'replied']),
-    base().eq('status', 'replied'),
-  ]);
-  return { connected: totalRes.count ?? 0, messaged: msgRes.count ?? 0, replied: replyRes.count ?? 0 };
 }
 
 // Resolve an inbound reply to a lead. Returns the most recent matching lead in
@@ -548,29 +482,6 @@ export async function updateLead(
     .maybeSingle();
   if (error) throw error;
   return (data as unknown as Lead) ?? null;
-}
-
-// Delete selected leads from a list — the operator's manual control step after
-// ICP scoring (remove confirmed junk, or a misjudged non-ICP row). Scoped to the
-// workspace and list. Returns the count removed. Requires the leads view's
-// INSTEAD OF DELETE trigger (v2 phase 5) to be applied.
-export async function deleteLeads(
-  supabase: SupabaseClient,
-  workspaceId: string,
-  leadListId: string,
-  ids: string[],
-): Promise<number> {
-  const valid = (ids || []).filter(isUUID);
-  if (!isUUID(leadListId) || valid.length === 0) return 0;
-  const { data, error } = await supabase
-    .from('leads')
-    .delete()
-    .eq('workspace_id', workspaceId)
-    .eq('lead_list_id', leadListId)
-    .in('id', valid)
-    .select('id');
-  if (error) throw error;
-  return (data || []).length;
 }
 
 // ── Cold-outbound dedup: classifyEmails ──────────────────────────────────────

@@ -9,8 +9,6 @@ const ROUTES: [name: string, path: string][] = [
   ["pipeline-list", "/pipeline?layout=list"],
   ["accounts", "/accounts"],
   ["contacts", "/contacts"],
-  ["customers", "/customers"],
-  ["tasks", "/tasks"],
   ["account", "/accounts/c1"],
   ["deal", "/accounts/c1/deals/dl-01"],
   ["reporting", "/reporting"],
@@ -28,9 +26,9 @@ test.beforeEach(async ({ page }, info) => {
       try {
         // No cookie banner and the theme under test. On desktop the sidebar is open; on a
         // phone it is left to the app, which collapses it under 900px.
-        localStorage.setItem("nous_cookie_consent", JSON.stringify({ consent: "essential", timestamp: "2026-10-01T00:00:00Z" }));
-        localStorage.setItem("nous-theme", theme);
-        if (desktop) localStorage.setItem("nous.sidebar.collapsed", "false");
+        localStorage.setItem("root_cookie_consent", JSON.stringify({ consent: "essential", timestamp: "2026-10-01T00:00:00Z" }));
+        localStorage.setItem("root-theme", theme);
+        if (desktop) localStorage.setItem("root.sidebar.collapsed", "false");
       } catch {
         /* ignore */
       }
@@ -68,7 +66,7 @@ test("invite-modal", async ({ page }, info) => {
   await page.goto("/", { waitUntil: "networkidle" });
   await page.evaluate(() => document.fonts.ready);
   await page.getByRole("button", { name: "Invite teammates" }).click();
-  await page.keyboard.type("maya@opennous.example, jonas@opennous.example,");
+  await page.keyboard.type("maya@root.example, jonas@root.example,");
   await page.waitForTimeout(300);
   await expect(page).toHaveScreenshot("invite-modal.png");
   await page.keyboard.press("Meta+Enter");
@@ -111,38 +109,6 @@ test("accounts-row-menu", async ({ page }, info) => {
   await expect(page).toHaveScreenshot("accounts-row-menu.png");
 });
 
-// Customers (GET-606): the Expansion view, and a signal's detail (the customer's own words) on hover.
-test("customers-expansion-signal", async ({ page }, info) => {
-  test.skip(info.project.name !== "desktop-light", "one view is enough");
-  await page.goto("/customers?view=expansion", { waitUntil: "networkidle" });
-  await page.evaluate(() => document.fonts.ready);
-  await page.getByText("Asked about Service desk").hover();
-  await page.getByRole("tooltip").first().waitFor();
-  await page.waitForTimeout(400);
-  await expect(page).toHaveScreenshot("customers-expansion-signal.png");
-});
-
-// Tasks (GET-607): the board layout with No date folded, and the New task form opened from an
-// account (C on /accounts/c3 lands on /tasks?new=1&account=c3) with its deal menu open.
-test("tasks-board", async ({ page }, info) => {
-  test.skip(info.project.name !== "desktop-light", "one view is enough");
-  await page.goto("/tasks", { waitUntil: "networkidle" });
-  await page.evaluate(() => document.fonts.ready);
-  await page.getByRole("radio", { name: "Board" }).click();
-  await page.waitForTimeout(400);
-  await expect(page).toHaveScreenshot("tasks-board.png");
-});
-
-test("tasks-new", async ({ page }, info) => {
-  test.skip(info.project.name !== "desktop-light", "one view is enough");
-  await page.goto("/tasks?new=1&account=c3", { waitUntil: "networkidle" });
-  await page.evaluate(() => document.fonts.ready);
-  await page.keyboard.type("Send Marcus the pilot plan");
-  await page.getByRole("button", { name: "Deal" }).click();
-  await page.waitForTimeout(400);
-  await expect(page).toHaveScreenshot("tasks-new.png");
-});
-
 // The record's Intel tab with a topic open (GET-610).
 test("account-intel", async ({ page }, info) => {
   test.skip(info.project.name !== "desktop-light", "desktop only");
@@ -183,40 +149,6 @@ test("record-source-dock", async ({ page }, info) => {
   await expect(page).toHaveScreenshot("record-source-dock.png");
 });
 
-// Ask Nous (GET-613): a thread with a traced, cited answer, a draft and an undoable change; the
-// empty new chat; and the thread with its steps opened.
-for (const [name, path] of [["chat-thread", "/?thread=th1"], ["chat-new", "/?chat=1"]] as const) {
-  test(name, async ({ page }) => {
-    await page.goto(path, { waitUntil: "networkidle" });
-    await page.evaluate(() => document.fonts.ready);
-    await page.waitForFunction(() => !/\bLoading\b/.test(document.body.innerText), null, { timeout: 10_000 });
-    await page.waitForTimeout(600);
-    // The thread auto-scrolls; pin every scroll box to the bottom (what a reader sees) and wait
-    // until nothing moves, so the shot doesn't catch the scroll mid-flight.
-    const positions = () => page.evaluate(() => [...document.querySelectorAll("*")]
-      .filter((el) => el.scrollHeight > el.clientHeight + 1 && /(auto|scroll)/.test(getComputedStyle(el).overflowY))
-      .map((el) => { el.scrollTop = el.scrollHeight; return el.scrollTop; }).join(","));
-    let last = await positions();
-    for (let i = 0; i < 10; i++) {
-      await page.waitForTimeout(150);
-      const now = await positions();
-      if (now === last) break;
-      last = now;
-    }
-    await expect(page).toHaveScreenshot(`${name}.png`);
-  });
-}
-
-test("chat-trace-open", async ({ page }, info) => {
-  test.skip(info.project.name !== "desktop-light", "one view is enough");
-  await page.goto("/?thread=th1", { waitUntil: "networkidle" });
-  await page.evaluate(() => document.fonts.ready);
-  await page.getByRole("button", { name: /^Completed in/ }).click();
-  await page.mouse.move(0, 0);
-  await page.waitForTimeout(400);
-  await expect(page).toHaveScreenshot("chat-trace-open.png");
-});
-
 // Insights (GET-615): the first topic opened in place, with what's going wrong and the quotes.
 test("insights-row-open", async ({ page }, info) => {
   test.skip(info.project.name !== "desktop-light", "one view is enough");
@@ -237,23 +169,6 @@ test("automations-history", async ({ page }, info) => {
   await page.getByRole("table", { name: "Run history" }).waitFor();
   await page.waitForTimeout(400);
   await expect(page).toHaveScreenshot("automations-history.png");
-});
-
-// Ask Nous follow-ups (GET-649): a chip under the last answer asks its question; the new answer
-// brings its own chips and the old ones go, so only the latest answer offers what to ask next.
-test("chat-followup-sent", async ({ page }, info) => {
-  test.skip(info.project.name !== "desktop-light", "one view is enough");
-  await page.goto("/?thread=th1", { waitUntil: "networkidle" });
-  await page.evaluate(() => document.fonts.ready);
-  const followUps = page.getByRole("group", { name: "Suggested follow-ups" });
-  await followUps.getByRole("button", { name: "Brief me for the infosec call" }).click();
-  await expect(page.getByText("Brief me for the infosec call", { exact: true })).toBeVisible();
-  await expect(followUps.getByRole("button", { name: "Brief me on Meridian Analytics" })).toBeVisible({ timeout: 10_000 });
-  await expect(page.getByRole("button", { name: "Who else should be on this deal?" })).toHaveCount(0);
-  await expect(followUps).toHaveCount(1);
-  await page.mouse.move(0, 0);
-  await page.waitForTimeout(600);
-  await expect(page).toHaveScreenshot("chat-followup-sent.png");
 });
 
 // Hover previews on the list pages (GET-646): an account's card from a Pipeline list row, opened

@@ -1,10 +1,11 @@
-// The API plan Home's three stat cards (GET-628): calls today, credits this month, and the
+// The API plan Home's three stat cards (GET-628): calls today, usage left (GET-1447), and the
 // connected sources. Each reads a real endpoint and shows a dash when the read fails — no number
 // on this row is one we did not count.
 //
 //   Calls today         GET /api/usage/by-key?days=1, summed over keys (api_request_log, GET-623).
 //                       A member's by-key holds only their keys, so for them it reads "Your calls today".
-//   Credits this month  GET /api/billing/state via useCredits, the sidebar meter's source
+//   Usage left          GET /api/billing/state via useBillingState, the sidebar balances' source:
+//                       usage left, with credits left under it
 //   Sources             GET /api/activity-stats/read, the connected tools
 //
 // The MCP · REST split under Calls today is left out: by-key has no surface, and the per-key
@@ -12,13 +13,13 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "@/contexts/AuthContext";
-import { useCredits } from "@/hooks/useCredits";
+import { useBillingState } from "@/hooks/useBilling";
+import { billingOff, creditMeter, credits as creditsFmt, unlimited, usageMeter, usd } from "@/lib/billingModel";
 import { callsToday, callsTodayLabel, connectedSources, type ReadTools, type UsageByKey } from "@/lib/apiHome";
 import { isWorkspaceAdmin } from "@/lib/roles";
 import { num } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { usePlan } from "@/hooks/usePlan";
-import { isApiTier } from "@/config/plans";
 
 const apiUrl = import.meta.env.VITE_API_URL ?? "";
 
@@ -53,8 +54,8 @@ type ReadCounts = { read?: { accounts_analysed?: number; meetings_transcribed?: 
 
 /**
  * `readDays` (Activity, GET-660) adds a fourth card: what reached a model in the ledger's window —
- * the counts the Workspace plan's Activity header used to carry. Accounts analysed is not a metric
- * the API plan has (GET-628), so it shows on the other plans only. Home passes nothing.
+ * the counts the Workspace plan's Activity header used to carry. Accounts analysed is not shown
+ * (GET-628). Home passes nothing.
  */
 export function ApiHomeStats({ readDays }: { readDays?: number | null } = {}) {
   const usage = useAuthedJson<UsageByKey>("usage-by-key-today", "/api/usage/by-key?days=1");
@@ -62,11 +63,15 @@ export function ApiHomeStats({ readDays }: { readDays?: number | null } = {}) {
   const withReads = readDays !== undefined;
   const window = readDays == null ? "all" : String(readDays);
   const reads = useAuthedJson<ReadCounts>(`activity-read-counts-${window}`, `/api/activity-stats/read?days=${window}`, withReads);
-  const credits = useCredits();
   const { userData } = useAuth();
-  const { plan, selfHosted } = usePlan();
+  const { selfHosted } = usePlan();
   // Self-hosted: no billing, so no credits card (GET-855). Reads carry the row instead.
-  const showCredits = !selfHosted;
+  const billingState = useBillingState(!selfHosted).data;
+  const showCredits = !selfHosted && !(billingState && (billingOff(billingState) || unlimited(billingState)));
+  // Billing off on this deployment, or no limit (Enterprise): no "left" to show.
+  const billing = billingState && !billingOff(billingState) && !unlimited(billingState) ? billingState : null;
+  const usageLeft = billing ? usageMeter(billing.usage) : null;
+  const dataLeft = billing ? creditMeter(billing.credits) : null;
   const calls = callsToday(usage.data);
   const sources = connectedSources(read.data);
   const r = reads.data?.read;
@@ -75,7 +80,6 @@ export function ApiHomeStats({ readDays }: { readDays?: number | null } = {}) {
     { n: r.email_threads_read ?? 0, label: "email threads" },
     { n: r.slack_conversations_read ?? 0, label: "Slack conversations" },
     { n: r.calls_recorded ?? 0, label: "calls" },
-    ...(isApiTier(plan) ? [] : [{ n: r.accounts_analysed ?? 0, label: "accounts" }]),
   ].filter((c) => c.n > 0);
   const readTotal = readCounts.reduce((n, c) => n + c.n, 0);
 
@@ -84,16 +88,17 @@ export function ApiHomeStats({ readDays }: { readDays?: number | null } = {}) {
       <Card label={callsTodayLabel(isWorkspaceAdmin(userData))}>
         <span className={value}>{calls == null ? "—" : num(calls)}</span>
       </Card>
-      {showCredits && <Card label="Credits this month">
+      {showCredits && <Card label="Usage left">
         <span className={value}>
-          {credits ? credits.used : "—"}
-          {credits?.included && <span className="ml-1 text-[12px] font-normal tracking-normal text-muted-foreground">of {credits.included}</span>}
+          {usageLeft ? usd(usageLeft.remaining) : "—"}
+          {usageLeft && usageLeft.total > 0 && <span className="ml-1 text-[12px] font-normal tracking-normal text-muted-foreground">of {usd(usageLeft.total)}</span>}
         </span>
-        {credits?.included && (
-          <span className="h-1 overflow-hidden rounded-sm bg-muted" role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={credits.pct} aria-label="Credits used">
-            <span className="block h-full rounded-sm bg-foreground" style={{ width: `${credits.pct}%` }} />
+        {usageLeft && usageLeft.total > 0 && (
+          <span className="h-1 overflow-hidden rounded-sm bg-muted" role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={100 - usageLeft.pct} aria-label="Usage left">
+            <span className={cn("block h-full rounded-sm", usageLeft.paused ? "bg-risk" : usageLeft.low ? "bg-amber-500" : "bg-foreground")} style={{ width: `${100 - usageLeft.pct}%` }} />
           </span>
         )}
+        {dataLeft && <span className="text-[12px] tabular-nums text-muted-foreground">{creditsFmt(dataLeft.remaining)} credits left</span>}
       </Card>}
       <Card label="Sources">
         <span className={value}>{sources == null ? "—" : num(sources.length)}</span>

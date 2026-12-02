@@ -6,7 +6,7 @@
 // reads this field, so a stamp of `now()` on a replayed month collapses that month
 // into a single instant and every duration reads as zero.
 //
-// Run: pnpm --filter @nous/core build && node --test packages/core/test/transitionAt.test.mjs
+// Run: pnpm --filter @useroothq/core build && node --test packages/core/test/transitionAt.test.mjs
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

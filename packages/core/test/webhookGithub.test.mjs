@@ -1,7 +1,7 @@
 // A GitHub repo as a webhook destination (GET-670): the dispatch we send, the small payload the
 // workflow reads, which failures retry, and that a token never leaks or goes out as ciphertext.
 //
-// Run: pnpm --filter @nous/core build && node --test packages/core/test/webhookGithub.test.mjs
+// Run: pnpm --filter @useroothq/core build && node --test packages/core/test/webhookGithub.test.mjs
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -15,9 +15,9 @@ const fakeFetch = (status, { headers = {}, onCall } = {}) => async (url, init) =
   return { status, statusText: '', headers: { get: (k) => headers[k.toLowerCase()] ?? null }, body: { cancel: async () => {} }, type: 'basic' };
 };
 
-test('event type is nous.<event>', () => {
-  assert.equal(githubEventType('conversation.call_ended'), 'nous.conversation.call_ended');
-  assert.equal(githubEventType('webhook.test'), 'nous.webhook.test');
+test('event type is root.<event>', () => {
+  assert.equal(githubEventType('conversation.call_ended'), 'root.conversation.call_ended');
+  assert.equal(githubEventType('webhook.test'), 'root.webhook.test');
 });
 
 test('client_payload from a record event: the person the event is about, the account, the meeting', () => {
@@ -59,7 +59,7 @@ test('the dispatch: repo URL, bearer token, event_type and small payload', async
   assert.equal(seen.url, 'https://api.github.com/repos/acme/gtm/dispatches');
   assert.equal(seen.init.headers.Authorization, 'Bearer github_pat_x');
   const body = JSON.parse(seen.init.body);
-  assert.equal(body.event_type, 'nous.conversation.reply_received');
+  assert.equal(body.event_type, 'root.conversation.reply_received');
   assert.equal(body.client_payload.entity_id, 'p');
 });
 

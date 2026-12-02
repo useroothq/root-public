@@ -3,7 +3,7 @@ import {
   fetchPendingDispatches,
   markDispatchDelivered,
   markDispatchFailure,
-} from '@nous/core';
+} from '@useroothq/core';
 import { decrypt } from '../utils/encryption.mjs';
 
 // Drains github_dispatches (filled by logActivity → enqueueGithubDispatches for
@@ -61,8 +61,8 @@ async function deliverOne(supabase, d) {
   if (!token) { await markDispatchFailure(supabase, d.id, 99, null, 'no_token'); return; }
 
   const repo = seat.github_repo || d.repo; // prefer the current repo over the snapshot
-  // interaction.meeting_held → nous.meeting_held (what the workflow listens for)
-  const eventType = `nous.${String(d.event_type).replace(/^interaction\./, '')}`;
+  // interaction.meeting_held → root.meeting_held (what the workflow listens for)
+  const eventType = `root.${String(d.event_type).replace(/^interaction\./, '')}`;
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
@@ -74,7 +74,7 @@ async function deliverOne(supabase, d) {
         'Accept':               'application/vnd.github+json',
         'X-GitHub-Api-Version': '2022-11-28',
         'Content-Type':         'application/json',
-        'User-Agent':           'Nous-Automation/1.0',
+        'User-Agent':           'Root-Automation/1.0',
       },
       body: JSON.stringify({ event_type: eventType, client_payload: d.client_payload }),
       signal: controller.signal,

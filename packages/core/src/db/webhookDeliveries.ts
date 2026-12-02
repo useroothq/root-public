@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { slackMessage, claudeFireText } from '../services/eventText.mjs';
 
-// Webhook delivery log (GET-624). One row per HTTP attempt Nous makes against a customer's
+// Webhook delivery log (GET-624). One row per HTTP attempt Root makes against a customer's
 // outbound webhook (a trigger_subscriptions row), retries included, so the Webhooks page can
 // show recent deliveries, a 7-day success rate and a Resend button.
 //
@@ -41,7 +41,7 @@ export interface WebhookDelivery {
 
 // ── The signed send ─────────────────────────────────────────────────────────
 
-/** HMAC-SHA256 of the raw body, hex. Sent as `X-Nous-Signature: sha256=<hex>`. */
+/** HMAC-SHA256 of the raw body, hex. Sent as `X-Root-Signature: sha256=<hex>`. */
 export function signWebhookBody(body: string, secret: string): string {
   return crypto.createHmac('sha256', secret).update(body).digest('hex');
 }
@@ -95,10 +95,10 @@ export async function sendSignedDelivery(p: SendParams): Promise<SendResult> {
       method: 'POST',
       headers: {
         'Content-Type':      'application/json',
-        'User-Agent':        'Nous-Triggers/1.0',
-        'X-Nous-Signature':  `sha256=${signature}`,
-        'X-Nous-Event-Id':   p.eventId,
-        'X-Nous-Event-Type': p.eventType,
+        'User-Agent':        'Root-Triggers/1.0',
+        'X-Root-Signature':  `sha256=${signature}`,
+        'X-Root-Event-Id':   p.eventId,
+        'X-Root-Event-Type': p.eventType,
       },
       body,
       redirect: 'manual',
@@ -139,9 +139,9 @@ function discardBody(res: Response): void {
 // outbox, retries and delivery log as a URL; only the last hop differs. GitHub authenticates the
 // sender by the token, so there is no signature: the workflow trusts the dispatch it was sent.
 
-/** What a workflow listens for: `on: repository_dispatch: types: [nous.conversation.call_ended]`. */
+/** What a workflow listens for: `on: repository_dispatch: types: [root.conversation.call_ended]`. */
 export function githubEventType(eventType: string): string {
-  return `nous.${eventType}`;
+  return `root.${eventType}`;
 }
 
 const pick = (o: unknown, k: string): unknown => (o && typeof o === 'object' ? (o as Record<string, unknown>)[k] : undefined);
@@ -180,7 +180,7 @@ export interface GithubSendParams {
   repo: string;
   token: string;
   eventType: string;
-  /** Send this event_type instead of nous.<event> (a webhook's github_event_type, GET-672). */
+  /** Send this event_type instead of root.<event> (a webhook's github_event_type, GET-672). */
   githubEventType?: string | null;
   payload: Record<string, unknown> | null | undefined;
   timeoutMs?: number;
@@ -201,7 +201,7 @@ export async function sendGithubDispatch(p: GithubSendParams): Promise<SendResul
         'Accept':               'application/vnd.github+json',
         'X-GitHub-Api-Version': '2022-11-28',
         'Content-Type':         'application/json',
-        'User-Agent':           'Nous-Triggers/1.0',
+        'User-Agent':           'Root-Triggers/1.0',
       },
       body: JSON.stringify({ event_type: p.githubEventType || githubEventType(p.eventType), client_payload: githubClientPayload(p.eventType, p.payload) }),
       redirect: 'manual',
@@ -253,7 +253,7 @@ export async function sendSlackMessage(p: SlackSendParams): Promise<SendResult> 
   try {
     const res = await doFetch(p.url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'User-Agent': 'Nous-Triggers/1.0' },
+      headers: { 'Content-Type': 'application/json', 'User-Agent': 'Root-Triggers/1.0' },
       body: JSON.stringify(slackMessage(p.eventType, p.payload)),
       redirect: 'manual',
       signal: controller.signal,
@@ -310,7 +310,7 @@ export async function sendClaudeFire(p: ClaudeFireParams): Promise<SendResult> {
         'anthropic-version': '2023-06-01',
         'anthropic-beta': 'experimental-cc-routine-2026-04-01',
         'Content-Type': 'application/json',
-        'User-Agent': 'Nous-Triggers/1.0',
+        'User-Agent': 'Root-Triggers/1.0',
       },
       body: JSON.stringify({ text: claudeFireText(p.eventType, (p.payload ?? {}) as Record<string, unknown>) }),
       redirect: 'manual',

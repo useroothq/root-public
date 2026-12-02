@@ -33,8 +33,8 @@ test('a draft from a recommendation is named for the detector and carries its re
   assert.equal(o.why, 'No conversation in 16 days.');
 });
 
-test('a draft on a thread no routine owns came from Ask Nous; the plugin is "Your agent"', () => {
-  assert.equal(originOf(act('a1', { thread_id: 't1' })).name, 'Ask Nous');
+test('a draft on a thread no routine owns came from Ask Root; the plugin is "Your agent"', () => {
+  assert.equal(originOf(act('a1', { thread_id: 't1' })).name, 'Ask Root');
   assert.equal(originOf(act('a1', { thread_id: 't1' }), { routineThreads: new Set(['t1']) }).source, 'app');
   assert.equal(originOf(act('a2'), { decisions: new Map([['a2', { surface: 'agent' }]]) }).name, 'Your agent');
   assert.equal(originOf(act('a3')).source, 'app');
@@ -95,7 +95,7 @@ test('withOrigins joins every trail and keeps each action whole', async () => {
     contacts: [{ id: 'p1', first_name: 'Marcus', last_name: 'Bell', company_id: 'c1' }],
   });
   const out = await withOrigins(supabase, 'w1', [act('a1'), act('a2'), act('a3'), act('a4', { thread_id: 't1' })]);
-  assert.deepEqual(out.map((a) => a.origin.name), ['Deal rescue', 'Deal risk detection', 'Your agent', 'Ask Nous']);
+  assert.deepEqual(out.map((a) => a.origin.name), ['Deal rescue', 'Deal risk detection', 'Your agent', 'Ask Root']);
   assert.equal(out[1].origin.run_id, 'run1');
   assert.equal(out[0].account.name, 'Cobalt');
   assert.equal(out[0].entity_id, 'p1');

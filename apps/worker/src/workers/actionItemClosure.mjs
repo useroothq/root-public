@@ -11,7 +11,7 @@
 // the join so the engine COULD close a few dozen items; nothing ever invoked it, so `would_close_now`
 // stayed a dry-run number and those items stayed open.
 //
-// This is the sweep. The engine is unchanged and now lives in @nous/core so the page and this job
+// This is the sweep. The engine is unchanged and now lives in @useroothq/core so the page and this job
 // share one implementation rather than drifting apart — the failure shape that produced GET-364,
 // GET-368 and GET-376.
 //
@@ -21,7 +21,7 @@
 // follow-up closing a day late costs nothing, and it keeps the ceiling at one bounded pass per
 // workspace per day.
 
-import { getSupabaseClient, logWorkerRun, autoCloseActionItems, withBackfillLock, lockHolder, LockHeldError } from '@nous/core';
+import { getSupabaseClient, logWorkerRun, autoCloseActionItems, withBackfillLock, lockHolder, LockHeldError } from '@useroothq/core';
 
 // A pass the model provider could not finish is tried again, an hour later, up to three times
 // (GET-904). Before, a judge that hit a 402 logged it and moved on, and the task waited a whole

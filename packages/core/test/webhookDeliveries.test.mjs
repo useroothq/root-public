@@ -1,7 +1,7 @@
 // Webhook delivery log (GET-624): recording never fails a delivery, the 7-day stats math, the
 // signed send, and Resend (same body, current secret, resent_from set).
 //
-// Run: pnpm --filter @nous/core build && node --test packages/core/test/webhookDeliveries.test.mjs
+// Run: pnpm --filter @useroothq/core build && node --test packages/core/test/webhookDeliveries.test.mjs
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -111,8 +111,8 @@ test('sendSignedDelivery signs the raw body and classifies the response', async 
   assert.equal(r.error, 'http_410');
   assert.equal(calls[0].init.redirect, 'manual');
   const h = calls[0].init.headers;
-  assert.equal(h['X-Nous-Signature'], `sha256=${crypto.createHmac('sha256', 'whsec_a').update(calls[0].init.body).digest('hex')}`);
-  assert.equal(h['X-Nous-Event-Id'], 'e1');
+  assert.equal(h['X-Root-Signature'], `sha256=${crypto.createHmac('sha256', 'whsec_a').update(calls[0].init.body).digest('hex')}`);
+  assert.equal(h['X-Root-Event-Id'], 'e1');
 
   const net = await sendSignedDelivery({ url: 'https://hook.example/x', secret: 's', eventType: 't', eventId: 'e', payload: {}, fetchImpl: async () => { throw new Error('ECONNREFUSED'); } });
   assert.deepEqual([net.ok, net.status_code, net.error, net.permanent], [false, null, 'ECONNREFUSED', false]);
@@ -147,8 +147,8 @@ test('resendDelivery replays the stored body, re-signed with the current secret,
   assert.equal(sent.length, 1);
   assert.equal(sent[0].url, 'https://hook.example/in');
   assert.deepEqual(JSON.parse(sent[0].init.body), sb.tables.outbound_events[0].payload);
-  assert.equal(sent[0].init.headers['X-Nous-Signature'], `sha256=${signWebhookBody(sent[0].init.body, 'whsec_rotated')}`);
-  assert.equal(sent[0].init.headers['X-Nous-Event-Id'], 'evt_1');
+  assert.equal(sent[0].init.headers['X-Root-Signature'], `sha256=${signWebhookBody(sent[0].init.body, 'whsec_rotated')}`);
+  assert.equal(sent[0].init.headers['X-Root-Event-Id'], 'evt_1');
   assert.equal(out.delivery.resent_from, 'd1');
   assert.equal(out.delivery.outbound_event_id, 'oe1');
   assert.equal(out.delivery.ok, true);
@@ -219,9 +219,9 @@ test('sendTestDelivery signs and sends once, parks then settles the outbox row, 
   assert.equal(out.status, 'sent');
   assert.equal(sent.length, 1);
   assert.equal(sent[0].init.redirect, 'manual');
-  assert.equal(sent[0].init.headers['X-Nous-Event-Type'], TEST_EVENT_TYPE);
-  assert.equal(sent[0].init.headers['X-Nous-Event-Id'], 'evt_test');
-  assert.equal(sent[0].init.headers['X-Nous-Signature'], `sha256=${signWebhookBody(sent[0].init.body, 'whsec_t')}`);
+  assert.equal(sent[0].init.headers['X-Root-Event-Type'], TEST_EVENT_TYPE);
+  assert.equal(sent[0].init.headers['X-Root-Event-Id'], 'evt_test');
+  assert.equal(sent[0].init.headers['X-Root-Signature'], `sha256=${signWebhookBody(sent[0].init.body, 'whsec_t')}`);
   const [oe] = sb.tables.outbound_events;
   assert.equal(oe.event_type, 'webhook.test');
   assert.equal(oe.entity_id, 'acct1');

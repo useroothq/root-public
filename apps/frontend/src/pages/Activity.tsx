@@ -1,15 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { GetStartedButton } from "@/pages/GetStarted";
 import { InstanceSetupCard } from "@/components/settings/InstanceSetupCard";
 import { BackfillProgressButton } from "@/components/BackfillProgressButton";
 import { usePlan } from "@/hooks/usePlan";
-import { isApiTier } from "@/config/plans";
 import { CalendarDays, CircleDot, Filter, Plug, RefreshCw } from "lucide-react";
 import { FilterMenu, type FilterGroup } from "@/components/ui/filter-menu";
 import { format } from "date-fns";
+import { useLocation } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
 import { freshAccessToken } from "@/lib/freshToken";
 import { ApiHomeStats } from "@/components/home/ApiHomeStats";
+import { HomeAhead } from "@/components/home/HomeAhead";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useApiTopBar, useInApiShell } from "@/components/shell/ApiTopBar";
@@ -32,7 +32,7 @@ const apiUrl = import.meta.env.VITE_API_URL ?? "";
  *  gave us no length, so it bills at the measured median rather than a number we invented. */
 type Conversation = {
   id: string; kind: string; label: string; source: string; when: string;
-  minutes: number | null; estimated: boolean; credits: number; summary: string | null;
+  minutes: number | null; estimated: boolean; credits: number | null; summary: string | null;
   /** What happened to it. An email thread carries the reader's own record: read (and found
    *  something), read with nothing new, skipped by a rule (`reason` says which), or waiting for
    *  the next run. A call or meeting is read when it produced a claim, else unknown (null). */
@@ -54,8 +54,14 @@ const SOURCE_LABEL: Record<string, string> = {
   prospeo: "Prospeo", heyreach: "HeyReach", instantly: "Instantly", unipile: "Unipile", hubspot: "HubSpot",
   slack: "Slack", composio: "Composio", attio: "Attio", stage_derivation: "Pipeline", mcp: "Agent",
   sdk: "Agent", agent: "Agent", api: "API", web: "App",
+  google_calendar: "Google Calendar", gmail_oauth: "Gmail", wispr: "Wispr Flow", granola: "Granola", fathom: "Fathom",
+  fellow: "Fellow", slack_personal: "Slack", posthog: "PostHog", salesforce: "Salesforce", pipedrive: "Pipedrive",
+  smartlead: "Smartlead", lemlist: "lemlist", emailbison: "EmailBison", ringcentral: "RingCentral", linear: "Linear",
+  whatsapp: "WhatsApp",
 };
-const prettySource = (s: string) => SOURCE_LABEL[(s ?? "").toLowerCase()] ?? (s ? s[0].toUpperCase() + s.slice(1) : "System");
+// The rest read as words: "google_calendar" is Google Calendar, never Google_calendar (GET-1087).
+const prettySource = (s: string) => SOURCE_LABEL[(s ?? "").toLowerCase()]
+  ?? (s ? s.split("_").filter(Boolean).map((w) => w[0].toUpperCase() + w.slice(1)).join(" ") : "System");
 
 // Windows the log is worth asking for. 30 is the default, so it does not count as a filter.
 const WINDOWS: [string, number | null][] = [
@@ -63,8 +69,9 @@ const WINDOWS: [string, number | null][] = [
 ];
 
 export default function Activity(_props: { mine?: boolean } = {}) {
-  const { plan, selfHosted } = usePlan();
-  const apiTier = isApiTier(plan);
+  const { selfHosted } = usePlan();
+  // On the API plan this page is Home; only there does it open with what's ahead (GET-1137).
+  const onHome = useLocation().pathname === "/";
   // Self-hosted: no billing, so no credits. The table shows what was read, not what it cost (GET-855).
   const showCredits = !selfHosted;
   const { session, userData } = useAuth();
@@ -136,7 +143,7 @@ export default function Activity(_props: { mine?: boolean } = {}) {
     if (statuses.size && !statuses.has(c.status ?? "unknown")) return false;
     return true;
   }), [convos, sources, statuses]);
-  const creditTotal = shownConvos.reduce((n, c) => n + c.credits, 0);
+  const creditTotal = shownConvos.reduce((n, c) => n + (c.credits ?? 0), 0);
 
   const activeCount = sources.size + statuses.size + (days === 30 ? 0 : 1);
   const clearAll = () => { setDays(30); setSources(new Set()); setStatuses(new Set()); };
@@ -186,9 +193,8 @@ export default function Activity(_props: { mine?: boolean } = {}) {
       // No h1: the app's top bar names the page. What the API plan's bar carries — the filter
       // and the refresh — sits in the page's own toolbar here (GET-660).
       <PageToolbar className="flex-shrink-0 justify-end px-4 sm:px-5">
-        {/* Onboarding, until it is done (GET-517): the API plan has no agent to walk them through it. */}
-        {apiTier && <BackfillProgressButton />}
-        {apiTier && <GetStartedButton />}
+        {/* The backfill's progress (GET-517). The sync's button is in the top bar (GET-1205). */}
+        <BackfillProgressButton />
         <Popover>
           <PopoverTrigger asChild>
             <button
@@ -216,6 +222,8 @@ export default function Activity(_props: { mine?: boolean } = {}) {
       {/* What we connected to and what we read, above the ledger: on the API plan this page is
           the home page and that is the first question it has to answer. The same cards on every
           plan (GET-660); the read counts the Workspace header had ride along as a fourth. */}
+      <div className="min-h-0 flex-1 overflow-auto">
+      {onHome && <HomeAhead />}
       <ApiHomeStats readDays={days} />
 
       {/* ONE table on every plan (polish pass, GET-657): what we read, and what each read cost —
@@ -224,6 +232,7 @@ export default function Activity(_props: { mine?: boolean } = {}) {
         rows={shownConvos} loading={convos === null} empty={convos !== null && convos.length === 0} days={days} creditTotal={creditTotal} showCredits={showCredits}
         more={!!cursor} loadingMore={loadingMore} onMore={loadMore}
       />
+      </div>
     </div>
   );
 }
@@ -246,7 +255,7 @@ function ApiLedger({ rows, loading, empty, days, creditTotal, showCredits, more,
   const th = "h-8 whitespace-nowrap px-2 text-[11.5px] font-normal text-muted-foreground/70";
   const td = "h-10 whitespace-nowrap px-2 py-0 text-[13px] first:rounded-l-lg last:rounded-r-lg";
   return (
-    <div className="min-h-0 flex-1 overflow-auto px-4 pb-5 pt-4 sm:px-5">
+    <div className="px-4 pb-5 pt-4 sm:px-5">
       <div className="overflow-hidden rounded-2xl border border-border/70 bg-card p-2">
         <Table className="min-w-[900px] text-[13px]">
           <TableHeader>
@@ -288,7 +297,8 @@ function ApiLedger({ rows, loading, empty, days, creditTotal, showCredits, more,
                 <TableCell className={cn(td, "max-w-[360px] truncate text-[12px] text-muted-foreground/70")}>{c.summary ?? ""}</TableCell>
                 {showCredits && (
                   <TableCell className={cn(td, "text-right tabular-nums")} title={c.estimated ? "No recorded length — billed at the median 30 minutes" : undefined}>
-                    {c.credits}{c.estimated && <span className="text-muted-foreground">*</span>}
+                    {/* Read on your own plan (GET-1314): no credit, a dash. */}
+                    {c.credits == null ? "—" : c.credits}{c.credits != null && c.estimated && <span className="text-muted-foreground">*</span>}
                   </TableCell>
                 )}
                 <TableCell

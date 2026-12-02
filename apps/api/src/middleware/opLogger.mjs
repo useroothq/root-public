@@ -3,18 +3,18 @@
 //
 // Why: the v2 endpoints are the agent surface (MCP, SDK, direct HTTP). The
 // Ops page reads from workspace_system_log; without this nothing the agent
-// does is visible. Every other Nous capability (Attio sync, LinkedIn webhook,
+// does is visible. Every other Root capability (Attio sync, LinkedIn webhook,
 // Gmail poller, etc.) already inserts a row — this brings agent ops into the
 // same stream.
 //
-// Source detection rides the X-Nous-Client header that our MCP + SDK set
+// Source detection rides the X-Root-Client header that our MCP + SDK set
 // (mcp / sdk / agent). curl / unknown clients fall back to 'api'.
 
-import { getSupabaseClient } from '@nous/core';
+import { getSupabaseClient } from '@useroothq/core';
 import { useCaseForOp } from '../lib/useCases.mjs';
 
 function detectSource(req) {
-  const client = (req.get('X-Nous-Client') || '').toLowerCase();
+  const client = (req.get('X-Root-Client') || '').toLowerCase();
   if (client === 'mcp' || client === 'sdk' || client === 'agent') return client;
   const ua = (req.get('User-Agent') || '').toLowerCase();
   if (ua.includes('python'))    return 'sdk';   // requests, httpx
@@ -74,6 +74,7 @@ const PATH_LABELS = {
   'PATCH /v2/rev-plays':         'v2.rev_plays.update',
   'POST /v2/rev-plays/test':     'v2.rev_plays.test',
   'GET /v2/rev-plays/runs':      'v2.rev_plays.run',
+  'POST /v2/sql':               'v2.sql',
 };
 
 // The LIST read on a router whose '/:id' read shares the same key above (params are stripped).
@@ -255,12 +256,17 @@ function describeCall(req) {
     case 'POST /v2/workflows/duplicate': return `duplicate_workflow · ${trunc(req.params?.id, 16)}`;
     case 'POST /v2/workflows/run': return `run_workflow · ${trunc(req.params?.id, 16)}`;
     case 'GET /v2/workflows/runs': return `workflow_runs · ${trunc(req.params?.id, 16)}`;
-    case 'GET /v2/rev-plays':   return 'list_rev_plays';
+    case 'GET /v2/rev-plays':   return req.params?.id ? `get_rev_play · ${trunc(req.params.id, 16)}` : 'list_rev_plays';
     case 'GET /v2/rev-plays/templates': return 'rev_play_templates';
     case 'POST /v2/rev-plays':  return `create_rev_play · ${trunc(body.template ?? body.name ?? body.trigger?.type, 32)}`;
-    case 'PATCH /v2/rev-plays': return `${body.enabled ? 'enable' : 'disable'}_rev_play · ${trunc(req.params?.id, 16)}`;
+    case 'PATCH /v2/rev-plays': return `${Object.keys(body).length === 1 && 'enabled' in body ? (body.enabled ? 'enable' : 'disable') : 'update'}_rev_play · ${trunc(req.params?.id, 16)}`;
     case 'POST /v2/rev-plays/test': return `test_rev_play · ${trunc(req.params?.id, 16)}`;
     case 'GET /v2/rev-plays/runs': return `rev_play_run · ${trunc(req.params?.runId, 16)}`;
+    // The query's hash and length, never its text (GET-1616): the text can carry values from the data.
+    case 'POST /v2/sql': {
+      const m = req.opLogMeta?.sql;
+      return m ? `sql · ${String(m.query_sha256).slice(0, 12)} · ${m.query_length} chars${m.ok ? '' : ` · ${m.error}`}` : 'sql';
+    }
     default:
       return `${req.method} ${req.originalUrl.split('?')[0]}`;
   }
@@ -349,12 +355,14 @@ export function logV2Op(req, res, next) {
           path:        req.originalUrl,
           status:      res.statusCode,
           duration_ms,
-          client:      req.get('X-Nous-Client') || null,
+          client:      req.get('X-Root-Client') || null,
           user_agent:  req.get('User-Agent') || null,
           // Retrieval detail — what the read actually returned, and whether it was
           // owner-scoped (so the Retrievals log shows result shape + allowed-vs-redacted).
           ...(shape ? { result: shape } : {}),
           scoped,
+          // What a route adds about itself (POST /v2/sql: the query's hash, how it ended).
+          ...(req.opLogMeta ?? {}),
         },
       }).then(() => {}, (err) => {
         console.error('[opLogger] insert failed:', err?.message);

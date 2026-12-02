@@ -9,6 +9,17 @@
 // wall of text you did not write.
 import { freshAccessToken } from "@/lib/freshToken";
 import type { Template } from "@/lib/templates";
+import { getAppLanguage, t as tr, type TKey } from "@/i18n";
+
+// The app's words for these fixed labels (GET-1216): English stays here, another language reads
+// workflows.* in the catalog. Getters, so a reader gets the language the app is in.
+const tl = (key: string, en: string): string => (getAppLanguage() === "en" ? en : tr(key as TKey, { defaultValue: en }));
+function translatePairs(prefix: string, pairs: [string, string][]): void {
+  for (const pair of pairs) { const [k, en] = pair; Object.defineProperty(pair, 1, { enumerable: true, get: () => tl(`${prefix}.${k}`, en) }); }
+}
+function translateRecord(prefix: string, rec: Record<string, string>, keyPrefix = ""): void {
+  for (const [k, en] of Object.entries(rec)) Object.defineProperty(rec, k, { enumerable: true, get: () => tl(`${prefix}.${keyPrefix}${k}`, en) });
+}
 
 export const apiUrl = import.meta.env.VITE_API_URL ?? "";
 
@@ -62,17 +73,27 @@ export type Tool = { slug: string; label: string };
 export type Run = {
   id: string; routine_id: string | null; when: string | null; automation: string; artifact: string | null;
   status: string; started_at: string; error: string | null;
+  /** When it ended (GET-1371); null while it runs. */
+  finished_at?: string | null;
+  /** "runner": an AI step waits on the owner's Claude or Codex (GET-1374). */
+  waiting_for?: string | null;
   document_id: string | null; document_title: string | null;
   version?: number | null;
   /** What the run cost (GET-714), and each step's share. */
   credits?: number; credit_steps?: { step: number; credits: number }[];
+  /** Data credits it spent: searches, people, emails (GET-1544). A test spends none. */
+  data_credits?: number;
+  /** A test run: every send held, no data credits charged. */
+  test?: boolean;
+  /** What the last step did, for a run that wrote no page: "Saved 4 rows to ICP buyers". */
+  summary?: string | null;
 };
 export type Payload = {
   plan: string; limit: number | null; used: number; used_shared?: number;
   automations: Automation[]; catalogue: Recipe[];
   destinations: { key: string; label: string; needs_target?: boolean }[];
   triggers: Trigger[];
-  /** The RevPlay templates, each with its flow drawn: the one list, kept on the server (GET-1087). */
+  /** The workflow templates, each with its flow drawn: the one list, kept on the server (GET-1087). */
   templates?: Template[];
 };
 
@@ -197,12 +218,12 @@ export function toolsFor(when: string, picked: string[], tools: { meeting: Tool[
 
 /**
  * The models an AI step runs on (GET-528). Your automations run on your own ChatGPT or Claude
- * key; `opennous` is ours and only the defaults use it — it is never offered in the editor.
+ * key; `root` is ours and only the defaults use it — it is never offered in the editor.
  */
 export const OWN_MODELS = ["openai", "anthropic"] as const;
-export const MODEL_LABEL: Record<string, string> = { openai: "ChatGPT", anthropic: "Claude", opennous: "OpenNous" };
+export const MODEL_LABEL: Record<string, string> = { openai: "ChatGPT", anthropic: "Claude", root: "Root" };
 export const MODEL_LOGO: Record<string, string> = {
-  openai: "/logos/chatgpt.svg", anthropic: "/provider-logos/claude.svg", opennous: "/nous-logo.svg",
+  openai: "/logos/chatgpt.svg", anthropic: "/provider-logos/claude.svg", root: "/root-mark.svg",
 };
 
 
@@ -225,7 +246,7 @@ export function marksFor(when: string, picked: string[], tools: { meeting: Tool[
 /** Every tool of a kind we can read, for naming a picked tool that is not connected. */
 const KIND_CATALOGUE: Record<"meeting" | "crm", Tool[]> = {
   meeting: [
-    { slug: "fathom", label: "Fathom" }, { slug: "granola", label: "Granola" }, { slug: "fireflies", label: "Fireflies" },
+    { slug: "fathom", label: "Fathom" }, { slug: "granola", label: "Granola" }, { slug: "wispr", label: "Wispr Flow" }, { slug: "fireflies", label: "Fireflies" },
     { slug: "fellow", label: "Fellow" }, { slug: "ringcentral", label: "RingCentral" }, { slug: "otter", label: "Otter" },
     { slug: "zoom", label: "Zoom" },
   ],
@@ -242,10 +263,11 @@ export const LOCAL_LOGO: Record<string, string> = {
 
 /** A tool's own domain, so its own logo draws. */
 export const TOOL_DOMAIN: Record<string, string> = {
-  fireflies: "fireflies.ai", granola: "granola.ai", fathom: "fathom.video",
+  fireflies: "fireflies.ai", granola: "granola.ai", wispr: "wisprflow.ai", fathom: "fathom.video",
   fellow: "fellow.app", otter: "otter.ai", zoom: "zoom.us", ringcentral: "ringcentral.com",
   hubspot: "hubspot.com", salesforce: "salesforce.com", attio: "attio.com", pipedrive: "pipedrive.com",
   slack: "slack.com", gmail: "gmail.com", posthog: "posthog.com", gcal: "calendar.google.com",
+  reddit: "reddit.com",
 };
 
 /**
@@ -261,10 +283,11 @@ export const SIGNAL_OPTIONS: [string, string][] = [
   ["expansion_signal", "Expansion signal"], ["expansion_declined", "Expansion declined"], ["churn_risk", "Churn risk"],
   // Product usage from PostHog (GET-751).
   ["usage_dropped", "Usage dropped"], ["account_inactive", "Account inactive"], ["feature_adopted", "Feature adopted"], ["seat_dropped", "Seat dropped"],
-  ["product_qualified", "Product-qualified"], ["seats_growing", "Seats growing"], ["account_activated", "Account activated"],
+  ["product_qualified", "Product-qualified"], ["seats_growing", "Seats growing"], ["account_activated", "Account activated"], ["market_mention", "Mentioned outside"],
 ];
 /** What a card calls a kind it may already hold: every option, plus a next step from before GET-954. */
 export const SIGNAL_OPTION_LABELS: [string, string][] = [...SIGNAL_OPTIONS, ["next_step", "Next step agreed"]];
+translatePairs("workflows.signals", SIGNAL_OPTION_LABELS);
 
 export const FREQUENCY_LABEL: Record<string, string> = {
   daily: "Every day", weekly: "Every Monday", monthly: "First of the month", quarterly: "Start of the quarter",
@@ -274,6 +297,8 @@ export const OFFSET_LABEL: Record<string, string> = {
   "15": "15 minutes before", "30": "30 minutes before", "60": "An hour before",
   "180": "Three hours before", "720": "The evening before", "1440": "A day before",
 };
+translateRecord("workflows.frequency", FREQUENCY_LABEL);
+translateRecord("workflows.offset", OFFSET_LABEL, "o");
 
 export const DEST_LABEL: Record<string, string> = {
   none: "Home only", email: "Email", slack: "Slack", webhook: "Webhook",

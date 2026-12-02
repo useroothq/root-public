@@ -3,6 +3,7 @@ import { isUUID, isEmail, normaliseLinkedInUrl } from '../utils/identity.js';
 import { ALL_PIPELINE_STAGES as VALID_PIPELINE_STAGES } from '../pipeline.js';
 import { computeLinkedInChannel } from '../utils/linkedin.js';
 import { listNotes } from './notes.js';
+import { systemReadContext } from './readContext.js';
 import { listActivities } from './activities.js';
 import { fetchEntityOverlays, applyContactOverlay } from './entityOverlay.js';
 import type {
@@ -156,9 +157,9 @@ export async function getContactByIdentifier(
       ? supabase.from('companies').select('name, domain, industry, employee_count, location').eq('id', row.company_id).single()
       : Promise.resolve({ data: null }),
     listActivities(supabase, { contactId: row.id as string, since: thirtyDaysAgo, limit: 500 }).then(data => ({ data })),
-    listNotes(supabase, workspaceId, { entityId: row.id as string, limit: 20 }).then(data => ({ data })),
+    listNotes(supabase, workspaceId, { entityId: row.id as string, limit: 20 }, systemReadContext(workspaceId)).then(data => ({ data })),
     row.company_id
-      ? listNotes(supabase, workspaceId, { entityId: row.company_id as string, limit: 20 }).then(data => ({ data }))
+      ? listNotes(supabase, workspaceId, { entityId: row.company_id as string, limit: 20 }, systemReadContext(workspaceId)).then(data => ({ data }))
       : Promise.resolve({ data: [] }),
   ]);
 

@@ -20,11 +20,11 @@
 // So a message read natively goes through the same ingestGmail, files the same observation with
 // the same external id, the same participants and mailbox_owner_ids, and the same reply gate.
 //
-// Token handling: refreshGoogleToken (@nous/core) decrypts, refreshes inside five minutes of
+// Token handling: refreshGoogleToken (@useroothq/core) decrypts, refreshes inside five minutes of
 // expiry and re-encrypts. A refreshed token is written back to the row. A revoked grant flags
 // the row unverified so the Integrations page shows it needs reconnecting.
 
-import { refreshGoogleToken } from '@nous/core';
+import { refreshGoogleToken } from '@useroothq/core';
 import { HAS_CLOUD } from '../lib/cloud.mjs';
 
 /** connections.managed_by for a connection made with the install's own Google OAuth app. */
@@ -32,7 +32,7 @@ export const NATIVE_GOOGLE = 'google_oauth';
 
 /**
  * The callback URL on the Google OAuth client: GOOGLE_OAUTH_REDIRECT_URI when set to a real value,
- * else derived from API_URL / API_DOMAIN. The nous.env.example placeholder counts as unset. Same
+ * else derived from API_URL / API_DOMAIN. The root.env.example placeholder counts as unset. Same
  * rule as the API (apps/api/src/providers/googleNative.mjs), so API and worker agree on whether
  * native Google is configured.
  */

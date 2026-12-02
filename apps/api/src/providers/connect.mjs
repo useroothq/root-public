@@ -27,7 +27,7 @@ import { NATIVE_GOOGLE, shouldRevokeNativeGrant } from './googleNative.mjs';
 import { auditLog, recordConnectionRemovals } from '../lib/audit.mjs';
 import { ingestOnConnect } from '../lib/connectIngest.mjs';
 import { sourceScope } from './sourceScope.mjs';
-import { recogniseOwnPeople } from '@nous/core';
+import { recogniseOwnPeople } from '@useroothq/core';
 
 /**
  * @returns {Promise<{ok: true, connection, note: string|null, webhookRegistered: boolean}

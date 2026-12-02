@@ -108,7 +108,7 @@ test('a REST row stores the route pattern, never the filled-in path', () => {
 test('an MCP row stores the tool name as the route', () => {
   const req = fakeReq({
     baseUrl: '/v2/context', route: { path: '/' }, params: {}, body: { focus: 'sarah@acme.com' },
-    headers: { 'X-Nous-Client': 'mcp', 'X-Nous-Tool': 'get_context', 'User-Agent': 'node', 'X-Nous-Agent': 'claude-code/2.1' },
+    headers: { 'X-Root-Client': 'mcp', 'X-Root-Tool': 'get_context', 'User-Agent': 'node', 'X-Root-Agent': 'claude-code/2.1' },
   });
   const row = buildRow(req, { statusCode: 200, locals: { apiCredits: 2 } }, 10);
   assert.equal(row.surface, 'mcp');
@@ -119,9 +119,9 @@ test('an MCP row stores the tool name as the route', () => {
 });
 
 test('an MCP call with no or a malformed tool header falls back to the route pattern', () => {
-  const req = fakeReq({ headers: { 'X-Nous-Client': 'mcp', 'X-Nous-Tool': 'DROP TABLE; --' } });
+  const req = fakeReq({ headers: { 'X-Root-Client': 'mcp', 'X-Root-Tool': 'DROP TABLE; --' } });
   assert.equal(buildRow(req, { statusCode: 200, locals: {} }, 1).route, '/v2/accounts/:id');
-  assert.equal(buildRow(fakeReq({ headers: { 'X-Nous-Client': 'mcp' } }), { statusCode: 200, locals: {} }, 1).route, '/v2/accounts/:id');
+  assert.equal(buildRow(fakeReq({ headers: { 'X-Root-Client': 'mcp' } }), { statusCode: 200, locals: {} }, 1).route, '/v2/accounts/:id');
 });
 
 test('routePattern on an unmatched route keeps only the mount, no ids', () => {

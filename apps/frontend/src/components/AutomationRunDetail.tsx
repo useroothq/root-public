@@ -9,6 +9,7 @@ import { automationsFetch } from "@/lib/automations";
 import { when as ago } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { useT } from "@/i18n";
 
 export type RunOutput =
   | { kind: "email"; id: string; title: string | null; subject: string | null; body: string }
@@ -29,18 +30,19 @@ const ICON: Record<string, { icon: typeof Check; tone: string }> = {
 
 /** An output as a person reads it: the email, or the brief, folded to a few lines until opened. */
 export function OutputView({ output }: { output: RunOutput }) {
+  const t = useT();
   const [open, setOpen] = useState(false);
   const text = output.kind === "email" ? output.body : output.text;
   const long = text.length > 420;
   return (
     <div className="mt-2 rounded-[10px] bg-foreground/[0.035] px-3 py-2.5">
       {output.kind === "email"
-        ? <p className="mb-1.5 text-[12.5px] font-medium text-foreground">{output.subject ?? "Email"}</p>
+        ? <p className="mb-1.5 text-[12.5px] font-medium text-foreground">{output.subject ?? t("workflows.runDetail.email")}</p>
         : output.headline ? <p className="mb-1.5 text-[12.5px] font-medium text-foreground">{output.headline}</p> : null}
-      <p className={cn("whitespace-pre-line text-[12.5px] leading-relaxed text-foreground/80", !open && long && "line-clamp-6")}>{text || "(empty)"}</p>
+      <p className={cn("whitespace-pre-line text-[12.5px] leading-relaxed text-foreground/80", !open && long && "line-clamp-6")}>{text || t("workflows.runDetail.empty")}</p>
       {long && (
         <button onClick={() => setOpen(v => !v)} className="mt-1 text-[12px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">
-          {open ? "Show less" : "Show all"}
+          {open ? t("common.showLess") : t("workflows.runDetail.showAll")}
         </button>
       )}
     </div>
@@ -52,6 +54,7 @@ export function AutomationRunDetail({ runId, onClose, onOpenApprovals }: { runId
   const token = session?.access_token ?? "";
   const workspaceId = userData?.workspace?.id ?? "";
   const navigate = useNavigate();
+  const t = useT();
   const [run, setRun] = useState<RunDetail | null>(null);
   // A run that can't be read says so, instead of a spinner that never ends.
   const [failed, setFailed] = useState<string | null>(null);
@@ -65,9 +68,9 @@ export function AutomationRunDetail({ runId, onClose, onOpenApprovals }: { runId
         const b = await r.json().catch(() => null);
         if (!alive) return;
         if (r.ok && b?.automation) setRun(b);
-        else setFailed(r.status === 404 ? "This run isn't there any more." : `Couldn't open this run (${b?.error ?? r.status}).`);
+        else setFailed(r.status === 404 ? t("workflows.runDetail.gone") : t("workflows.runDetail.couldNotOpen", { reason: b?.error ?? r.status }));
       })
-      .catch(e => { if (alive) setFailed(e?.name === "TimeoutError" ? "Opening this run took too long." : "Couldn't reach OpenNous to open this run."); });
+      .catch(e => { if (alive) setFailed(e?.name === "TimeoutError" ? t("workflows.runDetail.tooLong") : t("workflows.runDetail.unreachable")); });
     return () => { alive = false; };
   }, [runId, token, workspaceId, attempt]);
 
@@ -77,7 +80,7 @@ export function AutomationRunDetail({ runId, onClose, onOpenApprovals }: { runId
         {!run && failed ? (
           <div className="flex h-40 flex-col items-center justify-center gap-2 text-[12.5px] text-muted-foreground">
             {failed}
-            <button type="button" onClick={() => setAttempt(n => n + 1)} className="text-foreground underline-offset-2 hover:underline">Try again</button>
+            <button type="button" onClick={() => setAttempt(n => n + 1)} className="text-foreground underline-offset-2 hover:underline">{t("common.tryAgain")}</button>
           </div>
         ) : !run ? (
           <div className="flex h-40 items-center justify-center"><Loader2 className="h-4 w-4 animate-spin text-muted-foreground" /></div>
@@ -85,8 +88,8 @@ export function AutomationRunDetail({ runId, onClose, onOpenApprovals }: { runId
           <SheetHeader className="text-left">
             <SheetTitle className="text-[15px]">{run.automation.name}</SheetTitle>
             <SheetDescription className="text-[12.5px]">
-              {ago(run.started_at)} · {run.status === "ok" ? "Done" : run.status === "error" ? "Failed" : run.status === "awaiting_approval" ? "Waiting for approval" : run.status === "rejected" ? "Skipped" : run.status}
-              {run.credits ? ` · ${run.credits} credit${run.credits === 1 ? "" : "s"}` : ""}
+              {ago(run.started_at)} · {run.status === "ok" ? t("workflows.status.done") : run.status === "error" ? t("workflows.status.failed") : run.status === "awaiting_approval" ? t("workflows.status.waitingForApproval") : run.status === "waiting" ? t("workflows.status.waiting") : run.status === "rejected" ? t("workflows.status.skipped") : run.status}
+              {run.credits ? ` · ${t("workflows.runs.creditCount", { count: run.credits })}` : ""}
             </SheetDescription>
           </SheetHeader>
           <ol className="mt-5 space-y-4">
@@ -100,24 +103,24 @@ export function AutomationRunDetail({ runId, onClose, onOpenApprovals }: { runId
                   </span>
                   <div className="min-w-0 flex-1">
                     <p className="flex items-baseline gap-2 text-[13px]">
-                      <span className="font-medium text-foreground">Step {s.step} · {s.name}</span>
-                      {!!s.credits && <span className="ml-auto text-[11.5px] tabular-nums text-muted-foreground">{s.credits} credit{s.credits === 1 ? "" : "s"}</span>}
+                      <span className="font-medium text-foreground">{t("workflows.runDetail.step", { step: s.step })} · {s.name}</span>
+                      {!!s.credits && <span className="ml-auto text-[11.5px] tabular-nums text-muted-foreground">{t("workflows.runs.creditCount", { count: s.credits })}</span>}
                     </p>
                     {s.detail && <p className={cn("mt-0.5 text-[12.5px]", s.status === "failed" ? "text-red-600 dark:text-red-400" : "text-muted-foreground")}>{s.detail}</p>}
                     {s.output && <OutputView output={s.output} />}
                     {s.status === "failed" && s.id && (
-                      <button onClick={() => navigate(`/rev-plays/${run.automation.id}?step=${s.id}`)}
-                        className="mt-1.5 text-[12px] text-foreground underline-offset-2 hover:underline">Open this step in the editor</button>
+                      <button onClick={() => navigate(`/workflows/${run.automation.id}?step=${s.id}`)}
+                        className="mt-1.5 text-[12px] text-foreground underline-offset-2 hover:underline">{t("workflows.runDetail.openStep")}</button>
                     )}
-                    {s.status === "waiting" && onOpenApprovals && (
+                    {s.status === "waiting" && s.type !== "wait" && onOpenApprovals && (
                       <button onClick={() => { onClose(); onOpenApprovals(); }}
-                        className="mt-1.5 text-[12px] text-foreground underline-offset-2 hover:underline">Review in Approvals</button>
+                        className="mt-1.5 text-[12px] text-foreground underline-offset-2 hover:underline">{t("workflows.runDetail.reviewInApprovals")}</button>
                     )}
                   </div>
                 </li>
               );
             })}
-            {!run.steps.length && <p className="text-[12.5px] text-muted-foreground">{run.error ?? "This run has no step record. Runs from before today only kept their result."}</p>}
+            {!run.steps.length && <p className="text-[12.5px] text-muted-foreground">{run.error ?? t("workflows.runDetail.noSteps")}</p>}
           </ol>
         </>)}
       </SheetContent>

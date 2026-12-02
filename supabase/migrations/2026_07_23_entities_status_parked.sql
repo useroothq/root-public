@@ -1,4 +1,4 @@
--- Add a 'parked' entity status: excluded from the Nous product but retained in
+-- Add a 'parked' entity status: excluded from the Northstar product but retained in
 -- Supabase for other uses (e.g. the deprecated lead-list leads, kept for a
 -- separate product). resolveEntity and the contacts/companies views all filter
 -- status = 'active', so a parked entity drops out of every product surface —

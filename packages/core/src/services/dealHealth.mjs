@@ -2,7 +2,7 @@
 //
 // Lives in core so every surface computes health from ONE implementation: the account page, the
 // batch recompute, the deal outlook (/v2/deals, the agent's `deals` tool), and the worker's
-// nightly refresh — the API and the worker each have @nous/core, neither has the other's app dir.
+// nightly refresh — the API and the worker each have @useroothq/core, neither has the other's app dir.
 
 import { listNotes, listAccountNotes } from '../db/notes.js';
 import { listActivities } from '../db/activities.js';

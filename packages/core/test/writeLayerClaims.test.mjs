@@ -2,7 +2,7 @@
 // two honest rules: a KNOWN layer is written as a claim; an UNKNOWN layer writes NO
 // claim and invalidates any stale one (unknown ≠ 0). See predictions.ts.
 //
-// Run: pnpm --filter @nous/core build && node --test packages/core/test/writeLayerClaims.test.mjs
+// Run: pnpm --filter @useroothq/core build && node --test packages/core/test/writeLayerClaims.test.mjs
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

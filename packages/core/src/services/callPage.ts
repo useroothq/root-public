@@ -13,9 +13,10 @@ import { writeDocument, type DocumentRow, type DocumentSection } from '../db/doc
 
 const SOURCE_LABEL: Record<string, string> = {
   granola: 'Granola',
+  wispr: 'Wispr Flow',
   fireflies: 'Fireflies',
   fathom: 'Fathom',
-  recall: 'OpenNous',
+  recall: 'Root',
   fellow: 'Fellow',
   ringcentral: 'RingCentral',
 };
@@ -34,7 +35,7 @@ export function callSourceLabel(source: string | null | undefined): string {
 
 /**
  * A call page's title: what it is, the call's own name, and the day it happened (ruled 2026-09-14) —
- * "Call summary — Harborline.example x OpenNous — Sep 14, 2026". The date is the call's, in UTC, so a
+ * "Call summary — Harborline.example x Root — Sep 14, 2026". The date is the call's, in UTC, so a
  * page reads the same for everyone and a re-review never renames it.
  */
 /** What to call each kind of call in the Pages list, so a year of them reads at a glance. */

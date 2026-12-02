@@ -2,7 +2,7 @@
 // lists the providers still being moved onto tokened URLs: their old deliveries pass, logged, so
 // a re-registration can't lose events. A provider leaves the list once its URLs carry the token.
 
-import { inboundTokenValid, getSupabaseClient } from '@nous/core';
+import { inboundTokenValid, getSupabaseClient } from '@useroothq/core';
 import { workspaceTrialLapsed } from '../lib/trialGate.mjs';
 
 const graced = (provider) => (process.env.INBOUND_TOKEN_GRACE || '')

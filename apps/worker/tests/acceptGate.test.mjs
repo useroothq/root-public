@@ -15,7 +15,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { usableHealthRead } from '../src/signals/callScore.mjs';
-import { buildHealthReadPrompt } from '@nous/core';
+import { buildHealthReadPrompt } from '@useroothq/core';
 
 // A health read, in the shape accountHealth.ts asks for.
 const HEALTH = '{"summary":"They are live on the new portal.","what_changed":"Two new users.",'

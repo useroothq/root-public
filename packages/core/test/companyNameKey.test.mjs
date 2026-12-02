@@ -7,7 +7,7 @@
 // companyNameKey folds the differences that are spelling rather than identity. It
 // is only ever consulted when there is no domain; a real domain always wins.
 //
-// Run: pnpm --filter @nous/core build && node --test packages/core/test/companyNameKey.test.mjs
+// Run: pnpm --filter @useroothq/core build && node --test packages/core/test/companyNameKey.test.mjs
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

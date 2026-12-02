@@ -9,10 +9,10 @@
 // (supabase.auth.getUser), which is what the pre-Clerk middleware always did.
 //
 // Admin operations (verify email, delete, magic link, create) go through the
-// service-role client from @nous/core, i.e. supabase.auth.admin.
+// service-role client from @useroothq/core, i.e. supabase.auth.admin.
 
 import { jwtVerify, errors as joseErrors } from 'jose';
-import { getSupabaseClient } from '@nous/core';
+import { getSupabaseClient } from '@useroothq/core';
 
 export const name = 'supabase';
 export const identityColumn = 'supabase_user_id';
@@ -40,7 +40,7 @@ function assertUserClaims(payload) {
   if (!payload?.sub) throw new Error('invalid_token: no subject');
   if (payload.role && payload.role !== 'authenticated') throw new Error('invalid_token: not a user token');
   // Anonymous sign-ins (if a project enables them) carry role=authenticated but
-  // have no email and no account to provision. Nous has no anonymous surface.
+  // have no email and no account to provision. Root has no anonymous surface.
   if (payload.is_anonymous === true) throw new Error('invalid_token: anonymous session');
 }
 
@@ -136,7 +136,7 @@ export async function getProfile(verified) {
  *     never has either;
  *   - an OAuth identity (Google, GitHub, ...) whose provider says the address is verified;
  *   - an account the operator created with the address marked confirmed
- *     (findOrCreateUserByEmail sets app_metadata.nous_email_vouched; app_metadata is not
+ *     (findOrCreateUserByEmail sets app_metadata.root_email_vouched; app_metadata is not
  *     writable by the user).
  */
 export function emailProvenByRoundTrip(user, email) {
@@ -144,7 +144,7 @@ export function emailProvenByRoundTrip(user, email) {
   const want = String(email).toLowerCase();
   if (user.email.toLowerCase() !== want) return false;
   if (!user.email_confirmed_at) return false;
-  if (user.app_metadata?.nous_email_vouched === true) return true;
+  if (user.app_metadata?.root_email_vouched === true) return true;
   const confirmedAt = Date.parse(user.email_confirmed_at);
   const sentBefore = (ts) => Boolean(ts) && Number.isFinite(Date.parse(ts)) && Date.parse(ts) <= confirmedAt;
   if (sentBefore(user.confirmation_sent_at) || sentBefore(user.invited_at)) return true;
@@ -221,7 +221,7 @@ export async function findOrCreateUserByEmail({ email, name: displayName }) {
     email,
     email_confirm: true,
     // The operator vouches for this address (see emailProvenByRoundTrip).
-    app_metadata: { nous_email_vouched: true },
+    app_metadata: { root_email_vouched: true },
     user_metadata: displayName ? { name: displayName, full_name: displayName } : {},
   });
   if (!createErr && created?.user?.id) return { authUserId: created.user.id };

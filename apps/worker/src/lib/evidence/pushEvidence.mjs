@@ -1,11 +1,11 @@
 import { decrypt } from '../../utils/encryption.mjs';
 
 // Push ONE evidence file out to the owning member's connected GitHub repo, if they have
-// one. This is the Nous → user lane of the vault: Nous OWNS the accounts/ and people/
+// one. This is the Root → user lane of the vault: Root OWNS the accounts/ and people/
 // folders and writes them; the user owns everything else in their repo. It's one-way by
 // construction — accounts/people are not foundation folders, so the inbound sync
 // (webhook/poll) ignores them, and nothing ever flows back. No conflict resolution, no
-// merge: Nous is the sole writer of this subtree.
+// merge: Root is the sole writer of this subtree.
 //
 // Best-effort: a push failure NEVER blocks the evidence write. The row is already safe in
 // Supabase (the agent reads it from there regardless); a failed push just leaves git_sha
@@ -15,15 +15,15 @@ const GH = 'https://api.github.com';
 const clean = (s) => String(s ?? '').replace(/^\/+|\/+$/g, '');
 const b64 = (s) => Buffer.from(String(s ?? ''), 'utf8').toString('base64');
 
-// Nous writes evidence into its OWN top-level folder in the user's repo, never straight
+// Root writes evidence into its OWN top-level folder in the user's repo, never straight
 // into a root `accounts/`/`people/` the user may already keep (people/ especially is a
-// common PKM folder). Everything Nous writes lives under `nous/` — so "Nous owns the nous/
+// common PKM folder). Everything Root writes lives under `root/` — so "Root owns the root/
 // folder, the user owns the rest" is literally true, zero overlap. Fixed spot:
-// <base_path>/nous/<folder>/<subfolder>/<name>. Subfolder = resolved entity slug; name =
+// <base_path>/root/<folder>/<subfolder>/<name>. Subfolder = resolved entity slug; name =
 // the touch. accounts/people are never folder-mapped and never ingested back (one-way).
-const NOUS_DIR = 'nous';
+const ROOT_DIR = 'root';
 function repoPath(base_path, folder, subfolder, name) {
-  return [base_path, NOUS_DIR, folder, subfolder, name].filter(Boolean).map(clean).join('/');
+  return [base_path, ROOT_DIR, folder, subfolder, name].filter(Boolean).map(clean).join('/');
 }
 
 export async function pushEvidenceFile(supabase, {
@@ -46,7 +46,7 @@ export async function pushEvidenceFile(supabase, {
     const ghHeaders = { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'Content-Type': 'application/json' };
     const url = `${GH}/repos/${src.github_repo}/contents/${path}`;
     const put = (sha) => {
-      const body = { message: `nous: evidence ${path}`, content: b64(content) };
+      const body = { message: `root: evidence ${path}`, content: b64(content) };
       if (src.github_branch) body.branch = src.github_branch;
       if (sha) body.sha = sha;
       return fetch(url, { method: 'PUT', headers: ghHeaders, body: JSON.stringify(body) });

@@ -1,4 +1,4 @@
-import { getSupabaseClient } from '@nous/core';
+import { getSupabaseClient } from '@useroothq/core';
 import { isAdminEmail } from '../utils/adminAccess.js';
 
 /**
@@ -17,7 +17,7 @@ export async function requireAdmin(req, res, next) {
     // Deliberate, open-source-safe lock: the platform-operator surface is gated
     // on an env allowlist (ADMIN_EMAILS) that is EMPTY by default. Self-hosted
     // deployments set no ADMIN_EMAILS, so this denies everyone — no users.is_admin
-    // flag in a self-hosted database can unlock it. Only Nous Cloud sets it.
+    // flag in a self-hosted database can unlock it. Only Root Cloud sets it.
     if (!isAdminEmail(user.email)) {
       return res.status(403).json({ error: 'forbidden', message: 'Admin access required' });
     }

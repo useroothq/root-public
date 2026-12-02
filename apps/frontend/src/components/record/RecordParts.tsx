@@ -19,6 +19,9 @@ import { cn } from "@/lib/utils";
 import { when } from "@/lib/format";
 import { SECTIONS, dayKey, sectionRows, sourceInfo, type TaskRecord } from "@/components/tasks/taskModel";
 import { TaskDialog } from "@/components/tasks/TaskDialog";
+import { MemberAvatar } from "@/components/ui/member-avatar";
+import { appLocale } from "@/i18n/languages";
+import { useT, t as tr, type TKey } from "@/i18n";
 
 export type Note = { id: string; source?: string; category?: string; label?: string | null; content?: string; created_at?: string; confidence?: number | null; metadata?: any; entity_id?: string; filed_to_deal?: boolean };
 
@@ -82,8 +85,9 @@ export function intelChips(facts: Note[], topics?: IntelTopic[] | null): Chip[] 
 
 /** Facts grouped by category in reading order, as chips — one chip per topic when the record has topics. The one intel renderer for a record. */
 export function IntelGroups({ facts, topics, voicedByName, empty }: { facts: Note[]; topics?: IntelTopic[] | null; voicedByName?: (id?: string | null) => string | null; empty?: string }) {
+  const t = useT();
   if (facts.length === 0) {
-    return <EmptyState title={empty ?? "No intel yet"} />;
+    return <EmptyState title={empty ?? t("recordPage.intel.noIntel")} />;
   }
   const groups = new Map<string, Chip[]>();
   for (const c of intelChips(facts, topics)) {
@@ -96,7 +100,7 @@ export function IntelGroups({ facts, topics, voicedByName, empty }: { facts: Not
     <ListCard className="space-y-1 pb-3">
       {cats.map(cat => (
         <div key={cat}>
-          <SectionLabel label={sentenceCat(cat)} count={groups.get(cat)!.length} />
+          <SectionLabel label={catLabel(cat)} count={groups.get(cat)!.length} />
           <div className="flex flex-wrap gap-1.5 px-2">
             {groups.get(cat)!.map(c => c.topic
               ? <TopicTag key={c.key} topic={c.topic} voicedBy={voicedByName} />
@@ -108,6 +112,13 @@ export function IntelGroups({ facts, topics, voicedByName, empty }: { facts: Not
   );
 }
 const sentenceCat = (c: string) => { const t = c.replace(/_/g, " "); return t.charAt(0).toUpperCase() + t.slice(1); };
+
+/** A claim category or activity type in the reader's language; one we have no word for keeps its English sentence. */
+export function catLabel(c: string): string {
+  const key = `recordPage.cat.${c.toLowerCase().replace(/[^a-z0-9]+/g, "_")}`;
+  const out = tr(key as TKey, { defaultValue: "" });
+  return out && out !== key ? out : sentenceCat(c);
+}
 
 /** A list section's label on a record tab, the palette's group label: small, light, the count lighter. */
 export function SectionLabel({ label, count, className }: { label: string; count?: number; className?: string }) {
@@ -167,19 +178,24 @@ export function useTaskToggle(setTasks: (f: (t: { open: any[]; done: any[] }) =>
   const token = session?.access_token;
   const wsId = (userData as any)?.workspace?.id;
   const apiUrl = import.meta.env.VITE_API_URL ?? "";
-  const run = async (t: any, next: "open" | "done"): Promise<void> => {
+  const tr = useT();
+  // "ignored" (GET-1336): the row's Ignore. It closes like done, marked ignored, and can be undone.
+  const run = async (t: any, next: "open" | "done" | "ignored"): Promise<void> => {
     if (!token || !wsId || !t?.id) return;
     const property = String(t.id).includes(":") ? String(t.id).slice(String(t.id).indexOf(":") + 1) : "";
     if (!property) return;
     const now = new Date().toISOString();
-    const stamped = next === "done"
+    const stamped = next === "ignored"
+      ? { ...t, status: "done", ignored: true, completed_at: now, completed_by: "user", completed_reason: "you ignored it", completed_evidence: null }
+      : next === "done"
       ? { ...t, status: "done", completed_at: now, completed_by: "user", completed_reason: "you marked it done", completed_evidence: null }
       : { ...t, status: "open", completed_at: null, completed_by: null, completed_reason: null, completed_evidence: null, reopened_at: now };
     const move = (rows: { open: any[]; done: any[] }, row: any, to: "open" | "done") => ({
       open: [...rows.open.filter(x => x.id !== row.id), ...(to === "open" ? [row] : [])],
       done: [...(to === "done" ? [row] : []), ...rows.done.filter(x => x.id !== row.id)],
     });
-    setTasks(rows => move(rows, stamped, next));
+    const to = next === "open" ? "open" : "done";
+    setTasks(rows => move(rows, stamped, to));
     try {
       const r = await fetch(`${apiUrl}/api/tasks/${t.entity_id}/${encodeURIComponent(property)}`, {
         method: "PATCH", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
@@ -188,11 +204,12 @@ export function useTaskToggle(setTasks: (f: (t: { open: any[]; done: any[] }) =>
       if (!r.ok) throw new Error(String(r.status));
       // Say it was saved (GET-808): the row leaves for Done, often far down the list, and without a
       // word it read as a click that did nothing.
-      if (next === "done") toast("Marked done", { action: { label: "Undo", onClick: () => { void run(stamped, "open"); } } });
-      else toast("Reopened");
+      if (next === "ignored") toast(tr("recordPage.tasks.ignored"), { action: { label: tr("recordPage.tasks.undo"), onClick: () => { void run(stamped, "open"); } } });
+      else if (next === "done") toast(tr("recordPage.tasks.markedDone"), { action: { label: tr("recordPage.tasks.undo"), onClick: () => { void run(stamped, "open"); } } });
+      else toast(tr("recordPage.tasks.reopened"));
     } catch {
-      setTasks(rows => move(rows, t, next === "done" ? "open" : "done"));
-      toast.error(next === "done" ? "Couldn't mark it done. Try again." : "Couldn't reopen it. Try again.");
+      setTasks(rows => move(rows, t, to === "done" ? "open" : "done"));
+      toast.error(next === "ignored" ? tr("recordPage.tasks.couldNotIgnore") : next === "done" ? tr("recordPage.tasks.couldNotMarkDone") : tr("recordPage.tasks.couldNotReopen"));
     }
   };
   return run;
@@ -216,11 +233,12 @@ export function taskSourceTool(t: any): { tool: string; label: string } | null {
   if (host.includes("fireflies")) return pick("fireflies", "Fireflies");
   if (host.includes("fathom")) return pick("fathom", "Fathom");
   if (host.includes("granola")) return pick("granola", "Granola");
+  if (host.includes("wisprflow")) return pick("wispr", "Wispr Flow");
   if (host.includes("hubspot")) return pick("hubspot", "HubSpot");
   for (const tool of ["fellow", "fireflies", "fathom", "granola", "gmail", "hubspot", "linkedin"]) {
     if (ref.startsWith(`source://${tool}/`) || prop.startsWith(`${tool}_`)) return pick(tool, tool === "gmail" ? "Gmail" : tool[0].toUpperCase() + tool.slice(1));
   }
-  if (prop.startsWith("email_") || t?.source_type === "email") return pick("gmail", "Email");
+  if (prop.startsWith("email_") || t?.source_type === "email") return pick("gmail", tr("recordPage.tasks.email"));
   if (prop.startsWith("linkedin_") || t?.source_type === "linkedin") return pick("linkedin", "LinkedIn");
   return null;
 }
@@ -229,7 +247,7 @@ function fullDate(iso?: string | null): string | null {
   if (!iso) return null;
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return null;
-  return d.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short", year: "numeric" });
+  return d.toLocaleDateString(appLocale(), { weekday: "short", day: "numeric", month: "short", year: "numeric" });
 }
 
 /**
@@ -266,6 +284,7 @@ export function TaskRow({ t, checked: checkedProp, onToggle, personOf, showQuote
     window.setTimeout(() => { onToggle(t, "done"); setTicking(false); }, 650);
   };
   const navigate = useNavigate();
+  const tr = useT();
   const due = resolveDue(t);
   const Icon = checked ? CheckCircle2 : Circle;
 
@@ -279,7 +298,7 @@ export function TaskRow({ t, checked: checkedProp, onToggle, personOf, showQuote
 
   const tool = taskSourceTool(t);
   const sourceTitle: string | null = t.source_title ?? null;
-  const sourceKind = t.source_type === "meeting" ? "call" : t.source_type === "email" ? "email thread" : t.source_type === "linkedin" ? "LinkedIn message" : "source";
+  const sourceKind = t.source_type === "meeting" ? tr("recordPage.tasks.aCall") : t.source_type === "email" ? tr("recordPage.tasks.anEmailThread") : t.source_type === "linkedin" ? tr("recordPage.tasks.aLinkedInMessage") : tr("recordPage.tasks.aSource");
   const said = fullDate(t.occurred_at);
   // The transcript is never quoted on the row (product decision, GET-408): the logo and the link are the
   // provenance, and the sentence lives one click away in the tool that recorded it.
@@ -287,7 +306,7 @@ export function TaskRow({ t, checked: checkedProp, onToggle, personOf, showQuote
 
   const made = sourceInfo(t as TaskRecord).text || null;
   const created = fullDate(t.recorded_at);
-  const createdTitle = created ? `Created ${created}` : null;
+  const createdTitle = created ? tr("recordPage.tasks.created", { date: created }) : null;
 
   const dueText = due.at ? `${due.label} · ${due.relative}` : due.phrase;
   const dueTone = due.overdue ? "text-risk"
@@ -298,7 +317,7 @@ export function TaskRow({ t, checked: checkedProp, onToggle, personOf, showQuote
       <div className="flex items-start gap-2.5 px-2 py-2.5">
         {onToggle ? (
           <button type="button" onClick={tick}
-            aria-label={checked ? "Reopen" : "Mark done"} title={checked ? "Reopen" : "Mark done"}
+            aria-label={checked ? tr("recordPage.tasks.reopen") : tr("recordPage.tasks.markDone")} title={checked ? tr("recordPage.tasks.reopen") : tr("recordPage.tasks.markDone")}
             className={cn("flex h-5 w-6 flex-shrink-0 items-center justify-center rounded-full transition-colors duration-fast", checked ? "text-positive hover:text-muted-foreground/60" : "text-muted-foreground/35 hover:text-positive")}>
             <Icon className="h-4 w-4" />
           </button>
@@ -307,30 +326,34 @@ export function TaskRow({ t, checked: checkedProp, onToggle, personOf, showQuote
         )}
 
         <button type="button" onClick={() => (onOpen ? onOpen(t) : hasDetail && setOpen(o => !o))} className={cn("min-w-0 flex-1 text-left", onOpen || hasDetail ? "cursor-pointer" : "cursor-default")}>
-          <div className={cn("text-[13px] leading-5", checked ? "text-muted-foreground/60 line-through" : "text-foreground")}>{t.title}</div>
+          <div className={cn("text-[13px] leading-5", checked ? "text-muted-foreground/60 line-through" : "text-foreground")}>
+            {t.title}
+            {/* Its owner left (GET-1360): nothing is reassigned, someone takes it over. */}
+            {t.owner_left && !checked && <span className="ml-2 inline-flex h-5 items-center rounded-md bg-amber-500/10 px-1.5 align-middle text-[11.5px] font-medium text-amber-700 dark:text-amber-400">{tr("recordPage.tasks.ownerLeft")}</span>}
+          </div>
           {t.description && !checked && <p className="mt-0.5 text-[12.5px] leading-snug text-muted-foreground/70">{t.description}</p>}
           {showQuote && typeof t.quote === "string" && t.quote.trim() && (
             <span className={cn("mt-1 block border-l-2 border-border pl-2 text-[12px] italic leading-snug line-clamp-2 [overflow-wrap:anywhere]", checked ? "text-muted-foreground/45" : "text-muted-foreground/75")}>
               “<SlackText text={String(t.quote.trim())} />”
               {(t.stated_by === "them" || t.stated_by === "us") && (
-                <span className="not-italic text-muted-foreground/50"> · {t.stated_by === "them" ? "they said" : "we said"}</span>
+                <span className="not-italic text-muted-foreground/50"> · {t.stated_by === "them" ? tr("recordPage.tasks.theySaid") : tr("recordPage.tasks.weSaid")}</span>
               )}
             </span>
           )}
           <div className="mt-1 flex items-center gap-1.5 text-[11.5px] text-muted-foreground/70">
             {ownerName ? (
               <>
-                <EntityAvatar kind="person" name={ownerName} photoUrl={ownerAvatar} className="h-4 w-4 rounded-full flex-shrink-0" textClassName="text-[7px] font-medium" />
+                <MemberAvatar id={t.assignee?.id} name={ownerName} src={ownerAvatar} size={16} />
                 <span className="truncate">{ownerName}</span>
               </>
             ) : (
-              <span className="italic text-muted-foreground/45">unassigned</span>
+              <span className="italic text-muted-foreground/45">{tr("recordPage.tasks.unassigned")}</span>
             )}
             {/* A CHASE (GET-425): the commitment was theirs, the follow-up is ours. The row is
                 ours either way; this is what makes it read as a chase rather than a deliverable. */}
             {t.awaiting_them && !checked && (
               <span className="whitespace-nowrap text-warning">
-                · waiting on {t.owed_by ?? "them"}
+                · {tr("recordPage.tasks.waitingOnWho", { name: t.owed_by ?? tr("recordPage.tasks.them") })}
               </span>
             )}
             {/* Where and when it was made (GET-785): "Call · 7 Oct", "Added · today". */}
@@ -338,7 +361,7 @@ export function TaskRow({ t, checked: checkedProp, onToggle, personOf, showQuote
               <span className="truncate text-muted-foreground/55" title={createdTitle ?? undefined}>· {made}</span>
             )}
             {checked && t.completed_by && (
-              <span className="text-muted-foreground/50">· {t.completed_by === "user" ? "closed by hand" : "closed automatically"}{t.completed_at ? ` ${relTime(t.completed_at)}` : ""}</span>
+              <span className="text-muted-foreground/50">· {t.completed_by === "user" ? tr("recordPage.tasks.closedByHand") : tr("recordPage.tasks.closedAutomatically")}{t.completed_at ? ` ${relTime(t.completed_at)}` : ""}</span>
             )}
           </div>
         </button>
@@ -346,7 +369,7 @@ export function TaskRow({ t, checked: checkedProp, onToggle, personOf, showQuote
         <div className="flex h-5 items-center gap-1.5 flex-shrink-0">
           {dueText && !checked && <span title={due.phrase ?? undefined} className={cn("text-[12px] tabular-nums whitespace-nowrap", dueTone)}>{dueText}</span>}
           {hasDetail && !onOpen && (
-            <button type="button" onClick={() => setOpen(o => !o)} aria-label={open ? "Hide details" : "Show details"}
+            <button type="button" onClick={() => setOpen(o => !o)} aria-label={open ? tr("recordPage.tasks.hideDetails") : tr("recordPage.tasks.showDetails")}
               className="rounded p-0.5 text-muted-foreground/40 opacity-0 transition-[opacity,color] group-hover/task:opacity-100 focus-visible:opacity-100 hover:text-foreground aria-expanded:opacity-100" aria-expanded={open}>
               <ChevronDown className={cn("h-3.5 w-3.5 transition-transform", open && "rotate-180")} />
             </button>
@@ -358,7 +381,7 @@ export function TaskRow({ t, checked: checkedProp, onToggle, personOf, showQuote
         <div className="mb-2 ml-[42px] mr-2 space-y-2 border-l border-hairline pl-3 text-[12.5px]">
           {(forName || t.asked_by) && (
             <div className="flex items-start gap-2">
-              <span className="w-[72px] flex-shrink-0 text-[12px] text-muted-foreground pt-px">{t.awaiting_them ? "Waiting on" : "Owed to"}</span>
+              <span className="w-[72px] flex-shrink-0 text-[12px] text-muted-foreground pt-px">{t.awaiting_them ? tr("recordPage.tasks.waitingOn") : tr("recordPage.tasks.owedTo")}</span>
               <div className="min-w-0 flex-1">
                 {forName ? (
                   <button type="button" disabled={!forPerson} onClick={() => forPerson && navigate(`/contacts/${forPerson.id}`)}
@@ -367,23 +390,23 @@ export function TaskRow({ t, checked: checkedProp, onToggle, personOf, showQuote
                     <span className="text-foreground/90">{forName}</span>
                     {forPerson?.title && <span className="text-muted-foreground/55">· {forPerson.title}</span>}
                   </button>
-                ) : <span className="text-muted-foreground/45">not said</span>}
-                {t.asked_by && <div className="mt-0.5 text-muted-foreground/60">asked for by {t.asked_by}</div>}
+                ) : <span className="text-muted-foreground/45">{tr("recordPage.tasks.notSaid")}</span>}
+                {t.asked_by && <div className="mt-0.5 text-muted-foreground/60">{tr("recordPage.tasks.askedBy", { name: t.asked_by })}</div>}
               </div>
             </div>
           )}
 
           {(sourceTitle || t.source_url || tool) && (
             <div className="flex items-start gap-2">
-              <span className="w-[72px] flex-shrink-0 text-[12px] text-muted-foreground pt-px">From</span>
+              <span className="w-[72px] flex-shrink-0 text-[12px] text-muted-foreground pt-px">{tr("recordPage.tasks.from")}</span>
               <div className="min-w-0 flex-1 flex items-center gap-2">
                 {tool
                   ? <img src={`/provider-logos/${tool.tool}.${tool.tool === "fellow" || tool.tool === "linkedin" ? "png" : "svg"}`} alt={tool.label} className="h-4 w-4 rounded-sm object-contain flex-shrink-0" onError={e => { (e.target as HTMLImageElement).style.display = "none"; }} />
                   : t.source_type === "meeting" ? <Phone className="h-4 w-4 text-muted-foreground/45 flex-shrink-0" /> : <Mail className="h-4 w-4 text-muted-foreground/45 flex-shrink-0" />}
-                <span className="min-w-0 truncate text-foreground/85">{sourceTitle ?? `a ${sourceKind}`}{said ? <span className="text-muted-foreground/55"> · {said}</span> : null}</span>
+                <span className="min-w-0 truncate text-foreground/85">{sourceTitle ?? sourceKind}{said ? <span className="text-muted-foreground/55"> · {said}</span> : null}</span>
                 {t.source_url && (
                   <a href={t.source_url} target="_blank" rel="noreferrer" className="ml-auto flex-shrink-0 inline-flex items-center gap-1 text-[12px] text-ink-2 underline decoration-border underline-offset-2 hover:text-foreground">
-                    Open {tool?.label ?? "source"} <ExternalLink className="h-3 w-3" />
+                    {tr("recordPage.tasks.openIn", { tool: tool?.label ?? tr("recordPage.tasks.source") })} <ExternalLink className="h-3 w-3" />
                   </a>
                 )}
               </div>
@@ -392,7 +415,7 @@ export function TaskRow({ t, checked: checkedProp, onToggle, personOf, showQuote
 
           {checked && t.completed_reason && (
             <div className="flex items-start gap-2">
-              <span className="w-[72px] flex-shrink-0 text-[12px] text-muted-foreground pt-px">Closed</span>
+              <span className="w-[72px] flex-shrink-0 text-[12px] text-muted-foreground pt-px">{tr("recordPage.tasks.closed")}</span>
               <div className="min-w-0 flex-1 text-muted-foreground/70">{t.completed_reason}</div>
             </div>
           )}
@@ -454,18 +477,19 @@ export function TaskList({ state, sections, empty, onToggle, personOf, showQuote
   recordDomain?: string | null;
 }) {
   const [folded, setFolded] = useState<Set<string>>(() => new Set(FOLDED_BY_DEFAULT));
+  const t = useT();
   const [openTask, setOpenTask] = useState<any | null>(null);
   // A due day changed in the dialog shows on the row at once; the next load reads it from the API.
   const [dueOverride, setDueOverride] = useState<Record<string, string | null>>({});
   const withDue = (t: any) => (t?.id && t.id in dueOverride ? { ...t, due_at: dueOverride[t.id], due_phrase: dueOverride[t.id] ? null : t.due_phrase } : t);
 
-  if (state === "loading") return <p className="py-12 text-center text-[13px] text-muted-foreground/70">Loading tasks…</p>;
-  if (state === "error") return <EmptyState title="Tasks could not be loaded right now" body="Reload to try again." />;
+  if (state === "loading") return <p className="py-12 text-center text-[13px] text-muted-foreground/70">{t("recordPage.tasks.loading")}</p>;
+  if (state === "error") return <EmptyState title={t("recordPage.tasks.loadError")} body={t("recordPage.tasks.reloadToRetry")} />;
   const live = sections.filter(s => s.rows.length > 0);
   const addButton = onAdd ? (
     <button type="button" onClick={onAdd}
       className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-[12.5px] text-muted-foreground transition-colors duration-fast hover:bg-hover hover:text-foreground">
-      <Plus className="h-3.5 w-3.5" /> Add task
+      <Plus className="h-3.5 w-3.5" /> {t("recordPage.tasks.addTask")}
     </button>
   ) : null;
   if (!live.length) return (
@@ -479,7 +503,7 @@ export function TaskList({ state, sections, empty, onToggle, personOf, showQuote
       <ListCard>
         {/* The list's own header (GET-808): the count on the left, Add task on the right. */}
         <div className="flex min-h-8 items-center gap-2 px-2 pb-1">
-          <span className="text-[13px] font-medium text-foreground">Tasks</span>
+          <span className="text-[13px] font-medium text-foreground">{t("recordPage.tasks.tasks")}</span>
           <span className="flex-1" />
           {addButton}
         </div>
@@ -491,7 +515,7 @@ export function TaskList({ state, sections, empty, onToggle, personOf, showQuote
                 onClick={() => setFolded(f => { const x = new Set(f); if (x.has(sec.label)) x.delete(sec.label); else x.add(sec.label); return x; })}
                 className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-[12px] font-medium text-muted-foreground/70 transition-colors duration-fast hover:bg-hover hover:text-foreground">
                 <ChevronDown className={cn("h-3.5 w-3.5 transition-transform duration-fast", isFolded && "-rotate-90")} />
-                <span className={cn(sec.label === "Overdue" && "text-risk/80")}>{sec.label}</span>
+                <span className={cn(sec.label === "Overdue" && "text-risk/80")}>{taskSectionLabel(sec.label)}</span>
                 <span className="font-normal tabular-nums text-muted-foreground/50">{sec.rows.length}</span>
               </button>
               {!isFolded && (
@@ -515,6 +539,7 @@ export function TaskList({ state, sections, empty, onToggle, personOf, showQuote
 // line is now a real statement (the score hasn't moved), not the absence of history — and a
 // single point says so in words rather than drawing a fake trend.
 export function HealthChart({ score, color, history }: { score: number | null; color: string; history?: HealthPoint[] }) {
+  const t = useT();
   if (score == null) return null;
   const W = 320, H = 88, pad = 6;
   const yOf = (s: number) => H - pad - (Math.max(0, Math.min(100, s)) / 100) * (H - pad * 2);
@@ -540,7 +565,7 @@ export function HealthChart({ score, color, history }: { score: number | null; c
           <line x1={pad} x2={W - pad} y1={y} y2={y} stroke={color} strokeWidth="2.5" strokeLinecap="round" />
           <circle cx={pad} cy={y} r="3.5" fill={color} /><circle cx={W - pad} cy={y} r="3.5" fill={color} />
         </svg>
-        <div className="text-[10px] text-muted-foreground/40 mt-0.5">First score — no history to compare yet</div>
+        <div className="text-[10px] text-muted-foreground/40 mt-0.5">{t("recordPage.health.firstScore")}</div>
       </div>
     );
   }
@@ -551,7 +576,7 @@ export function HealthChart({ score, color, history }: { score: number | null; c
   const d = pts.map((p, i) => `${i ? "L" : "M"}${xOf(p.at).toFixed(1)},${yOf(p.score).toFixed(1)}`).join(" ");
   const first = pts[0], latest = pts[pts.length - 1];
   const delta = latest.score - first.score;
-  const day = (iso: string) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  const day = (iso: string) => new Date(iso).toLocaleDateString(appLocale("en-US"), { month: "short", day: "numeric" });
 
   return (
     <div>
@@ -562,7 +587,7 @@ export function HealthChart({ score, color, history }: { score: number | null; c
       </svg>
       <div className="flex justify-between text-[10px] text-muted-foreground/40 mt-0.5">
         <span>{day(first.at)} · {first.score}</span>
-        <span>{delta === 0 ? "no change" : `${delta > 0 ? "+" : ""}${delta} since ${day(first.at)}`}</span>
+        <span>{delta === 0 ? t("recordPage.health.noChange") : t("recordPage.health.since", { delta: `${delta > 0 ? "+" : ""}${delta}`, date: day(first.at) })}</span>
         <span>{day(latest.at)} · {latest.score}</span>
       </div>
     </div>
@@ -595,6 +620,7 @@ const nameOfAddress = (a?: string | null) => {
 /** Display metadata never replaces the original Slack message evidence. */
 export function ActivityRow({ a }: { a: any }) {
   const [open, setOpen] = useState(false);
+  const t = useT();
   const raw = a.raw_data ?? {};
   const type = String(a.activity_type || "");
   const isEmail = type.startsWith("email");
@@ -604,11 +630,12 @@ export function ActivityRow({ a }: { a: any }) {
   const other = a.contactName
     || (type === "email_sent" ? nameOfAddress((raw.to ?? [])[0]) : nameOfAddress(raw.from));
   const isSlack = /^slack_(message|dm)$/.test(type);
+  const someone = t("recordPage.activity.someone");
   const label = isEmail
-    ? `${type === "email_sent" ? "Email sent to" : "Email from"} ${other ?? "someone"}`
+    ? t(type === "email_sent" ? "recordPage.activity.emailSentTo" : "recordPage.activity.emailFrom", { name: other ?? someone })
     // The person page sends no contactName; the Slack row carries its author's name (slack_mentions).
-    : isSlack ? `Slack message ${raw.is_outbound === true ? "to" : "from"} ${a.contactName ?? raw.slack_mentions?.[raw.user]?.name ?? "someone"}`
-    : sentenceCat(type) || "Activity";
+    : isSlack ? t(raw.is_outbound === true ? "recordPage.activity.slackTo" : "recordPage.activity.slackFrom", { name: a.contactName ?? raw.slack_mentions?.[raw.user]?.name ?? someone })
+    : (type ? catLabel(type) : "") || t("recordPage.activity.activity");
   // Someone else's email: the row stays (it is real activity on this account) but its words are
   // only for the people who were on it. Say that, rather than "no text" — which reads as empty.
   const hidden = a.redacted === true || raw.redacted === true;
@@ -623,20 +650,20 @@ export function ActivityRow({ a }: { a: any }) {
         <ListMeta>{when(a.occurred_at || a.created_at)}</ListMeta>
       </div>
       {hidden && (
-        <p className="mt-0.5 pl-[34px] text-[12.5px] text-muted-foreground/60">Only the people on this email can read it</p>
+        <p className="mt-0.5 pl-[34px] text-[12.5px] text-muted-foreground/60">{t("recordPage.activity.hiddenEmail")}</p>
       )}
       {!hidden && body && (
         <div className="mt-0.5 pl-[34px]">
           <p className={cn("text-[12.5px] leading-relaxed text-muted-foreground/90 whitespace-pre-wrap", !open && "line-clamp-2")}>{isSlack ? <SlackText text={body} mentions={raw.slack_mentions} /> : body}</p>
           {long && (
             <button onClick={() => setOpen(o => !o)} className="mt-1 text-[11.5px] text-muted-foreground/60 hover:text-foreground transition-colors">
-              {open ? "Show less" : "Show more"}
+              {open ? t("common.showLess") : t("common.showMore")}
             </button>
           )}
         </div>
       )}
       {raw.quoted_chars > 0 && open && (
-        <p className="pl-[34px] mt-1 text-[11px] text-muted-foreground/45">Replying to earlier messages in this thread — each is its own row.</p>
+        <p className="pl-[34px] mt-1 text-[11px] text-muted-foreground/45">{t("recordPage.activity.replyingTo")}</p>
       )}
     </div>
   );
@@ -683,7 +710,8 @@ export function dedupeActivity(acts: any[] | null | undefined): any[] {
 
 export function ActivityFeed({ acts }: { acts: any[] }) {
   const rows = useMemo(() => dedupeActivity(acts), [acts]);
-  if (rows.length === 0) return <EmptyState title="No activity yet" />;
+  const t = useT();
+  if (rows.length === 0) return <EmptyState title={t("recordPage.activity.noActivity")} />;
   return (
     // The account's Activity tab draws the same card, so a deal's and a person's feed read alike.
     <ListCard className="min-w-0 [overflow-wrap:anywhere]">
@@ -693,4 +721,11 @@ export function ActivityFeed({ acts }: { acts: any[] }) {
 }
 
 export const bandOf = (score: number | null, band?: string | null) =>
-  band ?? (score == null ? "Not enough data" : score >= 70 ? "Healthy" : score >= 40 ? "Needs attention" : "At risk");
+  band ?? (score == null ? tr("recordPage.health.notEnoughData") : score >= 70 ? tr("recordPage.health.healthy") : score >= 40 ? tr("recordPage.health.needsAttention") : tr("recordPage.health.atRisk"));
+
+/** A task section's heading in the reader's language (the sections are keyed by their English label). */
+const TASK_SECTION_KEYS: Record<string, TKey> = {
+  "Overdue": "recordPage.tasks.overdue", "This week": "recordPage.tasks.thisWeek", "Next week": "recordPage.tasks.nextWeek",
+  "Later": "recordPage.tasks.later", "No date": "recordPage.tasks.noDate", "Done": "recordPage.tasks.done", "Today": "recordPage.tasks.today",
+};
+export const taskSectionLabel = (label: string) => (TASK_SECTION_KEYS[label] ? tr(TASK_SECTION_KEYS[label]) : label);

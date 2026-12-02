@@ -7,9 +7,15 @@
 //   dates   — relative only inside the last 7 days ("3h ago", "Yesterday", "3 days ago"),
 //             a real date after that ("2 Oct", with the year once it isn't this year)
 // Pure functions with an injectable `now`, so they're pinned by tests/format.test.ts.
+//
+// German (GET-1216) follows the person's language: "6.700", "186.000 $", "1,42 Mio. $", "+3,1 %",
+// dates as "08.11.2026", "vor 3 Std.", "Gestern". English output is unchanged.
+import { getAppLanguage } from "../i18n/languages.ts";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const WEEKDAYS_DE = ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"];
+const de = () => getAppLanguage() === "de";
 const DAY = 86_400_000;
 /** The real minus sign, so signed numbers line up with plus signs in tabular figures. */
 const MINUS = "−";
@@ -18,8 +24,10 @@ type Num = number | null | undefined;
 type DateIn = string | number | Date | null | undefined;
 
 const isNum = (n: Num): n is number => typeof n === "number" && Number.isFinite(n);
-const group = (n: number) => Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+const group = (n: number) => Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, de() ? "." : ",");
 const trim = (s: string) => s.replace(/\.0+$/, "").replace(/(\.\d*?)0+$/, "$1");
+/** A decimal in the reader's language: "3.1" in English, "3,1" in German. */
+const dec = (s: string) => (de() ? s.replace(".", ",") : s);
 
 /** A plain count with thousands separators: 6700 → "6,700". Missing → "—". */
 export function num(n: Num): string {
@@ -35,6 +43,12 @@ export function money(n: Num, mode: "table" | "stat" = "table", symbol = "$"): s
   if (!isNum(n)) return "—";
   const sign = n < 0 ? MINUS : "";
   const a = Math.abs(n);
+  if (de()) {
+    // German puts the symbol after the amount: "186.000 $", "94,5 Tsd. $", "1,42 Mio. $".
+    if (mode === "table" || a < 10_000) return `${sign}${group(a)} ${symbol}`;
+    if (a < 1_000_000) return `${sign}${dec(trim((a / 1000).toFixed(a < 100_000 ? 1 : 0)))} Tsd. ${symbol}`;
+    return `${sign}${dec(trim((a / 1_000_000).toFixed(2)))} Mio. ${symbol}`;
+  }
   if (mode === "table" || a < 10_000) return `${sign}${symbol}${group(a)}`;
   if (a < 1_000_000) return `${sign}${symbol}${trim((a / 1000).toFixed(a < 100_000 ? 1 : 0))}k`;
   return `${sign}${symbol}${trim((a / 1_000_000).toFixed(2))}M`;
@@ -44,7 +58,7 @@ export function money(n: Num, mode: "table" | "stat" = "table", symbol = "$"): s
 export function signed(n: Num, opts: { percent?: boolean; decimals?: number } = {}): string {
   if (!isNum(n)) return "—";
   const d = opts.decimals ?? (opts.percent ? 1 : 0);
-  const body = trim(Math.abs(n).toFixed(d)) + (opts.percent ? "%" : "");
+  const body = dec(trim(Math.abs(n).toFixed(d))) + (opts.percent ? (de() ? " %" : "%") : "");
   if (n === 0) return body;
   return (n > 0 ? "+" : MINUS) + body;
 }
@@ -76,6 +90,7 @@ export function day(d: DateIn, now: DateIn = Date.now()): string {
   const t = toDate(d);
   const n = toDate(now) ?? new Date();
   if (!t) return "";
+  if (de()) return `${String(t.getDate()).padStart(2, "0")}.${String(t.getMonth() + 1).padStart(2, "0")}.${t.getFullYear()}`;
   const base = `${t.getDate()} ${MONTHS[t.getMonth()]}`;
   return t.getFullYear() === n.getFullYear() ? base : `${base} ${t.getFullYear()}`;
 }
@@ -91,12 +106,13 @@ export function when(d: DateIn, now: DateIn = Date.now()): string {
   const ms = n.getTime() - t.getTime();
   if (ms < 0) return day(t, n);
   const mins = Math.floor(ms / 60_000);
-  if (mins < 1) return "just now";
-  if (mins < 60) return `${mins}m ago`;
+  const g = de();
+  if (mins < 1) return g ? "gerade eben" : "just now";
+  if (mins < 60) return g ? `vor ${mins} Min.` : `${mins}m ago`;
   const days = -dayDiff(t, n);
-  if (days === 0) return `${Math.floor(mins / 60)}h ago`;
-  if (days === 1) return "Yesterday";
-  if (days < 7) return `${days} days ago`;
+  if (days === 0) return g ? `vor ${Math.floor(mins / 60)} Std.` : `${Math.floor(mins / 60)}h ago`;
+  if (days === 1) return g ? "Gestern" : "Yesterday";
+  if (days < 7) return g ? `vor ${days} Tagen` : `${days} days ago`;
   return day(t, n);
 }
 
@@ -107,12 +123,13 @@ export function when(d: DateIn, now: DateIn = Date.now()): string {
 export function due(d: DateIn, now: DateIn = Date.now()): string {
   const t = toDate(d);
   const n = toDate(now) ?? new Date();
-  if (!t) return "No date";
+  const g = de();
+  if (!t) return g ? "Kein Datum" : "No date";
   const diff = dayDiff(t, n);
-  if (diff === 0) return "Today";
-  if (diff === 1) return "Tomorrow";
-  if (diff === -1) return "Yesterday";
-  if (diff > 1 && diff < 7) return WEEKDAYS[t.getDay()];
+  if (diff === 0) return g ? "Heute" : "Today";
+  if (diff === 1) return g ? "Morgen" : "Tomorrow";
+  if (diff === -1) return g ? "Gestern" : "Yesterday";
+  if (diff > 1 && diff < 7) return (g ? WEEKDAYS_DE : WEEKDAYS)[t.getDay()];
   return day(t, n);
 }
 
@@ -128,8 +145,13 @@ export function inDays(d: DateIn, now: DateIn = Date.now()): string {
   const n = toDate(now) ?? new Date();
   if (!t) return "";
   const diff = dayDiff(t, n);
-  if (diff === 0) return "today";
   const k = Math.abs(diff);
+  if (de()) {
+    if (diff === 0) return "heute";
+    const unit = k === 1 ? "Tag" : "Tagen";
+    return diff > 0 ? `in ${k} ${unit}` : `vor ${k} ${unit}`;
+  }
+  if (diff === 0) return "today";
   const unit = k === 1 ? "day" : "days";
   return diff > 0 ? `in ${k} ${unit}` : `${k} ${unit} ago`;
 }

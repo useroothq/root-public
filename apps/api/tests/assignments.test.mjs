@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { assignedTo, assignmentsFor, saveAssignment, removeAssignment, listChanges, rollbackChange, deskFor, rolesOf, audienceOf, oneLine } = await import('@nous/core');
+const { assignedTo, assignmentsFor, saveAssignment, removeAssignment, listChanges, rollbackChange, deskFor, rolesOf, audienceOf, oneLine, saveOwnSkill, isOwnSkill, skillCounts, openStats, skillOverview, recordSkillOpen, deskLibrary, skillHistory } = await import('@useroothq/core');
 
 // A small PostgREST-like fake: eq / not-is-null / like filters, insert, update, select, single.
 function db(seed) {
@@ -12,6 +12,7 @@ function db(seed) {
     constructor(t) { this.t = t; this.f = []; }
     select() { return this; } order(_k, o) { this.desc = o?.ascending === false; return this; } limit() { return this; }
     eq(k, v) { this.f.push(r => r[k] === v); return this; }
+    gte(k, v) { this.f.push(r => String(r[k]) >= v); return this; }
     in(k, vs) { this.f.push(r => vs.includes(r[k])); return this; }
     is(k, v) { this.f.push(r => (r[k] ?? null) === v); return this; }
     not(k, _op, v) { this.f.push(r => (r[k] ?? null) !== v); return this; }
@@ -148,8 +149,117 @@ test('the desk: pins with their text, skills by title, and new means since last 
   const again = await deskFor(sb, WS, { userId: 'rep', roles: ['sdr'], documents });
   assert.equal(again.skills[0].new, false);
   assert.equal(again.new_documents.length, 0);
+  await deskFor(sb, WS, { userId: 'csm', roles: [], documents, peek: true });
+  assert.equal((await deskFor(sb, WS, { userId: 'csm', roles: [], documents })).new_documents.length, 1, 'listing commands marks nothing seen');
   const other = await deskFor(sb, WS, { userId: 'ae', roles: [], documents: [] });
   assert.equal(other.pins.length, 0, "someone else's pin");
+});
+
+test('a person can keep their own skill, and only change their own', async () => {
+  const sb = base();
+  const mine = await saveOwnSkill(sb, WS, 'rep', { title: 'My follow-up', body: 'Short and dated.' });
+  assert.equal(isOwnSkill(mine), true);
+  assert.equal((await assignmentsFor(sb, WS, { userId: 'rep', roles: [] })).length, 1);
+  assert.equal((await assignmentsFor(sb, WS, { userId: 'ae', roles: [] })).length, 0);
+  await saveOwnSkill(sb, WS, 'rep', { id: mine.id, body: 'Shorter.' });
+  assert.equal(sb.tables.workspace_assignments[0].body, 'Shorter.');
+  await assert.rejects(saveOwnSkill(sb, WS, 'ae', { id: mine.id, body: 'Mine now.' }), /not found/, "someone else's");
+  const given = await saveAssignment(sb, WS, 'op', skill({ target_user_id: 'rep' }));
+  assert.equal(isOwnSkill(given), false);
+  await assert.rejects(saveOwnSkill(sb, WS, 'rep', { id: given.id, body: 'Rewritten.' }), /not found/, 'an assigned skill stays the operator\'s');
+  const c = sb.tables.workspace_changes.find(x => x.action === 'skill_assigned');
+  assert.ok(c, 'it goes in the log');
+});
+
+test('skill counts reach the right people', async () => {
+  const a = [{ kind: 'skill', status: 'active' }, { kind: 'skill', status: 'active', target_role: 'sdr' }, { kind: 'pin', status: 'active' }, { kind: 'skill', status: 'removed' }];
+  assert.deepEqual(skillCounts(a, [{ userId: 'rep', roles: ['sdr'] }, { userId: 'ae', roles: [] }]), { rep: 2, ae: 1 });
+});
+
+test('opens add up by skill: how many, who, and the latest', () => {
+  const s = openStats([{ assignment_id: 'a', user_id: 'u1', opened_at: '2026-01-01T00:00:00Z' }, { assignment_id: 'a', user_id: 'u1', opened_at: '2026-01-03T00:00:00Z' }, { assignment_id: 'a', user_id: 'u2', opened_at: '2026-01-02T00:00:00Z' }]).get('a');
+  assert.equal(s.opens, 3);
+  assert.equal(s.last_opened_at, '2026-01-03T00:00:00Z');
+  assert.deepEqual([...s.people], ['u1', 'u2']);
+});
+
+test('the Skills page shows every skill, not pins, with who opens it', async () => {
+  const sb = base();
+  sb.tables.users = [{ id: 'rep', name: 'Mo' }, { id: 'op', name: 'Ada' }];
+  sb.tables.workspace_skill_opens = [];
+  const a = await saveAssignment(sb, WS, 'op', skill({ target_role: 'sdr' }));
+  await saveAssignment(sb, WS, 'op', { kind: 'pin', title: 'Pin', body: 'x' });
+  await recordSkillOpen(sb, WS, a.id, 'rep');
+  sb.tables.workspace_skill_opens[0].opened_at = new Date().toISOString();
+  const [row, ...rest] = await skillOverview(sb, WS);
+  assert.equal(rest.length, 0, 'pins stay out');
+  assert.equal(row.audience, 'Role: sdr');
+  assert.equal(row.created_by, 'Ada');
+  assert.deepEqual(row.used_by, ['Mo']);
+  assert.equal(row.opens_30d, 1);
+});
+
+test('Artifacts > Skills (GET-1250): with pins, guidelines show too, with who they reach for the editor', async () => {
+  const sb = base();
+  sb.tables.users = [{ id: 'op', name: 'Ada' }];
+  sb.tables.workspace_skill_opens = [];
+  await saveAssignment(sb, WS, 'op', skill({ target_role: 'sdr' }));
+  await saveAssignment(sb, WS, 'op', { kind: 'pin', title: 'Email voice', body: 'Short, no dashes.', target_user_id: 'rep' });
+  const rows = await skillOverview(sb, WS, { withPins: true });
+  assert.deepEqual(rows.map(r => r.kind).sort(), ['pin', 'skill']);
+  const pin = rows.find(r => r.kind === 'pin');
+  assert.equal(pin.body, 'Short, no dashes.');
+  assert.equal(pin.target_user_id, 'rep');
+  assert.equal(rows.find(r => r.kind === 'skill').target_role, 'sdr');
+});
+
+test('Artifacts > Skills for a member (GET-1250): what reaches them, with text, and reading marks nothing seen', async () => {
+  const sb = base();
+  await saveAssignment(sb, WS, 'op', skill());
+  await saveAssignment(sb, WS, 'op', { kind: 'pin', title: 'Next steps', body: 'Always date them.', target_role: 'sdr' });
+  await saveAssignment(sb, WS, 'op', skill({ title: 'AE only', target_role: 'account_executive' }));
+  await saveOwnSkill(sb, WS, 'rep', { title: 'My follow-up', body: 'Short.' });
+  const lib = await deskLibrary(sb, WS, { userId: 'rep', roles: ['sdr'] });
+  assert.deepEqual(lib.map(a => a.title).sort(), ['Call prep', 'My follow-up', 'Next steps']);
+  assert.equal(lib.find(a => a.title === 'Call prep').body, 'Read the account.');
+  assert.equal(lib.find(a => a.title === 'My follow-up').own, true);
+  assert.equal(lib.find(a => a.title === 'Next steps').audience, 'Role: sdr');
+  assert.equal(sb.tables.workspace_desk_seen.length, 0, 'the agent still sees them as new');
+});
+
+test('Shared (GET-1250): each skill lists the people it reaches, with their photo', async () => {
+  const sb = base();
+  sb.tables.users = [{ id: 'op', name: 'Ada', profile_picture_url: 'https://x.example/a.png' }, { id: 'rep', name: 'Mo' }, { id: 'ae', name: 'Kit' }];
+  sb.tables.workspace_skill_opens = [];
+  await saveAssignment(sb, WS, 'op', skill({ target_role: 'sdr' }));
+  await saveAssignment(sb, WS, 'op', { kind: 'pin', title: 'All', body: 'x' });
+  const rows = await skillOverview(sb, WS, { withPins: true });
+  assert.deepEqual(rows.find(r => r.kind === 'skill').shared.map(p => p.name), ['Mo']);
+  assert.deepEqual(rows.find(r => r.kind === 'pin').shared.map(p => p.name).sort(), ['Ada', 'Kit', 'Mo']);
+  assert.equal(rows.find(r => r.kind === 'pin').shared.find(p => p.id === 'op').avatar, 'https://x.example/a.png');
+  const lib = await deskLibrary(sb, WS, { userId: 'rep', roles: ['sdr'] });
+  assert.deepEqual(lib.find(a => a.kind === 'skill').shared.map(p => p.name), ['Mo']);
+});
+
+test('History (GET-1250): every version of a skill, newest first, with who changed it; only the newest can be undone', async () => {
+  const sb = base();
+  sb.tables.users = [{ id: 'op', name: 'Ada' }];
+  const a = await saveAssignment(sb, WS, 'op', skill());
+  await saveAssignment(sb, WS, 'op', { id: a.id, body: 'Read the account twice.' });
+  await saveAssignment(sb, WS, 'op', skill({ title: 'Other' }));
+  const h = await skillHistory(sb, WS, a.id);
+  assert.equal(h.length, 2, 'only this skill');
+  assert.equal(h[0].body, 'Read the account twice.');
+  assert.equal(h[0].action, 'updated');
+  assert.equal(h[1].body, 'Read the account.');
+  assert.equal(h[1].action, 'created');
+  assert.equal(h[0].by, 'Ada');
+  assert.deepEqual(h.map(x => x.can_undo), [true, false]);
+  await rollbackChange(sb, WS, 'op', h[0].id);
+  const after = await skillHistory(sb, WS, a.id);
+  assert.equal(after[0].action, 'restored');
+  assert.equal(after[0].body, 'Read the account.');
+  assert.ok(after.find(x => x.id === h[0].id).undone, 'the undone edit says so');
 });
 
 test('the routes need a person, and assigning needs an operator', async () => {
@@ -157,7 +267,7 @@ test('the routes need a person, and assigning needs an operator', async () => {
   process.env.SUPABASE_SERVICE_ROLE_KEY ??= 'service-role-test';
   const { default: express } = await import('express');
   const { deskV2Router, assignmentsV2Router, changesV2Router } = await import('../src/routes/v2/desk.mjs');
-  const { NO_CONTENT_VIEWER } = await import('@nous/core');
+  const { NO_CONTENT_VIEWER } = await import('@useroothq/core');
   const app = express(); app.use(express.json());
   app.use((req, _res, next) => { Object.assign(req, JSON.parse(req.get('x-who'))); next(); });
   const { foundationsV2Router } = await import('../src/routes/v2/foundations.mjs');
@@ -177,5 +287,7 @@ test('the routes need a person, and assigning needs an operator', async () => {
     assert.equal(await hit('POST', '/foundations/icp', rep), 403, 'a member cannot rewrite the ICP');
     assert.equal(await hit('GET', '/desk', key), 403);
     assert.equal(await hit('GET', '/desk/skills/s', ro), 403);
+    assert.equal(await hit('GET', '/desk/library', key), 403, 'a key with no one behind it has no library');
+    assert.equal(await hit('GET', '/assignments/00000000-0000-0000-0000-000000000000/history', rep), 403, 'history of an assigned skill is for operators');
   } finally { server.closeAllConnections?.(); server.close(); }
 });

@@ -7,7 +7,7 @@ import { Loader2 } from "lucide-react";
 import { PAGE_STYLE, BOX_SHADOW } from "@/lib/authTheme";
 import { InviteSignUp } from "@/contexts/auth/select";
 
-// Match the branded auth aesthetic (see Login.tsx / opennous.cloud): peach
+// Match the branded auth aesthetic (see Login.tsx / useroothq.com): peach
 // canvas + constellation field, cream terminal card with ● ● ● titlebar, mono
 // type, coral accent.
 // The card chrome (titlebar + logo header) shared by every non-auth state.
@@ -25,12 +25,12 @@ function Shell({ title, children }: { title: string; children: React.ReactNode }
           <span className="text-[#96601f]/80">●</span>
           <span className="text-[#E0912B]/80">●</span>
           <span className="text-[#96601f]/60">●</span>
-          <span className="ml-1">nous — {title}</span>
+          <span className="ml-1">root — {title}</span>
         </div>
         <div className="p-6">
           <div className="flex items-center gap-2">
-            <img src="/nous-logo.svg" alt="" className="w-5 h-5 object-contain" />
-            <span className="font-fraunces font-semibold text-[16px] tracking-[-0.01em] text-[#1A1712]">nous</span>
+            <img src="/root-mark.svg" alt="" className="w-5 h-5 object-contain" />
+            <span className="font-fraunces font-semibold text-[16px] tracking-[-0.01em] text-[#1A1712]">root</span>
           </div>
           {children}
         </div>
@@ -266,8 +266,8 @@ export default function AcceptInvitation() {
       <div className="relative z-10 w-full max-w-[400px] flex flex-col items-center gap-4">
         <div className="w-full overflow-hidden rounded-lg border border-[#ECEAE4] bg-white p-5" style={BOX_SHADOW}>
           <div className="flex items-center gap-2">
-            <img src="/nous-logo.svg" alt="" className="w-5 h-5 object-contain" />
-            <span className="font-fraunces font-semibold text-[16px] tracking-[-0.01em] text-[#1A1712]">nous</span>
+            <img src="/root-mark.svg" alt="" className="w-5 h-5 object-contain" />
+            <span className="font-fraunces font-semibold text-[16px] tracking-[-0.01em] text-[#1A1712]">root</span>
           </div>
           <h1 className="mt-3 font-fraunces text-[24px] font-semibold tracking-[-0.02em] text-[#1A1712]">You're invited</h1>
           <p className="mt-1 text-xs text-[#6B655B] leading-relaxed">

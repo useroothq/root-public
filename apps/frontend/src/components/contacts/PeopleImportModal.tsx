@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import { X, Upload, ArrowLeft, RefreshCw, Check } from "lucide-react";
 import { toast } from "@/components/ui/sonner";
+import { appLocale } from "@/i18n/languages";
 
 const apiUrl = import.meta.env.VITE_API_URL ?? "";
 
@@ -104,17 +105,21 @@ interface PeopleImportProps {
   // Onboarding: the history backfill still runs server-side (fire-and-forget),
   // but we skip the in-app "scanning" UI so the flow stays fast and just advances.
   skipScan?: boolean;
+  /** The Accounts import (GET-1197): this import's own result, never a history scan or sync. */
+  importOnly?: boolean;
+  /** The modal's heading. Defaults to "Import people". */
+  title?: string;
 }
 
-function useImportState({ workspaceId, token, onClose, onDone, skipScan }: PeopleImportProps) {
-  const [step, setStep] = useState<"upload" | "mapping" | "scanning">("upload");
+function useImportState({ workspaceId, token, onClose, onDone, skipScan, importOnly }: PeopleImportProps) {
+  const [step, setStep] = useState<"upload" | "mapping" | "scanning" | "done">("upload");
   const [dragOver, setDragOver] = useState(false);
   const [csvHeaders, setCsvHeaders] = useState<string[]>([]);
   const [csvSampleRow, setCsvSampleRow] = useState<Record<string, string>>({});
   const [csvAllRows, setCsvAllRows] = useState<Record<string, string>[]>([]);
   const [fieldMappings, setFieldMappings] = useState<Record<string, string>>({});
   const [importing, setImporting] = useState(false);
-  const [importResult, setImportResult] = useState<{ created: number; updated: number } | null>(null);
+  const [importResult, setImportResult] = useState<{ created: number; updated: number; skipped: number; total: number } | null>(null);
   const [enrichJobId, setEnrichJobId] = useState<string | null>(null);
   const [enrichProgress, setEnrichProgress] = useState<{ contacts: any[]; done: boolean } | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -136,10 +141,11 @@ function useImportState({ workspaceId, token, onClose, onDone, skipScan }: Peopl
     return () => clearInterval(id);
   }, [step, enrichJobId, token]);
 
-  // On open: if a backfill is already running for this workspace, jump straight to its
-  // live view instead of offering a fresh import on top of it.
+  // On open: if a CSV import is still running for this workspace, jump straight to its live
+  // view instead of offering a fresh import on top of it. The server only answers with import
+  // jobs, never the history sync (GET-1197); the Accounts import shows its own result only.
   useEffect(() => {
-    if (!token || !workspaceId) return;
+    if (!token || !workspaceId || importOnly) return;
     let alive = true;
     fetch(`${apiUrl}/api/contacts/enrich-active?workspaceId=${workspaceId}`, { headers: { Authorization: `Bearer ${token}` } })
       .then(r => (r.ok ? r.json() : null))
@@ -201,9 +207,13 @@ function useImportState({ workspaceId, token, onClose, onDone, skipScan }: Peopl
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Import failed");
-      setImportResult({ created: data.created || 0, updated: data.updated || 0 });
+      // Rows without an email or LinkedIn never left the browser; the server skips the rest.
+      const skipped = (csvAllRows.length - rows.length) + (data.skipped || 0);
+      setImportResult({ created: data.created || 0, updated: data.updated || 0, skipped, total: csvAllRows.length });
 
-      if (data.jobId && !skipScan) {
+      if (importOnly) {
+        setStep("done");
+      } else if (data.jobId && !skipScan) {
         setEnrichJobId(data.jobId);
         setEnrichProgress(null);
         setStep("scanning");
@@ -237,10 +247,37 @@ const BTN_SECONDARY = "inline-flex items-center justify-center gap-1.5 h-9 px-3.
 function stepSubtitle(step: string) {
   if (step === "upload")   return "Upload a CSV of contacts to add to your workspace.";
   if (step === "mapping")  return "Match each CSV column to a contact field.";
+  if (step === "done")     return "Your import is in.";
   return "Backfilling history from your connected tools.";
 }
 
 function ImportBody(s: ReturnType<typeof useImportState>) {
+  if (s.step === "done") {
+    const r = s.importResult;
+    const imported = (r?.created ?? 0) + (r?.updated ?? 0);
+    return (
+      <div className="px-6 py-5">
+        <div className="flex items-center gap-2.5">
+          <Check className="h-4 w-4 text-emerald-600" />
+          <span className="text-[13px] font-medium text-foreground">
+            Imported {imported.toLocaleString(appLocale())} of {(r?.total ?? 0).toLocaleString(appLocale())} rows
+          </span>
+        </div>
+        <div className="mt-4 grid grid-cols-3 gap-2 text-center">
+          <div><div className="text-[18px] font-semibold tabular-nums text-foreground">{(r?.created ?? 0).toLocaleString(appLocale())}</div><div className="text-[11px] text-muted-foreground">new</div></div>
+          <div><div className="text-[18px] font-semibold tabular-nums text-foreground">{(r?.updated ?? 0).toLocaleString(appLocale())}</div><div className="text-[11px] text-muted-foreground">updated</div></div>
+          <div><div className="text-[18px] font-semibold tabular-nums text-foreground">{(r?.skipped ?? 0).toLocaleString(appLocale())}</div><div className="text-[11px] text-muted-foreground">skipped</div></div>
+        </div>
+        {(r?.skipped ?? 0) > 0 && (
+          <p className="mt-3 text-[12px] leading-relaxed text-muted-foreground">Skipped rows had no email or LinkedIn URL.</p>
+        )}
+        <div className="mt-5 border-t border-border/60 pt-4">
+          <button onClick={() => { s.onDone(); s.onClose(); }} className={`${BTN_PRIMARY} h-10 w-full`}>Done</button>
+        </div>
+      </div>
+    );
+  }
+
   if (s.step === "scanning") {
     const prog = s.enrichProgress?.contacts ?? [];
     const runDone = !!s.enrichProgress?.done;
@@ -444,11 +481,14 @@ export function PeopleImportPanel(props: PeopleImportProps) {
 export function PeopleImportModal(props: PeopleImportProps) {
   const state = useImportState(props);
   const maxWidth = state.step === "mapping" ? 640 : state.step === "scanning" ? 540 : 480;
+  const title = props.title ?? "Import people";
+  // Closing after an import still refreshes what it changed.
+  const close = state.step === "done" ? () => { props.onDone(); props.onClose(); } : props.onClose;
 
   return (
     <div
       className="fixed inset-0 z-[90] flex items-center justify-center bg-black/40 backdrop-blur-sm p-4"
-      onClick={state.step === "scanning" ? undefined : props.onClose}
+      onClick={state.step === "scanning" ? undefined : close}
     >
       <div
         className="bg-background rounded-xl border border-border shadow-2xl w-full"
@@ -457,11 +497,11 @@ export function PeopleImportModal(props: PeopleImportProps) {
       >
         <div className="flex items-start justify-between px-6 py-4 border-b border-border/60">
           <div>
-            <h2 className="text-[16px] font-bold tracking-tight text-foreground">Import people</h2>
+            <h2 className="text-[16px] font-bold tracking-tight text-foreground">{title}</h2>
             <p className="text-[12px] text-muted-foreground mt-0.5">{stepSubtitle(state.step)}</p>
           </div>
           <button
-            onClick={props.onClose}
+            onClick={close}
             className="h-8 w-8 -mr-1.5 -mt-0.5 flex items-center justify-center rounded-lg text-muted-foreground/70 hover:bg-accent hover:text-foreground/80 transition-colors flex-shrink-0"
           >
             <X className="h-4 w-4" />

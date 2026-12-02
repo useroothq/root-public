@@ -1,4 +1,4 @@
-// Personal and shared RevPlays (GET-1087): one rule, enforced on /api/automations, /v2/workflows and
+// Personal and shared workflows (GET-1087): one rule, enforced on /api/automations, /v2/workflows and
 // /v2/rev-plays. A member owns their personal plays; only an admin shares; shared is read-only below admin.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -26,7 +26,8 @@ const seed = (closed = true) => ({
 const MEMBER = { memberUserId: 'member-1', viewerScope: 'member', internalUserId: 'member-1', noContent: false };
 const ADMIN = { memberUserId: 'admin-1', viewerScope: 'admin', internalUserId: 'admin-1', noContent: false };
 const WORKSPACE_KEY = { memberUserId: null, viewerScope: 'admin', noContent: true };
-const TEMPLATE_BODY = { trigger: { type: 'deal_closed_won' }, steps: [{ type: 'webhook', url: 'https://a.example' }] };
+// An agent-made Play needs a one-line description (GET-1473).
+const TEMPLATE_BODY = { description: 'Posts each won deal to our webhook.', trigger: { type: 'deal_closed_won' }, steps: [{ type: 'webhook', url: 'https://a.example' }] };
 
 let tables, pgrest, server, key;
 before(async () => {
@@ -107,9 +108,11 @@ test('a member on a closed workspace creates a personal play', async () => {
 
 test('only an admin shares, on every door', async () => {
   reset();
-  for (const [path, body] of [['/v2/rev-plays', { ...TEMPLATE_BODY, visibility: 'shared' }], ['/v2/workflows', { ...TEMPLATE_BODY, visibility: 'shared' }]]) {
+  // /v2/workflows is the older door over the same rows: it takes no description.
+  const { description: _d, ...WORKFLOW_BODY } = TEMPLATE_BODY;
+  for (const [path, body] of [['/v2/rev-plays', { ...TEMPLATE_BODY, visibility: 'shared' }], ['/v2/workflows', { ...WORKFLOW_BODY, visibility: 'shared' }]]) {
     const refused = await call(MEMBER, 'POST', path, body);
-    assert.equal(refused.status, 403, path);
+    assert.equal(refused.status, 403, `${path} ${JSON.stringify(refused.body)}`);
     assert.equal(refused.body.error, 'admin_required');
     assert.equal((await call(ADMIN, 'POST', path, body)).status, 201, path);
   }
@@ -119,17 +122,12 @@ test('only an admin shares, on every door', async () => {
   assert.equal(tables.agent_routines.find(r => r.id === id(5)).visibility, 'shared');
 });
 
-test('the limit: five shared for the team, and five personal for each person', async () => {
+test('no automation limit on a level (GET-1445): a sixth shared play and a fifth personal one are made', async () => {
   reset();
   tables.agent_routines = [1, 2, 3, 4, 5].map(n => play(n, { name: `S${n}` }));
-  assert.equal((await call(ADMIN, 'POST', '/v2/rev-plays', { ...TEMPLATE_BODY, visibility: 'shared' })).status, 402);
-  assert.equal((await call(MEMBER, 'POST', '/v2/rev-plays', TEMPLATE_BODY)).status, 201, 'a full team list does not stop a personal one');
+  assert.equal((await call(ADMIN, 'POST', '/v2/rev-plays', { ...TEMPLATE_BODY, visibility: 'shared' })).status, 201);
   tables.agent_routines.push(...[6, 7, 8, 9].map(n => play(n, { id: `p${n}`, user_id: 'member-1', visibility: 'personal' })));
-  assert.equal((await call(MEMBER, 'POST', '/v2/rev-plays', TEMPLATE_BODY)).status, 402);
-  const listed = (await call(MEMBER, 'GET', '/v2/rev-plays')).body;
-  assert.equal(listed.used, 5, 'yours');
-  assert.equal(listed.used_shared, 5);
-  assert.equal((await call(ADMIN, 'POST', '/v2/rev-plays', TEMPLATE_BODY)).status, 201, 'someone else\'s pool is their own');
+  assert.equal((await call(MEMBER, 'POST', '/v2/rev-plays', TEMPLATE_BODY)).status, 201);
 });
 
 test('a key with no person cannot make a personal play, and never sees one', async () => {

@@ -1,6 +1,6 @@
 // The read ledger carries the API key that caused a read (API plan E6, GET-620).
 //
-// A credit is spent when Nous reads a conversation, which happens here, in the worker, after the
+// A credit is spent when Root reads a conversation, which happens here, in the worker, after the
 // API request that wrote the claim citing it. The claim carries metadata.api_key_id when a key
 // wrote it (recordObservations); the ledger copies it onto the read it bills, and writes an
 // explicit null otherwise, so a read from now on is told apart from one written before the stamp.

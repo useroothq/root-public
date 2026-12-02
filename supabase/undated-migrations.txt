@@ -1,6 +1,5 @@
 # Undated files in supabase/migrations, by the date they entered the repo (git log
-# --diff-filter=A). v1_to_v2 and the phase files are the v1 -> v2 conversion and predate
-# every dated file. Apply order is by date (dated files by their YYYY_MM_DD_ prefix, these
+# --diff-filter=A). Apply order is by date (dated files by their YYYY_MM_DD_ prefix, these
 # by the date below), then by filename.
 #
 # Read by scripts/check-schema-baseline.sh and by the bundled stack's db-schema service
@@ -8,13 +7,6 @@
 # an undated file missing here stops check-schema-baseline.sh.
 #
 # date        file (a shell pattern)
-2026_05_00    v1_to_v2.sql
-2026_05_00    phase1_*
-2026_05_00    phase2_*
-2026_05_00    phase3_*
-2026_05_00    phase4b_*
-2026_05_00    phase4c_*
-2026_05_00    phase5_*
 2026_07_16    drop_mind_episodes.sql
 2026_07_16    engagement_enabled_toggle.sql
 2026_07_19    contact_enrichment_jobs.sql

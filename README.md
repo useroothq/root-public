@@ -1,175 +1,145 @@
+<br />
+
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/logo-dark.svg" />
-    <source media="(prefers-color-scheme: light)" srcset=".github/assets/logo-light.svg" />
-    <img src=".github/assets/logo-light.svg" alt="OpenNous" height="84" />
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/root-wordmark-dark.svg" />
+    <img src=".github/assets/root-wordmark-light.svg" alt="Root" width="220" />
   </picture>
 </p>
 
-<h3 align="center">The open-source revenue context graph</h3>
+<h3 align="center">The foundation your whole go-to-market grows from.</h3>
 
-<p align="center">OpenNous unifies your team's conversations, meetings, CRM and signals into one context graph: one source of truth for your pipeline and customers.</p>
-
-<div align="center">
-
-[![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSING.md)
-[![npm](https://img.shields.io/npm/v/@opennous/mcp)](https://www.npmjs.com/package/@opennous/mcp)
-[![Discord](https://img.shields.io/badge/Discord-Join-5865F2?logo=discord&logoColor=white)](https://discord.gg/wmbsDeAVm)
-
-</div>
+<p align="center">Give your team and your agents the strategy and customer context to build your revenue system.</p>
 
 <p align="center">
-  <a href="https://opennous.cloud">Website</a> ·
-  <a href="https://docs.opennous.cloud">Docs</a> ·
-  <a href="https://app.opennous.cloud">Cloud</a> ·
+  <a href="https://useroothq.com">Website</a> ·
+  <a href="docs/README.md">Docs</a> ·
+  <a href="docs/self-host-bundled.md">Self-host</a> ·
+  <a href="https://cal.com/bennetglinder/root-partner">Managed hosting</a> ·
   <a href="https://discord.gg/wmbsDeAVm">Discord</a>
 </p>
 
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/hero-graph-v3-dark.png" />
-    <source media="(prefers-color-scheme: light)" srcset=".github/assets/hero-graph-v3.png" />
-    <img src=".github/assets/hero-graph-v3.png" alt="The OpenNous Graph: every account with its logo, linked to its people and deals, beside the accounts ranked by ICP fit" width="900" />
-  </picture>
-</p>
+<br />
 
-## Key capabilities
 
-- **Unified account records:** Resolve emails, meetings, transcripts, product activity and CRM fields to the right person, company and deal. Uncertain matches go to review, never to a guess.
-- **Buying signals from every activity:** Extract pain, goals, objections, competitors, buying intent, risk, expansion and staff changes, each linked to its account.
-- **Source citations:** Each claim carries its source, confidence and validity. New evidence updates it, conflicts stay reviewable, manual entries stay protected, and the whole graph can be rebuilt from its raw history.
-- **Built for agents:** 35 REST endpoints and an MCP server. One `get_context` call returns the account, shaped for meeting prep, follow-ups or account reviews.
-- **Self-hosted and secure by default:** Run on your own database and model keys. Raw emails and transcripts stay with their participants, API keys can be read-only, and webhooks are signed.
-- **Works with your stack:** 16 integrations across CRM, email, calendar, calls and outbound, plus LinkedIn.
+Root connects how your company sells with what is happening across its accounts. Your GTM Brain holds the strategy; your Context Graph connects first-party customer history across accounts, people and deals. Together, they give your team and agents a foundation for a revenue system that improves with every conversation and deal.
 
-## Quickstart
+Purpose-built for RevOps, Root works with Claude Code, ChatGPT, GrokBot and any other MCP-compatible agent. Root provides the foundation; you bring the assistant. Run it on your servers or ours.
 
-Self-host the full stack with Docker. The database and sign-in (Supabase's open-source Postgres, auth and API) run inside it, so there is no Supabase account to create.
+## Who Root is for
 
-You need Docker (Compose v2.24+), Node 18+, git, three DNS records (`app`, `api`, `mcp`) pointing at the machine, and an AI provider key: one [OpenRouter](https://openrouter.ai) key runs every model (recommended), or use an Anthropic key, or any OpenAI-compatible endpoint, a local Ollama included. Linux servers use Docker Engine; macOS and Windows use Docker Desktop (or Colima / OrbStack on a Mac). Intel and ARM both work. On Windows, run the commands in WSL2 (recommended) or PowerShell; `./update.sh` needs WSL2 or Git Bash.
+- **RevOps teams and leaders.** Own the data, definitions, systems and handoffs your revenue process runs on.
+- **Revenue and GTM engineers.** Build workflows and agent integrations on shared strategy and customer context.
+- **Founders.** Turn customer knowledge into a repeatable revenue system, even before your first RevOps hire.
+- **CROs and revenue leaders.** Review pipeline risk, understand deal outcomes and prioritize improvements.
+
+## Quick Start
+
+You need a server with Docker (Compose v2.24 or later) and Node 18 or later, three DNS records (`app`, `api`, `mcp`) pointing at it, and an AI provider key. Then run:
 
 ```bash
-git clone https://github.com/NousC/opennous.git && cd opennous
-cp nous.env.example nous.env
-# in nous.env, set APP_DOMAIN, API_DOMAIN, MCP_DOMAIN and OPENROUTER_API_KEY (or ANTHROPIC_API_KEY)
-node scripts/selfhost-keys.mjs nous.env
-docker compose --env-file nous.env up -d --build
+npx @useroothq/cli selfhost
 ```
 
-The key script generates the database password, JWT secret, Supabase keys, `ENCRYPTION_KEY` and `WORKER_SECRET`, and ends by printing the owner's setup link:
+It asks for your domain and AI key, writes the stack into `./root`, generates every secret, starts it and prints the link that makes you the owner. `npx @useroothq/cli selfhost status` checks on it and `npx @useroothq/cli update` updates it.
 
-```
-then create the owner account at https://app.yourdomain.com/signup?setup=<token>
-```
-
-Open it and create the first account; it becomes the owner. Sign-ups without the token are refused, so the instance is closed from the start. Add teammates with a join link from **Settings → Members → Create invite**. Lost the link? `docker compose --env-file nous.env logs db-schema` prints it until an owner exists.
-
-The stack runs Postgres with pgvector, Supabase Auth (GoTrue), PostgREST, the app containers and Caddy for TLS. To try it on a laptop, set the domains to `localhost`, `api.localhost` and `mcp.localhost`; Caddy then signs with its own local certificate, so your browser warns once and the CLI needs that certificate ([Trying it on a laptop](docs/self-host-bundled.md#trying-it-on-a-laptop)). `./update.sh` pulls, rebuilds and applies new database migrations. The [self-host guide](https://docs.opennous.cloud/installation/docker-compose) covers email, backups and running against your own Supabase project instead.
-
-To look around with fictional data first, load the demo workspace ("Fernpoint", 40 invented companies on `.example` domains):
+Prefer to do it by hand, or build from source:
 
 ```bash
-docker compose --env-file nous.env cp supabase/seed/demo.sql db:/tmp/demo.sql
-docker compose --env-file nous.env exec db psql -U postgres -v ON_ERROR_STOP=1 -1 -f /tmp/demo.sql
+git clone https://github.com/useroothq/root.git && cd root
+cp root.env.example root.env
+# Set APP_DOMAIN, API_DOMAIN, MCP_DOMAIN and an AI provider key in root.env
+node scripts/selfhost-keys.mjs root.env
+docker compose --env-file root.env up -d --build
 ```
 
-Everyone who has signed up is added to it as an admin; switch to it from the workspace menu. To remove it again (it touches nothing but the demo workspace, its team and its users):
+The [self-hosting guide](docs/self-host-bundled.md) covers local installs, updates, backups and running the models on your own Claude or ChatGPT subscription.
+
+## MCP Server
+
+The CLI signs you in, creates a workspace key and registers the MCP server with your agent:
 
 ```bash
-docker compose --env-file nous.env cp supabase/seed/demo-reset.sql db:/tmp/demo-reset.sql
-docker compose --env-file nous.env exec db psql -U postgres -v ON_ERROR_STOP=1 -f /tmp/demo-reset.sql
+npx @useroothq/cli init
 ```
 
-A self-hosted install has one workspace per team: creating a second one is refused (`self_hosted_workspace_limit`). The demo workspace has its own team, so it does not use yours up.
-
-Then point your agent at your instance:
-
-```bash
-npx @opennous/cli@latest init --url https://api.yourdomain.com
-```
-
-## How it works
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/how-it-works-dark.svg" />
-    <source media="(prefers-color-scheme: light)" srcset=".github/assets/how-it-works-light.svg" />
-    <img src=".github/assets/how-it-works-light.svg" alt="Your tools become observations; identity resolution turns them into one context graph of entities, claims and signals; agents and your team read it over MCP, REST and the app; outcomes flow back as new observations" width="100%" />
-  </picture>
-</p>
-
-1. **Observations.** Every email, meeting, CRM change and event from your tools lands as immutable evidence, with its source and time.
-2. **Identity resolution.** Observations resolve to entities: one record per person, company and deal.
-3. **Claims and signals.** From the evidence on each entity, OpenNous derives claims (the current value of a fact, with confidence and freshness) and extracts signals.
-4. **Permission-aware answers.** Agents and your team read the result over MCP, the REST API and the app. Replies, meetings and closed deals come back as new observations, so the graph gets more accurate as you use it.
-
-The repository is a pnpm workspace:
-
-| Path | What it is |
-|---|---|
-| `packages/core` | Identity resolution, observations, entities, claims, reconcile, governance |
-| `apps/api` | REST API, integrations, webhooks, automations |
-| `apps/worker` | Ingestion, extraction, scoring and scheduled jobs |
-| `apps/frontend` | Accounts, Graph, Activity, API keys, Integrations, Webhooks, Usage, Settings, automations |
-| `apps/mcp` | `@opennous/mcp`, the MCP server |
-| `apps/cli` | `@opennous/cli`, sign-in and agent setup |
-
-More detail: [The context graph](docs/context-graph.md).
-
-## Integrations
-
-| Category | Tools |
-|---|---|
-| CRM | HubSpot, Salesforce, Attio |
-| Email and calendar | Gmail, Google Calendar, any SMTP/IMAP mailbox |
-| Calls and meetings | Fathom, Fireflies, Granola, Calendly, Cal.com |
-| Outbound | Instantly, Smartlead, lemlist, HeyReach, EmailBison |
-| LinkedIn | Through [Unipile](https://www.unipile.com) |
-
-On self-host, Gmail and Google Calendar connect through your own Google OAuth app: set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in `nous.env` and register `https://<API_DOMAIN>/api/oauth/google/callback` on the client (the redirect is derived from `API_DOMAIN`). Access is read-only (`gmail.readonly`, `calendar.readonly`). Composio is optional: set `COMPOSIO_API_KEY` to connect through it instead.
-
-Setup for each one is in the [provider docs](https://docs.opennous.cloud/providers/overview).
-
-## Use it from your agent
-
-`npx @opennous/cli@latest init` signs you in, saves a key to `~/.nous/config.json` and registers the MCP server with your agent. To wire it up by hand, add this to your MCP host config:
+For a self-hosted install, add `--url https://api.yourdomain.com`. To configure a client by hand:
 
 ```json
 {
   "mcpServers": {
-    "opennous": {
+    "Root": {
       "command": "npx",
-      "args": ["-y", "@opennous/mcp"],
+      "args": ["-y", "@useroothq/mcp"],
       "env": {
-        "NOUS_API_KEY": "your-workspace-key",
-        "NOUS_API_URL": "https://api.yourdomain.com"
+        "ROOT_API_KEY": "your-workspace-key",
+        "ROOT_API_URL": "https://api.yourdomain.com"
       }
     }
   }
 }
 ```
 
-Leave out `NOUS_API_URL` to use Cloud. Create keys under **API keys** in the sidebar (`/keys`).
+| Tool | What It Does |
+|---|---|
+| `my_desk` | Where an agent starts: your team's rules, skills and GTM jobs |
+| `brain` | Reads the GTM brain and proposes changes with evidence |
+| `context` | Everything an agent needs for one task, such as a meeting or an email |
+| `search`, `find` | Facts, conversations and records in one request, plus what needs attention |
+| `get_account` | One account or person, with what was said and what to ask next |
+| `conversations` | Calls and email threads and their contents |
+| `pulse` | What buyers are saying, by topic or by person |
+| `inbox`, `tasks` | Who to get back to and open follow-ups |
+| `deals` | Deal status and history |
+| `score`, `set_icp` | Scores accounts against your ICP |
+| `record` | Writes new observations back to the brain |
+| `whoami` | The identity and access scope of the current key |
 
-The same data is on the REST API:
+Every response is scoped to what the person behind the key may see. The same context is available over the REST API at `/v2/context`.
 
-```bash
-curl -X POST https://api.yourdomain.com/v2/context \
-  -H "Authorization: Bearer $NOUS_API_KEY" \
-  -H "Content-Type: application/json" \
-  -d '{"focus": "acme.com", "intent": "meeting_prep"}'
-```
+## Why open source?
 
-Insights are read and written over MCP (`get_insights`, `record_insight`) and REST (`GET` and `POST /v2/insights`). See the [MCP docs](https://docs.opennous.cloud/mcp/introduction) and the [REST API reference](https://docs.opennous.cloud/public-api/introduction).
+Your revenue system depends on your company's strategy and customer knowledge. You should be able to inspect the foundation it runs on, host it yourself and build the workflows your business needs.
+
+Root gives RevOps teams that foundation. Your team decides what to build, which agents to use and which changes to accept.
+
+## Deployment Options
+
+- **Self-Hosted**: run Root for free on your own infrastructure with Docker Compose. [Get started →](docs/self-host-bundled.md)
+- **Root Cloud**: managed hosting with automatic updates, unlimited teammates, the meeting note-taker and Slack. One plan at levels, starting with a free trial. [Talk to the founder →](https://cal.com/bennetglinder/root-partner)
+
+## Architecture and Tech Stack
+
+An API serves the app, the REST API and the agent tools, a worker runs syncs, backfills and extraction, and PostgreSQL holds the graph, the claims and the brain. The MCP server and CLI are separate packages, so agents connect without touching the server code.
+
+- [Docker Compose](https://docs.docker.com/compose/)
+- [PostgreSQL](https://www.postgresql.org/) via [Supabase](https://supabase.com/)
+- [Node.js](https://nodejs.org/) and [Express](https://expressjs.com/)
+- [React](https://react.dev/), [Vite](https://vite.dev/) and [Tailwind CSS](https://tailwindcss.com/)
+- [Model Context Protocol](https://modelcontextprotocol.io/)
+
+## Documentation
+
+- [Self-hosting](docs/self-host-bundled.md): install, update and back up your own server
+- [ICP scoring and GTM context](docs/icp-scoring.md): the ICP, the scorer and how closed deals feed it
+- [Context graph](docs/context-graph.md): the customer context your team and agents work from
+- [Identity resolution](docs/identity-resolution.md): how every signal folds into one record per person
+- [Claims](docs/claims.md): the facts Root extracts from conversations
+- [All docs](docs/README.md)
+
+## Contact
+
+- [Discord](https://discord.gg/wmbsDeAVm)
+- [Talk to the founder](https://cal.com/bennetglinder/root-partner)
 
 ## Contributing
 
-Read the [contributing guide](CONTRIBUTING.md) before you open a pull request. Questions go to [Discord](https://discord.gg/wmbsDeAVm). Security issues go through [SECURITY.md](SECURITY.md).
+See [CONTRIBUTING.md](CONTRIBUTING.md) and the [security policy](SECURITY.md).
 
 ## License
 
-The server is [AGPL-3.0](LICENSE). The MCP server and CLI (`apps/mcp`, `apps/cli`) are Apache-2.0, so installing them puts no obligations on your code. Details in [LICENSING.md](LICENSING.md).
+The server is licensed under [AGPL-3.0](LICENSE). The MCP server (`apps/mcp`) and CLI (`apps/cli`) are licensed under Apache-2.0, so installing them does not place your project under the AGPL.
 
-## Star history
+Root Cloud runs this same code plus a private layer in `src/cloud/` folders (the meeting note-taker, the Slack connector, managed LinkedIn, billing, the learned ICP scorer, Clerk sign-in). Hosted-only endpoints return `403 cloud_only_feature`; the list is `CLOUD_ONLY_FEATURES` in [`apps/api/src/lib/access.mjs`](apps/api/src/lib/access.mjs).
 
-[![Star History Chart](https://api.star-history.com/svg?repos=NousC/opennous&type=Date)](https://star-history.com/#NousC/opennous&Date)
+"Root" and the Root logo are trademarks and are not licensed under the AGPL or Apache-2.0.

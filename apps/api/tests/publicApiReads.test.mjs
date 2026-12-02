@@ -279,7 +279,7 @@ test('helpers: paging defaults and caps, the allow-list, the stage resolver', as
   assert.deepEqual(parsePaging({ limit: '900' }, { max: 50 }), { limit: 50, offset: 0 });
   assert.equal(unknownParams({ limit: '1' }, new Set(['limit'])), null);
   assert.equal(unknownParams({ colour: 'red' }, new Set(['limit'])).error, 'unknown_query_param');
-  const { getSupabaseClient } = await import('@nous/core');
+  const { getSupabaseClient } = await import('@useroothq/core');
   const r = await stageResolver(getSupabaseClient(), WS, 'default', ['default', 'exp-1']);
   assert.equal(r.canonical('Contract Sent', 'default', 'open'), 'negotiation');
   assert.equal(r.canonical('Upsell Talk', 'exp-1', 'open'), 'interested', 'a non-primary pipeline reads its own ladder');
@@ -567,12 +567,12 @@ test('deals list: legacy ?within_days still answers the account outlook (old MCP
 });
 
 test('deals list: an MCP client before 0.76 gets the outlook even with no within_days', async () => {
-  // What @opennous/mcp 0.75 sends for `deals {}`: X-Nous-Client: mcp, no contract header.
-  const old = await call('GET', '/v2/deals?limit=5', null, { 'x-nous-client': 'mcp' });
+  // What @useroothq/mcp 0.75 sends for `deals {}`: X-Root-Client: mcp, no contract header.
+  const old = await call('GET', '/v2/deals?limit=5', null, { 'x-root-client': 'mcp' });
   assert.equal(old.status, 200, JSON.stringify(old.body));
   assert.ok('ranked_by' in old.body && 'open_deals' in old.body);
   // 0.76+ announces the v2 contract and gets the deal list; so does any non-MCP caller.
-  const now = await call('GET', '/v2/deals?limit=5', null, { 'x-nous-client': 'mcp', 'x-nous-contract': '2' });
+  const now = await call('GET', '/v2/deals?limit=5', null, { 'x-root-client': 'mcp', 'x-root-contract': '2' });
   assert.ok(Array.isArray(now.body.deals) && !('ranked_by' in now.body));
   const rest = await call('GET', '/v2/deals?limit=5');
   assert.ok(!('ranked_by' in rest.body));
@@ -709,7 +709,7 @@ test('context: a member key on a closed workspace gets 404 for an account outsid
 // ── context carries the Intelligence (GET-1042) ──────────────────────────────
 
 test('context: an account focus carries what the workspace has learned, for that account', async () => {
-  const { registerIntelligenceSource } = await import('@nous/core');
+  const { registerIntelligenceSource } = await import('@useroothq/core');
   const asked = [];
   registerIntelligenceSource(async (_sb, ws, opts) => {
     asked.push({ ws, ...opts });

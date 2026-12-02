@@ -2,10 +2,11 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { scoreTier, DEFAULT_TIER_THRESHOLDS, type IcpTier, type TierThresholds } from './scorecard.js';
 import { buildEntityFeatures } from './predictions.js';
 import { hasLearnedIcpScorer } from '../services/icpScorer.js';
+import { normalizePlanId } from '../planLevels.mjs';
 
 // Bring-your-own ICP scorer (GET-586).
 //
-// A workspace either lets Nous score its accounts ('nous', the learned scorecard) or scores them
+// A workspace either lets Root score its accounts ('root', the learned scorecard) or scores them
 // itself and posts the numbers in ('external'). It is one or the other, never both: two scorers
 // writing the same open prediction would each overwrite the other on every pass, and the trail
 // would read as noise.
@@ -13,18 +14,18 @@ import { hasLearnedIcpScorer } from '../services/icpScorer.js';
 // An external score is an ordinary icp_fit prediction. Everything that reads a fit (get_context,
 // get_account, the accounts list, tiers, focus) reads the same row it always did, and resolution
 // grades it against won/lost exactly like ours. That last part is the point: the customer keeps
-// their model, and Nous tells them whether it predicts revenue.
+// their model, and Root tells them whether it predicts revenue.
 //
 // What marks the row as theirs is the model_version prefix. Every path that recomputes a score
 // (rescore on model change, rescore on new evidence, the fired-signals backfill) skips an `ext:`
-// row, so even a workspace switched back to 'nous' keeps the external scores it already has until
+// row, so even a workspace switched back to 'root' keeps the external scores it already has until
 // they resolve.
 //
-// 'nous' needs the learned scorer, which is Nous Cloud's (src/cloud/, GET-754 slice 8). An
+// 'root' needs the learned scorer, which is Root Cloud's (src/cloud/, GET-754 slice 8). An
 // open-source build has none, so there every workspace scores for itself: the setting reads
-// 'external' whatever is stored, and PUT /v2/icp/scorer refuses 'nous'.
+// 'external' whatever is stored, and PUT /v2/icp/scorer refuses 'root'.
 
-export type IcpScorer = 'nous' | 'external';
+export type IcpScorer = 'root' | 'external';
 export const EXTERNAL_MODEL_PREFIX = 'ext:';
 export const ICP_TIERS: IcpTier[] = ['tier_1', 'tier_2', 'tier_3', 'not_icp'];
 
@@ -32,38 +33,35 @@ export function isExternalModelVersion(v: unknown): boolean {
   return typeof v === 'string' && v.startsWith(EXTERNAL_MODEL_PREFIX);
 }
 
-// Plan ids that resolve to Custom (mirrors LEGACY_PLAN_IDS + PLAN_IDS in apps/api/src/lib/plans.mjs).
-// Custom is the operated, run-it-for-you plan, so Nous scores for it. Everything else is the
-// self-serve API plan, which brings its own scorer. A dead subscription falls to the API plan, the
-// same way getPlanFromSubscription does.
-const CUSTOM_PLAN_IDS = new Set(['custom', 'growth', 'headless', 'enterprise', 'workspace']);
+// One plan at levels (GET-1445): every level has the whole product, so Root scores for every
+// workspace on a plan (a level, or the trial). No plan, or a dead subscription, brings its own scorer.
 const DEAD_STATUSES = new Set(['canceled', 'incomplete_expired', 'past_due']);
 
 export function planDefaultScorer(sub: { plan_id?: string | null; status?: string | null } | null): IcpScorer {
   if (!sub || DEAD_STATUSES.has(String(sub.status ?? ''))) return 'external';
-  return CUSTOM_PLAN_IDS.has(String(sub.plan_id ?? '').toLowerCase()) ? 'nous' : 'external';
+  return normalizePlanId(sub.plan_id) ? 'root' : 'external';
 }
 
 export interface IcpScorerSetting { scorer: IcpScorer; source: 'workspace' | 'plan'; }
 
-const asScorer = (v: unknown): IcpScorer | null => (v === 'nous' || v === 'external' ? v : null);
+const asScorer = (v: unknown): IcpScorer | null => (v === 'root' || v === 'external' ? v : null);
 
 /**
  * Which scorer this workspace uses, and whether the workspace chose it or its plan did.
- * A missing column (migration not applied) reads as 'nous' from the workspace, i.e. today's behaviour.
+ * A missing column (migration not applied) reads as 'root' from the workspace, i.e. today's behaviour.
  */
 export async function getIcpScorerSetting(supabase: SupabaseClient, workspaceId: string): Promise<IcpScorerSetting> {
   if (!hasLearnedIcpScorer()) return { scorer: 'external', source: 'plan' };
   const { data, error } = await supabase
     .from('workspaces').select('icp_scorer, team_id').eq('id', workspaceId).maybeSingle();
   if (error) {
-    if (error.code === '42703') return { scorer: 'nous', source: 'workspace' };
+    if (error.code === '42703') return { scorer: 'root', source: 'workspace' };
     throw new Error(`failed to read icp_scorer: ${error.message}`);
   }
   const row = data as { icp_scorer?: string | null; team_id?: string | null } | null;
   const chosen = asScorer(row?.icp_scorer);
   if (chosen) return { scorer: chosen, source: 'workspace' };
-  if (!row?.team_id) return { scorer: 'nous', source: 'plan' };
+  if (!row?.team_id) return { scorer: 'root', source: 'plan' };
   const { data: sub, error: e } = await supabase
     .from('subscriptions').select('plan_id, status').eq('team_id', row.team_id).maybeSingle();
   if (e) throw new Error(`failed to read subscription: ${e.message}`);
@@ -97,7 +95,7 @@ export async function externalScorerWorkspaces(supabase: SupabaseClient): Promis
   const subByTeam = new Map((subs ?? []).map(r => [(r as { team_id: string }).team_id, r as { plan_id?: string; status?: string }]));
   const out = new Set<string>();
   for (const w of (wss ?? []) as { id: string; team_id: string | null; icp_scorer?: string | null }[]) {
-    const scorer = asScorer(w.icp_scorer) ?? (w.team_id ? planDefaultScorer(subByTeam.get(w.team_id) ?? null) : 'nous');
+    const scorer = asScorer(w.icp_scorer) ?? (w.team_id ? planDefaultScorer(subByTeam.get(w.team_id) ?? null) : 'root');
     if (scorer === 'external') out.add(w.id);
   }
   return out;

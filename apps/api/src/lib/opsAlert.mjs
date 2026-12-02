@@ -28,7 +28,7 @@ export async function opsAlert(title, detail = '', { level = 'error', key } = {}
   if (!url) return;
   try {
     const env = process.env.NODE_ENV === 'production' ? 'prod' : (process.env.NODE_ENV || 'dev');
-    const text = `${tag} *Nous ${env}* — ${title}${detail ? `\n\`\`\`${String(detail).slice(0, 1500)}\`\`\`` : ''}`;
+    const text = `${tag} *Root ${env}* — ${title}${detail ? `\n\`\`\`${String(detail).slice(0, 1500)}\`\`\`` : ''}`;
     // 3s timeout so a slow/hung Slack can't wedge a request or crash handler.
     const ctrl = new AbortController();
     const t = setTimeout(() => ctrl.abort(), 3000);

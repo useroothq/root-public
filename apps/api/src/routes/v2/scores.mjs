@@ -1,7 +1,8 @@
+import { requestBook, inBook } from '../../lib/visibility.mjs';
 import { Router } from 'express';
 import {
   getSupabaseClient, resolveFocus, getIcpScorer, getTierThresholds, writeExternalScore, normalizeScorerName, ICP_TIERS,
-} from '@nous/core';
+} from '@useroothq/core';
 import { allowQueryParams } from '../../lib/v2Query.mjs';
 
 export const scoresV2Router = Router();
@@ -13,7 +14,7 @@ const MAX_BATCH = 500;
 // The workspace scores its accounts with its own system (its rules, a decision model, a
 // spreadsheet) and posts the result here. Each score lands as the account's icp_fit prediction, so
 // get_context, get_account, the accounts list, tiers and focus all read it with no change, and it is
-// graded against won/lost like any score Nous makes.
+// graded against won/lost like any score Root makes.
 //
 // Single: { scorer: "acme-v3", identifier: "jane@acme.example", score: 82, tier?: "tier_2", reason?: "..." }
 // Batch:  { scorer: "acme-v3", scores: [{ identifier, score, tier?, reason? }, ...] }   (up to 500)
@@ -23,9 +24,9 @@ const MAX_BATCH = 500;
 // from the score with the workspace's bands (GET /v2/icp/tiers; 85 / 70 / 50 by default).
 //
 // The workspace must score for itself (GET /v2/icp/scorer; the API plan does by default), otherwise
-// Nous's scorecard and this endpoint would both write the same record.
+// Root's scorecard and this endpoint would both write the same record.
 //
-// identifier accepts an email, domain, LinkedIn URL, or entity UUID. An identifier Nous has never
+// identifier accepts an email, domain, LinkedIn URL, or entity UUID. An identifier Root has never
 // seen is reported back, not created: record the account first, then score it.
 scoresV2Router.post('/', allowQueryParams([]), async (req, res) => {
   try {
@@ -49,14 +50,15 @@ scoresV2Router.post('/', allowQueryParams([]), async (req, res) => {
     if (await getIcpScorer(supabase, workspaceId) !== 'external') {
       return res.status(409).json({
         error: 'scorer_not_external',
-        hint: "this workspace is scored by Nous; PUT /v2/icp/scorer { scorer: 'external' } first",
+        hint: "this workspace is scored by Root; PUT /v2/icp/scorer { scorer: 'external' } first",
       });
     }
 
     const thresholds = await getTierThresholds(supabase, workspaceId);
     const results = [];
+    const book = await requestBook(supabase, workspaceId, req);
     for (const row of rows) {
-      results.push(await writeOne(supabase, workspaceId, scorer, thresholds, row || {}));
+      results.push(await writeOne(supabase, workspaceId, scorer, thresholds, row || {}, book));
     }
     if (!batch) {
       const r = results[0];
@@ -69,7 +71,7 @@ scoresV2Router.post('/', allowQueryParams([]), async (req, res) => {
   }
 });
 
-async function writeOne(supabase, workspaceId, scorer, thresholds, row) {
+async function writeOne(supabase, workspaceId, scorer, thresholds, row, book) {
   const identifier = String(row.identifier ?? '').trim();
   if (!identifier) return { identifier: null, error: 'identifier_required' };
 
@@ -87,7 +89,7 @@ async function writeOne(supabase, workspaceId, scorer, thresholds, row) {
   const resolution = await resolveFocus(supabase, workspaceId, identifier);
   if (resolution.status === 'not_found') return { identifier, resolved: false, reason: 'unknown_identifier' };
   if (resolution.status === 'ambiguous') {
-    return { identifier, resolved: false, reason: 'ambiguous', candidates: resolution.candidates };
+    return { identifier, resolved: false, reason: 'ambiguous', candidates: resolution.candidates.filter(c => inBook(book, c.entity_id)) };
   }
 
   const out = await writeExternalScore(supabase, workspaceId, resolution.entity_id, {

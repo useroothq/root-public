@@ -4,9 +4,10 @@
 
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { getSupabaseClient } from '@nous/core';
+import { getSupabaseClient } from '@useroothq/core';
 
-export const MAX_RUNS = 3;
+// Live reads (GET-1289) are short and many: one per person every few minutes while they have new mail.
+export const MAX_RUNS = 6;
 const STALE_MS = 5 * 60_000;
 const RUN = fileURLToPath(new URL('../ownBackfillRun.mjs', import.meta.url));
 const live = new Map();

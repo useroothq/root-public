@@ -25,7 +25,7 @@ export async function opsAlert(title, detail = '', { level = 'error', key } = {}
   if (!url) return;
   try {
     const env = process.env.NODE_ENV === 'production' ? 'prod' : (process.env.NODE_ENV || 'dev');
-    const text = `${tag} *Nous ${env} worker* — ${title}${detail ? `\n\`\`\`${String(detail).slice(0, 1500)}\`\`\`` : ''}`;
+    const text = `${tag} *Root ${env} worker* — ${title}${detail ? `\n\`\`\`${String(detail).slice(0, 1500)}\`\`\`` : ''}`;
     const ctrl = new AbortController();
     const t = setTimeout(() => ctrl.abort(), 3000);
     await fetch(url, {

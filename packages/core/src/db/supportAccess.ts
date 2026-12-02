@@ -33,7 +33,7 @@ export async function sweepSupportAccess(supabase: SupabaseClient): Promise<{ sw
       user_id: row.user_id,
       source: 'system',
       event_type: 'support.access_expired',
-      summary: 'OpenNous support access expired',
+      summary: 'Root support access expired',
     }).then(() => {}, () => {});
   }
 

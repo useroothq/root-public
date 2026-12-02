@@ -8,27 +8,27 @@ import { apiBaseUrl } from "@/config/agentEndpoints";
 // raw curl is the escape hatch.
 
 const CLI_SNIPPET = `# in your project root
-npx -y @opennous/cli@latest install`;
+npx -y @useroothq/cli@latest install`;
 
 // The API base is this instance's own (apiBaseUrl), so a self-hosted copy never sends a
-// project's events to Nous Cloud.
-const agentPrompt = (api: string) => `Wire Nous event tracking into this project.
+// project's events to Root Cloud.
+const agentPrompt = (api: string) => `Wire Root event tracking into this project.
 
-What Nous needs:
+What Root needs:
 - After a user signs up: POST one observation tagged interaction.signed_up
 - After a Stripe customer.subscription event: POST observations tagged
   interaction.subscription_started / interaction.subscription_updated
   / interaction.subscription_canceled
 - All POSTs go to: ${api}/v2/observations
-  with header: Authorization: Bearer \${process.env.NOUS_API_KEY}
+  with header: Authorization: Bearer \${process.env.ROOT_API_KEY}
 - Body: { "focus": "<email>",
           "observations": [{ "kind":"event"|"state", "property":"...", "value":{...} }] }
 
 What to do:
-1. Add NOUS_API_KEY to .env (the user will fill the value).
+1. Add ROOT_API_KEY to .env (the user will fill the value).
 2. Detect the framework (Next.js, Express, Fastify, FastAPI, Django, Rails, ...).
 3. Find the signup handler. Right after the new account row is persisted, call
-   the Nous endpoint with focus=<user email>, event=interaction.signed_up,
+   the Root endpoint with focus=<user email>, event=interaction.signed_up,
    value={ plan:"free", source:<your domain>, at:<ISO timestamp> }, plus a
    state observation { property:"stage", value:"Free User" }.
 4. Find or create the Stripe webhook handler. For customer.subscription.created
@@ -37,7 +37,7 @@ What to do:
    For customer.subscription.deleted: event=interaction.subscription_canceled,
    state stage=Churned.
 5. Wrap every call in try/catch so it never blocks the parent request. Log
-   failures with prefix [NOUS].
+   failures with prefix [ROOT].
 6. Print a checklist of what you changed and what env vars the user must set.
 
 Style: native to the language and framework. Match existing conventions in
@@ -65,9 +65,9 @@ const TABS: { id: Tab; label: string; Icon: typeof Terminal }[] = [
 
 /**
  * Tabbed install panel — tabs + code block, no card chrome.
- * Used inside the Add-integration → Nous → Connect modal.
+ * Used inside the Add-integration → Root → Connect modal.
  */
-export function NousInstallTabs() {
+export function RootInstallTabs() {
   const [tab, setTab] = useState<Tab>("cli");
   const [copied, setCopied] = useState(false);
 
@@ -86,7 +86,7 @@ export function NousInstallTabs() {
   return (
     <div className="space-y-3">
       <p className="text-[13px] text-muted-foreground">
-        Pipe your own signups and Stripe lifecycle events into Nous. Every new user
+        Pipe your own signups and Stripe lifecycle events into Root. Every new user
         becomes a person in your workspace and their subscription state stays in sync.
       </p>
 
@@ -132,8 +132,8 @@ export function NousInstallTabs() {
       </div>
 
       <p className="text-[12px] text-muted-foreground/80">
-        The CLI writes a small <code className="px-1 py-0.5 rounded bg-muted text-foreground/80">nous.js</code> or{" "}
-        <code className="px-1 py-0.5 rounded bg-muted text-foreground/80">nous.py</code> module and updates your{" "}
+        The CLI writes a small <code className="px-1 py-0.5 rounded bg-muted text-foreground/80">root.js</code> or{" "}
+        <code className="px-1 py-0.5 rounded bg-muted text-foreground/80">root.py</code> module and updates your{" "}
         <code className="px-1 py-0.5 rounded bg-muted text-foreground/80">.env</code>. You stay in control — read it, edit it, or delete it.
       </p>
     </div>

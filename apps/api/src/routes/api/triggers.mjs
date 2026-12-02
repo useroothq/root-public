@@ -7,7 +7,7 @@ import {
   updateTrigger,
   deleteTrigger,
   TRIGGER_EVENTS,
-} from '@nous/core';
+} from '@useroothq/core';
 import { mountWebhookDeliveryRoutes } from '../../lib/webhookDeliveryRoutes.mjs';
 import { mountWebhookTestRoute } from '../../lib/webhookTestSend.mjs';
 import { destinationFromBody, webhookOut, managedRefusal, githubReposFor } from '../../lib/webhookDestination.mjs';
@@ -64,7 +64,7 @@ triggersRouter.post('/', async (req, res) => {
     return res.status(201).json({
       trigger: webhookOut(result.subscription),
       signing_secret: result.secret,
-      message: 'Save this signing_secret — it is shown only once. Use it to verify the X-Nous-Signature header on incoming POSTs.',
+      message: 'Save this signing_secret — it is shown only once. Use it to verify the X-Root-Signature header on incoming POSTs.',
     });
   } catch (err) {
     if (isClientError(err)) {

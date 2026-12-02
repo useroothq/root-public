@@ -3,6 +3,7 @@
 // rows, a handoff brief read in place, and how a source and an amount are said.
 import { format } from "date-fns";
 import type { Recommendation } from "@/components/home/types";
+import { appLocale } from "@/i18n/languages";
 
 export type RecDetailFull = Recommendation & {
   status: string; decided_at: string | null; why_now: string | null; person_name: string | null;
@@ -16,7 +17,7 @@ export const SOURCE_LABEL: Record<string, string> = {
   meeting_held: "Meeting", meeting_scheduled: "Meeting scheduled", email_received: "Email received", email_sent: "Email sent",
   email_reply: "Email reply", linkedin_message_received: "LinkedIn message", linkedin_message_sent: "LinkedIn message sent", call: "Call",
 };
-export const money = (v: number | string | null) => { const n = Number(v); return v == null || !isFinite(n) || !n ? null : n.toLocaleString(undefined, { style: "currency", currency: "USD", maximumFractionDigits: 0 }); };
+export const money = (v: number | string | null) => { const n = Number(v); return v == null || !isFinite(n) || !n ? null : n.toLocaleString(appLocale(), { style: "currency", currency: "USD", maximumFractionDigits: 0 }); };
 
 /** What is at stake, in one line: "$48,000 · Evaluation · closes Oct 22". Empty with no open deal. */
 export function impactLine(impact: RecDetailFull["impact"]): string {

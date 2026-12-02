@@ -16,11 +16,11 @@
  * per-member message redaction.
  */
 
-import { isWorkspaceAdmin } from '../lib/authz.mjs';
+import { isViewerSeat, isWorkspaceAdmin } from '../lib/authz.mjs';
 
 // Personal by name. Note-takers are personal by CATEGORY (every `meetings` provider), so a
 // new one lands on the right side without an edit here.
-const PERSONAL_BY_NAME = new Set(['gmail_oauth', 'google_calendar', 'smtp', 'linkedin', 'outlook', 'slack_personal']);
+const PERSONAL_BY_NAME = new Set(['gmail_oauth', 'google_calendar', 'smtp', 'linkedin', 'outlook', 'slack_personal', 'whatsapp']);
 const PERSONAL_CATEGORIES = new Set(['meetings']);
 // Company by name, ahead of the category. Fellow is a note-taker, but one Super Admin key
 // reads every meeting in the Fellow workspace and a workspace-scoped webhook receives every
@@ -60,6 +60,9 @@ export function canManageConnection({ scope, ownerUserId, viewerUserId, viewerIs
  * their own personal source. Returns null when allowed, else a 403 body.
  */
 export async function connectForbidden(supabase, { workspaceId, userId, providerName, category = null }) {
+  if (await isViewerSeat(supabase, workspaceId, userId)) {
+    return { error: 'viewer_read_only', message: 'Viewers can read this workspace but not connect sources to it. Ask an admin for a member seat.' };
+  }
   if (sourceScope(providerName, category) === 'personal') return null;
   if (await isWorkspaceAdmin(supabase, workspaceId, userId)) return null;
   return {

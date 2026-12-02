@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { getOrCreateEntity } from './entities.js';
 import { assertClaims } from './claims.js';
+import { isFreeEmailDomain } from '../utils/identity.js';
 
 // Team members are the humans seated on the workspace — the operators, not the
 // market. A person who is on your team must never be treated as a prospect: no
@@ -64,10 +65,14 @@ export async function getInternalIdentities(
   supabase: SupabaseClient,
   workspaceId: string,
 ): Promise<InternalIdentity[]> {
-  const [members, mailboxes, linkedins] = await Promise.all([
+  const [members, mailboxes, linkedins, extra] = await Promise.all([
     supabase.from('workspace_members').select('user_id, users:user_id(email, name)').eq('workspace_id', workspaceId),
     supabase.from('workflow_provider_connections').select('owner_user_id, account_email').eq('workspace_id', workspaceId),
     supabase.from('workspace_linkedin_connections').select('owner_user_id, linkedin_profile_url, linkedin_name, label').eq('workspace_id', workspaceId),
+    // A member's other addresses (GET-1159, GET-1228): confirmed as "Me" or a teammate, or the same
+    // full name on a personal address. Read beside logins and mailboxes; no table yet: none.
+    Promise.resolve(supabase.from('member_addresses').select('user_id, email').eq('workspace_id', workspaceId))
+      .then(r => r, () => ({ data: [] as { user_id: string; email: string }[] })),
   ]);
 
   const out: InternalIdentity[] = [];
@@ -90,10 +95,85 @@ export async function getInternalIdentities(
   for (const row of (mailboxes.data as { owner_user_id?: string; account_email?: string }[]) ?? []) {
     add(row.owner_user_id, 'email', row.account_email, null);
   }
+  for (const row of ((extra as { data?: { user_id?: string; email?: string }[] | null }).data ?? [])) {
+    add(row.user_id, 'email', row.email, null);
+  }
   for (const row of (linkedins.data as { owner_user_id?: string; linkedin_profile_url?: string; linkedin_name?: string; label?: string }[]) ?? []) {
     add(row.owner_user_id, 'linkedin_url', row.linkedin_profile_url, row.label ?? row.linkedin_name ?? null);
   }
   return out;
+}
+
+// ── Is this person one of us? (GET-1159) ────────────────────────────────────────────────────────
+// A member's second address (a personal one on another domain) used to read as an outside person:
+// the founder's own contact sat in Routing as "Auto · Prospect". An address on file for a member
+// (login, mailbox, or one confirmed as "Me") is them. An exact full-name match is them too, for
+// deciding who is outside, and is shown to be confirmed; anything looser only proposes.
+
+/** A member as the matcher sees them: their name and every address on file. */
+export interface MemberIdentity { userId: string; name: string | null; emails: string[] }
+
+/** A name for comparing: lowercase, accents and punctuation gone, single spaces. Pure. */
+export function normalizePersonName(s: string | null | undefined): string {
+  const FOLD: Record<string, string> = { ø: 'o', æ: 'ae', œ: 'oe', ß: 'ss', đ: 'd', ł: 'l', þ: 'th' };
+  return String(s ?? '').toLowerCase().replace(/[øæœßđłþ]/g, c => FOLD[c] ?? c).normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+}
+
+/**
+ * Whether this person is one of our members (pure). 'address': an address on file for them, certain.
+ * 'name': the same full name, two words or more, treated as ours but shown to be confirmed.
+ * 'fuzzy': first and last name match with something between, or the same first name and the same
+ * address before the @ — only ever proposed. Null otherwise.
+ */
+export function ownSideMatch(
+  person: { name?: string | null; email?: string | null },
+  members: MemberIdentity[],
+): { userId: string; how: 'address' | 'name' | 'fuzzy' } | null {
+  const email = String(person.email ?? '').trim().toLowerCase();
+  if (email) {
+    const m = members.find(x => x.emails.includes(email));
+    if (m) return { userId: m.userId, how: 'address' };
+  }
+  const name = normalizePersonName(person.name);
+  const words = name.split(' ').filter(Boolean);
+  if (words.length >= 2) {
+    const exact = members.find(x => { const n = normalizePersonName(x.name); return n.split(' ').length >= 2 && n === name; });
+    if (exact) return { userId: exact.userId, how: 'name' };
+    // An account name that is a login handle ("renashby"), or no name and a login that spells it
+    // (renashby@…), is the same full name written as one word (GET-1166). Short ones are too loose.
+    const squashed = words.join('');
+    if (squashed.length >= 8) {
+      const handle = members.find(x => {
+        const n = normalizePersonName(x.name);
+        const handles = [...(n && !n.includes(' ') ? [n] : []), ...x.emails.map(e => normalizePersonName(e.split('@')[0]).replace(/ /g, ''))];
+        return handles.includes(squashed);
+      });
+      if (handle) return { userId: handle.userId, how: 'name' };
+    }
+  }
+  const local = email.split('@')[0] ?? '';
+  for (const m of members) {
+    const mw = normalizePersonName(m.name).split(' ').filter(Boolean);
+    if (mw.length < 2 || !words.length) continue;
+    const ends = words.length >= 2 && words[0] === mw[0] && words[words.length - 1] === mw[mw.length - 1];
+    const sameLocal = !!local && words[0] === mw[0] && m.emails.some(e => e.split('@')[0] === local);
+    if (ends || sameLocal) return { userId: m.userId, how: 'fuzzy' };
+  }
+  return null;
+}
+
+/** Every member with their name and addresses (getInternalIdentities, grouped). */
+export async function loadMemberIdentities(supabase: SupabaseClient, workspaceId: string): Promise<MemberIdentity[]> {
+  const ids = await getInternalIdentities(supabase, workspaceId);
+  const by = new Map<string, MemberIdentity>();
+  for (const i of ids) {
+    const m = by.get(i.ownerUserId) ?? { userId: i.ownerUserId, name: null, emails: [] };
+    if (i.kind === 'email' && !m.emails.includes(i.value)) m.emails.push(i.value);
+    if (!m.name && i.kind === 'email' && i.label) m.name = i.label;
+    by.set(i.ownerUserId, m);
+  }
+  return [...by.values()];
 }
 
 /** Every internal EMAIL address on the workspace (logins + connected mailboxes),
@@ -238,6 +318,8 @@ export async function markEntityInternal(
   entityId: string,
   teamUserId?: string | null,
 ): Promise<void> {
+  // A teammate is not a contact: off the lists now, not at the next crawl (GET-1087).
+  await supabase.from('entity_list_rows').delete().eq('workspace_id', workspaceId).eq('entity_id', entityId).then(() => {}, () => {});
   const values: Record<string, unknown> = { [IS_INTERNAL]: true };
   if (teamUserId) values[TEAM_USER_ID] = teamUserId;
   await assertClaims(supabase, workspaceId, entityId, {
@@ -333,5 +415,206 @@ export async function recogniseTeamMembers(
     await markEntityInternal(supabase, workspaceId, entityId, id.ownerUserId);
     seenEntities.add(entityId);
   }
+  // A teammate's personal address that landed as a contact (GET-1228). Best-effort: recognition stands.
+  try { await adoptTeammateAliases(supabase, workspaceId, { apply: true }); }
+  catch (err) { console.warn('[teamMembers] teammate aliases skipped:', (err as Error)?.message ?? err); }
   return seenEntities.size;
+}
+
+// ── A teammate's other address (GET-1228) ───────────────────────────────────────────────────────
+// A member's personal address (a gmx or gmail one they also write from) landed as an outside
+// contact: on People, in the graph, a node of their own. Their connected mailboxes never did,
+// because every sync drops an address in getInternalIdentities. A teammate's other address joins
+// that set too (member_addresses), and the record it made is hidden: internal and the member's
+// (is_internal + team_user_id, so lists, scoring and attribution count it as them) and archived
+// (entities.status, so the contacts view, People, search and every count leave it out).
+//
+// Automatic only when certain: the address is on a personal mail domain AND the person's full name
+// is a member's (ownSideMatch 'name': the same full name, or the login handle that spells it), or the
+// member's stored name is just a first name and the last name is in one of their own addresses.
+// A company address never matches on name: two people at two companies can share one.
+
+/** Whether an address is on a personal mail domain (gmail, gmx, web.de, ...). Pure. */
+export function isPersonalEmail(email: string | null | undefined): boolean {
+  const domain = String(email ?? '').trim().toLowerCase().split('@')[1] ?? '';
+  return isFreeEmailDomain(domain);
+}
+
+/**
+ * The member this personal address belongs to, by name (pure). Null for a company address, an
+ * address already on file for a member (that is their own record, not an alias), a partial or
+ * looser name, or a name two members share.
+ */
+export function teammateAliasMatch(
+  person: { name?: string | null; email?: string | null },
+  members: MemberIdentity[],
+): { userId: string; how: 'name' } | null {
+  const email = String(person.email ?? '').trim().toLowerCase();
+  if (!email || !isPersonalEmail(email)) return null;
+  if (members.some(m => m.emails.includes(email))) return null;
+  const words = normalizePersonName(person.name).split(' ').filter(Boolean);
+  if (words.length < 2) return null;
+  const hits = new Set<string>();
+  for (const m of members) {
+    // Name only: the address is someone else's personal one, so ownSideMatch's address and
+    // same-local-part rules have nothing to say here.
+    if (ownSideMatch({ name: person.name, email: null }, [m])?.how === 'name') { hits.add(m.userId); continue; }
+    // A member stored under a first name only ("ren"): the first name is theirs and the last
+    // name is in an address of theirs (renashby@..., ashby.r@...).
+    const mw = normalizePersonName(m.name).split(' ').filter(Boolean);
+    const last = words[words.length - 1];
+    if (mw.length === 1 && words.length === 2 && mw[0] === words[0] && last.length >= 3
+      && m.emails.some(e => normalizePersonName(e.split('@')[0]).replace(/ /g, '').includes(last))) hits.add(m.userId);
+  }
+  return hits.size === 1 ? { userId: [...hits][0], how: 'name' } : null;
+}
+
+/** A person as the alias planner reads them. */
+export interface AliasCandidate { entityId: string; name: string | null; emails: string[]; rejected?: boolean }
+/** One record that is a teammate's other address. */
+export interface AliasMatch { entityId: string; userId: string; email: string; name: string | null }
+
+/** Which of these people are a teammate's other address (pure). A record set back as "not a teammate" stays. */
+export function planTeammateAliases(people: AliasCandidate[], members: MemberIdentity[]): AliasMatch[] {
+  const memberEmails = new Set(members.flatMap(m => m.emails));
+  const out: AliasMatch[] = [];
+  for (const p of people) {
+    if (p.rejected) continue;
+    const emails = p.emails.map(e => String(e).trim().toLowerCase()).filter(Boolean);
+    // A record with any member address on it is that member's own record, never an alias.
+    if (emails.some(e => memberEmails.has(e))) continue;
+    for (const email of emails) {
+      const m = teammateAliasMatch({ name: p.name, email }, members);
+      if (m) { out.push({ entityId: p.entityId, userId: m.userId, email, name: p.name }); break; }
+    }
+  }
+  return out;
+}
+
+const ALIAS_MISSING = new Set(['42P01', 'PGRST205']);
+const ALIAS_UNKNOWN_COLUMN = new Set(['PGRST204', '42703']);
+
+/**
+ * Keep an address as a member's (member_addresses). `source`: 'manual' (someone said so) or
+ * 'name_match' (found by name). Without the source column yet (2026_11_08 migration), the row is
+ * kept without it. Without the table, nothing is kept.
+ */
+export async function recordMemberAddress(
+  supabase: SupabaseClient,
+  workspaceId: string,
+  a: { userId: string; email: string; contactId?: string | null; setBy?: string | null; source?: 'manual' | 'name_match' },
+): Promise<void> {
+  const email = String(a.email ?? '').trim().toLowerCase();
+  if (!email.includes('@')) return;
+  const row: Record<string, unknown> = { workspace_id: workspaceId, user_id: a.userId, email, contact_id: a.contactId ?? null,
+    set_by: a.setBy ?? null, set_at: new Date().toISOString(), source: a.source ?? 'manual' };
+  let { error } = await supabase.from('member_addresses').upsert(row, { onConflict: 'workspace_id,email' });
+  if (error && ALIAS_UNKNOWN_COLUMN.has(error.code)) {
+    const { source: _s, ...older } = row;
+    ({ error } = await supabase.from('member_addresses').upsert(older, { onConflict: 'workspace_id,email' }));
+  }
+  if (error && !ALIAS_MISSING.has(error.code)) throw error;
+}
+
+/** Hide a record that is a member's other address: internal, theirs, and archived. Idempotent. */
+export async function hideTeammateAlias(supabase: SupabaseClient, workspaceId: string, entityId: string, userId: string): Promise<void> {
+  await markEntityInternal(supabase, workspaceId, entityId, userId);
+  const { error } = await supabase.from('entities').update({ status: 'archived', updated_at: new Date().toISOString() })
+    .eq('workspace_id', workspaceId).eq('id', entityId).eq('type', 'person').eq('status', 'active');
+  if (error) throw error;
+}
+
+/**
+ * "Not a teammate": the record comes back as an outside person. Its addresses stop being the
+ * member's, it is no longer internal (asserted false, so the name match never takes it again),
+ * and it is active. Idempotent.
+ */
+export async function restoreTeammateAlias(supabase: SupabaseClient, workspaceId: string, entityId: string): Promise<void> {
+  const { error: delError } = await supabase.from('member_addresses').delete().eq('workspace_id', workspaceId).eq('contact_id', entityId);
+  if (delError && !ALIAS_MISSING.has(delError.code)) throw delError;
+  await assertClaims(supabase, workspaceId, entityId, { values: { [IS_INTERNAL]: false, [TEAM_USER_ID]: null }, source: 'manual' });
+  const { error } = await supabase.from('entities').update({ status: 'active', updated_at: new Date().toISOString() })
+    .eq('workspace_id', workspaceId).eq('id', entityId).eq('type', 'person').eq('status', 'archived');
+  if (error) throw error;
+}
+
+/** The first names worth looking up for each member: their stored name's first word. Pure. */
+export function aliasFirstNames(members: MemberIdentity[]): string[] {
+  const out = new Set<string>();
+  for (const m of members) {
+    const raw = String(m.name ?? '').trim().split(/\s+/)[0];
+    if (!raw) continue;
+    const lower = raw.toLowerCase();
+    for (const v of [raw, lower, lower.charAt(0).toUpperCase() + lower.slice(1), raw.toUpperCase()]) out.add(v);
+  }
+  return [...out];
+}
+
+/**
+ * The active people on this workspace that are a teammate's other address. Reads only people whose
+ * first name is a member's (the first_name claim), so it stays cheap on a large workspace.
+ */
+export async function findTeammateAliases(
+  supabase: SupabaseClient,
+  workspaceId: string,
+  opts: { members?: MemberIdentity[] } = {},
+): Promise<AliasMatch[]> {
+  const members = opts.members ?? await loadMemberIdentities(supabase, workspaceId);
+  const firsts = aliasFirstNames(members);
+  if (!members.length || !firsts.length) return [];
+  // One exact read per spelling: a jsonb string compares as written ("Ren"), and an in-list would
+  // have its quotes eaten by PostgREST's list syntax. Members are a handful, so these are few.
+  const reads = await Promise.all(firsts.map(f => supabase.from('claims').select('entity_id')
+    .eq('workspace_id', workspaceId).eq('property', 'first_name').is('invalid_at', null)
+    .eq('value', JSON.stringify(f)).limit(2000)));
+  const failed = reads.find(r => r.error);
+  if (failed?.error) throw new Error(`failed to load names: ${failed.error.message}`);
+  const ids = [...new Set(reads.flatMap(r => ((r.data ?? []) as { entity_id: string }[]).map(x => x.entity_id)))];
+  if (!ids.length) return [];
+  const people = new Map<string, AliasCandidate & { first: string; last: string; active: boolean }>();
+  for (let i = 0; i < ids.length; i += 200) {
+    const chunk = ids.slice(i, i + 200);
+    const [ents, claims, idents] = await Promise.all([
+      supabase.from('entities').select('id, status, type').eq('workspace_id', workspaceId).in('id', chunk),
+      supabase.from('claims').select('entity_id, property, value').eq('workspace_id', workspaceId)
+        .in('property', ['first_name', 'last_name', IS_INTERNAL]).in('entity_id', chunk).is('invalid_at', null),
+      supabase.from('entity_identifiers').select('entity_id, value').eq('workspace_id', workspaceId)
+        .eq('kind', 'email').eq('status', 'active').in('entity_id', chunk),
+    ]);
+    for (const e of (ents.data ?? []) as { id: string; status: string; type: string }[]) {
+      if (e.type === 'person') people.set(e.id, { entityId: e.id, name: null, emails: [], first: '', last: '', active: e.status === 'active' });
+    }
+    for (const c of (claims.data ?? []) as { entity_id: string; property: string; value: unknown }[]) {
+      const p = people.get(c.entity_id);
+      if (!p) continue;
+      const v = (c.value && typeof c.value === 'object' && 'value' in (c.value as object)) ? (c.value as { value: unknown }).value : c.value;
+      if (c.property === 'first_name') p.first = String(v ?? '');
+      else if (c.property === 'last_name') p.last = String(v ?? '');
+      else if (c.property === IS_INTERNAL && v === false) p.rejected = true;
+      else if (c.property === IS_INTERNAL && v === true) p.active = false; // already ours: nothing to do
+    }
+    for (const r of (idents.data ?? []) as { entity_id: string; value: string }[]) people.get(r.entity_id)?.emails.push(r.value);
+  }
+  const list = [...people.values()].filter(p => p.active).map(p => ({ ...p, name: `${p.first} ${p.last}`.trim() || null }));
+  return planTeammateAliases(list, members);
+}
+
+/**
+ * Find every record that is a teammate's other address, and (apply) keep the address as theirs and
+ * hide the record. Dry run by default: returns what it would change. Idempotent.
+ */
+export async function adoptTeammateAliases(
+  supabase: SupabaseClient,
+  workspaceId: string,
+  opts: { apply?: boolean; members?: MemberIdentity[] } = {},
+): Promise<{ matches: AliasMatch[]; applied: number }> {
+  const matches = await findTeammateAliases(supabase, workspaceId, { members: opts.members });
+  if (!opts.apply) return { matches, applied: 0 };
+  let applied = 0;
+  for (const m of matches) {
+    await recordMemberAddress(supabase, workspaceId, { userId: m.userId, email: m.email, contactId: m.entityId, source: 'name_match' });
+    await hideTeammateAlias(supabase, workspaceId, m.entityId, m.userId);
+    applied++;
+  }
+  return { matches, applied };
 }

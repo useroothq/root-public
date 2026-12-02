@@ -5,7 +5,7 @@
 // having no column at all, because the whole feature's value is that the against column can
 // be believed. So most of these tests are about the cases where a detector must STAY SILENT.
 //
-// Run: pnpm --filter @nous/core build && node --test packages/core/test/counterEvidence.test.mjs
+// Run: pnpm --filter @useroothq/core build && node --test packages/core/test/counterEvidence.test.mjs
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

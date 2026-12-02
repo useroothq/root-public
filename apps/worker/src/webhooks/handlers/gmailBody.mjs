@@ -81,6 +81,43 @@ export async function fetchSentBody(supabase, workspaceId, conn, messageId) {
 }
 
 /**
+ * The full text of a message we filed without one (GET-1087), by its Gmail id, or null. For a read,
+ * which reads what was newly written, like ingest: the thread quoted beneath it is on its own rows.
+ */
+export async function fetchMessageBody(supabase, conn, messageId) {
+  if (!messageId || !hasGoogleTransport(conn)) return null;
+  try {
+    const client = await googleClientFor(supabase, conn);
+    if (!client) return null;
+    const res = await client.tools.execute('GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID', {
+      userId: String(conn.owner_user_id ?? ''),
+      connectedAccountId: conn.composio_connection_id,
+      arguments: { message_id: String(messageId), format: 'full' },
+    });
+    if (res?.successful === false) return null;
+    const d = res?.data?.response_data ?? res?.data ?? {};
+    // Same guard as the body fetch above: never read a message we did not ask for.
+    const got = d.messageId ?? d.id ?? null;
+    if (got != null && String(got) !== String(messageId)) return null;
+    return pluck(d, BODY_FIELDS) ?? plainTextPart(d.payload);
+  } catch (e) {
+    console.warn('[gmail/body] read fetch failed:', e.message);
+    return null;
+  }
+}
+
+/** The text/plain part of a raw Gmail message: what a native Google connection answers with. Pure. */
+export function plainTextPart(part) {
+  if (!part) return null;
+  if (part.mimeType === 'text/plain' && part.body?.data) return Buffer.from(part.body.data, 'base64url').toString('utf8');
+  for (const p of part.parts ?? []) {
+    const text = plainTextPart(p);
+    if (text) return text;
+  }
+  return null;
+}
+
+/**
  * Is there anything this fetch could resolve? Keeps us from spending a call per outbound email
  * when most sends have no recommendation behind them.
  */

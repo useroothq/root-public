@@ -83,3 +83,17 @@ test("Slack messages says it reads only personal messages with customers, and ne
   assert.match(readsFor(p)[0], /personal Slack messages and group DMs with customers/);
   assert.match(neverFor(p) ?? "", /Never reads chats with only teammates/);
 });
+
+test("the Add dialog hides our own feed and the model providers, and Fellow unless connected (GET-1141)", async () => {
+  const { offeredInCatalog, forTab } = await import("../src/components/integrations/integrationCatalog.ts");
+  const P = (name: string, category = "other") => ({ name, display_name: name, category });
+  for (const n of ["root", "openai", "claude", "anthropic"]) assert.equal(offeredInCatalog(P(n)), false, n);
+  assert.equal(offeredInCatalog(P("gpt", "ai")), false);
+  assert.equal(offeredInCatalog(P("fellow", "meetings")), false);
+  assert.equal(offeredInCatalog(P("fellow", "meetings"), 1), true);
+  assert.equal(offeredInCatalog(P("hubspot", "crm")), true);
+  const tools = [{ ...P("gmail_oauth"), s: "personal" as const }, { ...P("hubspot"), s: "company" as const }];
+  assert.deepEqual(forTab(tools, "personal", (t) => t.s).map((t) => t.name), ["gmail_oauth"]);
+  assert.deepEqual(forTab(tools, "company", (t) => t.s).map((t) => t.name), ["hubspot"]);
+  assert.equal(forTab(tools, null, (t) => t.s).length, 2);
+});

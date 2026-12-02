@@ -12,7 +12,7 @@
 //   3. HONEST — a phrase carrying no real timing returns null. A missing due
 //      date is fine; an invented one sends a rep chasing a deadline nobody set.
 //
-// Run: pnpm --filter @nous/core run test
+// Run: pnpm --filter @useroothq/core run test
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

@@ -26,10 +26,11 @@ function fake(tables) {
 const ws = { workspaces: [{ id: 'w', team_id: 't' }] };
 const sub = (plan_id) => ({ subscriptions: [{ team_id: 't', plan_id, plan_name: plan_id, status: 'active' }] });
 
-test('a new API-tier workspace syncs; custom keeps the confirmed backfill', async () => {
-  assert.equal(await workspaceSyncMode(fake({ ...ws, ...sub('api') }), 'w', { selfHosted: false }), true);
-  assert.equal(await workspaceSyncMode(fake({ ...ws }), 'w', { selfHosted: false }), true, 'no subscription is the API tier');
-  assert.equal(await workspaceSyncMode(fake({ ...ws, ...sub('custom') }), 'w', { selfHosted: false }), false);
+test('a new workspace on a level syncs; Enterprise keeps the confirmed backfill (GET-1445)', async () => {
+  assert.equal(await workspaceSyncMode(fake({ ...ws, ...sub('level_1') }), 'w', { selfHosted: false }), true);
+  assert.equal(await workspaceSyncMode(fake({ ...ws, ...sub('custom') }), 'w', { selfHosted: false }), true, 'custom is level 5');
+  assert.equal(await workspaceSyncMode(fake({ ...ws }), 'w', { selfHosted: false }), true, 'no subscription syncs');
+  assert.equal(await workspaceSyncMode(fake({ ...ws, ...sub('enterprise') }), 'w', { selfHosted: false }), false);
 });
 
 test('a workspace that ran a backfill stays as it is; one on a sync stays on it', async () => {
@@ -108,15 +109,20 @@ test('a paid read alone keeps a workspace in sync mode, so subscribing later rea
   assert.equal(await workspaceSyncMode(fake({ ...ws, ...sub('api'), ...paidOnly }), 'w', { selfHosted: false }), true);
 });
 
-test('after a sync the estimate is what it filed; before one it asks the source', async () => {
-  const counted = (n) => ({
+test('after a sync the estimate is what it filed and nobody read; before one it asks the source', async () => {
+  const UUID = '_11111111-2222-3333-4444-555555555555';
+  const counted = (n, { readMeeting = null, marked = 0 } = {}) => ({
     from(name) {
+      let prop = null;
       const q = {
-        select() { return q; }, eq() { return q; }, in() { return q; }, gte() { return q; }, limit() { return q; }, order() { return q; }, range() { return q; },
+        select() { return q; }, eq(k, v) { if (k === 'property') prop = v; return q; }, in() { return q; }, gte() { return q; }, lt() { return q; }, like() { return q; },
+        limit() { return q; }, order() { return q; }, range() { return q; },
         then(res) {
           if (name === 'contact_enrichment_jobs') return Promise.resolve({ data: n == null ? [] : [{ job_id: 'j' }] }).then(res);
+          if (name === 'claims') return Promise.resolve({ data: readMeeting ? [{ id: 'c', ref: readMeeting }] : [] }).then(res);
+          if (prop?.startsWith('noema.')) return Promise.resolve({ count: marked, data: [] }).then(res);
           // Each meeting has two attendees, so two rows.
-          return Promise.resolve({ count: n ?? 0, data: Array.from({ length: (n ?? 0) * 2 }, (_, i) => ({ id: i, source_ref: `source://fireflies/m${i >> 1}` })) }).then(res);
+          return Promise.resolve({ count: n ?? 0, data: Array.from({ length: (n ?? 0) * 2 }, (_, i) => ({ id: i, source: 'fireflies', external_id: `ff_m${i >> 1}${UUID}`, source_ref: `source://fireflies/m${i >> 1}` })) }).then(res);
         },
       };
       return q;
@@ -126,7 +132,11 @@ test('after a sync the estimate is what it filed; before one it asks the source'
   const filed = await countHistoryToRead(counted(10), 'w', [], { days: 90, atSource });
   assert.ok(filed.counts.email_thread > 0);
   assert.equal(filed.counts.meeting, 10, 'one read per call, not one per attendee');
+  assert.equal(filed.counts.call, 0, 'a read cannot take a call in, so it does not price one');
   assert.deepEqual(Object.keys(filed.sources), ['graph']);
+  const later = await countHistoryToRead(counted(10, { readMeeting: 'source://fireflies/m3', marked: 2 }), 'w', [], { days: 90, atSource });
+  assert.equal(later.counts.meeting, 9, 'a read meeting is off the price');
+  assert.equal(later.counts.email_thread, filed.counts.email_thread - 4, 'so are read and skipped threads');
   assert.deepEqual((await countHistoryToRead(counted(null), 'w', [], { days: 90, atSource })).sources, {}, 'no sync yet');
   assert.deepEqual((await countHistoryToRead(counted(10), 'w', [], { days: 730, atSource })).sources, {}, 'past what a sync covers');
   assert.deepEqual((await countHistoryToRead(counted(0), 'w', [], { days: 90, atSource })).sources, {}, 'a sync that filed nothing proves nothing');
@@ -134,13 +144,13 @@ test('after a sync the estimate is what it filed; before one it asks the source'
 
 test('the size plan-fit recommends is a size /subscribe sells', async () => {
   const { recommendedSize, sizeForPurchase } = await import('../src/lib/plans.mjs');
-  process.env.STRIPE_CREDITS_1000_PRICE_ID = 'price_a'; process.env.STRIPE_CREDITS_4000_PRICE_ID = 'price_b'; process.env.STRIPE_CREDITS_10000_PRICE_ID = 'price_c';
+  process.env.STRIPE_PRICE_LEVEL_1 = 'price_a'; process.env.STRIPE_PRICE_LEVEL_2 = 'price_b'; process.env.STRIPE_PRICE_LEVEL_3 = 'price_c';
   try {
-    assert.equal(sizeForPurchase(recommendedSize(3000)).priceEnv, 'STRIPE_CREDITS_4000_PRICE_ID');
-    assert.equal(sizeForPurchase(recommendedSize(100)).priceEnv, 'STRIPE_CREDITS_1000_PRICE_ID');
+    assert.equal(sizeForPurchase(recommendedSize(3000)).priceEnv, 'STRIPE_PRICE_LEVEL_2');
+    assert.equal(sizeForPurchase(recommendedSize(100)).priceEnv, 'STRIPE_PRICE_LEVEL_1');
     assert.equal(sizeForPurchase(3333), null, 'a size not on sale is refused, never swapped');
   } finally {
-    delete process.env.STRIPE_CREDITS_1000_PRICE_ID; delete process.env.STRIPE_CREDITS_4000_PRICE_ID; delete process.env.STRIPE_CREDITS_10000_PRICE_ID;
+    delete process.env.STRIPE_PRICE_LEVEL_1; delete process.env.STRIPE_PRICE_LEVEL_2; delete process.env.STRIPE_PRICE_LEVEL_3;
   }
 });
 
@@ -149,4 +159,79 @@ test('a meeting counts once, by its source or by the id inside external_id', () 
   assert.equal(distinctMeetingCount([{ id: 1, external_id: `ff_a_${c}` }, { id: 2, external_id: `ff_a_${d}` }, { id: 3, external_id: `ff_b_${c}` }]), 2);
   assert.equal(distinctMeetingCount([{ id: 1, source_ref: 'x' }, { id: 2, source_ref: 'x' }]), 1);
   assert.equal(distinctMeetingCount([{ id: 1, source_ref: `source://fireflies/ff_a_${c}`, external_id: `ff_a_${c}` }, { id: 2, source_ref: `source://fireflies/ff_a_${d}`, external_id: `ff_a_${d}` }]), 1, 'source_ref is per attendee too');
+});
+
+test('sync progress: in line, running, or nothing', async () => {
+  const { syncProgress } = await import('../src/lib/syncStatus.mjs');
+  const extra = { email_threads: 4, meetings: 1, sources: [] };
+  assert.equal(syncProgress([{ status: 'done' }], extra), null);
+  assert.equal(syncProgress([{ status: 'pending', created_at: 't' }], extra).queued, true);
+  const running = syncProgress([{ status: 'pending', created_at: 't2' }, { status: 'running', created_at: 't1' }], extra);
+  assert.equal(running.queued, false);
+  assert.equal(running.started_at, 't1');
+});
+
+test('a member whose mailboxes are all theirs counts what was read, and one sharing a workspace does not', async () => {
+  const { onlyTheirMail } = await import('../src/lib/historyBackfill.mjs');
+  const db = (owners) => fake({
+    workflow_providers: [{ id: 'p1', name: 'gmail_oauth' }, { id: 'p2', name: 'hubspot' }],
+    workflow_provider_connections: [...owners.map((o) => ({ workspace_id: 'w', provider_id: 'p1', owner_user_id: o })), { workspace_id: 'w', provider_id: 'p2', owner_user_id: 'other' }],
+  });
+  assert.equal(await onlyTheirMail(db(['u1', 'u1']), 'w', 'u1'), true);
+  assert.equal(await onlyTheirMail(db(['u1', 'u2']), 'w', 'u1'), false);
+});
+
+test('the Syncing bar counts the sources a running sync has finished, and is nothing without lanes', async () => {
+  const { sourcesFinished } = await import('../src/lib/syncStatus.mjs');
+  const lanes = { gmail: { status: 'done' }, google_calendar: { status: 'scanning' }, wispr: { status: 'pending' }, hubspot: { status: 'skipped' } };
+  assert.deepEqual(sourcesFinished([{ status: 'running', lanes }]), { done: 1, total: 3 });
+  assert.equal(sourcesFinished([{ status: 'running', lanes: null }]), null);
+  assert.equal(sourcesFinished([{ status: 'pending', lanes }]), null);
+  assert.equal(sourcesFinished([{ status: 'running', lanes: { hubspot: { status: 'skipped' } } }]), null);
+});
+
+test('a running sync says how far it is out of 100, from what its sources filed of what they listed (GET-1196)', async () => {
+  const { runProgress, syncProgress, sourceShare } = await import('../src/lib/syncStatus.mjs');
+  const extra = { email_threads: 0, meetings: 0, sources: [] };
+  const job = (sources) => ({ status: 'running', created_at: 't', progress: { sources } });
+
+  // Two sources: calendar done, Gmail a quarter through what it listed. Half plus an eighth.
+  const p = runProgress(job({
+    google_calendar: { status: 'done', done: 40, total: 40, unit: 'events' },
+    gmail: { status: 'running', done: 120, total: 480, unit: 'emails' },
+    linkedin: { status: 'skipped' },
+  }));
+  assert.deepEqual(p, { percent: 62, done: 120, total: 480, unit: 'emails', source: 'gmail' });
+
+  // It grows with every message, not in halves.
+  const at = (done) => runProgress(job({ gmail: { status: 'running', done, total: 480, unit: 'emails' } })).percent;
+  assert.deepEqual([0, 10, 15, 240, 479].map(at), [0, 2, 3, 50, 99]);
+
+  // Nothing listed yet is nothing done, never a guess; no count to show either.
+  assert.deepEqual(runProgress(job({ gmail: { status: 'running' }, wispr: { status: 'pending' } })), { percent: 0 });
+
+  // Every source finished but the job is not done yet: 99, not 100.
+  assert.equal(runProgress(job({ gmail: { status: 'done' }, wispr: { status: 'failed' } })).percent, 99);
+
+  // The second of two mailboxes is past the first, whatever its own count.
+  assert.equal(sourceShare({ status: 'running', done: 0, total: 900, part: 1, parts: 2 }), 0.5);
+  // A count past its total, or a part past its parts, is clamped.
+  assert.equal(sourceShare({ status: 'running', done: 600, total: 480 }), 1);
+  assert.equal(sourceShare({ status: 'running', done: 1, total: 2, part: 5, parts: 2 }), 0.75);
+
+  // A worker from before the percent: finished lanes of all lanes.
+  const lanes = { gmail: { status: 'done' }, google_calendar: { status: 'scanning' }, wispr: { status: 'pending' } };
+  assert.deepEqual(runProgress({ status: 'running', lanes }), { percent: 33 });
+  assert.equal(runProgress({ status: 'running', lanes: null }), null);
+  assert.equal(runProgress({ status: 'pending', progress: { sources: { gmail: { status: 'done' } } } }), null);
+
+  // Through syncProgress: waiting in line has no percent; running has it beside the old `finished`.
+  const queued = syncProgress([{ status: 'pending', created_at: 't' }], extra);
+  assert.equal(queued.percent, null);
+  const running = syncProgress([job({ gmail: { status: 'running', done: 120, total: 480, unit: 'emails' } })], extra);
+  assert.equal(running.percent, 25);
+  assert.equal(running.done, 120);
+  assert.equal(running.total, 480);
+  assert.equal(running.unit, 'emails');
+  assert.equal(running.finished, null);
 });

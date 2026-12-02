@@ -190,7 +190,7 @@ export async function scoreAndStake(
   // filters them out; this guards the other scoring callers (rescore, enrichment)
   // so an internal account can never get a hollow ICP prediction staked.
   if (await isEntityInternal(supabase, workspaceId, entityId)) return null;
-  // A workspace that scores for itself (GET-586) gets no Nous score staked beside its own.
+  // A workspace that scores for itself (GET-586) gets no Root score staked beside its own.
   if (await getIcpScorer(supabase, workspaceId) === 'external') return null;
 
   const built = await buildEntityFeatures(supabase, workspaceId, entityId);
@@ -202,7 +202,7 @@ export async function scoreAndStake(
   // don't record a hollow 0. It will be picked up once enrichment lands.
   if (!hasScoreableFeature(features)) return null;
 
-  const { score, fit, reason, fired, tier, firedSignals } = scoreToPrediction(features, signals, await getTierThresholds(supabase, workspaceId));
+  const { score, fit, reason, fired, tier, firedSignals, segmentLabel } = scoreToPrediction(features, signals, await getTierThresholds(supabase, workspaceId));
 
   const { data, error } = await supabase
     .from('predictions')
@@ -210,7 +210,8 @@ export async function scoreAndStake(
       workspace_id: workspaceId,
       entity_id: entityId,
       kind: 'icp_fit',
-      predicted_value: { score, fit, reason, tier },
+      // The segment it was scored in (GET-1593): Intelligence · Map reads it as the account's Brain cell.
+      predicted_value: { score, fit, reason, tier, segment_label: segmentLabel ?? null },
       predicted_confidence: score / 100,
       feature_snapshot: snapshot,
       model_version: modelVersion(signals),

@@ -2,7 +2,7 @@
 // best-fitting contact under today's ICP rules (fit only), then graded won/lost.
 // Deals with nothing to score on are counted, never scored as a hollow 50.
 //
-// Run: pnpm --filter @nous/core build && node --test packages/core/test/icpBacktest.test.mjs
+// Run: pnpm --filter @useroothq/core build && node --test packages/core/test/icpBacktest.test.mjs
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

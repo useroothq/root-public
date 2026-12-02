@@ -1,7 +1,9 @@
 // The API plan's source cards (GET-631): what each card says, from the connection as the API
 // returns it. Pure, so the rules are pinned by tests/sourceCardModel.test.ts.
 
-export type SourceStatusKind = "live" | "syncing" | "warn";
+import { appLocale } from "../../i18n/languages.ts";
+/** `idle`: nothing set up yet (a built-in card not installed). */
+export type SourceStatusKind = "live" | "syncing" | "warn" | "idle";
 export type SourceStatus = { kind: SourceStatusKind; label: string };
 
 export type CardConn = {
@@ -16,10 +18,23 @@ export type CardConn = {
    * ?include=progress). Null, or absent, when nothing measurable is running.
    */
   sync_progress?: SyncProgress | null;
+  /** How much of this source a backfill has read. Null for a source a backfill doesn't read. */
+  read_progress?: ReadProgress | null;
 };
 
 /** The API's sync_progress: a percent with the counts behind it, and what is being done. */
 export type SyncProgress = { percent: number; done: number; total: number; label?: string | null };
+
+export type ReadProgress = { percent: number; read: number; total: number };
+
+/** The card's backfill line, or null for a source a backfill doesn't read. Pure. */
+export function backfillLabel(p: ReadProgress | null | undefined): string | null {
+  if (!p) return null;
+  return p.total ? `Backfill ${p.percent}%` : "Nothing to read";
+}
+
+/** Whether there is anything left for a backfill to read here. Pure. */
+export const backfillLeft = (p: ReadProgress | null | undefined) => !!p && p.read < p.total;
 
 /** The percent to show, or null when the connection is not mid-sync. 100 is done, not syncing. */
 export function syncPercent(p: SyncProgress | null | undefined): number | null {
@@ -44,7 +59,7 @@ export function anySyncing(conns: Pick<CardConn, "is_verified" | "sync_progress"
 /** The bar's tooltip: "Importing history · 1,204 of 3,412". */
 export function progressTitle(p: SyncProgress | null | undefined): string | undefined {
   if (!p || syncPercent(p) === null) return undefined;
-  const counts = p.total > 0 ? `${p.done.toLocaleString("en-US")} of ${p.total.toLocaleString("en-US")}` : null;
+  const counts = p.total > 0 ? `${p.done.toLocaleString(appLocale("en-US"))} of ${p.total.toLocaleString(appLocale("en-US"))}` : null;
   return [p.label, counts].filter(Boolean).join(" · ") || undefined;
 }
 
@@ -61,7 +76,7 @@ export function shortAgo(iso: string | null | undefined, now: number = Date.now(
   if (h < 24) return `${h}h ago`;
   const d = Math.floor(h / 24);
   if (d < 30) return `${d}d ago`;
-  return new Date(t).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  return new Date(t).toLocaleDateString(appLocale("en-US"), { month: "short", day: "numeric" });
 }
 
 /**

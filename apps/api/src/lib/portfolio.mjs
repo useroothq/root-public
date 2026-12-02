@@ -3,43 +3,31 @@
 // "what's slipping", "the funnel") from a single tool call instead of stitching queries.
 // Shared by the in-app agent (playgroundAgent) and the MCP `pipeline` tool.
 
-// The funnel comes from @nous/core (packages/core/src/pipeline.ts) — never a local copy.
+// The funnel comes from @useroothq/core (packages/core/src/pipeline.ts) — never a local copy.
 // The old local list carried a phantom 'onboarding' stage and no terminals at all, so a
 // lost or churned account ranked -1 and reported itself as 'identified'.
+import { inBook } from '@useroothq/core';
 import { PIPELINE_LADDER, TERMINAL_STAGES, STAGE_RANK, DEFAULT_STAGE, normalizeStage, isTerminalStage,
-  engagementTrend, isEngagementEvent, ENGAGEMENT_DEFS, countRepeatedPromises } from '@nous/core';
+  engagementTrend, isEngagementEvent, countRepeatedPromises, definitionsFor } from '@useroothq/core';
 
 const bandOf = (h) => (h == null ? 'unknown' : h >= 90 ? 'won' : h >= 70 ? 'healthy' : h >= 40 ? 'needs_attention' : 'at_risk');
 const DAY = 86_400_000;
 
-// The semantic layer: what each field MEANS. Returned alongside the data so the model
-// reasons correctly (the "agree on metric definitions first" lesson).
-export const PORTFOLIO_METRIC_DEFS = {
-  health: 'contextual deal-health 0-100 (won>=90, healthy 70-89, needs_attention 40-69, at_risk<40)',
-  icp: 'ICP fit 0-100, learned from won deals',
-  // Both lists are interpolated, never typed out: this string is what the model treats
-  // as the definition of the field, so a hand-copied stage here would quietly start
-  // lying the moment core renames one.
-  stage: `furthest pipeline stage across the account contacts (${PIPELINE_LADDER.join(' > ')}); a terminal (${TERMINAL_STAGES.join(', ')}) only shows when no contact is still on the ladder`,
-  days_quiet: 'days since last activity (high = going cold)',
-  flags: 'open re-engagement flags: fit_cold, buying_signal, went_dark, objection_resolved',
-  open_objections: 'count of unresolved objections',
-  open_risks: 'live churn risks the customer raised on a call, within their 120-day window; the CS half of attention, absent from deal health',
-  departures: 'people who LEFT this account in the last 120 days — the classic churn signal, since the person who chose us is gone',
-  commitments_owed: 'open promises WE made to them and have not kept; extracted from calls and closed automatically when the record shows they were kept',
-  commitments_overdue: 'of those, the ones past their stated due date — the most actionable thing on this row',
-  commitments_repeated: 'distinct promises made to them MORE THAN ONCE across calls, counted over every commitment whether open or closed; one thing promised three times counts once, and a promise closed then made again still counts',
-  competitors: 'live/incumbent competitors in play (fired past vendors excluded)',
-  ...ENGAGEMENT_DEFS,
-};
+// What each field MEANS, returned alongside the data so the model reasons correctly (the "agree on
+// metric definitions first" lesson). The definitions live in the semantic layer (GET-1660).
+export const PORTFOLIO_FIELDS = ['health', 'icp', 'stage', 'days_quiet', 'flags', 'open_objections', 'open_risks', 'departures',
+  'commitments_owed', 'commitments_overdue', 'commitments_repeated', 'competitors', 'engagement_trend', 'multi_threading', 'response_time_days'];
+export const PORTFOLIO_METRIC_DEFS = definitionsFor(PORTFOLIO_FIELDS);
 
 export async function buildPortfolio(supabase, workspaceId, opts = {}) {
   const { data: contactRows } = await supabase.from('contacts')
     .select('id, company_id, pipeline_stage, last_activity_at')
     .eq('workspace_id', workspaceId).not('company_id', 'is', null);
-  const companyIds = [...new Set((contactRows || []).map(r => r.company_id))];
+  // A closed workspace's member gets their own book (GET-1060): everything below hangs off these.
+  const inScope = (contactRows || []).filter(r => inBook(opts.book ?? null, r.company_id));
+  const companyIds = [...new Set(inScope.map(r => r.company_id))];
   if (!companyIds.length) return { accounts: [], stage_counts: {}, total: 0, metric_defs: PORTFOLIO_METRIC_DEFS };
-  const personCompany = new Map((contactRows || []).map(r => [r.id, r.company_id]));
+  const personCompany = new Map(inScope.map(r => [r.id, r.company_id]));
 
   const engCutoff = new Date(Date.now() - 60 * DAY).toISOString();
   const [{ data: companies }, { data: flagRows }, { data: claimRows }, { data: evRows }, { data: taskRows }] = await Promise.all([
@@ -71,7 +59,7 @@ export async function buildPortfolio(supabase, workspaceId, opts = {}) {
   // r/s = best rank + stage on the ladder, tr/ts = the same for terminal exits. They are
   // tracked apart on purpose: see the read-out below.
   const ensure = (id) => { if (!g.has(id)) g.set(id, { r: -1, s: null, tr: -1, ts: null, last: null, f: new Set(), obj: 0, c: new Set(), total: 0, engaged: 0, recent: 0, prior: 0, risk: 0, dep: 0, owed: 0, overdue: 0, promises: [] }); return g.get(id); };
-  for (const c of contactRows || []) {
+  for (const c of inScope) {
     const x = ensure(c.company_id);
     // Rows have not been migrated yet, so they still hold aware/evaluating/proposal/client.
     // normalizeStage maps those onto the current funnel; anything unreadable is a new contact.

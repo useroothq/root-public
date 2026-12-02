@@ -4,7 +4,7 @@
 // is exactly the case this search exists for). The SQL itself was checked on a throwaway local
 // Postgres (see the PR); these fakes follow its contract, not its ranking maths.
 //
-// Run: pnpm --filter @nous/core build && node --test packages/core/test/hybridSearch.test.mjs
+// Run: pnpm --filter @useroothq/core build && node --test packages/core/test/hybridSearch.test.mjs
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -16,6 +16,7 @@ import {
   hybridSearchClaims, estimateTokens, RRF_K,
 } from '../dist/db/hybridSearch.js';
 import { runQuery } from '../dist/query.js';
+import { systemReadContext } from '../dist/policy/index.js';
 
 delete process.env.OPENAI_API_KEY;   // the no-key path: embed() returns null, the semantic arm is empty
 
@@ -387,7 +388,7 @@ test('a failing RPC is reported through onFailure and the other arms still answe
 
 test('runQuery facts: hybrid with no key, same item shape, best fact per account', async () => {
   const sb = fakeSupabase();
-  const r = await runQuery(sb, WS, { facts: true, limit: 5 }, 'who mentioned SOC 2');
+  const r = await runQuery(sb, WS, { facts: true, limit: 5 }, 'who mentioned SOC 2', {}, systemReadContext(WS));
   assert.equal(r.corpus, 'facts');
   assert.ok(r.matched >= 1);
   const top = r.items[0];
@@ -398,7 +399,7 @@ test('runQuery facts: hybrid with no key, same item shape, best fact per account
   assert.ok(top.matched_by.includes('keyword'));
   for (let i = 1; i < r.items.length; i++) assert.ok(r.items[i - 1].similarity >= r.items[i].similarity);
 
-  const ent = await runQuery(sb, WS, { facts: true }, 'pricing', { return: 'entities' });
+  const ent = await runQuery(sb, WS, { facts: true }, 'pricing', { return: 'entities' }, systemReadContext(WS));
   const ids = ent.items.map(x => x.entity_id);
   assert.equal(new Set(ids).size, ids.length, 'one fact per account');
   assert.ok(ids.includes(HARBOR) && ids.includes(FERN));

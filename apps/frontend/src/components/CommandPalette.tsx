@@ -2,16 +2,16 @@ import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  Search, Home, Columns3, Building2, CheckSquare, HeartHandshake, BarChart3, Lightbulb, Zap, Settings as SettingsIcon,
-} from "lucide-react";
+  Search, Home, Building2, Brain, Layers, Settings as SettingsIcon, Workflow } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
 import { usePlan } from "@/hooks/usePlan";
-import { isApiTier } from "@/config/plans";
 import { useDealPages } from "@/hooks/useDealPages";
 import { dealOrAccountPath } from "@/lib/dealPages";
 import type { DealsPayload, PipelineDeal } from "@/components/pipeline/dealModel";
 import { fetchPipelineDeals, pipelineDealsKey, readRememberedCountry } from "@/components/pipeline/usePipelineData";
 import { faviconUrl } from "@/lib/externalImages";
+import { useT, type TKey } from "@/i18n";
+import { SHOW_ARTIFACTS } from "@/components/AppSidebar";
 
 const apiUrl = import.meta.env.VITE_API_URL ?? "";
 
@@ -27,21 +27,28 @@ interface Item {
   action: () => void;
 }
 
-// The pages, in the sidebar's order. `workspace` marks the ones the API plan does not have (the
-// app doing the work for you), so the palette never offers a jump to a page the rail hides.
-const NAV_ITEMS = [
-  { id: "home",        label: "Home",        sublabel: "What needs you today",          icon: Home,           path: "/" },
-  { id: "pipeline",    label: "Pipeline",    sublabel: "Your deals, stage by stage",    icon: Columns3,       path: "/pipeline",    workspace: true },
-  { id: "accounts",    label: "Accounts",    sublabel: "Every company you work",        icon: Building2,      path: "/accounts" },
-  { id: "tasks",       label: "Tasks",       sublabel: "What you owe",                  icon: CheckSquare,    path: "/tasks",       workspace: true },
-  { id: "customers",   label: "Customers",   sublabel: "Who is paying, who is at risk", icon: HeartHandshake, path: "/customers",   workspace: true },
-  { id: "reports",     label: "Reports",     sublabel: "How the work is going",         icon: BarChart3,      path: "/reporting",   workspace: true },
-  { id: "insights",    label: "Insights",    sublabel: "What buyers are telling you",   icon: Lightbulb,      path: "/insights",    workspace: true },
-  { id: "automations", label: "Rev Plays", sublabel: "What runs on its own",          icon: Zap,            path: "/rev-plays", workspace: true },
-  { id: "settings",    label: "Settings",    sublabel: "Workspace and billing",         icon: SettingsIcon,   path: "/settings" },
+// The pages, in the sidebar's order. `workspace` marks a page the palette leaves out (it used to be
+// the ones the old API plan did not have; there is one plan now, GET-1446).
+// Workflows is back in the palette, second like the rail (Bennet, 2026-11-19).
+// Labels are keys, translated when the palette builds its results (GET-1216).
+const NAV_ITEMS: { id: string; label: TKey; sublabel: TKey; icon: React.ElementType; path: string; workspace?: boolean }[] = [
+  { id: "home",        label: "shell.pages.home",      sublabel: "shell.palette.homeHint",      icon: Home,           path: "/" },
+  { id: "automations", label: "shell.pages.workflows", sublabel: "shell.palette.workflowsHint", icon: Workflow,       path: "/workflows", workspace: true },
+  { id: "accounts",    label: "shell.pages.companies", sublabel: "shell.palette.accountsHint",  icon: Building2,      path: "/companies" },
+  { id: "brain",       label: "shell.nav.brain",       sublabel: "shell.palette.brainHint",     icon: Brain,          path: "/brain" },
+  { id: "artifacts",   label: "shell.pages.artifacts", sublabel: "shell.palette.artifactsHint", icon: Layers,         path: "/artifacts" },
+  { id: "settings",    label: "shell.pages.settings",  sublabel: "shell.palette.settingsHint",  icon: SettingsIcon,   path: "/settings" },
 ];
 
 const NO_DEALS: PipelineDeal[] = [];
+
+// Result groups are ids; their headings are translated (GET-1216).
+const GROUP_KEYS: Record<string, TKey> = {
+  companies: "shell.palette.companies",
+  deals: "shell.palette.deals",
+  contacts: "shell.palette.contacts",
+  goTo: "shell.palette.goTo",
+};
 
 // The little square beside each result: a nav icon, a person's photo, a company's
 // favicon logo, or — when none resolves — the initial letter.
@@ -54,7 +61,7 @@ function ResultAvatar({ item }: { item: Item }) {
       </span>
     );
   }
-  const isPerson = item.group === "Contacts";
+  const isPerson = item.group === "contacts";
   const src = !broken
     ? (item.photo || faviconUrl(item.domain))
     : null;
@@ -78,6 +85,7 @@ function ResultAvatar({ item }: { item: Item }) {
 
 export function CommandPalette() {
   const { session, userData } = useAuth();
+  const t = useT();
   const navigate  = useNavigate();
   const [open,    setOpen]    = useState(false);
   const [query,   setQuery]   = useState("");
@@ -86,8 +94,7 @@ export function CommandPalette() {
   const [companies, setCompanies] = useState<any[]>([]);
   const inputRef  = useRef<HTMLInputElement>(null);
   const searchRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const { plan, selfHosted } = usePlan();
-  const api = isApiTier(plan);
+  const { selfHosted } = usePlan();
   // A deal opens as its page on the workspace plans on Cloud; elsewhere its account (GET-1008).
   const dealPages = useDealPages();
   const queryClient = useQueryClient();
@@ -155,9 +162,9 @@ export function CommandPalette() {
       (c.name ?? "").toLowerCase().includes(lq) || (c.domain ?? "").toLowerCase().includes(lq)) : []
     ).slice(0, 6).map((c: any) => ({
       id: `co-${c.id}`, label: c.name || c.domain || "—", sublabel: c.domain ?? undefined,
-      group: "Companies", badge: (c.name || c.domain || "?").charAt(0).toUpperCase(),
+      group: "companies", badge: (c.name || c.domain || "?").charAt(0).toUpperCase(),
       domain: c.domain ?? null,
-      action: () => go(`/accounts/${c.id}`),
+      action: () => go(`/companies/${c.id}`),
     }));
 
     // Open deals first (the ones you are likely to be looking for), then the most recently worked.
@@ -166,9 +173,9 @@ export function CommandPalette() {
     ).sort((a, b) => Number(b.status === "open") - Number(a.status === "open")
       || String(b.last_activity_at ?? "").localeCompare(String(a.last_activity_at ?? "")))
     .slice(0, 6).map((d) => ({
-      id: `de-${d.id}`, label: d.name || "Untitled deal",
-      sublabel: [d.company_name, d.status === "won" ? "Won" : d.status === "lost" ? "Lost" : d.stage?.trim()].filter(Boolean).join(" · ") || undefined,
-      group: "Deals", badge: (d.company_name || d.name || "?").charAt(0).toUpperCase(),
+      id: `de-${d.id}`, label: d.name || t("shell.palette.untitledDeal"),
+      sublabel: [d.company_name, d.status === "won" ? t("shell.palette.won") : d.status === "lost" ? t("shell.palette.lost") : d.stage?.trim()].filter(Boolean).join(" · ") || undefined,
+      group: "deals", badge: (d.company_name || d.name || "?").charAt(0).toUpperCase(),
       domain: d.company_domain ?? null,
       action: () => go(dealOrAccountPath(dealPages, d.company_id, d.id)),
     }));
@@ -177,20 +184,22 @@ export function CommandPalette() {
       id: `pe-${c.id}`,
       label: [c.first_name, c.last_name].filter(Boolean).join(" ") || c.email || "—",
       sublabel: c.job_title ?? c.email ?? undefined,
-      group: "Contacts", badge: ([c.first_name, c.last_name].filter(Boolean).join(" ") || c.email || "?").charAt(0).toUpperCase(),
+      group: "contacts", badge: ([c.first_name, c.last_name].filter(Boolean).join(" ") || c.email || "?").charAt(0).toUpperCase(),
       photo: c.photo_url ?? null,
       action: () => go(`/contacts/${c.id}`),
     }));
 
     const navItems: Item[] = NAV_ITEMS
-      .filter(n => (!api || !n.workspace) && !(selfHosted && n.id === "insights"))
+      // Artifacts is hidden from the rail (GET-1489), so it is no way in from ⌘K either.
+      .filter(n => !n.workspace && !(selfHosted && n.id === "insights") && !(!SHOW_ARTIFACTS && n.id === "artifacts"))
+      .map(n => ({ ...n, label: t(n.label), sublabel: t(n.sublabel) }))
       .filter(n => !q || n.label.toLowerCase().includes(lq) || (n.sublabel ?? "").toLowerCase().includes(lq))
-      .map(n => ({ id: n.id, label: n.label, sublabel: n.sublabel, group: "Go to", icon: n.icon, action: () => go(n.path) }));
+      .map(n => ({ id: n.id, label: n.label, sublabel: n.sublabel, group: "goTo", icon: n.icon, action: () => go(n.path) }));
 
     const all = [...companyItems, ...dealItems, ...contactItems, ...navItems];
     setResults(all);
     setIdx(0);
-  }, [navigate, companies, deals, api, dealPages]);
+  }, [navigate, companies, deals, dealPages, t]);
 
   useEffect(() => {
     if (!open) return;
@@ -243,7 +252,7 @@ export function CommandPalette() {
             value={query}
             onChange={e => setQuery(e.target.value)}
             onKeyDown={onKeyDown}
-            placeholder="Search people, companies, deals, or jump to a page"
+            placeholder={t("shell.palette.placeholder")}
             className="flex-1 bg-transparent text-[14px] text-foreground placeholder:text-muted-foreground/45 outline-none"
           />
           <kbd className="flex-shrink-0 rounded-md border border-border px-1.5 py-0.5 text-[10.5px] font-medium text-muted-foreground/50">ESC</kbd>
@@ -254,7 +263,7 @@ export function CommandPalette() {
           <div className="max-h-[420px] overflow-y-auto border-t border-border/50 px-2 py-2">
             {Object.entries(groups).map(([group, items]) => (
               <div key={group} className="mb-1 last:mb-0">
-                <div className="px-2 pb-1 pt-2 text-[11px] font-medium text-muted-foreground/50">{group}</div>
+                <div className="px-2 pb-1 pt-2 text-[11px] font-medium text-muted-foreground/50">{t(GROUP_KEYS[group] ?? "shell.palette.goTo")}</div>
                 {items.map(item => {
                   const isSelected = flatIdx++ === idx;
                   return (
@@ -279,7 +288,7 @@ export function CommandPalette() {
           </div>
         )}
         {query && results.length === 0 && (
-          <div className="border-t border-border/50 px-4 py-8 text-center text-[13px] text-muted-foreground/50">No results</div>
+          <div className="border-t border-border/50 px-4 py-8 text-center text-[13px] text-muted-foreground/50">{t("shell.palette.noResults")}</div>
         )}
       </div>
     </div>

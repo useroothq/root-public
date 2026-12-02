@@ -1,9 +1,9 @@
 import { randomUUID } from 'crypto';
 import { checkBackfillBudget } from './backfillBudget.mjs';
 import { countHistoryAtSource, monthlyCredits } from './historyCount.mjs';
-import { getPlanFromSubscription, getTeamAiCredits, isSelfHosted } from './plans.mjs';
+import { getPlanFromSubscription, isSelfHosted } from './plans.mjs';
 import { ownerJobFilter, workspaceSyncMode, workspaceTrialLapsed } from './backfillStart.mjs';
-import { sendEmail } from '@nous/core';
+import { sendEmail, loadFiledMeetingRows, loadReadMeetingRefs, unreadFiledMeetings } from '@useroothq/core';
 
 // Enqueue a history backfill for a workspace's EXISTING accounts. Called after a new
 // integration connects, so the accounts already in the graph get their past emails,
@@ -133,6 +133,8 @@ export async function enqueueWorkspaceHistoryBackfill(supabase, workspaceId, { l
         estimate: budget ?? null, estimate_30: budget30 ?? null,
         ...(ownerUserId ? { owner_user_id: ownerUserId } : {}),
         ...(paid ? { paid_backfill: { session_id: paid.session_id, credits: paid.credits, days: paid.days } } : {}),
+        // Everything is filed: the job reads and pulls nothing (GET-1087). No sync yet: it files first.
+        ...(paid && (await historyFiledState(supabase, workspaceId, { days: windowDays })) === 'filed' ? { filed_only: true } : {}),
         ...(waiting?.state?.start_on_payment ? { start_on_payment: waiting.state.start_on_payment } : {}),
       },
     };
@@ -170,7 +172,28 @@ export async function enqueueWorkspaceHistoryBackfill(supabase, workspaceId, { l
 // has nothing to price and nobody to ask: pending the moment email or a notetaker is connected,
 // on every plan state, on no credits. KEEP IN SYNC with SYNC_WINDOW_DAYS in contactHistoryEnricher.mjs.
 export const SYNC_WINDOW_DAYS = 365;
-const SYNC_SOURCES = ['gmail_oauth', 'gmail', 'fireflies', 'fathom', 'granola'];
+export const SYNC_SOURCES = ['gmail_oauth', 'gmail', 'fireflies', 'fathom', 'granola', 'wispr'];
+
+const SYNC_ACTIVE = new Set(['pending', 'running']);
+
+/**
+ * Is this person's history already filed? 'filed' a sync finished and covers the window, 'syncing'
+ * their sync is still going, 'none' otherwise: no sync yet, or a window past the sync's twelve
+ * months, which only the source can answer. The workspace's sync covers a founder; a member has
+ * their own (GET-571). Pure.
+ */
+export function filedStateOf(jobs, { ownerUserId = null, days = SYNC_WINDOW_DAYS } = {}) {
+  if (days > SYNC_WINDOW_DAYS) return 'none';
+  const covers = (jobs ?? []).filter(j => !j.owner || j.owner === ownerUserId);
+  if (covers.some(j => SYNC_ACTIVE.has(j.status) && (j.owner === ownerUserId || !covers.some(x => x.status === 'done')))) return 'syncing';
+  return covers.some(j => j.status === 'done') ? 'filed' : 'none';
+}
+
+export async function historyFiledState(supabase, workspaceId, { ownerUserId = null, days = SYNC_WINDOW_DAYS } = {}) {
+  const { data } = await supabase.from('contact_enrichment_jobs').select('status, owner:state->>owner_user_id')
+    .eq('workspace_id', workspaceId).eq('state->>sync_only', 'true');
+  return filedStateOf(data, { ownerUserId, days });
+}
 
 export async function enqueueWorkspaceSync(supabase, workspaceId, { limit = 2000, reason = 'integration_connected', ownerUserId = null } = {}) {
   try {
@@ -185,9 +208,16 @@ export async function enqueueWorkspaceSync(supabase, workspaceId, { limit = 2000
 
     // Same debounce as the backfill: a queued sync picks the new source up, a running one cannot.
     const { data: inflight } = await ownerJobFilter(supabase
-      .from('contact_enrichment_jobs').select('job_id, status')
+      .from('contact_enrichment_jobs').select('job_id, status, state')
       .eq('workspace_id', workspaceId).eq('status', 'pending').eq('state->>sync_only', 'true'), ownerUserId);
-    if (inflight?.length) return null;
+    if (inflight?.length) {
+      // It was going to read one tool, and now there are two: it reads them all.
+      const [job] = inflight;
+      if (job.state?.reason !== reason) {
+        await supabase.from('contact_enrichment_jobs').update({ state: { ...job.state, reason: 'several_connected' } }).eq('job_id', job.job_id);
+      }
+      return null;
+    }
 
     const { data: rows } = await supabase
       .from('contacts')
@@ -238,24 +268,24 @@ export async function enqueueWorkspaceSync(supabase, workspaceId, { limit = 2000
  * the team carries (every team gets a `free` one at sign-up, GET-850).
  */
 export function backfillPlanId(subscription, { selfHosted = isSelfHosted() } = {}) {
-  if (selfHosted) return 'custom';
-  return getPlanFromSubscription(subscription)?.id ?? 'custom';
+  if (selfHosted) return 'enterprise';
+  return getPlanFromSubscription(subscription)?.id ?? 'enterprise';
 }
 
 async function assessBackfillBudget(supabase, workspaceId, { windowDays = 90, addresses = [], ownerUserId = null } = {}) {
   try {
     const { data: ws } = await supabase
       .from('workspaces').select('team_id').eq('id', workspaceId).maybeSingle();
-    let planId = 'custom';
-    // What earlier backfills already spent from the workspace's pool (GET-571).
-    let used = 0;
+    let planId = 'enterprise';
+    // What earlier backfills already spent from the workspace's pool (GET-571). Not counted any more:
+    // the backfill windows went with the old credit meter (GET-1446), and a backfill on our models is
+    // paid from usage while it runs. The size check below still keeps a huge window from starting
+    // unasked.
+    const used = 0;
     if (ws?.team_id) {
       const { data: subscription } = await supabase
         .from('subscriptions').select('*').eq('team_id', ws.team_id).maybeSingle();
       planId = backfillPlanId(subscription);
-      if (!isSelfHosted()) {
-        try { used = (await getTeamAiCredits(supabase, ws.team_id, subscription))?.backfill?.used ?? 0; } catch { used = 0; }
-      }
     }
 
     const since = new Date(Date.now() - windowDays * 86400_000).toISOString();
@@ -308,7 +338,7 @@ async function assessBackfillBudget(supabase, workspaceId, { windowDays = 90, ad
 // That over-counts, on purpose: over-counting routes a borderline workspace to assisted
 // onboarding, under-counting spends money nobody agreed to. Notes are not counted at all —
 // they are never read, so they cannot cost anything.
-const MESSAGES_PER_THREAD = 1.64;
+export const MESSAGES_PER_THREAD = 1.64;
 
 export async function countConversationsInWindow(supabase, workspaceId, since, { ownerUserId = null } = {}) {
   const countOf = async (properties) => {
@@ -357,9 +387,37 @@ export async function countMeetingsInWindow(supabase, workspaceId, since, { owne
 }
 
 /**
+ * What of the window a read would still read. A read pays for this and no more: a thread is off the
+ * count once the reader marked it (read or skipped), a meeting once a read cited it. Calendar rows
+ * and calls have nothing a read can take in, so they were never its to price.
+ */
+/** Whether every connected mailbox in the workspace belongs to this person. */
+export async function onlyTheirMail(supabase, workspaceId, ownerUserId) {
+  const { data: provs } = await supabase.from('workflow_providers').select('id').in('name', ['gmail_oauth', 'gmail', 'smtp']);
+  const { data: boxes } = await supabase.from('workflow_provider_connections').select('owner_user_id')
+    .eq('workspace_id', workspaceId).in('provider_id', (provs ?? []).map(p => p.id));
+  return (boxes ?? []).every(b => b.owner_user_id === ownerUserId);
+}
+
+async function countUnreadInWindow(supabase, workspaceId, since, { ownerUserId = null, threads = 0 } = {}) {
+  const marked = async (property) => {
+    const { count } = await supabase.from('observations').select('id', { count: 'exact', head: true })
+      .eq('workspace_id', workspaceId).eq('property', property).eq('source', 'gmail').gte('value->>last_message_at', since);
+    return count ?? 0;
+  };
+  // A marker has no owner, so a member's own count can't lose a teammate's reads: a ceiling. Unless
+  // every mailbox here is theirs (GET-1087): then the reads are theirs, and the CLI said 146 when 7 were left.
+  const done = ownerUserId && !(await onlyTheirMail(supabase, workspaceId, ownerUserId))
+    ? 0 : (await marked('noema.read')) + (await marked('noema.skip'));
+  const [rows, read] = await Promise.all([loadFiledMeetingRows(supabase, workspaceId, since), loadReadMeetingRefs(supabase, workspaceId)]);
+  const mine = ownerUserId ? rows.filter(r => r.owner_user_id === ownerUserId || !r.owner_user_id) : rows;
+  return { email_thread: Math.max(0, threads - done), meeting: unreadFiledMeetings(mine, read).size };
+}
+
+/**
  * WHAT A READ OF `days` WOULD COVER (GET-1087), in countHistoryAtSource's shape. Once a sync has
- * finished, the history is in the graph, so the graph is the count: every conversation it filed,
- * with no call to Gmail or a notetaker and no dependence on who has reached the contacts view
+ * finished, the history is in the graph, so the graph is the count: what it filed and nobody has
+ * read, with no call to Gmail or a notetaker and no dependence on who has reached the contacts view
  * (a person only we wrote to is not on it, so counting by address came back 0 or low). Before a
  * sync, past its twelve months, or when it filed nothing, the source answers as it always did.
  */
@@ -369,11 +427,12 @@ export async function countHistoryToRead(supabase, workspaceId, addresses, { day
       .eq('workspace_id', workspaceId).eq('status', 'done').eq('state->>sync_only', 'true').limit(1);
     if (synced?.length) {
       const since = new Date(Date.now() - days * 86_400_000).toISOString();
-      const { email_thread, call } = await countConversationsInWindow(supabase, workspaceId, since, { ownerUserId });
+      const { email_thread: threads, call } = await countConversationsInWindow(supabase, workspaceId, since, { ownerUserId });
       // The price says "exact": a three-person call is one read, not three.
-      const meeting = await countMeetingsInWindow(supabase, workspaceId, since, { ownerUserId });
-      if (email_thread + call + meeting > 0) {
-        return { counts: { email_thread, meeting, call }, meetingCredits: 0, sources: { graph: email_thread + call + meeting }, discovered: null };
+      const meetings = await countMeetingsInWindow(supabase, workspaceId, since, { ownerUserId });
+      if (threads + call + meetings > 0) {
+        const { email_thread, meeting } = await countUnreadInWindow(supabase, workspaceId, since, { ownerUserId, threads });
+        return { counts: { email_thread, meeting, call: 0 }, meetingCredits: 0, sources: { graph: email_thread + meeting }, discovered: null };
       }
     }
   }
@@ -406,7 +465,7 @@ async function notifyAssistedOnboarding(supabase, workspaceId, budget) {
 // replay every meeting in the workspace and create the contact when the room doesn't match
 // anyone we know (Granola too, since GET-854). Everything else only ever ENRICHES a contact we
 // already have, which is why only these can justify a job over an empty graph.
-const DISCOVERY_PROVIDERS = ['fireflies', 'fathom', 'granola'];
+const DISCOVERY_PROVIDERS = ['fireflies', 'fathom', 'granola', 'wispr'];
 
 async function hasDiscoverySource(supabase, workspaceId) {
   try {

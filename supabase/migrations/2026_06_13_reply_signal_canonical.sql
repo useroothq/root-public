@@ -4,7 +4,7 @@
 -- consolidation, two writers used two vocabularies: the sentiment classifier wrote
 -- positive/neutral/negative, and the leadReplies cron wrote interested/objection/
 -- wrong_fit/unsubscribe. The consolidated classifier now emits one canonical set
--- (@nous/core replySignals): positive · negative · neutral · objection ·
+-- (@northstar/core replySignals): positive · negative · neutral · objection ·
 -- unsubscribe · do_not_contact · bounce · auto_reply.
 --
 -- This brings historical rows into that one vocabulary so the Signal column is

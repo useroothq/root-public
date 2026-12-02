@@ -13,7 +13,7 @@
 // silent zero. Now both get one repair turn, and what is still unusable after it is an error.
 //
 // Pure, except readWithRepair (which calls the model it is handed). No database.
-import { normalizeClaimCategory, normalizeOurSideCategory, CLAIM_CATEGORY_KEYS, parseJsonArray, messageText } from '@nous/core';
+import { normalizeClaimCategory, normalizeOurSideCategory, CLAIM_CATEGORY_KEYS, parseJsonArray, messageText, splitMentionElements, MENTIONS_KEY } from '@useroothq/core';
 
 // More than this share of malformed facts and the answer is sent back once for repair (Hindsight's bar).
 export const MALFORMED_SHARE = 0.2;
@@ -66,11 +66,32 @@ function lenientArray(text) {
     const obj = JSON.parse(noTrailing.slice(s, e + 1));
     // {"facts": [...]} or any single array value: the model wrapped the array.
     const arrays = obj && typeof obj === 'object' ? Object.values(obj).filter(Array.isArray) : [];
+    // {"mentions": [...]} alone, or {"facts": [...], "mentions": [...]} (GET-1152): the facts, with
+    // the mentions as the extra element.
+    if (arrays.length === 1 && Array.isArray(obj[MENTIONS_KEY])) return [{ [MENTIONS_KEY]: obj[MENTIONS_KEY] }];
     if (arrays.length === 1) return arrays[0];
+    if (arrays.length === 2 && Array.isArray(obj[MENTIONS_KEY])) {
+      const facts = Object.entries(obj).find(([k, v]) => k !== MENTIONS_KEY && Array.isArray(v))[1];
+      return [...facts, { [MENTIONS_KEY]: obj[MENTIONS_KEY] }];
+    }
     // One bare fact.
     if (obj && typeof obj === 'object' && 'content' in obj && !noTrailing.includes('[')) return [obj];
   } catch { /* not JSON */ }
   return null;
+}
+
+/** An answer written as an object holding `mentions` (GET-1152), read as the array it stands for.
+ *  Before parseJsonArray, which would take the mentions list itself for the facts. */
+function mentionsObject(text) {
+  const t = String(text ?? '').trim().replace(/^```(?:json)?\s*/i, '');
+  if (!t.startsWith('{')) return null;
+  const s = t.indexOf('{'), e = t.lastIndexOf('}');
+  try {
+    const obj = JSON.parse(t.slice(s, e + 1).replace(/,\s*([\]}])/g, '$1'));
+    if (!obj || typeof obj !== 'object' || !Array.isArray(obj[MENTIONS_KEY])) return null;
+    const facts = Object.entries(obj).filter(([k, v]) => k !== MENTIONS_KEY && Array.isArray(v)).map(([, v]) => v);
+    return facts.length > 1 ? null : [...(facts[0] ?? []), { [MENTIONS_KEY]: obj[MENTIONS_KEY] }];
+  } catch { return null; }
 }
 
 /** Whether the model stopped at its token limit (Anthropic stop_reason, OpenRouter finish_reason). */
@@ -80,17 +101,22 @@ export function stoppedAtLimit(msg) {
 
 /**
  * One answer, read. Pure.
- * @returns {{ status: 'facts'|'empty'|'unparseable'|'truncated', facts: object[], problems: string[], keys: string[] }}
+ *
+ * The memory layer's `mentions` element (GET-1152) is taken out first and returned beside the
+ * facts: it is not a fact, so it is never counted as a malformed one (which would send the answer
+ * for a repair turn) and an answer holding only mentions is still "nothing to record".
+ * @returns {{ status: 'facts'|'empty'|'unparseable'|'truncated', facts: object[], problems: string[], keys: string[], mentions: object[] }}
  */
 export function readReply(text, { truncated = false } = {}) {
   // A cut-off answer is never read leniently: a bare-object fallback would read the first complete
   // fact of a truncated array as the whole answer and lose the rest (the split re-reads it instead).
-  const parsed = parseJsonArray(text) ?? (truncated ? null : lenientArray(text));
-  if (parsed === null) return { status: truncated ? 'truncated' : 'unparseable', facts: [], problems: [], keys: [] };
-  if (!parsed.length) return { status: 'empty', facts: [], problems: [], keys: [] };
+  const arr = (truncated ? null : mentionsObject(text)) ?? parseJsonArray(text) ?? (truncated ? null : lenientArray(text));
+  if (arr === null) return { status: truncated ? 'truncated' : 'unparseable', facts: [], problems: [], keys: [], mentions: [] };
+  const { facts: parsed, mentions } = splitMentionElements(arr);
+  if (!parsed.length) return { status: 'empty', facts: [], problems: [], keys: [], mentions };
   const problems = parsed.map(factProblem).filter(Boolean);
   const keys = [...new Set(parsed.flatMap(f => (f && typeof f === 'object' && !Array.isArray(f) ? Object.keys(f) : [])))];
-  return { status: 'facts', facts: parsed, problems, keys };
+  return { status: 'facts', facts: parsed, problems, keys, mentions };
 }
 
 /** An answer with facts in it, none of them usable: a failure, never "nothing to record". Pure. */
@@ -150,6 +176,9 @@ export async function readWithRepair({ ask, system, user, onCall = null, label =
   ] });
   calls.push(second); await onCall?.(second);
   const fixed = readReply(messageText(second), { truncated: stoppedAtLimit(second) });
+  // The repair asks for the facts again and may drop the mentions: keep both turns' (GET-1152).
+  fixed.mentions = [...reply.mentions, ...fixed.mentions];
+  reply.mentions = fixed.mentions;
   // Whichever answer has more usable facts wins; an explicit [] after the repair is an answer. A
   // reply with facts but none usable is not "nothing": the caller counts it as a failure (unusable()).
   const good = (r) => (r.status === 'facts' ? r.facts.length - r.problems.length : -1);

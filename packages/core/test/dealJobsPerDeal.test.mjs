@@ -3,7 +3,7 @@
 // workspace ceiling) instead of five for the whole workspace, jobs from before the change never
 // re-run a deal their account-keyed run covered, and the AI step is told which deal it is about.
 //
-// Run: pnpm --filter @nous/core build && node --test packages/core/test/dealJobsPerDeal.test.mjs
+// Run: pnpm --filter @useroothq/core build && node --test packages/core/test/dealJobsPerDeal.test.mjs
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

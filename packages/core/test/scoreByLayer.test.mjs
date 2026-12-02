@@ -3,7 +3,7 @@
 // the KNOWN layers (geometric mean) so a partially-observed account isn't nuked; and
 // `missing` is the enrichment worklist. See product/icp-model-layered-redesign.md.
 //
-// Run: pnpm --filter @nous/core build && node --test packages/core/test/scoreByLayer.test.mjs
+// Run: pnpm --filter @useroothq/core build && node --test packages/core/test/scoreByLayer.test.mjs
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

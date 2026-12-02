@@ -4,7 +4,7 @@
 //   7. an ordinary AI-only routine does not run on the step engine; one with any other step does.
 // Cloud's halves of these live in test/cloud/ (GET-910).
 //
-// Run: pnpm --filter @nous/core build && node --test packages/core/test/automationWebhookSsrf.test.mjs
+// Run: pnpm --filter @useroothq/core build && node --test packages/core/test/automationWebhookSsrf.test.mjs
 
 import test from 'node:test';
 import assert from 'node:assert/strict';

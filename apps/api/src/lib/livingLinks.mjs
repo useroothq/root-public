@@ -12,7 +12,7 @@
 // Kept out of livingFiles.mjs so the files' update path (GET-1054 / GET-1055) and these reads do not
 // collide. Every read is fail-safe: no table, no links, an error → nothing, and the file reads as it
 // did before links existed.
-import { listClaimLinks, OUR_SIDE } from '@nous/core';
+import { listClaimLinks, OUR_SIDE } from '@useroothq/core';
 
 const ANSWERS_PER_OBJECTION = 3;
 const LOST_BECAUSE_PER_DEAL = 4;

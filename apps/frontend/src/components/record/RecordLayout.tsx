@@ -13,8 +13,10 @@ import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { SourceDockHost } from "./SourceLine";
 import { RecordNav } from "./RecordNav";
+import { useT } from "@/i18n";
 
-export function RecordShell({ left, children }: { left: ReactNode; children: ReactNode }) {
+export function RecordShell({ left, children }: { left?: ReactNode; children: ReactNode }) {
+  const t = useT();
   return (
     // The source dock (GET-612) opens beside the whole record, so a quote and the page it backs
     // are on screen together.
@@ -26,9 +28,9 @@ export function RecordShell({ left, children }: { left: ReactNode; children: Rea
         page is one scroll. */}
     <div className="h-full overflow-y-auto overflow-x-hidden bg-background lg:overflow-hidden">
       <div className="flex min-h-full min-w-0 flex-col lg:h-full lg:min-h-0 lg:flex-row">
-        <aside aria-label="Record details" className="w-full min-w-0 flex-shrink-0 border-b border-hairline pb-3 lg:h-full lg:w-[320px] lg:overflow-y-auto lg:overscroll-contain lg:border-b-0 lg:border-r">
+        {left != null && <aside aria-label={t("recordPage.layout.details")} className="w-full min-w-0 flex-shrink-0 border-b border-hairline pb-3 lg:h-full lg:w-[320px] lg:overflow-y-auto lg:overscroll-contain lg:border-b-0 lg:border-r">
           {left}
-        </aside>
+        </aside>}
         <section className="flex min-w-0 flex-1 flex-col lg:h-full lg:overflow-y-auto lg:overscroll-contain">{children}</section>
       </div>
     </div>
@@ -84,7 +86,7 @@ export function Pill({ children, className }: { children: ReactNode; className?:
 
 export type RecordTab<T extends string> = { id: T; label: string; count?: number };
 
-export function RecordTabs<T extends string>({ tabs, value, onChange, actions, label = "Record tabs" }: {
+export function RecordTabs<T extends string>({ tabs, value, onChange, actions, label }: {
   tabs: RecordTab<T>[];
   value: T;
   onChange: (id: T) => void;
@@ -92,11 +94,12 @@ export function RecordTabs<T extends string>({ tabs, value, onChange, actions, l
   actions?: ReactNode;
   label?: string;
 }) {
+  const tr = useT();
   return (
     // Sticky: the tabs stay put while the tab's content scrolls under them.
     <div className="sticky top-0 z-10 flex min-w-0 items-center gap-2 border-b border-hairline bg-background px-4 sm:px-7">
       {/* The bar scrolls inside itself on a narrow screen; the page never does. */}
-      <nav role="tablist" aria-label={label} className="flex min-w-0 flex-1 items-end overflow-x-auto">
+      <nav role="tablist" aria-label={label ?? tr("recordPage.layout.tabs")} className="flex min-w-0 flex-1 items-end overflow-x-auto">
         {tabs.map((t) => {
           const on = t.id === value;
           return (
@@ -122,8 +125,9 @@ export function TabBody({ children, className }: { children: ReactNode; classNam
 /** ICP fit as three bars and the tier's name ("Tier 1"); "Not ICP" draws no filled bar. */
 export function TierMark({ tier, label }: { tier: "tier_1" | "tier_2" | "tier_3" | "not_icp"; label: string }) {
   const filled = tier === "tier_1" ? 3 : tier === "tier_2" ? 2 : tier === "tier_3" ? 1 : 0;
+  const t = useT();
   return (
-    <span title="ICP fit" className="inline-flex flex-shrink-0 items-center gap-[5px] font-medium text-foreground">
+    <span title={t("recordPage.layout.icpFit")} className="inline-flex flex-shrink-0 items-center gap-[5px] font-medium text-foreground">
       <span aria-hidden className="inline-flex h-2.5 items-end gap-0.5">
         {[4, 7, 10].map((h, i) => (
           <i key={h} className={cn("block w-[3px] rounded-[1px]", i < filled ? "bg-foreground" : "bg-border")} style={{ height: h }} />

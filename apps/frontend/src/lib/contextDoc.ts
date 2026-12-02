@@ -70,7 +70,7 @@ export function withoutRepeatedTitle(body: string, title: string): string {
 
 /**
  * The title to show and the body under it. A leading "# heading" that repeats the file's title is
- * dropped (see withoutRepeatedTitle). One that names it more fully ("## OpenNous ICP" in a file
+ * dropped (see withoutRepeatedTitle). One that names it more fully ("## Root ICP" in a file
  * called "ICP") becomes the title instead, so the sheet does not open on two titles in a row.
  */
 export function docHeading(body: string, title: string): { title: string; body: string } {

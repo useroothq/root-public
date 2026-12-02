@@ -18,7 +18,7 @@ const MAX_ROWS = 60;
  * ICP's "What <us> sells" section, else the ICP itself. Pure.
  */
 export function whatWeSell(icpText, positioning = null) {
-  const icp = String(icpText ?? '').replace(/<!--\s*nous:icp start[\s\S]*?nous:icp end\s*-->/gi, '').trim();
+  const icp = String(icpText ?? '').replace(/<!--\s*root:icp start[\s\S]*?root:icp end\s*-->/gi, '').trim();
   const section = /^##\s*What\b[^\n]*\bsells?\b[^\n]*\n([\s\S]*?)(?=\n##\s|(?![\s\S]))/im.exec(icp)?.[1];
   const pos = String(positioning ?? '').replace(/<!--[\s\S]*?-->/g, '').trim();
   const text = (pos || section?.trim() || icp).slice(0, CATALOGUE_CHARS);

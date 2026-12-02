@@ -18,7 +18,7 @@ test('the About file text becomes the positioning foundation', async () => {
   const sb = fakeDb(null);
   const out = await mirrorAboutFile(sb, 'ws', { about: async () => ({ title: 'About Lanternly', text: ' MCP, API, phone app. ' }) });
   assert.equal(out.status, 'mirrored');
-  assert.deepEqual({ ...sb.writes[0].row, updated_at: 'x' }, { workspace_id: 'ws', kind: 'positioning', title: 'About Lanternly', body_md: 'MCP, API, phone app.', source: 'nous', updated_at: 'x' });
+  assert.deepEqual({ ...sb.writes[0].row, updated_at: 'x' }, { workspace_id: 'ws', kind: 'positioning', title: 'About Lanternly', body_md: 'MCP, API, phone app.', source: 'root', updated_at: 'x' });
   assert.equal(sb.writes[0].opts.onConflict, 'workspace_id,kind');
 });
 

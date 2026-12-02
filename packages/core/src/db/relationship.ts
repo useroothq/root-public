@@ -59,6 +59,108 @@ export async function markEntityPersonal(
   }
 }
 
+/** Shared with the company by a member (GET-1139): it shows in Company Brain. Reversible. */
+export const IS_SHARED = 'is_shared';
+
+export async function markEntityShared(
+  supabase: SupabaseClient,
+  workspaceId: string,
+  entityId: string,
+  on = true,
+): Promise<void> {
+  if (on) { await assertClaims(supabase, workspaceId, entityId, { values: { [IS_SHARED]: true }, source: 'user' }); return; }
+  // Undo writes false, not nothing: a work contact the rules would share stays private (GET-1346).
+  // The share is taken back first, so no reader is left holding the old true.
+  await assertClaims(supabase, workspaceId, entityId, { values: { [IS_SHARED]: null }, source: 'user' });
+  await assertClaims(supabase, workspaceId, entityId, { values: { [IS_SHARED]: false }, source: 'user' });
+}
+
+/**
+ * Tools connected for the whole team (GET-1087): what they file is the company's, so it shares itself.
+ * By the source an activity carries; the CRMs are left out because their identifier already puts a
+ * record in Company Brain. Slack's DMs are a person's own, so only Slack's channels count.
+ */
+export const SHARED_TOOL_SOURCES = new Set(['instantly', 'lemlist', 'heyreach', 'smartlead', 'emailbison', 'fellow', 'ringcentral', 'slack', 'linear', 'posthog']);
+
+/** Whether an activity came from a tool connected for the whole team. Pure. */
+export function isSharedToolActivity(source: string | null | undefined, type: string | null | undefined): boolean {
+  return SHARED_TOOL_SOURCES.has(String(source ?? '')) && type !== 'slack_dm';
+}
+
+/**
+ * Share what a shared tool filed. Never a teammate, and never a record whose share anyone ever set
+ * or took back: an Undo share stays undone.
+ */
+export async function shareFromSharedTool(
+  supabase: SupabaseClient,
+  workspaceId: string,
+  entityIds: (string | null | undefined)[],
+): Promise<number> {
+  const ids = [...new Set(entityIds.filter((id): id is string => !!id))];
+  if (!ids.length) return 0;
+  const { getInternalEntityIds } = await import('./teamMembers.js');
+  const internal = await getInternalEntityIds(supabase, workspaceId).catch(() => new Set<string>());
+  const { data: decided } = await supabase.from('claims').select('entity_id')
+    .eq('workspace_id', workspaceId).eq('property', IS_SHARED).in('entity_id', ids);
+  const seen = new Set(((decided as { entity_id: string }[]) ?? []).map(r => r.entity_id));
+  let shared = 0;
+  for (const id of ids) {
+    if (internal.has(id) || seen.has(id)) continue;
+    await assertClaims(supabase, workspaceId, id, { values: { [IS_SHARED]: true }, source: 'shared_tool' });
+    shared++;
+  }
+  return shared;
+}
+
+/** The people and accounts a workspace's shared tools have filed, shared: the sweep for what came before. */
+export async function sweepSharedTools(supabase: SupabaseClient, workspaceId: string): Promise<number> {
+  const ids = new Set<string>();
+  const PAGE = 1000;
+  for (let from = 0; from < 50_000; from += PAGE) {
+    const { data, error } = await supabase.from('observations').select('entity_id, property')
+      .eq('workspace_id', workspaceId).in('source', [...SHARED_TOOL_SOURCES]).like('property', 'interaction.%')
+      .order('id', { ascending: true }).range(from, from + PAGE - 1);
+    if (error) throw new Error(`shared tool sweep failed: ${error.message}`);
+    for (const r of (data as { entity_id: string; property: string }[]) ?? []) {
+      if (r.property !== 'interaction.slack_dm' && r.entity_id) ids.add(r.entity_id);
+    }
+    if ((data ?? []).length < PAGE) break;
+  }
+  if (!ids.size) return 0;
+  // Their accounts too: a shared tool's person brings where they work.
+  const { data: people } = await supabase.from('contacts').select('company_id').eq('workspace_id', workspaceId).in('id', [...ids].slice(0, 1000));
+  for (const p of (people as { company_id: string | null }[]) ?? []) if (p.company_id) ids.add(p.company_id);
+  return shareFromSharedTool(supabase, workspaceId, [...ids]);
+}
+
+/**
+ * The entity ids the team reads as the company's: shared by hand, or by the rules (GET-1346: work
+ * contacts, and personal ones that turned out to be business). The SQL function shared_entity_ids
+ * answers; before that migration runs, the is_shared claims alone.
+ */
+export async function getSharedEntityIds(supabase: SupabaseClient, workspaceId: string): Promise<Set<string>> {
+  if (typeof (supabase as { rpc?: unknown }).rpc === 'function') {
+    const out = new Set<string>();
+    const PAGE = 1000;
+    let ok = true;
+    for (let from = 0; ; from += PAGE) {
+      const call = supabase.rpc('shared_entity_ids', { p_workspace: workspaceId }) as unknown as
+        PromiseLike<{ data: unknown; error: { message?: string } | null }> & { range?: (a: number, b: number) => PromiseLike<{ data: unknown; error: { message?: string } | null }> };
+      const paged = typeof call.range === 'function';
+      const { data, error } = await (paged ? call.range!(from, from + PAGE - 1) : call);
+      if (error) { ok = false; break; }
+      const rows = (Array.isArray(data) ? data : []) as { entity_id: string }[];
+      for (const r of rows) out.add(r.entity_id);
+      if (!paged || rows.length < PAGE) break;
+    }
+    if (ok) return out;
+  }
+  const { data, error } = await supabase.from('claims').select('entity_id, value')
+    .eq('workspace_id', workspaceId).eq('property', IS_SHARED).is('invalid_at', null);
+  if (error) throw new Error(`failed to load shared entities: ${error.message}`);
+  return new Set(((data as { entity_id: string; value: unknown }[]) ?? []).filter((r) => r.value === true).map((r) => r.entity_id));
+}
+
 /** The entity ids on this workspace currently flagged personal, plus the Network accounts: a
  *  company whose people are all marked is someone we know too (GET-1017). Used to exclude
  *  personal/network contacts and accounts from deal-risk, scoring, events and pipeline surfaces. */

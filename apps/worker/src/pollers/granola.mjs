@@ -11,7 +11,7 @@
 // (fetch note + maybe transcript), so we space notes ~500ms apart (~4 req/s) and cap
 // how many we process per connection per run. Anything left is picked up next tick.
 
-import { getSupabaseClient } from '@nous/core';
+import { getSupabaseClient } from '@useroothq/core';
 import { reprocessGranola } from '../webhooks/handlers/granola.mjs';
 import { decrypt } from '../utils/encryption.mjs';
 import { withoutLapsedTrials } from '../lib/trialGate.mjs';

@@ -3,8 +3,9 @@ import {
   getSupabaseClient, getInternalEntityIds, getPersonalEntityIds,
   PIPELINE_LADDER, ALL_PIPELINE_STAGES, STAGE_RANK, stageRank, isTerminalStage,
   STAGE_DRIVING_PROPERTIES, reconstructLadder, stageOccupancies, kaplanMeierMedian,
-} from '@nous/core';
+} from '@useroothq/core';
 import { buildPortfolio } from '../../lib/portfolio.mjs';
+import { requestBook, inBook } from '../../lib/visibility.mjs';
 
 export const pipelineIntelligenceV2Router = Router();
 
@@ -16,7 +17,8 @@ pipelineIntelligenceV2Router.get('/portfolio', async (req, res) => {
   try {
     const supabase = getSupabaseClient();
     const limit = req.query.limit ? parseInt(req.query.limit, 10) : undefined;
-    const out = await buildPortfolio(supabase, req.workspaceId, { limit });
+    const book = await requestBook(supabase, req.workspaceId, req);
+    const out = await buildPortfolio(supabase, req.workspaceId, { limit, book });
     return res.json(out);
   } catch (err) {
     console.error('[GET /v2/pipeline/portfolio]', err);
@@ -33,7 +35,7 @@ pipelineIntelligenceV2Router.get('/portfolio', async (req, res) => {
 // Personal/team contacts are excluded (not deals). This is the "what converts and
 // how long it takes" view — the input to predicting a live account's trajectory.
 //
-// The ladder is PIPELINE_LADDER from @nous/core (packages/core/src/pipeline.ts). The
+// The ladder is PIPELINE_LADDER from @useroothq/core (packages/core/src/pipeline.ts). The
 // local six-stage copy this used to keep was missing the back half of the funnel, so
 // everything at proposal/negotiation fell straight out of the distribution.
 
@@ -67,6 +69,7 @@ pipelineIntelligenceV2Router.get('/intelligence', async (req, res) => {
     //
     // Filtered to the stage-driving properties so this stays a slice of the activity log
     // rather than all of it.
+    const book = await requestBook(supabase, ws, req);
     const acts = [];
     for (let from = 0; ; from += 1000) {
       const { data, error } = await supabase.from('observations')
@@ -77,7 +80,7 @@ pipelineIntelligenceV2Router.get('/intelligence', async (req, res) => {
         .range(from, from + 999);
       if (error) throw error;
       if (!data?.length) break;
-      acts.push(...data);
+      acts.push(...data.filter(r => inBook(book, r.entity_id)));
       if (data.length < 1000) break;
     }
     const obs = acts;

@@ -19,7 +19,7 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createMessage, registerUsageSink, usageRowsFor, computeCost } from '@nous/core';
+import { createMessage, registerUsageSink, usageRowsFor, computeCost } from '@useroothq/core';
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const SCAN = ['apps/api/src', 'apps/api/scripts', 'apps/worker/src', 'apps/worker/scripts', 'packages/core/src'];
@@ -66,7 +66,8 @@ function declaresMeter(obj) {
     if (c === "'" || c === '"' || c === '`') { quote = c; continue; }
     if ('{[('.includes(c)) depth++;
     else if ('}])'.includes(c)) depth--;
-    else if (depth === 1 && /[{,\s]/.test(obj[i - 1] ?? '') && /^meter\s*:/.test(obj.slice(i))) return true;
+    // `meter: …`, or the shorthand `meter` for a variable already holding one.
+    else if (depth === 1 && /[{,\s]/.test(obj[i - 1] ?? '') && /^meter\s*(:|,|\})/.test(obj.slice(i))) return true;
   }
   return false;
 }
@@ -84,6 +85,8 @@ function callSites() {
         const line = src.slice(0, m.index).split('\n').length;
         const lineText = src.split('\n')[line - 1].trim();
         if (lineText.startsWith('//') || lineText.startsWith('*')) continue;
+        // A function NAMED createMessage (an eval's stand-in door) is a definition, not a call.
+        if (/\bfunction\s+$/.test(src.slice(Math.max(0, m.index - 20), m.index))) continue;
         const obj = objectAt(src, m.index + m[0].length - 1);
         out.push({ at: `${rel}:${line}`, meters: !!obj && declaresMeter(obj) });
       }
@@ -105,6 +108,9 @@ test('the scan reads meter only at the top level of the call', () => {
   assert.equal(declaresMeter("{ feature: 'x', opts: { meter: false } }"), false);
   assert.equal(declaresMeter("{ feature: 'meter: false' }"), false);
   assert.equal(declaresMeter("{ feature: 'x', parameter: 1 }"), false);
+  assert.equal(declaresMeter("{ meter, feature: 'x' }"), true);
+  assert.equal(declaresMeter("{ feature: 'x', meter }"), true);
+  assert.equal(declaresMeter("{ feature: 'x', meterage: 1 }"), false);
 });
 
 // ── The door itself ──────────────────────────────────────────────────────────────

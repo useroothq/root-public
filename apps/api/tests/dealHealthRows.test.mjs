@@ -1,4 +1,4 @@
-// The deal list carries the stored Nous deal health (2026_10_02_deal_health_rows.sql) without
+// The deal list carries the stored Root deal health (2026_10_02_deal_health_rows.sql) without
 // computing it: an open deal hands back its row's score, reason and stamp; a closed deal hands back
 // nothing (its last score describes a deal that is gone); and a database without the columns yet
 // reads exactly as before, with no error.

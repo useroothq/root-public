@@ -20,7 +20,7 @@ const REP = '33333333-3333-4333-8333-333333333333';
 
 /** In-memory tables with just the builder calls the middleware and revokeMemberKeys make. */
 function tables(init) {
-  const db = { api_keys: [], workspace_members: [], oauth_tokens: [], ...init };
+  const db = { api_keys: [], workspace_members: [], oauth_tokens: [], workspaces: [{ id: WS, open_account_visibility: true }], ...init };
   return {
     db,
     from(table) {

@@ -2,7 +2,7 @@
 // the latest closed deal its owner can see, and a job on several triggers tests on the newest event
 // of any of them.
 //
-// Run: pnpm --filter @nous/core build && node --test packages/core/test/automationTestTrigger.test.mjs
+// Run: pnpm --filter @useroothq/core build && node --test packages/core/test/automationTestTrigger.test.mjs
 
 import test from 'node:test';
 import assert from 'node:assert/strict';

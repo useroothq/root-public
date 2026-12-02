@@ -2,7 +2,7 @@
 // Priority: Apollo BYOK (if enabled) → Prospeo BYOK → built-in Prospeo key.
 // scoreICP runs after every successful enrichment.
 
-import { listNotes, recordEnrichmentObservations, recordObservation, isMemberUrnLinkedInUrl, upsertIdentifier, companyDomainFromEmail } from '@nous/core';
+import { listNotes, systemReadContext, recordEnrichmentObservations, recordObservation, isMemberUrnLinkedInUrl, upsertIdentifier, companyDomainFromEmail } from '@useroothq/core';
 import { logActivity } from './activity.mjs';
 import { upsertCompany } from './resolveContact.mjs';
 import { decrypt } from './encryption.mjs';
@@ -63,7 +63,7 @@ export async function scoreICP(supabase, workspaceId, contact) {
   const memories = await listNotes(supabase, workspaceId, {
     categories: ['ICP', 'Market', 'Company', 'Product'],
     limit: 60,
-  });
+  }, systemReadContext(workspaceId));
 
   const profile = profileLines.join('\n');
   const prompt = memories.length

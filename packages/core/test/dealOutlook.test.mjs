@@ -4,7 +4,7 @@
 // number must never change it), and P(won within N) is P(win) x the timing half, with a stage
 // that has no closed-deal timing reported as unknown rather than zero.
 //
-// Run: pnpm --filter @nous/core build && node --test packages/core/test/dealOutlook.test.mjs
+// Run: pnpm --filter @useroothq/core build && node --test packages/core/test/dealOutlook.test.mjs
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

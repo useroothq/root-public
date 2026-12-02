@@ -4,18 +4,18 @@ services:
     build:
       context: .
       dockerfile: apps/api/Dockerfile
-    image: nous-api:local
+    image: root-api:local
     restart: unless-stopped
     env_file:
-      - ./nous.env
+      - ./root.env
     environment:
       NODE_ENV: production
       # The sandbox executor drives the host Docker daemon (mounted socket below)
       # to run a runtime:sandbox skill in a sibling container off this image.
-      NOUS_SANDBOX_IMAGE: nous-sandbox:local
+      ROOT_SANDBOX_IMAGE: root-sandbox:local
       # The worker over the internal network, for synchronous internal calls (the account
       # summary refresh). Not WORKER_URL: that one names the PUBLIC inbound webhook host.
-      NOUS_WORKER_URL: http://worker:3001
+      ROOT_WORKER_URL: http://worker:3001
     volumes:
       # Root-equivalent on the host — acceptable for this single-tenant instance,
       # a hardening item (worker + rootless runtime) before this goes multi-tenant.
@@ -29,23 +29,23 @@ services:
 
   # ── Hosted MCP server (Streamable HTTP, multi-tenant) ─────────────────────────
   # Lets cloud clients that cannot run a local process (n8n cloud, etc.) connect
-  # to Nous over HTTPS. Each request authenticates with its own workspace API key
+  # to Root over HTTPS. Each request authenticates with its own workspace API key
   # (Authorization: Bearer pk_...), forwarded to the API over the internal network.
   mcp:
     build:
       context: .
       dockerfile: apps/mcp/Dockerfile
-    image: nous-mcp:local
+    image: root-mcp:local
     restart: unless-stopped
     env_file:
-      - ./nous.env
+      - ./root.env
     environment:
       NODE_ENV: production
       PORT: 3002
-      NOUS_API_URL: http://api:3000
-      # The app links the MCP server prints (whoami, setup hints). Unset, they point at Nous
+      ROOT_API_URL: http://api:3000
+      # The app links the MCP server prints (whoami, setup hints). Unset, they point at Root
       # Cloud. Built from APP_DOMAIN, like the frontend's own address.
-      NOUS_APP_URL: https://${APP_DOMAIN}
+      ROOT_APP_URL: https://${APP_DOMAIN}
     depends_on:
       - api
     healthcheck:
@@ -60,17 +60,17 @@ services:
     build:
       context: .
       dockerfile: apps/worker/Dockerfile
-    image: nous-worker:local
+    image: root-worker:local
     restart: unless-stopped
     env_file:
-      - ./nous.env
+      - ./root.env
     environment:
       NODE_ENV: production
       # The API over the internal network, for the worker's /internal/* calls (the automation
       # steps, the nightly ledger rebuild, detector drafts, vault sync). Not API_URL: that one
       # is the PUBLIC address, which inside this container can resolve to the worker itself
       # (api.localhost) and which Caddy does not route /internal/* for.
-      NOUS_API_INTERNAL_URL: http://api:3000
+      ROOT_API_INTERNAL_URL: http://api:3000
     depends_on:
       - api
     healthcheck:
@@ -88,7 +88,7 @@ services:
       args:
         # Auth (GET-577): self-host signs in with Supabase Auth and needs only the two
         # VITE_SUPABASE_* values below. Leave VITE_CLERK_PUBLISHABLE_KEY empty unless
-        # you run Clerk (Nous Cloud); with it empty the build picks Supabase.
+        # you run Clerk (Root Cloud); with it empty the build picks Supabase.
         VITE_AUTH_PROVIDER: ${VITE_AUTH_PROVIDER:-}
         VITE_CLERK_PUBLISHABLE_KEY: ${VITE_CLERK_PUBLISHABLE_KEY:-}
         VITE_SUPABASE_URL: ${VITE_SUPABASE_URL}
@@ -103,10 +103,10 @@ services:
         VITE_DOCS_URL: ${VITE_DOCS_URL:-}
         # Google favicons + Gravatar photos (third-party requests). On unless set to false.
         VITE_EXTERNAL_IMAGES: ${VITE_EXTERNAL_IMAGES:-true}
-        # The hosted MCP URL the app shows in its Connect agent dialogs. Empty means Nous
-        # Cloud's (https://mcp.opennous.cloud/mcp); the bundled self-host stack sets its own.
+        # The hosted MCP URL the app shows in its Connect agent dialogs. Empty means Root
+        # Cloud's (https://mcp.useroothq.com/mcp); the bundled self-host stack sets its own.
         VITE_MCP_URL: ${VITE_MCP_URL:-}
-    image: nous-frontend:local
+    image: root-frontend:local
     restart: unless-stopped
     depends_on:
       - api
@@ -121,7 +121,7 @@ services:
   caddy:
     image: caddy:2-alpine
     restart: unless-stopped
-    # Host ports default to 80/443. Set HTTP_PORT / HTTPS_PORT in nous.env when those are
+    # Host ports default to 80/443. Set HTTP_PORT / HTTPS_PORT in root.env when those are
     # taken, but the app builds its links as https://$APP_DOMAIN (no port), so a non-443
     # HTTPS port needs something in front (or a port-forward) that serves it on 443.
     ports:
@@ -136,6 +136,10 @@ services:
       APP_DOMAIN: ${APP_DOMAIN}
       API_DOMAIN: ${API_DOMAIN}
       MCP_DOMAIN: ${MCP_DOMAIN}
+      APP_DOMAIN_ALIASES: ${APP_DOMAIN_ALIASES:-}
+      APP_REDIRECT_DOMAINS: ${APP_REDIRECT_DOMAINS:-}
+      API_DOMAIN_ALIASES: ${API_DOMAIN_ALIASES:-}
+      MCP_DOMAIN_ALIASES: ${MCP_DOMAIN_ALIASES:-}
     depends_on:
       - frontend
       - api

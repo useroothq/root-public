@@ -1,6 +1,9 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { CallScore, CallType, DimensionScore } from '../services/callScoring.js';
 import type { CallRecording } from '../services/callPage.js';
+import { isGradedCallType } from '../services/callScoring.js';
+import { NO_CONTENT_VIEWER, type ReadContext } from '../policy/readContext.js';
+import { loadSharedMeetingOwners } from '../privacy/messagePrivacy.mjs';
 
 // Coaching v2 (GET-83): the scorecard store. One row per call. Written by the worker's scorer,
 // read by the Coaching page (trends/radar) and — via get_account/get_context (GET-84) — the
@@ -134,11 +137,31 @@ export async function linkScorecardDocument(
     .eq('meeting_id', meetingId);
 }
 
-/** The most recent scorecard for an account — what the after-call skill / account view reads. */
+/**
+ * May this reader see a call's scorecard (G15)? Its summary, notes and moments are drawn from the
+ * call's own words, so it follows the call: a sales call (a graded type) the reader was on, as the
+ * rep who ran it or a teammate in the room. The system (no context) reads every one; a workspace key
+ * and a team read none. Pure.
+ */
+export function scorecardReadable(row: { call_type?: string | null; rep_user_id?: string | null; team_user_ids?: string[] | null }, ctx?: ReadContext, sharedReps: Set<string> = new Set()): boolean {
+  if (!isGradedCallType(row.call_type ?? 'sales')) return false;
+  if (!ctx) return true;
+  const viewer = ctx.viewerUserId;
+  const shared = !!row.rep_user_id && sharedReps.has(row.rep_user_id);
+  if (ctx.teamOnly) return shared;
+  if (!viewer) return ctx.viewerScope === 'admin';
+  if (viewer === NO_CONTENT_VIEWER) return false;
+  // A rep who turned Share meetings on opened their sales calls to everyone (GET-1390).
+  return row.rep_user_id === viewer || (row.team_user_ids ?? []).includes(viewer) || shared;
+}
+
+/** The most recent scorecard for an account that this reader may see — what the after-call skill /
+ *  account view reads. No context reads as the system. */
 export async function getLatestScorecard(
   supabase: SupabaseClient,
   workspaceId: string,
   entityId: string,
+  ctx?: ReadContext,
 ): Promise<Record<string, unknown> | null> {
   const { data } = await supabase
     .from('call_scorecards')
@@ -146,9 +169,10 @@ export async function getLatestScorecard(
     .eq('workspace_id', workspaceId)
     .eq('entity_id', entityId)
     .order('occurred_at', { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  return data ?? null;
+    .limit(20);
+  const rows = (data ?? []) as Record<string, unknown>[];
+  const sharedReps = ctx && rows.length ? await loadSharedMeetingOwners(supabase, workspaceId) as Set<string> : new Set<string>();
+  return rows.find(r => scorecardReadable(r as Parameters<typeof scorecardReadable>[0], ctx, sharedReps)) ?? null;
 }
 
 /** A rep's scorecards over a window — the raw material for the trend + radar. */

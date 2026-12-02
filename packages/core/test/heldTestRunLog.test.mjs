@@ -1,7 +1,7 @@
 // GET-879: a held Test of a clock job (Run now through startTestRun) keeps every held send in its
 // step log, even when the step-by-step progress writes land after the run's final write.
 //
-// Run: pnpm --filter @nous/core build && node --test packages/core/test/heldTestRunLog.test.mjs
+// Run: pnpm --filter @useroothq/core build && node --test packages/core/test/heldTestRunLog.test.mjs
 
 import test from 'node:test';
 import assert from 'node:assert/strict';

@@ -29,8 +29,8 @@ export function uniquePaths(paths: (string | null | undefined)[]): string[] {
   return [...new Set(paths.filter((p): p is string => !!p))];
 }
 
-export const accountPath = (companyId: string) => `/accounts/${companyId}`;
-export const dealPath = (companyId: string, dealId: string) => `/accounts/${companyId}/deals/${dealId}`;
+export const accountPath = (companyId: string) => `/companies/${companyId}`;
+export const dealPath = (companyId: string, dealId: string) => `/deals/${dealId === "account" ? companyId : dealId}`;
 
 /** The list in a location state, when it is one. */
 export function readRecordNav(state: unknown): RecordNavList | null {

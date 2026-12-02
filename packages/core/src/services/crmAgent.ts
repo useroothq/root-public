@@ -1,9 +1,9 @@
 // The CRM agent: which deal was this activity about?
 //
-// Deals are born in the CRM; progress is handled by Nous. When a call, email or message
-// Nous ingested itself lands on an account, the account may have several open deals, and
+// Deals are born in the CRM; progress is handled by Root. When a call, email or message
+// Root ingested itself lands on an account, the account may have several open deals, and
 // the CRM will want to know which one the activity belongs to. HubSpot cannot answer that
-// (it was not on the call). Nous was. So: rank the open deals on what the activity shows,
+// (it was not on the call). Root was. So: rank the open deals on what the activity shows,
 // PROPOSE when there is one candidate, ASK when there are several, and stay silent when
 // there is nothing to file against. A human answers; the answer is written to the CRM and
 // read back as truth. Nothing here ever writes to a CRM on its own.
@@ -463,7 +463,7 @@ export async function listCrmAgentQueue(
  * a new decision maker who joined the call is on the deal without a second question.
  *
  * Does NOT write to the CRM: that is the push path's job, gated separately, and off today.
- * The answer is the ground truth Nous holds until the CRM has it.
+ * The answer is the ground truth Root holds until the CRM has it.
  */
 export async function answerCrmAgentDecision(
   supabase: SupabaseClient,

@@ -8,7 +8,7 @@
 // Invite and remove go through lib/teamMembership.mjs — the same code Settings → Team runs.
 
 import { Router } from 'express';
-import { getSupabaseClient } from '@nous/core';
+import { getSupabaseClient } from '@useroothq/core';
 import { listWorkspaceMembers } from './workspaceStatus.mjs';
 import { resolveRequestTeam } from '../../lib/access.mjs';
 import { auditLog } from '../../lib/audit.mjs';
@@ -120,7 +120,7 @@ membersV2Router.delete('/:id', allowQueryParams([]), requireAdminKey, async (req
       }
     }
 
-    await removeTeamMember(supabase, team.id, userId);
+    await removeTeamMember(supabase, team.id, userId, { actor: { user_id: req.memberUserId ?? null, ip: req.ip ?? null } });
     auditLog({
       actor_user_id: req.memberUserId ?? null,
       action: 'member.removed',

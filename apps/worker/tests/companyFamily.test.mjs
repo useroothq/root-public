@@ -11,7 +11,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { sameCompanyFamily, mostSpecificInFamily } from '@nous/core';
+import { sameCompanyFamily, mostSpecificInFamily } from '@useroothq/core';
 
 // Brindlecrest Group, two of its subsidiaries, and an unrelated company.
 const GROUP = 'brindlecrest-group', NORTH = 'brindlecrest-north', SOUTH = 'brindlecrest-south', FALLOWMERE_SW = 'fallowmere-sw';

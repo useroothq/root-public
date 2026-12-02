@@ -14,6 +14,7 @@ import { useCrm } from "@/hooks/useCrm";
 import { when } from "@/lib/format";
 import { toolLogo } from "@/lib/toolLogo";
 import { ListTile } from "@/components/ui/list";
+import { useT } from "@/i18n";
 
 const apiUrl = import.meta.env.VITE_API_URL ?? "";
 const STALE_MS = 24 * 3_600_000;
@@ -26,27 +27,29 @@ export function Banner({ tone, children, action, onDismiss, lead }: {
   /** A leading mark, e.g. the CRM's logo in the palette's 24px tile (GET-658, round 2). */
   lead?: React.ReactNode;
 }) {
+  const t = useT();
   return (
     <div
       role={tone === "risk" ? "alert" : "status"}
       className={cn(
-        // The tint carries the tone; no dot on top of it (polish pass, GET-657).
-        "flex items-center gap-2.5 border-b px-4 py-2 text-[13px]",
-        tone === "risk" ? "border-risk/20 bg-risk/[0.06]" : tone === "warning" ? "border-warning-dot/25 bg-warning-dot/[0.08]" : "border-hairline bg-hover",
+        // Quiet strip (GET-1630): no coloured band. A small dot carries the tone, the text stays in
+        // body ink; only a real failure (risk) keeps a faint wash so it cannot be missed.
+        "flex h-10 items-center gap-2.5 border-b border-hairline px-4 text-[12.5px]",
+        tone === "risk" && "bg-risk/[0.05]",
       )}
     >
-      {lead}
-      <span className="min-w-0 flex-1 leading-snug text-foreground">{children}</span>
+      {lead ?? (tone !== "neutral" && <span aria-hidden className={cn("h-1.5 w-1.5 flex-shrink-0 rounded-full", tone === "risk" ? "bg-risk" : "bg-warning-dot")} />)}
+      <span className="min-w-0 flex-1 leading-snug text-ink-2">{children}</span>
       {action && (
         <button
           onClick={action.onClick}
-          className="h-7 flex-shrink-0 rounded-lg border border-border/70 bg-card px-2.5 text-[12.5px] text-foreground transition-colors duration-fast hover:bg-hover"
+          className="h-7 flex-shrink-0 rounded-md px-2.5 text-[12.5px] font-medium text-foreground transition-colors duration-fast hover:bg-hover"
         >
           {action.label}
         </button>
       )}
       {onDismiss && (
-        <button onClick={onDismiss} aria-label="Dismiss" className="flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-md text-muted-foreground/60 transition-colors duration-fast hover:bg-black/[0.05] hover:text-foreground">
+        <button onClick={onDismiss} aria-label={t("shell.dismiss")} className="flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-md text-muted-foreground/60 transition-colors duration-fast hover:bg-black/[0.05] hover:text-foreground">
           <X className="h-3.5 w-3.5" />
         </button>
       )}
@@ -54,10 +57,11 @@ export function Banner({ tone, children, action, onDismiss, lead }: {
   );
 }
 
-const DISMISS_KEY = "nous.banner.stale.dismissed";
+const DISMISS_KEY = "root.banner.stale.dismissed";
 
 export function SystemBanner() {
   const navigate = useNavigate();
+  const t = useT();
   const { userData, session } = useAuth();
   const ws = (userData as { workspace?: { id?: string } } | null)?.workspace?.id ?? "";
   const crm = useCrm();
@@ -87,8 +91,8 @@ export function SystemBanner() {
 
   if (!crm.connected) {
     return (
-      <Banner tone="risk" lead={lead} action={{ label: `Reconnect ${crm.label}`, onClick: toSources }}>
-        {crm.label} is disconnected. Nothing new is syncing until it's reconnected.
+      <Banner tone="risk" lead={lead} action={{ label: t("shell.banner.reconnect", { crm: crm.label }), onClick: toSources }}>
+        {t("shell.banner.disconnected", { crm: crm.label })}
       </Banner>
     );
   }
@@ -99,10 +103,10 @@ export function SystemBanner() {
       <Banner
         tone="warning"
         lead={lead}
-        action={{ label: "Check connection", onClick: toSources }}
+        action={{ label: t("shell.banner.checkConnection"), onClick: toSources }}
         onDismiss={() => { setHidden(true); try { sessionStorage.setItem(DISMISS_KEY, "1"); } catch { /* ignore */ } }}
       >
-        {crm.label} last synced {when(last)}. Records may be out of date.
+        {t("shell.banner.stale", { crm: crm.label, when: when(last) })}
       </Banner>
     );
   }

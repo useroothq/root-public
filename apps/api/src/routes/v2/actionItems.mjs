@@ -1,6 +1,7 @@
+import { requestBook, inBook } from '../../lib/visibility.mjs';
 import { Router } from 'express';
 import { getSupabaseClient, isoDateIn, shiftIsoDate, getWorkspaceTimezone, filterDerivedForViewer, derivedViewerForContext, readContextFromReq,
-  parseTaskId, taskIdOf, readTaskClaims, applyBulkStatus, TASK_STATUSES, hubspotTaskIdOf, syncTaskStatusToHubspot } from '@nous/core';
+  parseTaskId, taskIdOf, readTaskClaims, applyBulkStatus, TASK_STATUSES, hubspotTaskIdOf, syncTaskStatusToHubspot } from '@useroothq/core';
 
 // GET /v2/action-items — the agent's read path for commitments extracted from
 // meetings/emails. Action items live as `action_item.*` state claims on the
@@ -66,7 +67,9 @@ actionItemsV2Router.get('/', async (req, res) => {
     const { data: rows, error } = await q;
     if (error) throw error;
     // An action item read out of a private message is the team's; its quote follows the message (GET-985).
-    const visibleRows = await filterDerivedForViewer(supabase, workspaceId, rows || [],
+    const book = await requestBook(supabase, workspaceId, req);
+    const visibleRows = await filterDerivedForViewer(supabase, workspaceId,
+      (rows || []).filter(r => inBook(book, r.entity_id)),
       await derivedViewerForContext(supabase, readContextFromReq(req)));
 
     const now = Date.now();
@@ -162,7 +165,7 @@ actionItemsV2Router.post('/status', async (req, res) => {
       // stripped, and writing it back would erase the owner's quote for good (GET-985).
       claimRows: rows,
       reason: typeof reason === 'string' ? reason : null,
-      // A task Nous created in HubSpot follows its close there, as from the Tasks page. Never fatal.
+      // A task Root created in HubSpot follows its close there, as from the Tasks page. Never fatal.
       onWritten: async ({ entityId, property, prev }) => {
         if ((prev.status ?? 'open') === status) return;
         const hubspotTaskId = await hubspotTaskIdOf(supabase, workspaceId, entityId, property, prev);

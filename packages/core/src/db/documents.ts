@@ -10,6 +10,7 @@
 // the API, the agent tools, the backfill and the tree all call it rather than re-deriving.
 
 import { createHash } from 'node:crypto';
+import { isMemberUrnLinkedInUrl } from '../utils/identity.js';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { embedBatch, embed } from '../embed.js';
 import { citeKey } from '../evidenceDetail.js';
@@ -55,6 +56,7 @@ export interface DocumentSourceInput {
 }
 
 export interface DocumentSummary {
+  written_by?: string | null;
   id: string;
   kind: DocumentKind;
   series: string | null;
@@ -70,6 +72,7 @@ export interface DocumentSummary {
   word_count: number;
   created_at: string;
   updated_at: string;
+  author_user_id: string | null;
 }
 
 export interface DocumentRow extends DocumentSummary {
@@ -78,7 +81,6 @@ export interface DocumentRow extends DocumentSummary {
   body_md: string;
   content_hash: string | null;
   generated_from: string[];
-  author_user_id: string | null;
   thread_id: string | null;
   written_by: string;
   supersedes_id: string | null;
@@ -86,8 +88,8 @@ export interface DocumentRow extends DocumentSummary {
   deleted_at: string | null;
 }
 
-const SUMMARY_COLS = 'id, kind, series, cadence, title, headline, subject_entity_id, period_start, period_end, skill, version, status, word_count, created_at, updated_at';
-const ROW_COLS = `${SUMMARY_COLS}, workspace_id, sections, body_md, content_hash, generated_from, author_user_id, thread_id, written_by, supersedes_id, legacy_claim_id, deleted_at`;
+const SUMMARY_COLS = 'id, kind, series, cadence, title, headline, subject_entity_id, period_start, period_end, skill, version, status, word_count, created_at, updated_at, author_user_id, written_by';
+const ROW_COLS = `${SUMMARY_COLS}, workspace_id, sections, body_md, content_hash, generated_from, thread_id, written_by, supersedes_id, legacy_claim_id, deleted_at`;
 
 // ── Refs ─────────────────────────────────────────────────────────────────────
 //
@@ -95,10 +97,10 @@ const ROW_COLS = `${SUMMARY_COLS}, workspace_id, sections, body_md, content_hash
 // opens it at the section that said so. The ref is the only identity a citation carries, so
 // it is built and parsed here and nowhere else.
 
-const DOC_REF_RE = /^nous:\/\/doc\/([0-9a-f-]{36})(?:#s(\d+))?$/i;
+const DOC_REF_RE = /^root:\/\/doc\/([0-9a-f-]{36})(?:#s(\d+))?$/i;
 
 export function documentRef(documentId: string, sectionIndex?: number | null): string {
-  return sectionIndex == null ? `nous://doc/${documentId}` : `nous://doc/${documentId}#s${sectionIndex}`;
+  return sectionIndex == null ? `root://doc/${documentId}` : `root://doc/${documentId}#s${sectionIndex}`;
 }
 
 export function parseDocumentRef(ref: string | null | undefined): { documentId: string; sectionIndex: number | null } | null {
@@ -106,7 +108,7 @@ export function parseDocumentRef(ref: string | null | undefined): { documentId: 
   return m ? { documentId: m[1].toLowerCase(), sectionIndex: m[2] != null ? Number(m[2]) : null } : null;
 }
 
-const ACCOUNT_REF_RE = /^nous:\/\/account\/([0-9a-f-]{36})$/i;
+const ACCOUNT_REF_RE = /^root:\/\/account\/([0-9a-f-]{36})$/i;
 function accountIdFromRef(ref: string): string | null {
   const m = ACCOUNT_REF_RE.exec(ref.trim());
   return m ? m[1].toLowerCase() : null;
@@ -386,6 +388,106 @@ export interface WriteDocumentInput {
   brainPath?: string | null;
   /** Default true: a new brief on the same account replaces the live one. */
   supersede?: boolean;
+  /**
+   * A page kept current (GET-1383): the stable key of one page, like "objection-playbook". The next
+   * write with the same key rewrites THAT page in place (same id, version + 1) and keeps the text it
+   * replaces as an earlier version, instead of filing a new page per run. With `series` too, the page
+   * is found by its series and title instead (a report that stays in its series, e.g. Win/loss).
+   */
+  pageKey?: string | null;
+}
+
+// ── Pages kept current (GET-1383) ─────────────────────────────────────────────
+//
+// Most writes are a new page: September's pipeline review is not August's. A few pages are one page
+// a team keeps reading while it changes: the Objection playbook, rewritten each month. Those carry a
+// key; their series is `page:<key>`. The page keeps its id (links, bookmarks and the Artifacts list
+// stay on it) and each rewrite moves the old text into an archived row, so versions read the same as
+// any other document's (supersedes_id, newest first).
+
+const PAGE_KEY_RE = /^[a-z0-9][a-z0-9:_-]{0,79}$/;
+/** The key, cleaned: lower case, dashes for spaces. Null when nothing usable is left. Pure. */
+export function pageKeyOf(key: string | null | undefined): string | null {
+  const k = String(key ?? '').trim().toLowerCase().replace(/[^a-z0-9:_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80);
+  return PAGE_KEY_RE.test(k) ? k : null;
+}
+/** The series a kept page files under. Pure. */
+export const livingSeries = (key: string) => `page:${key}`;
+
+/** The live page with this key, or null. */
+export async function findLivingPage(supabase: SupabaseClient, workspaceId: string, key: string): Promise<DocumentRow | null> {
+  const k = pageKeyOf(key);
+  if (!k) return null;
+  const { data } = await supabase.from('documents').select(ROW_COLS)
+    .eq('workspace_id', workspaceId).eq('series', livingSeries(k)).eq('status', 'live')
+    .order('created_at', { ascending: false }).limit(1);
+  return ((data ?? [])[0] as unknown as DocumentRow) ?? null;
+}
+
+/**
+ * The live page a kept-current write replaces. By its key; or, when the write names its own series (a
+ * report that belongs to "Win/loss"), by that series and the page's title, so it stays in its series.
+ */
+async function livingPageFor(supabase: SupabaseClient, workspaceId: string, key: string, input: WriteDocumentInput): Promise<DocumentRow | null> {
+  if (!input.series) return findLivingPage(supabase, workspaceId, key);
+  const { data } = await supabase.from('documents').select(ROW_COLS)
+    .eq('workspace_id', workspaceId).eq('series', input.series).eq('title', String(input.title).trim().slice(0, 300)).eq('status', 'live')
+    .order('created_at', { ascending: false }).limit(1);
+  return ((data ?? [])[0] as unknown as DocumentRow) ?? null;
+}
+
+async function keepPageCurrent(supabase: SupabaseClient, workspaceId: string, key: string, input: WriteDocumentInput): Promise<DocumentRow> {
+  const series = input.series ?? livingSeries(key);
+  const live = await livingPageFor(supabase, workspaceId, key, input);
+  // The first write is an ordinary new page, filed under the key.
+  if (!live) return writeDocument(supabase, workspaceId, { ...input, pageKey: null, series, supersede: false });
+
+  const sections = normalizeSectionCites((input.sections ?? [])
+    .filter(s => s && (String(s.label ?? '').trim() || String(s.body ?? '').trim()))
+    .map(s => (String(s.label ?? '').trim() ? s : { ...s, label: 'Summary' })));
+  const bodyMd = renderDocumentMarkdown({ headline: input.headline, sections });
+  const hash = createHash('sha256').update(bodyMd).digest('hex');
+  const title = String(input.title ?? live.title).trim().slice(0, 300) || live.title;
+  // Nothing changed: no new version.
+  if (hash === live.content_hash && title === live.title) return live;
+
+  const now = input.createdAt ?? new Date().toISOString();
+  // 1. The text being replaced becomes an archived version, with its evidence and passages.
+  const { data: archived, error: aerr } = await supabase.from('documents').insert({
+    workspace_id: workspaceId, kind: live.kind, series, cadence: live.cadence, title: live.title, headline: live.headline,
+    sections: live.sections, body_md: live.body_md, word_count: live.word_count, content_hash: live.content_hash,
+    subject_entity_id: live.subject_entity_id, period_start: live.period_start, period_end: live.period_end,
+    generated_from: live.generated_from ?? [], author_user_id: (live as any).author_user_id ?? null, skill: live.skill,
+    thread_id: (live as any).thread_id ?? null, written_by: (live as any).written_by ?? 'automation',
+    status: 'superseded', supersedes_id: live.supersedes_id ?? null, version: live.version,
+    created_at: live.created_at, updated_at: now,
+  }).select('id').single();
+  if (aerr) throw aerr;
+  const archiveId = (archived as any).id as string;
+  await Promise.all([
+    supabase.from('document_sources').update({ document_id: archiveId }).eq('document_id', live.id),
+    supabase.from('document_chunks').update({ document_id: archiveId }).eq('document_id', live.id),
+    supabase.from('document_links').update({ document_id: archiveId }).eq('document_id', live.id),
+  ]);
+
+  // 2. The page itself takes the new text: same id, the next version.
+  const { data: doc, error } = await supabase.from('documents').update({
+    title, headline: input.headline ? String(input.headline).trim() : null, sections, body_md: bodyMd,
+    word_count: wordCount(bodyMd), content_hash: hash,
+    period_start: input.periodStart ?? null, period_end: input.periodEnd ?? null,
+    cadence: documentCadence(live.kind, input.periodStart, input.periodEnd),
+    generated_from: (input.generatedFrom ?? []).map(String).filter(Boolean).slice(0, 8),
+    written_by: input.writtenBy ?? (live as any).written_by ?? 'automation',
+    version: live.version + 1, supersedes_id: archiveId, created_at: now, updated_at: now,
+  }).eq('id', live.id).eq('workspace_id', workspaceId).select(ROW_COLS).single();
+  if (error) throw error;
+  const row = (doc ?? { ...live, sections, version: live.version + 1, supersedes_id: archiveId }) as unknown as DocumentRow;
+  await Promise.all([
+    writeSources(supabase, workspaceId, row, input.sources ?? []).catch(e => console.error('[documents] sources', e?.message ?? e)),
+    writeLinks(supabase, workspaceId, row, input, archiveId).catch(e => console.error('[documents] links', e?.message ?? e)),
+    writeChunks(supabase, workspaceId, row).catch(e => console.error('[documents] chunks', e?.message ?? e)),
+  ]);
+  return row;
 }
 
 /**
@@ -440,6 +542,9 @@ async function findSuperseded(
 
 export async function writeDocument(supabase: SupabaseClient, workspaceId: string, input: WriteDocumentInput): Promise<DocumentRow> {
   if (!DOCUMENT_KINDS.includes(input.kind)) throw new Error(`unknown document kind: ${input.kind}`);
+  // A page kept current (GET-1383): rewritten in place under its key.
+  const pageKey = pageKeyOf(input.pageKey);
+  if (pageKey) return keepPageCurrent(supabase, workspaceId, pageKey, input);
   // A section with text and no heading is kept under "Summary": an answer written as one plain
   // paragraph used to be dropped here, and the steps after it read nothing (GET-788).
   const sections = normalizeSectionCites((input.sections ?? [])
@@ -528,7 +633,7 @@ async function writeSources(supabase: SupabaseClient, workspaceId: string, doc: 
       ordinal: rows.length,
       cite_key: key,
       ref,
-      system: String(s.system ?? 'Nous').slice(0, 60),
+      system: String(s.system ?? 'Root').slice(0, 60),
       detail: s.detail ? String(s.detail).slice(0, 300) : null,
       occurred_at: s.when && Number.isFinite(Date.parse(s.when)) ? new Date(s.when).toISOString() : null,
       quote: s.quote ? String(s.quote).slice(0, 1200) : null,
@@ -665,7 +770,7 @@ export async function companyDomains(supabase: SupabaseClient, workspaceId: stri
   return out;
 }
 
-export interface EntityLabel { id: string; type: 'person' | 'company' | 'deal' | 'workspace'; name: string | null; domain: string | null; email: string | null; title: string | null; photo_url: string | null }
+export interface EntityLabel { id: string; type: 'person' | 'company' | 'deal' | 'workspace'; name: string | null; domain: string | null; email: string | null; title: string | null; photo_url: string | null; linkedin: string | null }
 
 /** Names for a set of entities in two queries. A document headed by an id is one nobody opens. */
 export async function labelEntities(supabase: SupabaseClient, workspaceId: string, ids: string[]): Promise<Map<string, EntityLabel>> {
@@ -676,15 +781,24 @@ export async function labelEntities(supabase: SupabaseClient, workspaceId: strin
     const [{ data: ents }, { data: claims }] = await Promise.all([
       supabase.from('entities').select('id, type').eq('workspace_id', workspaceId).in('id', slice),
       supabase.from('claims').select('entity_id, property, value').eq('workspace_id', workspaceId).in('entity_id', slice)
-        .in('property', ['name', 'full_name', 'first_name', 'last_name', 'domain', 'website', 'email', 'title', 'role', 'photo_url'])
+        .in('property', ['name', 'full_name', 'first_name', 'last_name', 'domain', 'website', 'email', 'title', 'role', 'photo_url', 'linkedin_url'])
         .is('invalid_at', null),
     ]);
     // A calendar attendee can arrive with no display name and its email only as an identifier
     // (an attendee at a customer's own domain). That email is the only honest label such a person has.
-    const { data: emailIds } = await supabase.from('entity_identifiers').select('entity_id, value')
-      .eq('workspace_id', workspaceId).in('entity_id', slice).eq('kind', 'email').eq('status', 'active');
+    // The same query also carries the LinkedIn URL (GET-1512): every lead-mining Play wants that
+    // column, and it is an identifier, never a claim. The ACoA member-URN form is not a page
+    // anyone can open, so it is not a label.
+    const { data: idRows } = await supabase.from('entity_identifiers').select('entity_id, kind, value')
+      .eq('workspace_id', workspaceId).in('entity_id', slice).in('kind', ['email', 'linkedin_url']).eq('status', 'active');
     const identifierEmail = new Map<string, string>();
-    for (const r of emailIds ?? []) if (r.value && !identifierEmail.has(r.entity_id)) identifierEmail.set(r.entity_id, String(r.value));
+    const identifierLinkedIn = new Map<string, string>();
+    for (const r of idRows ?? []) {
+      if (!r.value) continue;
+      const v = String(r.value);
+      if (r.kind === 'email') { if (!identifierEmail.has(r.entity_id)) identifierEmail.set(r.entity_id, v); continue; }
+      if (!identifierLinkedIn.has(r.entity_id) && !isMemberUrnLinkedInUrl(v)) identifierLinkedIn.set(r.entity_id, v);
+    }
     const props = new Map<string, Record<string, string>>();
     for (const c of claims ?? []) {
       const v = typeof c.value === 'string' ? c.value : (c.value as any)?.value;
@@ -721,6 +835,7 @@ export async function labelEntities(supabase: SupabaseClient, workspaceId: strin
         email,
         title: m.title ?? m.role ?? null,
         photo_url: m.photo_url ?? null,
+        linkedin: m.linkedin_url ?? identifierLinkedIn.get(e.id) ?? null,
       });
     }
   }
@@ -1141,6 +1256,85 @@ export async function editDocumentSection(
   if (error) throw error;
   return data as unknown as DocumentRow | null;
 }
+
+/**
+ * A person's edit of a whole page, as Markdown (GET-1386, Artifacts > Pages in the side panel). Saved
+ * the way a page kept current is rewritten: the text it replaces becomes an archived version (its
+ * passages with it), the page keeps its id and takes the next version. Its sources stay on the page,
+ * since the edited text still cites them. A page built from blocks (a report's charts and stat tiles)
+ * is not edited as text: `has_blocks`. Unchanged text writes nothing.
+ */
+export async function reviseDocumentMarkdown(
+  supabase: SupabaseClient, workspaceId: string, id: string, markdown: string,
+): Promise<DocumentRow | null> {
+  const { data: live, error: readErr } = await supabase.from('documents').select(ROW_COLS)
+    .eq('workspace_id', workspaceId).eq('id', id).eq('status', 'live').maybeSingle();
+  if (readErr) throw readErr;
+  if (!live) return null;
+  const row = live as unknown as DocumentRow;
+  if ((row.sections ?? []).some(sec => Array.isArray(sec.blocks) && sec.blocks.length)) throw new Error('section_has_blocks');
+  const sections = normalizeSectionCites(sectionsFromMarkdown(String(markdown ?? '')));
+  if (!sections.length) throw new Error('empty');
+  const bodyMd = renderDocumentMarkdown({ headline: row.headline, sections });
+  const hash = createHash('sha256').update(bodyMd).digest('hex');
+  if (hash === row.content_hash) return row;
+
+  const now = new Date().toISOString();
+  const { data: archived, error: aerr } = await supabase.from('documents').insert({
+    workspace_id: workspaceId, kind: row.kind, series: row.series, cadence: row.cadence, title: row.title, headline: row.headline,
+    sections: row.sections, body_md: row.body_md, word_count: row.word_count, content_hash: row.content_hash,
+    subject_entity_id: row.subject_entity_id, period_start: row.period_start, period_end: row.period_end,
+    generated_from: row.generated_from ?? [], author_user_id: (row as any).author_user_id ?? null, skill: row.skill,
+    thread_id: (row as any).thread_id ?? null, written_by: (row as any).written_by ?? 'automation',
+    status: 'superseded', supersedes_id: row.supersedes_id ?? null, version: row.version,
+    created_at: row.created_at, updated_at: now,
+  }).select('id').single();
+  if (aerr) throw aerr;
+  const archiveId = (archived as any).id as string;
+  await supabase.from('document_chunks').update({ document_id: archiveId }).eq('document_id', row.id);
+  const { data: doc, error } = await supabase.from('documents').update({
+    sections, body_md: bodyMd, word_count: wordCount(bodyMd), content_hash: hash,
+    written_by: 'person', version: row.version + 1, supersedes_id: archiveId, updated_at: now,
+  }).eq('id', row.id).eq('workspace_id', workspaceId).select(ROW_COLS).single();
+  if (error) throw error;
+  const out = (doc ?? { ...row, sections, body_md: bodyMd, version: row.version + 1, supersedes_id: archiveId }) as unknown as DocumentRow;
+  await writeChunks(supabase, workspaceId, out).catch(e => console.error('[documents] chunks', e?.message ?? e));
+  return out;
+}
+
+/**
+ * Who a document is by, when nothing says yet (GET-1386): the person whose workflow wrote it. Sets
+ * author_user_id only where it is empty, so a page's first author stays its author when a run later
+ * rewrites it in place, and a person's own save_page is never re-credited.
+ */
+export async function claimDocumentAuthor(supabase: SupabaseClient, workspaceId: string, id: string, userId: string) {
+  if (!id || !userId) return;
+  await supabase.from('documents').update({ author_user_id: userId })
+    .eq('workspace_id', workspaceId).eq('id', id).is('author_user_id', null);
+}
+
+/**
+ * Where a document opens in the app (GET-1386). A report (kind report, a report series like Win/loss or
+ * Pipeline, a workflow digest, or stat tiles) opens in the report view; every other page (a page kept
+ * current, a brief, an account plan, notes) opens in Artifacts > Pages, in the side panel. Pure.
+ */
+const REPORT_SERIES = new Set(['pipeline', 'forecast', 'win_loss', 'market_read', 'team', 'role', 'changes']);
+// Who wrote it decides first: a page a person's agent saved (save_page over MCP, the web agent) or a
+// person edited stays a PAGE, whatever kind the agent picked, unless it is one of the recurring
+// report series or carries stat tiles. Only workflows and Root's own jobs write reports.
+const AGENT_WRITERS = new Set(['plugin', 'web_agent', 'person']);
+export function isReportDocument(doc: { kind: string; series?: string | null; subject_entity_id?: string | null; title?: string | null; sections?: DocumentSection[] | null; written_by?: string | null }): boolean {
+  const series = String(doc.series ?? '');
+  if (series.startsWith('page:')) return false;
+  if (REPORT_SERIES.has(series)) return true;
+  const tiles = (doc.sections ?? []).some(sec => (sec.blocks ?? []).some(b => (b as { type?: string })?.type === 'metrics'));
+  if (AGENT_WRITERS.has(String(doc.written_by ?? ''))) return tiles;
+  if (doc.kind === 'report') return true;
+  if (doc.kind === 'account_summary' && !doc.subject_entity_id) return true;
+  return (doc.sections ?? []).some(sec => (sec.blocks ?? []).some(b => (b as { type?: string })?.type === 'metrics'));
+}
+export const documentPath = (doc: Parameters<typeof isReportDocument>[0] & { id: string }) =>
+  isReportDocument(doc) ? `/artifacts/pages/${doc.id}` : `/artifacts?tab=pages&page=${encodeURIComponent(doc.id)}`;
 
 /**
  * Delete is a status, not a row removal. If the deleted document was the live version, the

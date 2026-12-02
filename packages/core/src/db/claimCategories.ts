@@ -452,6 +452,15 @@ export const OUR_SIDE_CATEGORIES: OurSideCategoryDef[] = [
     description: 'A claim or framing we used about our product or its value, including our guess about the buyer ("you would find that expensive") — never the buyer\'s own fact.',
     example: 'Framed the product as replacing two tools and a weekly reporting hour.',
   },
+  {
+    // GET-1147: a decision our team made between ourselves on a call with an outsider (a co-founder
+    // and a prospect on one call). Asked for only when two or more of us are on it (roomCriteria).
+    key: 'our_decision',
+    label: 'Our decision',
+    group: 'our_side',
+    description: 'A choice our own team committed to between ourselves during the call: what we build, charge, offer or do next. Never a promise to them.',
+    example: 'Decided to offer the pilot free for the first month.',
+  },
 ];
 
 export const OUR_SIDE_CATEGORY_KEYS: string[] = OUR_SIDE_CATEGORIES.map(c => c.key);
@@ -461,6 +470,7 @@ const OUR_SIDE_ALIASES: Record<string, string> = {
   reply: 'our_reply', answer: 'our_reply', response: 'our_reply', rebuttal: 'our_reply',
   commitment: 'our_commitment', promise: 'our_commitment', our_promise: 'our_commitment',
   pitch: 'pitch_line', pitch_lines: 'pitch_line', claim: 'pitch_line', framing: 'pitch_line', our_pitch: 'pitch_line',
+  decision: 'our_decision', team_decision: 'our_decision',
 };
 
 /** Whether a category key is one of ours (no aliases: a stored key, as written). Pure. */

@@ -15,12 +15,13 @@
 //   - Each successful read stamps `last_used_at`, which the nightly `connection_not_syncing`
 //     invariant reads.
 
-import { getSupabaseClient } from '@nous/core';
+import { getSupabaseClient, isFreeEmailDomain } from '@useroothq/core';
+import { keyedPool, fileConcurrency } from '../utils/keyedPool.mjs';
 import { ingestGmail } from '../webhooks/handlers/composio.mjs';
 import { googleClientFor, hasGoogleTransport, noClientError, nativeConnections } from '../utils/googleClient.mjs';
 import { isNativeGoogle } from '../utils/googleNative.mjs';
 import { withoutLapsedTrials } from '../lib/trialGate.mjs';
-import { sentCounterparts, repliedAmong, internalScope, createConversationPeople } from './mailDiscovery.mjs';
+import { sentCounterparts, repliedAmong, internalScope, createConversationPeople, inviteQuery, inviters, ownNames, notOurselves } from './mailDiscovery.mjs';
 
 // Composio caps GMAIL_FETCH_EMAILS at 50 per call, but 50 real messages can exceed its response
 // limit: a 60-day read of one mailbox failed with 413 Upstream_PayloadTooLarge (GET-237). 25 per
@@ -152,6 +153,61 @@ async function listMessages(composio, conn, { days, query = null }) {
   return items;
 }
 
+const ADDRESS = /[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}/gi;
+
+/**
+ * What a message must not be filed alongside (GET-1351): its thread, the people on it and a new
+ * company's domain. The mailbox's own address and domain, and free mail domains, are left out, or
+ * every message would wait on every other. Pure.
+ */
+export function gmailKeys(data, own = '') {
+  const ownDomain = own.split('@')[1] || '';
+  const keys = data.thread_id ? [`thread:${data.thread_id}`] : [];
+  const text = [data.from, data.to, data.cc].map((v) => (Array.isArray(v) ? v.join(',') : String(v ?? ''))).join(',');
+  for (const email of new Set((text.match(ADDRESS) || []).map((a) => a.toLowerCase()))) {
+    if (email === own) continue;
+    keys.push(email);
+    const d = email.split('@')[1];
+    if (d && d !== ownDomain && !isFreeEmailDomain(d)) keys.push(`domain:${d}`);
+  }
+  return keys;
+}
+
+/** Newest first by the message's own time; ones with no time keep their place at the end. Pure. */
+export function newestMailFirst(items) {
+  const at = (m) => {
+    const v = gmailMessageToData(m).messageTimestamp;
+    const n = /^\d{12,}$/.test(String(v ?? '')) ? Number(v) : Date.parse(String(v ?? ''));
+    return Number.isFinite(n) ? n : -Infinity;
+  };
+  return items.map((m, i) => [m, at(m), i]).sort((a, b) => (b[1] - a[1]) || (a[2] - b[2])).map(([m]) => m);
+}
+
+const RATE_LIMITED = /\b429\b|rate.?limit|too many requests/i;
+
+/**
+ * Run the searches GMAIL_SEARCH_CONCURRENCY (default 3) at a time, results in query order. A
+ * search Composio turns away for rate is tried again after a pause, up to three times.
+ */
+export async function searchAll(queries, search, { concurrency = Number(process.env.GMAIL_SEARCH_CONCURRENCY) || 3, pauseMs = 2000 } = {}) {
+  const out = new Array(queries.length);
+  let next = 0;
+  const worker = async () => {
+    for (;;) {
+      const i = next++;
+      if (i >= queries.length) return;
+      for (let attempt = 0; ; attempt++) {
+        try { out[i] = await search(queries[i]); break; } catch (e) {
+          if (attempt >= 3 || !RATE_LIMITED.test(String(e?.message ?? e))) throw e;
+          await new Promise((r) => setTimeout(r, pauseMs * 2 ** attempt));
+        }
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(concurrency, queries.length)) }, worker));
+  return out;
+}
+
 /** Gmail searches for mail with any of these addresses, in chunks under the query-length limit. */
 export function addressQueries(addresses, days, chunk = 20) {
   const clean = [...new Set(addresses.map(a => String(a || '').trim().toLowerCase()).filter(a => a.includes('@')))];
@@ -188,7 +244,7 @@ async function fillAccountEmail(supabase, composio, conn) {
  * Scan one connected mailbox. `days` > 1 is a history backfill (composioBackfill.mjs); the
  * schedule uses 1. Returns counts; never throws on a single message.
  */
-export async function syncGmailConnection(supabase, conn, { days = 1, addresses = null, discover = false } = {}) {
+export async function syncGmailConnection(supabase, conn, { days = 1, addresses = null, discover = false, onProgress = null } = {}) {
   // Composio or the install's own Google OAuth app (GET-765): the same reads either way.
   if (!hasGoogleTransport(conn)) return { ok: false, error: 'no composio_connection_id' };
   const composio = await googleClientFor(supabase, conn);
@@ -199,6 +255,8 @@ export async function syncGmailConnection(supabase, conn, { days = 1, addresses 
   let partialError = null;
   let unreadable = 0;
   let candidates = [];
+  let invited = new Map();
+  let signedAs = new Set();
   let own = null;
   const note = (list) => {
     if (list.partialError) partialError = list.partialError;
@@ -213,7 +271,10 @@ export async function syncGmailConnection(supabase, conn, { days = 1, addresses 
     if (discover) {
       own = String(await fillAccountEmail(supabase, composio, conn) || conn.account_email || '').toLowerCase();
       const sent = note(await listMessages(composio, conn, { days, query: `in:sent newer_than:${days}d` }));
-      candidates = sentCounterparts(sent, await internalScope(supabase, conn.workspace_id, own));
+      signedAs = ownNames(sent);
+      const scope = await internalScope(supabase, conn.workspace_id, own, conn.owner_user_id ?? null);
+      invited = inviters(note(await listMessages(composio, conn, { days, query: inviteQuery(days) })), scope);
+      candidates = [...new Set([...sentCounterparts(sent, scope), ...invited.keys()])];
       addresses = [...new Set([...(addresses ?? []), ...candidates])];
     }
     const searching = Array.isArray(addresses);
@@ -226,16 +287,20 @@ export async function syncGmailConnection(supabase, conn, { days = 1, addresses 
       // backfilling, so it asks Gmail for exactly that — the addresses, OR-batched — instead of
       // pulling every message in the window and throwing most of it away. 90 days of a busy inbox
       // was a quarter of an hour of paging; this is a handful of searches.
+      // A few searches at once (GET-1351); the results are joined in query order, as before.
+      const results = await searchAll(addressQueries(addresses, days), (q) => listMessages(composio, conn, { days, query: q }));
       const seen = new Set();
       items = [];
-      for (const q of addressQueries(addresses, days)) {
-        for (const m of note(await listMessages(composio, conn, { days, query: q }))) {
+      for (const list of results) {
+        for (const m of note(list)) {
           const id = String(m.messageId || m.id || m.message_id || '');
           if (id && seen.has(id)) continue;
           if (id) seen.add(id);
           items.push(m);
         }
       }
+      // Several searches each return newest first; together they are filed newest first too.
+      items = newestMailFirst(items);
     } else {
       items = note(await listMessages(composio, conn, { days }));
     }
@@ -250,22 +315,32 @@ export async function syncGmailConnection(supabase, conn, { days = 1, addresses 
 
   const done = handledFor(conn.id);
   const totals = { fetched: items.length, skipped_seen: 0, logged: 0, errors: 0 };
-  // Before filing, so the people exist when their mail is matched: only who wrote back.
+  // Before filing, so the people exist when their mail is matched: who wrote back, or sent an invite.
   if (discover && candidates.length) {
-    totals.people_created = await createConversationPeople(supabase, conn.workspace_id, repliedAmong(items, candidates));
+    const replied = repliedAmong(items, candidates);
+    for (const [email, name] of invited) if (!replied.get(email)) replied.set(email, name);
+    totals.people_created = await createConversationPeople(supabase, conn.workspace_id, notOurselves(replied, signedAs));
   }
-  for (const raw of items) {
-    const data = gmailMessageToData(raw);
-    if (!data.id) continue;
-    if (seen.has(String(data.id)) || done.has(String(data.id))) { totals.skipped_seen++; continue; }
-    try {
-      totals.logged += await ingestGmail(supabase, scanConn, data, { triggerSlug: 'GMAIL_SCAN' }) || 0;
-      done.add(String(data.id));
-    } catch (e) {
-      totals.errors++;
-      console.warn(`[GMAIL] connection=${conn.id} message failed:`, e.message);
-    }
-  }
+  // How far the filing is, of the messages the read listed (GET-1196): the sync's percent.
+  // Several at once (GET-1351): messages of one thread, or with one person or company, in turn.
+  onProgress?.({ done: 0, total: items.length });
+  const mine = String(scanConn.account_email || '').toLowerCase();
+  await keyedPool(items.map(gmailMessageToData), {
+    limit: fileConcurrency(),
+    keysOf: (data) => gmailKeys(data, mine),
+    fn: async (data) => {
+      if (!data.id) return;
+      if (seen.has(String(data.id)) || done.has(String(data.id))) { totals.skipped_seen++; return; }
+      try {
+        totals.logged += await ingestGmail(supabase, scanConn, data, { triggerSlug: 'GMAIL_SCAN' }) || 0;
+        done.add(String(data.id));
+      } catch (e) {
+        totals.errors++;
+        console.warn(`[GMAIL] connection=${conn.id} message failed:`, e.message);
+      }
+    },
+    onDone: (n, total) => onProgress?.({ done: n, total }),
+  });
 
   await supabase.from('workflow_provider_connections')
     .update({ last_used_at: new Date().toISOString() }).eq('id', conn.id).then(null, () => {});

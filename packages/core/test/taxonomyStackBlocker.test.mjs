@@ -6,7 +6,7 @@
 // blocker: what stands between now and a signed deal, open or resolved.
 // requirement: a hard condition for buying ("must create the tasks in HubSpot or this doesn't make sense").
 //
-// Run: pnpm --filter @nous/core build && node --test packages/core/test/taxonomyStackBlocker.test.mjs
+// Run: pnpm --filter @useroothq/core build && node --test packages/core/test/taxonomyStackBlocker.test.mjs
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

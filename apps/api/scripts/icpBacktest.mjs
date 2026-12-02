@@ -8,8 +8,8 @@
 //
 //   node apps/api/scripts/icpBacktest.mjs [--workspace=<uuid>] [--save] [--json]
 
-import { getSupabaseClient } from '@nous/core';
-import { runIcpBacktest, saveIcpBacktest, workspacesToBacktest } from '@nous/core/cloud';
+import { getSupabaseClient } from '@useroothq/core';
+import { runIcpBacktest, saveIcpBacktest, workspacesToBacktest } from '@useroothq/core/cloud';
 
 const argv = process.argv.slice(2);
 const arg = (name) => (argv.find((a) => a.startsWith(`--${name}=`)) || '').split('=')[1] || null;

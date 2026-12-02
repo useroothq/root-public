@@ -4,12 +4,13 @@
 // model: approving is a POST that only ever arrives from a person clicking a
 // button, and it is the ONLY path from a draft to a real LinkedIn send.
 
+import { requestBook, inBook } from '../../lib/visibility.mjs';
 import { Router } from 'express';
-import { getSupabaseClient } from '@nous/core';
+import { getSupabaseClient } from '@useroothq/core';
 import { verifySupabaseAuth } from '../../middleware/supabaseAuth.mjs';
-import { isWorkspaceMember } from '../../lib/authz.mjs';
+import { isWorkspaceMember, canWrite } from '../../lib/authz.mjs';
 import { sendProposedAction } from '../../services/actionSend.mjs';
-import { recordVerdict, confirmDecision } from '@nous/core';
+import { recordVerdict, confirmDecision } from '@useroothq/core';
 import { withOrigins } from '../../lib/actionOrigin.mjs';
 import { SIGNAL_REC_KEYS } from '../../lib/detectorDrafts.mjs';
 import { sendableMailboxes, chosenMailbox } from '../../lib/automationMailboxes.mjs';
@@ -55,7 +56,8 @@ actionsRouter.get('/', verifySupabaseAuth, async (req, res) => {
 
     const { data, error } = await q;
     if (error) throw error;
-    let actions = data ?? [];
+    const book = await requestBook(supabase, workspaceId, req);
+    let actions = (data ?? []).filter(a => inBook(book, a.entity_id));
     if (String(include ?? '').split(',').includes('origin')) {
       // Best-effort: the drafts are what matter; a trail that fails to load leaves them unlabelled.
       actions = await withOrigins(supabase, workspaceId, actions).catch((e) => {
@@ -84,7 +86,7 @@ actionsRouter.post('/:id/approve', verifySupabaseAuth, async (req, res) => {
     if (!action) return res.status(404).json({ error: 'not_found' });
     // Authorize off the ACTION's workspace + the user's membership — the approve/reject
     // buttons don't pass a workspaceId, so req.workspaceId can be undefined.
-    if (!(await isWorkspaceMember(supabase, action.workspace_id, req.internalUserId))) {
+    if (!(await canWrite(supabase, action.workspace_id, req.internalUserId))) {
       return res.status(403).json({ error: 'forbidden' });
     }
     // Approving twice must not send twice. The status IS the lock.
@@ -162,7 +164,7 @@ actionsRouter.post('/:id/snooze', verifySupabaseAuth, async (req, res) => {
     const { data: action } = await supabase
       .from('pending_actions').select('workspace_id, rec_id, status').eq('id', req.params.id).maybeSingle();
     if (!action) return res.status(404).json({ error: 'not_found' });
-    if (!(await isWorkspaceMember(supabase, action.workspace_id, req.internalUserId))) {
+    if (!(await canWrite(supabase, action.workspace_id, req.internalUserId))) {
       return res.status(403).json({ error: 'forbidden' });
     }
     if (action.status !== 'pending') return res.status(409).json({ error: 'not_pending' });
@@ -191,7 +193,7 @@ actionsRouter.post('/:id/reject', verifySupabaseAuth, async (req, res) => {
       .from('pending_actions').select('workspace_id').eq('id', req.params.id).maybeSingle();
     if (!action) return res.status(404).json({ error: 'not_found' });
     // Authorize off the action's workspace (the button doesn't pass a workspaceId).
-    if (!(await isWorkspaceMember(supabase, action.workspace_id, req.internalUserId))) {
+    if (!(await canWrite(supabase, action.workspace_id, req.internalUserId))) {
       return res.status(403).json({ error: 'forbidden' });
     }
     // A rejection is data. Recording it is what lets the engine learn which of its

@@ -9,7 +9,7 @@ const tzCache = new Map<string, { tz: string | undefined; at: number }>();
  * The workspace's IANA timezone (e.g. "America/New_York"), captured from the
  * founder's browser at onboarding and editable in Settings. Returns undefined
  * when the workspace hasn't set one — callers pass the result straight to
- * resolveDuePhrase / isoDateIn, which fall back to NOUS_DEFAULT_TIMEZONE,
+ * resolveDuePhrase / isoDateIn, which fall back to ROOT_DEFAULT_TIMEZONE,
  * then UTC.
  *
  * Cached ~5 minutes per workspace: this sits on the worker's signal-extraction

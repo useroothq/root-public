@@ -1,6 +1,6 @@
 // Which auth provider this build signs people in with (GET-577).
 //
-// Nous Cloud uses Clerk. A self-hosted build uses plain Supabase Auth on the same
+// Root Cloud uses Clerk. A self-hosted build uses plain Supabase Auth on the same
 // Supabase project as the database, so it needs no Clerk key at all.
 //
 // Decided at BUILD time (Vite inlines import.meta.env):

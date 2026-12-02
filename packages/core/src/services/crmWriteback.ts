@@ -10,7 +10,7 @@
 //   - each approved TASK as a HubSpot task on the deal (216), the company (192) and the people the
 //     follow-up email goes to (204), owned by the approver when HubSpot knows them
 //   - the approved UPDATES as ONE note on the deal (214) and the company (190)
-//   - a task ticked done (or reopened) in Nous flips the status of the HubSpot task Nous created
+//   - a task ticked done (or reopened) in Root flips the status of the HubSpot task Root created
 //   - a call's SUMMARY as one note on the company, the deal and the people, when a person presses
 //     "Add summary to HubSpot" on the Meetings page (GET-1109); never the transcript
 // Never a deal's stage, amount, close date or owner: deals are born in the CRM and a stage that
@@ -125,14 +125,14 @@ export interface HubspotTargets {
 
 export interface WritebackTask {
   id: string; text: string; due: string | null; quote?: string | null;
-  /** Approved earlier and ticked done in Nous before it synced: it lands in HubSpot completed. */
+  /** Approved earlier and ticked done in Root before it synced: it lands in HubSpot completed. */
   done?: boolean;
 }
 export interface WritebackUpdate { id: string; label: string; value: string }
 export interface WritebackMeeting { title?: string | null; kind?: string | null; at?: string | null }
 
 export interface FollowUpSyncState {
-  /** Nous card task id → HubSpot task id. */
+  /** Root card task id → HubSpot task id. */
   tasks: Record<string, string>;
   /** The one HubSpot note the approved updates became. */
   note: string | null;
@@ -240,7 +240,7 @@ export function hubspotTaskProperties({ task, meeting, ownerId, timeZone, now = 
   const quote = typeof task.quote === 'string' && task.quote.trim() ? task.quote.trim() : null;
   const body = [
     quote ? `<p>“${escapeHtml(quote)}”</p>` : '',
-    `<p>From: ${escapeHtml(meetingLabel(meeting, timeZone))} via Nous</p>`,
+    `<p>From: ${escapeHtml(meetingLabel(meeting, timeZone))} via Root</p>`,
   ].join('');
   const props: Record<string, string> = {
     hs_task_subject: clip(String(task.text ?? '').trim() || 'Follow-up', 250),
@@ -262,7 +262,7 @@ export function hubspotNoteProperties({ updates, meeting, approverName, timeZone
     hs_note_body: [
       `<p><strong>Follow-up from ${escapeHtml(meetingLabel(meeting, timeZone))}</strong></p>`,
       `<ul>${items}</ul>`,
-      `<p>Approved${approverName ? ` by ${escapeHtml(approverName)}` : ''} via Nous</p>`,
+      `<p>Approved${approverName ? ` by ${escapeHtml(approverName)}` : ''} via Root</p>`,
     ].join(''),
     hs_timestamp: now.toISOString(),
   };
@@ -296,7 +296,7 @@ export function hubspotMeetingNoteProperties({ meeting, summary, approverName, t
     hs_note_body: [
       `<p><strong>Call summary: ${escapeHtml(meetingLabel(meeting, timeZone))}</strong></p>`,
       summaryHtml(summary.slice(0, MAX_NOTE_SUMMARY)),
-      `<p>Added${approverName ? ` by ${escapeHtml(approverName)}` : ''} via Nous</p>`,
+      `<p>Added${approverName ? ` by ${escapeHtml(approverName)}` : ''} via Root</p>`,
     ].join(''),
     hs_timestamp: (Number.isNaN(at.getTime()) ? now : at).toISOString(),
   };
@@ -318,7 +318,7 @@ export function approvedUpdates(content: unknown, updateIds: string[]): Writebac
     .map((u) => ({ id: String(u.id), label: typeof u.label === 'string' && u.label.trim() ? u.label.trim() : 'Note', value: u.value.trim() }));
 }
 
-/** The Nous deals a card is filed on: the one it names, or both options when the rep said "both". */
+/** The Root deals a card is filed on: the one it names, or both options when the rep said "both". */
 export function dealEntityIdsOf(card: { deal_entity_id?: string | null; content?: unknown }): string[] {
   if (card.deal_entity_id) return [card.deal_entity_id];
   const a = obj(obj(card.content)?.attribution);
@@ -414,7 +414,7 @@ export async function hubspotOwnerIdByEmail(token: string, email: string | null 
   return id;
 }
 
-/** The value a Nous task holds now: the claim when it is derived, else the newest observation. */
+/** The value a Root task holds now: the claim when it is derived, else the newest observation. */
 export async function currentTaskValue(supabase: SupabaseClient, workspaceId: string, entityId: string, property: string): Promise<Record<string, any> | null> {
   const sb = supabase as any;
   const { data: claim } = await sb.from('claims').select('value')
@@ -428,7 +428,7 @@ export async function currentTaskValue(supabase: SupabaseClient, workspaceId: st
 }
 
 /**
- * Put the HubSpot task id on the Nous task, through an observation like every other write: the
+ * Put the HubSpot task id on the Root task, through an observation like every other write: the
  * task's whole current value plus `hubspot_task_id`. The external id makes a retry a no-op.
  * @returns true when it wrote.
  */
@@ -441,7 +441,7 @@ export async function stampHubspotTaskId(supabase: SupabaseClient, { workspaceId
   const obs = await recordObservation(supabase, {
     workspaceId, entityId, kind: 'state', property,
     value: { ...current, hubspot_task_id: String(hubspotTaskId) },
-    source: 'nous:follow_up', method: 'manual', externalId,
+    source: 'root:follow_up', method: 'manual', externalId,
     observedAt: at ?? new Date().toISOString(),
   });
   return !!obs;
@@ -686,7 +686,7 @@ export async function addMeetingNoteToHubspot({ supabase, workspaceId, token, ta
 // ─── Ticking a task done ─────────────────────────────────────────────────────
 
 /**
- * The HubSpot task behind a Nous task: on its value, or, while the claim has not caught up with
+ * The HubSpot task behind a Root task: on its value, or, while the claim has not caught up with
  * the stamp observation yet, on the newest observation that carries one. Only follow-up tasks
  * can have one, so anything else answers without a read.
  */
@@ -704,9 +704,9 @@ export async function hubspotTaskIdOf(supabase: SupabaseClient, workspaceId: str
 }
 
 /**
- * Mirror a Nous tick onto the HubSpot task Nous created: done → COMPLETED, reopened →
+ * Mirror a Root tick onto the HubSpot task Root created: done → COMPLETED, reopened →
  * NOT_STARTED. Only the status; never anything else on the task, never a deal. Best-effort: the
- * tick in Nous stands whatever HubSpot says.
+ * tick in Root stands whatever HubSpot says.
  */
 export async function syncTaskStatusToHubspot({ supabase, workspaceId, hubspotTaskId, done, token }: {
   supabase: SupabaseClient; workspaceId: string; hubspotTaskId: string | null | undefined; done: boolean; token?: string | null;
@@ -732,6 +732,6 @@ export async function syncTaskStatusToHubspot({ supabase, workspaceId, hubspotTa
       { hubspot_task_id: id, hs_task_status, status: res.status, hubspot_message: message });
     return { ok: false, status: res.status };
   }
-  await logWriteback(supabase, workspaceId, 'writeback_task_status', `HubSpot task ${done ? 'completed' : 'reopened'} from Nous`, { hubspot_task_id: id, hs_task_status });
+  await logWriteback(supabase, workspaceId, 'writeback_task_status', `HubSpot task ${done ? 'completed' : 'reopened'} from Root`, { hubspot_task_id: id, hs_task_status });
   return { ok: true, status: res.status };
 }

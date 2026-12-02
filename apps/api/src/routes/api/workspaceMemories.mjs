@@ -1,5 +1,5 @@
 import { viewerReadContext, requestMessageViewer } from '../../lib/messagePrivacy.mjs';
-import { filterDerivedForViewer } from '@nous/core';
+import { filterDerivedForViewer } from '@useroothq/core';
 import { Router } from 'express';
 import {
   getSupabaseClient,
@@ -9,7 +9,7 @@ import {
   updateNote,
   deleteNote,
   getWorkspaceEntityId,
-} from '@nous/core';
+} from '@useroothq/core';
 import { verifySupabaseAuth } from '../../middleware/supabaseAuth.mjs';
 
 // Workspace memories — backed by `asserted` claims on entities in the v2
@@ -81,7 +81,7 @@ workspaceMemoriesRouter.get('/history', verifySupabaseAuth, async (req, res) => 
     const history = entityId
       ? await listNotes(supabase, workspaceId, {
           entityId, subject: String(subject), includeInactive: true, limit: 50,
-        })
+        }, viewerReadContext(req, workspaceId))
       : [];
     return res.json({ history });
   } catch (err) {

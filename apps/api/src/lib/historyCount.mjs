@@ -14,13 +14,12 @@
 //              recording length gives credits and the calendar invitees who it will meet (GET-817).
 //
 // Granola and Fellow are not counted: the confirmed backfill does not read them. Granola's first
-// three months come in through its poller on connect, and Fellow is live-only (its history is a
-// separate import, fellowBackfill.mjs).
+// three months come in through its poller on connect, and Fellow is live-only.
 //
 // Counting reads metadata only: no message bodies, no model. Each source is best-effort — one
 // that fails or is not connected is left out, never a reason to block the estimate.
 
-import { CREDIT_SCALE, getInternalIdentities, isFreeEmailDomain } from '@nous/core';
+import { CREDIT_SCALE, getInternalIdentities, isFreeEmailDomain } from '@useroothq/core';
 import { decrypt } from '../providers/crypto.mjs';
 
 // Messages per thread, measured on a customer workspace (roughly five messages for every three threads) — the same

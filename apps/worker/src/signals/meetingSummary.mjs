@@ -5,8 +5,9 @@
 
 import { meetingHooks } from '../lib/meetingHooks.mjs';
 import { buildInternalMeetingSummaryPrompt, parseInternalMeetingSummary, saveInternalMeetingSummary, fileInternalMeetingTasks, listInternalMeetings, internalMeetingSummaries,
-  openInternalMeetingTasks, buildTaskClosurePrompt, parseTaskClosure, applyTaskClosure, isSyncOnly } from '@nous/core';
+  openInternalMeetingTasks, buildTaskClosurePrompt, parseTaskClosure, applyTaskClosure, isSyncOnly } from '@useroothq/core';
 import { read } from '../noema/read.mjs';
+import { writeMeetingMentions } from '../memory/meetingMentions.mjs';
 
 /**
  * @param {object} a
@@ -19,9 +20,11 @@ import { read } from '../noema/read.mjs';
  * @param {string}   a.sourceSystem
  * @param {string}   a.subjectEntityId the internal attendee the summary is filed on
  * @param {string[]=} a.participants  names, so a misspelled speaker maps to a real person
+ * @param {string=}  a.ownerUserId    whose call it is: its memory mentions are personal to them (GET-1152)
+ * @param {string[]=} a.participantIds the attendees' records (our team): kept out of memory resolution
  * @returns {Promise<boolean>} whether a summary was saved
  */
-export async function summarizeInternalMeeting({ supabase, workspaceId, transcript, title, occurredAt, sourceRef, sourceSystem, subjectEntityId, participants = [] }) {
+export async function summarizeInternalMeeting({ supabase, workspaceId, transcript, title, occurredAt, sourceRef, sourceSystem, subjectEntityId, participants = [], ownerUserId = null, participantIds = [] }) {
   if (isSyncOnly()) return false;   // summarized by the backfill that replays it (GET-1087)
   try {
     if (!transcript || transcript.length < 200 || !subjectEntityId || !sourceRef) return false;
@@ -59,6 +62,12 @@ export async function summarizeInternalMeeting({ supabase, workspaceId, transcri
       sourceRef, title: title || 'Internal meeting', occurredAt: occurredAt ?? null,
       subjectEntityId, summary: result.value, system: sourceSystem,
     });
+    // Everyone and every company the call named, asides included, onto their records' Memory (GET-1152).
+    await writeMeetingMentions({ supabase, workspaceId, summary: result.value, transcript, title: title || 'Internal meeting',
+      occurredAt: occurredAt ?? null, sourceRef, documentId: doc.id, ownerUserId,
+      // Everyone on an internal call is ours: never the scope, never a candidate, never a mention.
+      teamEntityIds: [...new Set([...participantIds, subjectEntityId].filter(Boolean))], teamNames: [...participants, ...team] })
+      .catch(err => console.warn('[MEMORY_MENTIONS_ERROR]', err?.message ?? err));
     // First, what this meeting reports as done or dropped closes (GET-450); then its own next
     // steps become tasks (GET-446), linked to the meeting's page where there is one (Cloud).
     await closeTasksFromMeeting(supabase, workspaceId, { transcript, title: title || 'Internal meeting', occurredAt, sourceRef })
@@ -91,7 +100,7 @@ export async function fileMeetingTasks(supabase, workspaceId, { sections, source
  * ones it shows done or dropped — only on a quote found in the transcript (GET-450).
  */
 export async function closeTasksFromMeeting(supabase, workspaceId, { transcript, title, occurredAt, sourceRef }) {
-  const tasks = await openInternalMeetingTasks(supabase, workspaceId, occurredAt ?? null);
+  const tasks = await openInternalMeetingTasks(supabase, workspaceId, occurredAt ?? null, sourceRef ?? null);
   if (!tasks.length || !transcript || transcript.length < 200) return [];
   const result = await read({
     supabase, workspaceId,

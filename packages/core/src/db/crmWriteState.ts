@@ -1,4 +1,4 @@
-// CRM echo suppression (Phase 2, Task C). Records what Nous wrote to a CRM, and
+// CRM echo suppression (Phase 2, Task C). Records what Root wrote to a CRM, and
 // tells the pull which incoming fields are its own echo (so they aren't
 // re-ingested as fresh CRM-sourced observations). Provider-agnostic; the pull
 // normalizes every CRM to the same shape, so the check is uniform.
@@ -13,7 +13,7 @@ function norm(v: unknown): string {
   return JSON.stringify(v).trim().toLowerCase();
 }
 
-/** Record a value Nous wrote to a CRM field (latest wins per record+field). */
+/** Record a value Root wrote to a CRM field (latest wins per record+field). */
 export async function recordWriteState(
   supabase: SupabaseClient,
   workspaceId: string,
@@ -32,7 +32,7 @@ export async function recordWriteState(
 
 /**
  * Of the given incoming pulled `fields`, return the set whose value matches a
- * recent Nous write to this record — i.e. echoes the pull should NOT re-ingest.
+ * recent Root write to this record — i.e. echoes the pull should NOT re-ingest.
  * Matched write-state rows are consumed (deleted): each write suppresses exactly
  * one echo, so a genuine later human edit to the same value isn't muted forever.
  */

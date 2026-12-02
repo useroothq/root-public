@@ -12,7 +12,7 @@
 import { viewerReadContext, requestMessageViewer } from '../../lib/messagePrivacy.mjs';
 import { getVisibilityScope } from '../../lib/visibility.mjs';
 import { Router } from 'express';
-import { getSupabaseClient, resolveRaw, getClaimProvenance, getEvidenceDetail, resolveMeetingRaw, meetingRefFrom, explainIdentity, canReadMeetingRaw } from '@nous/core';
+import { getSupabaseClient, resolveRaw, getClaimProvenance, getEvidenceDetail, resolveMeetingRaw, meetingRefFrom, explainIdentity, canReadMeetingRaw, loadConversationCards } from '@useroothq/core';
 import { isWorkspaceMember } from '../../lib/authz.mjs';
 import { verifySupabaseAuth } from '../../middleware/supabaseAuth.mjs';
 
@@ -66,7 +66,7 @@ function linkFor(source, raw, quote) {
   // Note-takers hand us the URL outright — the transcript lives with them.
   const transcript = raw.transcript_url ?? raw.share_url ?? raw.recording_url ?? raw.url;
   if (typeof transcript === 'string' && /^https?:\/\//.test(transcript)) {
-    const label = `Open in ${source === 'fathom' ? 'Fathom' : source === 'granola' ? 'Granola' : source === 'fellow' ? 'Fellow' : 'Fireflies'}`;
+    const label = `Open in ${source === 'fathom' ? 'Fathom' : source === 'granola' ? 'Granola' : source === 'wispr' ? 'Wispr Flow' : source === 'fellow' ? 'Fellow' : 'Fireflies'}`;
     const at = cueTimeFor(raw, quote);
     if (at == null) return { url: transcript, label };
     // Fireflies reads ?t= in seconds. Appended rather than templated so a share URL that
@@ -270,9 +270,12 @@ evidenceRouter.post('/source', verifySupabaseAuth, async (req, res) => {
         // directly (GET-286). The words belong to the people who were in the room; the claims
         // drawn out of them are the company's and are not gated here.
         const viewer = await requestMessageViewer(supabase, req, workspaceId);
-        const allowed = canReadMeetingRaw(v.metadata ?? {},
+        // The call's card gives its class when its notes carry none (GET-1435): the Message content
+        // setting opens only a business call's words. A card we cannot load leaves the stamp to decide.
+        const card = (await loadConversationCards(supabase, workspaceId, [meetingRef]).catch(() => new Map())).get(meetingRef);
+        const allowed = canReadMeetingRaw({ ...(v.metadata ?? {}), ...(card ? { card } : {}) },
           { ...(viewer ?? { userId: req.internalUserId ?? null, emails: new Set() }), isAdmin: req.viewerScope === 'admin' },
-          { open: (await getVisibilityScope(supabase, workspaceId, req)).open });
+          { open: (await getVisibilityScope(supabase, workspaceId, req)).open, entityId: row.entity_id });
         if (!allowed) {
           return res.status(403).json({
             error: 'not_yours',

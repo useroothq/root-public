@@ -1,4 +1,4 @@
-// A self-hosted Nous on a laptop serves https://api.localhost with Caddy's own local CA, which
+// A self-hosted Root on a laptop serves https://api.localhost with Caddy's own local CA, which
 // Node does not trust. fetch then rejects with a bare "fetch failed" whose cause carries one of
 // these codes. Name the fix in one line instead of printing a stack trace (GET-1011).
 const UNTRUSTED_CERT_CODES = new Set([
@@ -10,7 +10,7 @@ const UNTRUSTED_CERT_CODES = new Set([
 ]);
 
 export const CERT_DOCS_URL =
-  "https://github.com/NousC/opennous/blob/main/docs/self-host-bundled.md#trying-it-on-a-laptop";
+  "https://github.com/useroothq/root/blob/main/docs/self-host-bundled.md#trying-it-on-a-laptop";
 
 /** The cert code on an error or anywhere down its `cause` chain, else null. */
 export function untrustedCertCode(err) {

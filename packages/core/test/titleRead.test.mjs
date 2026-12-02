@@ -1,5 +1,5 @@
 // GET-276: a job title places someone in the buying decision. Titles from the Harborline pilot.
-// Run: pnpm --filter @nous/core build && node --test packages/core/test/titleRead.test.mjs
+// Run: pnpm --filter @useroothq/core build && node --test packages/core/test/titleRead.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readTitle } from '../dist/index.js';

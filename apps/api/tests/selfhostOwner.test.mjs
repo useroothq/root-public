@@ -193,9 +193,9 @@ test('proven email: a verified OAuth identity, or an operator-vouched account, i
   assert.equal(emailProvenByRoundTrip(google, 'ceo@corp.example'), true);
   const unverifiedGoogle = { ...google, identities: [{ provider: 'google', identity_data: { email: 'ceo@corp.example', email_verified: false } }] };
   assert.equal(emailProvenByRoundTrip(unverifiedGoogle, 'ceo@corp.example'), false);
-  const vouched = { ...base, email_confirmed_at: at('2026-10-05T10:00:00Z'), app_metadata: { nous_email_vouched: true } };
+  const vouched = { ...base, email_confirmed_at: at('2026-10-05T10:00:00Z'), app_metadata: { root_email_vouched: true } };
   assert.equal(emailProvenByRoundTrip(vouched, 'ceo@corp.example'), true);
   // user_metadata is the user's own to write: it is never read for this.
-  const selfClaimed = { ...base, email_confirmed_at: at('2026-10-05T10:00:00Z'), user_metadata: { nous_email_vouched: true } };
+  const selfClaimed = { ...base, email_confirmed_at: at('2026-10-05T10:00:00Z'), user_metadata: { root_email_vouched: true } };
   assert.equal(emailProvenByRoundTrip(selfClaimed, 'ceo@corp.example'), false);
 });

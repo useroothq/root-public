@@ -1,6 +1,6 @@
 // Skill compatibility linter — the DETECT/VERIFY gate of the import pipeline.
 //
-// The Nous agent is a TOOL runtime: a fixed set of tools, no shell, no filesystem.
+// The Root agent is a TOOL runtime: a fixed set of tools, no shell, no filesystem.
 // A skill written for the Claude Code / sandbox runtime (shell + on-disk files) does
 // not run here. These deterministic checks catch that mismatch — every failure mode
 // we hit bringing a skill over — so a problem is visible before the skill goes live,
@@ -16,12 +16,12 @@ const SCRIPTS_RE = /\bscripts\/[A-Za-z0-9_.-]+\.(?:py|sh|js|mjs|ts)\b/;
 // A file read by path in the vault/repo tree (not a bundled reference).
 const PATH_RE = /\b(?:people|context|content|references|research|strategy|marketing|assets)\/[A-Za-z0-9_.@$(){}\/-]*\.(?:md|py|sh|json|js|ya?ml|csv)\b/g;
 // The tools the tool-runtime actually offers (for the empty-allowed_tools heuristic).
-const TOOL_HINT_RE = /\b(?:get_icp|get_foundation|read_skill_reference|read_vault_file|search_vault|get_context|get_account|query|attention|verify|record|save_note|calendar|pipeline|campaign_performance|propose_[a-z_]+|ask_user|load_skill|remember_account)\b/;
+const TOOL_HINT_RE = /\b(?:get_icp|get_foundation|read_skill_reference|read_vault_file|search_vault|get_context|context|activity|priorities|insights|search|get_account|query|attention|verify|record|save_note|calendar|pipeline|campaign_performance|propose_[a-z_]+|ask_user|load_skill|remember_account)\b/;
 
 /**
  * Lint one skill against the runtime it declares.
  *
- * `runtime='tool'` (the default) is the Nous tool runtime — no shell, no files —
+ * `runtime='tool'` (the default) is the Root tool runtime — no shell, no files —
  * so shell/scripts/path-reads are errors: the skill won't run as written. But the
  * same skill marked `runtime='sandbox'` is MEANT to run in a container with its
  * folder on disk, so those stop being errors and become the reason it's a sandbox
@@ -45,7 +45,7 @@ export function lintSkill({ name = '', body = '', allowedTools = [], referenceNa
   // run them), expected in the sandbox (that's what it's for). Only flag for 'tool'.
   if (!sandbox) {
     if (SHELL_RE.test(body)) {
-      add('error', 'shell_usage', 'The body uses shell (e.g. `$(cat WHOAMI)` or a backticked command). The Nous tool runtime has no shell — either mark this skill `runtime: sandbox` to run it in a container, or replace file reads with read_skill_reference and drop the shell.');
+      add('error', 'shell_usage', 'The body uses shell (e.g. `$(cat WHOAMI)` or a backticked command). The Root tool runtime has no shell — either mark this skill `runtime: sandbox` to run it in a container, or replace file reads with read_skill_reference and drop the shell.');
     }
     if (SCRIPTS_RE.test(body)) {
       add('error', 'scripts_unsupported', 'The body runs a script (scripts/…). The tool runtime has no code sandbox — mark this skill `runtime: sandbox` so it executes in a container, or capture the procedure in prose.');

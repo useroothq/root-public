@@ -1,6 +1,7 @@
 import { ArrowUpRight } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useCrm } from "@/hooks/useCrm";
+import { useT } from "@/i18n";
 
 /** The connected CRM's mark: a small square in its brand colour with its initial (GET-602). */
 export function CrmMark({ className }: { className?: string }) {
@@ -23,6 +24,7 @@ export function CrmMark({ className }: { className?: string }) {
  */
 export function CrmLink({ href, label, className }: { href: string | null | undefined; label?: string; className?: string }) {
   const crm = useCrm();
+  const t = useT();
   if (!href) return null;
   return (
     <a
@@ -35,7 +37,7 @@ export function CrmLink({ href, label, className }: { href: string | null | unde
       )}
     >
       <CrmMark />
-      {label ?? `View in ${crm.provider ? crm.label : "CRM"}`}
+      {label ?? t("logs.components.viewIn", { name: crm.provider ? crm.label : "CRM" })}
       <ArrowUpRight className="h-3 w-3 text-muted-foreground" />
     </a>
   );
@@ -45,7 +47,8 @@ export function CrmLink({ href, label, className }: { href: string | null | unde
  * The connected CRM's name as text, reactive (GET-602): "HubSpot", or `fallback` ("your CRM" by
  * default; "CRM" where the name starts a label, e.g. a column header).
  */
-export function CrmName({ fallback = "your CRM" }: { fallback?: string }) {
+export function CrmName({ fallback }: { fallback?: string }) {
   const crm = useCrm();
-  return <>{crm.provider ? crm.label : fallback}</>;
+  const t = useT();
+  return <>{crm.provider ? crm.label : fallback ?? t("logs.components.yourCrm")}</>;
 }

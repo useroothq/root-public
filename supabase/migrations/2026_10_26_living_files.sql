@@ -1,7 +1,7 @@
--- Living context files (GET-1039, GET-1040): context files OpenNous writes and keeps current from what
+-- Living context files (GET-1039, GET-1040): context files Northstar writes and keeps current from what
 -- happens in the workspace, turned on per workspace and per file: win/loss (every deal that closes),
 -- battlecards (every competitor mention) and the objection playbook (every objection raised). Each
--- update is a version authored by OpenNous with a one-line changelog and, with a repo connected
+-- update is a version authored by Northstar with a one-line changelog and, with a repo connected
 -- (GET-1037), a commit. cursor_at is the last close or mention it has read.
 -- Service role only. Idempotent.
 BEGIN;

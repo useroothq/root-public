@@ -9,15 +9,43 @@
 // verifySupabaseAuth already validates membership when a workspaceId is present
 // in the request; this covers the id-addressed routes where it isn't.
 
+import { AccessReadFailed } from '@useroothq/core';
+
 export async function isWorkspaceMember(supabase, workspaceId, internalUserId) {
   if (!workspaceId || !internalUserId) return false;
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from('workspace_members')
     .select('workspace_id')
     .eq('workspace_id', workspaceId)
     .eq('user_id', internalUserId)
     .maybeSingle();
+  if (error && error.code !== '22P02') throw new AccessReadFailed('seat', error);
   return !!data;
+}
+
+/** Is this person's seat here a viewer's? Connecting a source writes to the workspace, even from a GET. */
+export async function isViewerSeat(supabase, workspaceId, internalUserId) {
+  if (!workspaceId || !internalUserId) return false;
+  const { data, error } = await supabase.from('workspace_members').select('role')
+    .eq('workspace_id', workspaceId).eq('user_id', internalUserId).maybeSingle();
+  if (error && error.code !== '22P02') throw new AccessReadFailed('seat', error);
+  return data?.role === 'viewer';
+}
+
+/**
+ * May this person change this workspace? For a write that finds its workspace on the row: auth can't
+ * see that workspace, so a viewer here who is a member elsewhere is stopped here (GET-1060).
+ */
+export async function canWrite(supabase, workspaceId, internalUserId) {
+  if (!workspaceId || !internalUserId) return false;
+  const { data, error } = await supabase
+    .from('workspace_members')
+    .select('role')
+    .eq('workspace_id', workspaceId)
+    .eq('user_id', internalUserId)
+    .maybeSingle();
+  if (error && error.code !== '22P02') throw new AccessReadFailed('seat', error);
+  return !!data && data.role !== 'viewer';
 }
 
 /**

@@ -13,7 +13,7 @@
 //
 // The GitHub token and the Claude task's token are encrypted here, before they reach core or the
 // database, and are never read back: a webhook's JSON shows the repo or the task, never the token.
-import { getSupabaseClient, connectedRepoDestination, connectedRepos } from '@nous/core';
+import { getSupabaseClient, connectedRepoDestination, connectedRepos } from '@useroothq/core';
 import { encryptValue, decrypt } from '../providers/crypto.mjs';
 
 /**

@@ -22,7 +22,7 @@ test('a detector draft still resolves through its ledger row first', () => {
 import { workspaceAutomationLimit } from '../src/routes/api/automations.mjs';
 
 test('a workspace on the unlimited list has no automation limit; every other keeps its plan\'s', () => {
-  assert.equal(workspaceAutomationLimit('ws-ours', 'api', 'ws-other, ws-ours'), null);
-  assert.equal(workspaceAutomationLimit('ws-x', 'api', 'ws-ours'), 5);
-  assert.equal(workspaceAutomationLimit('ws-x', 'api', ''), 5);
+  assert.equal(workspaceAutomationLimit('ws-ours', 'free', 'ws-other, ws-ours'), null);
+  assert.equal(workspaceAutomationLimit('ws-x', 'free', 'ws-ours'), 0, 'no plan keeps none');
+  assert.equal(workspaceAutomationLimit('ws-x', 'level_1', ''), null, 'a level has no limit (GET-1445)');
 });

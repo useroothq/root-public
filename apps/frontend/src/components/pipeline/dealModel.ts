@@ -29,9 +29,13 @@ export type PipelineDeal = {
   pipeline_id?: string | null;
   last_activity_at?: string | null;
   verdict?: DealVerdict | null;
-  // Nous deal health (0-100) and the sentence behind it. Null until the backend computes one.
+  // Root deal health (0-100) and the sentence behind it. Null until the backend computes one.
   health_score?: number | null;
   health_reason?: string | null;
+  /** An account with no deal, on the board as its own deal (Company Brain, 2026-11-05). */
+  implied?: boolean;
+  /** An implied deal's canonical stage (identified, discovery, negotiation…). */
+  stage_key?: string | null;
 };
 
 export type DealsPayload = {

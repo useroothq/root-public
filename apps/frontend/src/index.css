@@ -9,38 +9,53 @@
        (see StandardLayout). Ink is a warm near-black, greys carry a faint yellow so
        nothing reads blue. Values are the canvas's hex, converted to HSL. */
     --background: 0 0% 100%;
-    --frame: 60 8.3% 95.3%;
-    --foreground: 60 4% 9.8%;
+    --frame: 220 14% 97.3%;
+    --foreground: 220 9% 14%;
     --card: 0 0% 100%;
-    --card-foreground: 60 4% 9.8%;
+    --card-foreground: 220 9% 14%;
     --popover: 0 0% 100%;
-    --popover-foreground: 60 4% 9.8%;
-    --primary: 60 4% 9.8%;
-    --primary-foreground: 60 9.1% 97.8%;
-    --secondary: 45 14.3% 94.5%;
-    --secondary-foreground: 60 4% 9.8%;
-    --muted: 45 14.3% 94.5%;
-    --muted-foreground: 51 3.1% 49%;
-    --accent: 45 14.3% 94.5%;
-    --accent-foreground: 60 4% 9.8%;
+    --popover-foreground: 220 9% 14%;
+    --primary: 220 9% 14%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 220 14% 96%;
+    --secondary-foreground: 220 9% 14%;
+    --muted: 220 14% 96%;
+    --muted-foreground: 220 4% 47%;
+    --accent: 220 14% 96%;
+    --accent-foreground: 220 9% 14%;
     --destructive: 9 58.6% 43.5%;
     --destructive-foreground: 0 0% 98%;
-    --border: 48 10.2% 90.4%;
-    --input: 48 9.1% 89.2%;
-    --ring: 60 4% 9.8%;
+    --border: 220 12% 91.5%;
+    --input: 220 10% 88.5%;
+    --ring: 220 9% 14%;
 
     /* Refresh additions. ink-2 = secondary text (#56554F), hairline = row dividers
        inside a card (#F0EFEC), hover = row hover (#FAFAF9). Status colours are used for
        dots, small text and numbers only, never large fills. */
-    --ink-2: 51 4.2% 32.4%;
-    --hairline: 45 11.8% 93.3%;
+    --ink-2: 220 5% 36%;
+    --hairline: 220 13% 94%;
     /* The search palette's warm band (GET-662): hover and selection read warm, not grey. */
-    --hover: 45 18% 96.2%;
+    --hover: 220 20% 97.6%;
     --positive: 145 45.2% 32.9%;
     --warning: 36 80.1% 33.5%;
     --warning-dot: 35 51.2% 49.8%;
     --risk: 9 58.6% 43.5%;
-    --brand: 22 100% 50%;
+    --brand: 91 51.4% 50.8%; /* Root's sprout green (GET-1659) */
+    /* Links and record colour (GET-1644): Attio's blue for a URL, an email, a record you can open. */
+    --link: 219 87% 54%;
+    /* Workspace branding (GET-1231) overrides these from lib/branding/tokens.ts. Each default is
+       what the app drew before, so a workspace with no branding looks exactly the same:
+       brand-ink = link text (was --primary), selected = a selected table row (was --muted),
+       rail-* = the sidebar's ground and bands (were --frame and shell/rail.ts's literals). */
+    --brand-foreground: 0 0% 100%;
+    --brand-ink: 220 9% 14%;
+    --selected: 220 14% 96%;
+    --rail-bg: 220 14% 97.3%;
+    --rail-hover: hsl(220 12% 93.8%);
+    --rail-active: hsl(220 12% 92.4%);
+    /* The rail's text and icon inks (GET-1329): solid, not opacity on the grey ground. */
+    --rail-ink: 220 8% 22%;
+    --rail-icon: 220 5% 40%;
 
     /* Motion: small and quick. Popovers, toasts and expanding rows only; hover
        changes the background colour and nothing else. */
@@ -84,37 +99,46 @@
   }
 
   .dark {
-    /* Warm dark: the same yellow-grey undertone as the light theme, so switching modes
-       keeps the product's temperature. */
-    --background: 60 2.4% 8%;
-    --frame: 60 3.7% 5.3%;
-    --foreground: 60 7.7% 92.4%;
-    --card: 60 1.9% 10.4%;
-    --card-foreground: 60 7.7% 92.4%;
-    --popover: 60 1.9% 10.4%;
-    --popover-foreground: 60 7.7% 92.4%;
-    --primary: 60 7.7% 92.4%;
-    --primary-foreground: 60 2.4% 8%;
-    --secondary: 60 2.9% 13.3%;
-    --secondary-foreground: 60 7.7% 92.4%;
-    --muted: 60 2.9% 13.3%;
-    --muted-foreground: 51 3.4% 59.8%;
-    --accent: 60 2.9% 13.3%;
-    --accent-foreground: 60 7.7% 92.4%;
-    --destructive: 10 66.3% 63.9%;
-    --destructive-foreground: 60 2.4% 8%;
-    --border: 60 3.6% 16.3%;
-    --input: 60 3.2% 18.6%;
-    --ring: 45 8.9% 82.4%;
-    --ink-2: 51 5% 72.7%;
-    --hairline: 60 3% 12.9%;
-    --hover: 60 3.3% 11.8%;
-    --positive: 147 37.3% 53.7%;
-    --warning: 36 64.7% 57.8%;
-    --warning-dot: 36 64.7% 57.8%;
-    --risk: 10 66.3% 63.9%;
-    --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.3);
-    --shadow-pop: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 12px 32px -8px rgba(0, 0, 0, 0.6);
+    /* Root's warm dark (GET-1659): the website's night family instead of pure black. Before that, one neutral, near black (GET-1630): ground, rail and page are the same black, one hairline
+       between the sidebar and the page. Surfaces step up in lightness only, no hue, so nothing reads
+       warm against cool (the rail was blue-black, the page yellow-grey). Three inks: title, body, meta. */
+    --background: 30 4.0% 9.8%;
+    --frame: 30 4.0% 9.8%;
+    --foreground: 43 22.6% 93.9%;
+    --card: 30 6.5% 12.2%;
+    --card-foreground: 43 22.6% 93.9%;
+    --popover: 40 4.1% 14.3%;
+    --popover-foreground: 43 22.6% 93.9%;
+    --primary: 43 22.6% 93.9%;
+    --primary-foreground: 30 4.0% 9.8%;
+    --secondary: 45 4.9% 16.1%;
+    --secondary-foreground: 43 22.6% 93.9%;
+    --muted: 45 4.9% 16.1%;
+    --muted-foreground: 42 6.0% 57.8%;
+    --accent: 45 4.9% 16.1%;
+    --accent-foreground: 43 22.6% 93.9%;
+    --destructive: 4 72% 63%;
+    --destructive-foreground: 0 0% 4%;
+    --border: 36 5.6% 17.5%;
+    --input: 40 5.7% 20.8%;
+    --ring: 43 11.5% 76.1%;
+    --ink-2: 43 11.5% 76.1%;
+    --hairline: 30 5.7% 13.7%;
+    --hover: 45 6.2% 12.5%;
+    --positive: 91 51.4% 50.8%;
+    --warning: 38 80% 60%;
+    --warning-dot: 38 80% 60%;
+    --risk: 4 72% 63%;
+    --brand-ink: 43 22.6% 93.9%;
+    --link: 209 40.0% 68.6%;
+    --selected: 45 4.9% 16.1%;
+    --rail-bg: 30 4.0% 9.8%;
+    --rail-hover: rgb(243 241 236 / 0.05);
+    --rail-active: rgb(243 241 236 / 0.08);
+    --rail-ink: 42 14.9% 82.9%;
+    --rail-icon: 42 5.4% 53.1%;
+    --shadow-card: 0 0 0 1px rgba(255, 255, 255, 0.04);
+    --shadow-pop: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 16px 40px -12px rgba(0, 0, 0, 0.8);
     --chart-1: 220 70% 50%;
     --chart-2: 160 60% 45%;
     --chart-3: 30 80% 55%;
@@ -139,7 +163,8 @@
      Numbers that line up in columns use the `tabular-nums` utility. */
   body {
     @apply bg-background text-foreground;
-    font-family: 'Geist Variable', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    /* --font-app is a workspace's chosen font (GET-1231); unset, Geist as before. */
+    font-family: var(--font-app, 'Inter Tight Variable', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
@@ -176,14 +201,14 @@
 
   h1, h2, h3, h4, h5, h6,
   .font-heading {
-    font-family: 'Geist Variable', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    font-family: var(--font-app, 'Inter Tight Variable', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif);
     font-weight: 600;
     letter-spacing: -0.018em;
   }
 
   p, span, a, button, label, input, textarea, select,
   .font-body {
-    font-family: 'Geist Variable', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    font-family: var(--font-app, 'Inter Tight Variable', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif);
   }
 
   /* TEMPLATE/DOCUMENT EDITOR: Allow theme fonts to override global fonts */
@@ -984,7 +1009,7 @@
   }
 
   /* Hide the powered by footer when printing */
-  a[href*="opennous.cloud"] {
+  a[href*="useroothq.com"] {
     display: none !important;
   }
 
@@ -1005,7 +1030,7 @@
   }
 }
 
-/* ── Nous auth constellation (GraphField) — matches opennous.cloud ── */
+/* ── Root auth constellation (GraphField) — matches useroothq.com ── */
 @keyframes graph-drift {
   0% {
     transform: translate(0, 0);
@@ -1220,4 +1245,42 @@
   [src*="/provider-logos/cursor.svg"]
 ):not(.bg-white):not(.bg-white *) {
   filter: invert(1) hue-rotate(180deg);
+}
+
+/* Character avatars (GET-1209): calm life. Every character blinks now and then; the bigger ones
+   (over 24px) also look around and hop a little. Timing and phase come in as --ch-* variables
+   from motionFor, per person. Kept outside the layers so the purge never drops them. */
+@keyframes ch-blink {
+  0%, 93%, 100% { transform: scaleY(1); }
+  95.5% { transform: scaleY(0.1); }
+}
+@keyframes ch-look {
+  0%, 22%, 100% { transform: translate(0, 0); }
+  28%, 42% { transform: translate(-1.8px, -0.7px); }
+  48%, 58% { transform: translate(0, 0); }
+  64%, 80% { transform: translate(1.8px, 0.5px); }
+  86% { transform: translate(0, 0); }
+}
+@keyframes ch-hop {
+  0%, 86%, 100% { transform: translateY(0); }
+  89.5% { transform: translateY(var(--ch-hop, -2px)); }
+  93% { transform: translateY(0); }
+  95.5% { transform: translateY(calc(var(--ch-hop, -2px) / 3)); }
+  98% { transform: translateY(0); }
+}
+.ch-blink {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: ch-blink var(--ch-blink-dur, 6s) ease-in-out var(--ch-blink-delay, 0s) infinite both;
+}
+.ch-look { animation: ch-look var(--ch-look-dur, 12s) ease-in-out var(--ch-look-delay, 0s) infinite both; }
+.ch-hop { animation: ch-hop var(--ch-hop-dur, 10s) ease-in-out var(--ch-hop-delay, 0s) infinite both; }
+/* Reduce Motion: the global rule above collapses every animation. The characters keep a slow
+   blink only (as the setting up logo keeps its spin); no looking around, no hop. */
+@media (prefers-reduced-motion: reduce) {
+  .ch-blink {
+    animation-duration: calc(var(--ch-blink-dur, 6s) * 1.6) !important;
+    animation-iteration-count: infinite !important;
+  }
+  .ch-look, .ch-hop { animation: none !important; }
 }

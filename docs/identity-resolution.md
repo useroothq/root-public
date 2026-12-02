@@ -1,6 +1,6 @@
 # Identity Resolution
 
-Your prospects and customers show up everywhere: a reply in Gmail, a HubSpot row, a LinkedIn message, a Fireflies transcript, an Apollo export, a calendar invite. The same person often appears in several of these under a different email, a different name spelling, or a different profile link. Identity resolution is how Nous folds all of that into one account record per real person, so your team and your agents act on one trustworthy view instead of scattered fragments.
+Your prospects and customers show up everywhere: a reply in Gmail, a HubSpot row, a LinkedIn message, a Fireflies transcript, an Apollo export, a calendar invite. The same person often appears in several of these under a different email, a different name spelling, or a different profile link. Identity resolution is how Root folds all of that into one account record per real person, so your team and your agents act on one trustworthy view instead of scattered fragments.
 
 This document describes the actual infrastructure: the data model, the resolution waterfall, the corroboration filters, the cross source matching, and the merge path. It is precise rather than illustrative, and it points at the code.
 
@@ -129,7 +129,7 @@ The first identifier that resolves wins. The remaining identifiers in the batch 
 
 ### Step 2: corroborated name fallback
 
-When no identifier matches and the entity is a person, Nous tries to avoid forking a duplicate before it gives up. This is the step that prevents the duplicate a human would otherwise have to merge later. It is deliberately strict, because two different people share a name all the time.
+When no identifier matches and the entity is a person, Root tries to avoid forking a duplicate before it gives up. This is the step that prevents the duplicate a human would otherwise have to merge later. It is deliberately strict, because two different people share a name all the time.
 
 `resolvePersonByNameFallback` (`packages/core/src/db/entities.ts`) anchors on an exact first name, then demands a second corroborating signal:
 
@@ -170,7 +170,7 @@ Either way, more than one candidate at the same first name is treated as ambiguo
 
 ### Step 3: create rather than guess
 
-If both steps miss, Nous inserts a fresh `entities` row (`status='active'`) and attaches the incoming identifiers. A duplicate created here is recoverable by merge (§9). Fusing two real people is far harder to undo, so the system leans toward a clean new record.
+If both steps miss, Root inserts a fresh `entities` row (`status='active'`) and attaches the incoming identifiers. A duplicate created here is recoverable by merge (§9). Fusing two real people is far harder to undo, so the system leans toward a clean new record.
 
 ---
 
@@ -200,7 +200,7 @@ resolveContact(workspaceId, data, { createIfMissing })
 Two things to note:
 
 - **`mergeContact` only fills blanks.** It writes a field only when the existing value is null or empty. Ingestion never overwrites data already on the record.
-- **Ambiguity is surfaced, not resolved.** When a name matches existing people but nothing corroborates (or more than one corroborates), Nous still creates the new record and leaves an auditable note rather than forcing a link. That note is what you see in the **Intel / Data Quality** tab.
+- **Ambiguity is surfaced, not resolved.** When a name matches existing people but nothing corroborates (or more than one corroborates), Root still creates the new record and leaves an auditable note rather than forcing a link. That note is what you see in the **Intel / Data Quality** tab.
 
 Not every connector uses `resolveContact`. LinkedIn has its own waterfall (§6, identifier rich). The Gmail poller is update only and looks up by email directly. Meetings use a dedicated layer that never creates (§4).
 
@@ -257,7 +257,7 @@ The rule in one line: a name match plus a **work** domain that lines up with wha
 
 ## 6. LinkedIn: resolving the real profile
 
-LinkedIn sometimes hands us an encoded member URN (`/in/ACoAA…`) rather than a public handle. Treating that URN as a new person's URL was the original source of LinkedIn duplicates. The LinkedIn handler (`apps/worker/src/cloud/webhooks/handlers/linkedin.mjs`, Nous Cloud: LinkedIn is not in the open-source edition) runs a four step waterfall with a URN healing step in the middle:
+LinkedIn sometimes hands us an encoded member URN (`/in/ACoAA…`) rather than a public handle. Treating that URN as a new person's URL was the original source of LinkedIn duplicates. The LinkedIn handler (`apps/worker/src/cloud/webhooks/handlers/linkedin.mjs`, Root Cloud: LinkedIn is not in the open-source edition) runs a four step waterfall with a URN healing step in the middle:
 
 ```
 1. Identifier match      linkedin_member_id, then linkedin_url (exact)
@@ -277,7 +277,7 @@ The healing step (§2.5 above) is the fix that stops a LinkedIn DM from forking 
 
 ## 7. Enrichment adds, it never erases
 
-When Nous enriches from Apollo, Prospeo, or LinkedIn, it fills gaps and leaves your good data alone. Three guarantees, each enforced in code:
+When Root enriches from Apollo, Prospeo, or LinkedIn, it fills gaps and leaves your good data alone. Three guarantees, each enforced in code:
 
 **Manual edits are pinned.** A value you set by hand (or a workflow PATCH) is written as an `asserted` claim with `confidence 1.0`. The derivation engine refuses to overwrite it:
 

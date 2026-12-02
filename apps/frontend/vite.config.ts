@@ -13,8 +13,17 @@ export default defineConfig(async ({ mode }) => {
     ? (await import(CLOUD_HTML)).transformIndexHtml
     : (html) => html;
 
+  // The API each address talks to (2026-11-17). The app is served on several addresses (APP_DOMAIN
+  // and APP_DOMAIN_ALIASES, e.g. app.useroothq.com and app.infra.useroothq.com), and a network that
+  // blocks one domain must not break the other. So the API base is chosen in the browser: on app.<x>
+  // it is api.<x>, which the server serves for every alias; anywhere else the built VITE_API_URL.
+  // An empty VITE_API_URL (single-domain self-host behind one proxy) stays empty.
+  const builtApi = process.env.VITE_API_URL ?? '';
+  const apiFromHost = builtApi ? 'globalThis.__ROOT_API__' : JSON.stringify(builtApi);
+
   return {
     envDir: path.resolve(__dirname, '../../'),
+    define: { 'import.meta.env.VITE_API_URL': apiFromHost },
     server: {
       host: "::",
       port: 8080,
@@ -22,7 +31,8 @@ export default defineConfig(async ({ mode }) => {
       // origin is a complete API base (matching production single-domain self-host
       // where nginx fronts all of these under one host).
       proxy: Object.fromEntries(
-        ['/api', '/v2', '/me', '/health'].map((p) => [p, {
+        // '/me' as a pattern: as a plain prefix it also swallowed /meetings on a reload.
+        ['/api', '/v2', '^/me(/|\\?|$)', '/health'].map((p) => [p, {
           // VITE_PROXY_TARGET lets parallel preview runs (visual tests) each talk to their own mock API.
           target: process.env.VITE_PROXY_TARGET || process.env.VITE_API_URL || 'http://localhost:3000',
           changeOrigin: true,
@@ -35,7 +45,11 @@ export default defineConfig(async ({ mode }) => {
       {
         name: 'html-transform',
         transformIndexHtml(raw: string) {
-          const html = cloudHtml(raw);
+          // Pick the API for this address before any app code runs (see apiFromHost above).
+          const pick = builtApi
+            ? `<script>(function(){var a=${JSON.stringify(builtApi)};try{var h=location.hostname;if(/^app\\./.test(h))a='https://api.'+h.slice(4)}catch(e){}globalThis.__ROOT_API__=a})()</script>`
+            : '';
+          const html = cloudHtml(pick ? raw.replace('<head>', '<head>\n    ' + pick) : raw);
           if (gaId) {
             return html.replace(/G-XXXXXXXXXX/g, gaId);
           }
@@ -48,6 +62,12 @@ export default defineConfig(async ({ mode }) => {
     resolve: {
       alias: {
         "@": path.resolve(__dirname, "./src"),
+        // The level catalogue (GET-1445): one definition for the api, the worker and the app.
+        // Types: src/types/plan-levels.d.ts. The Dockerfile copies this one file in.
+        "@plan-levels": path.resolve(__dirname, "../../packages/core/src/planLevels.mjs"),
+        // The semantic layer's rate maths (GET-1660), so the app shows the number the api counts.
+        // Types: src/types/metric-rates.d.ts. The Dockerfile copies this one file in too.
+        "@metric-rates": path.resolve(__dirname, "../../packages/core/src/metrics/rates.mjs"),
       },
       dedupe: ['react', 'react-dom'],
     },

@@ -3,7 +3,7 @@
 // an increment; the index + detail pages read the counts. Real counts only.
 
 import { Router } from 'express';
-import { getSupabaseClient } from '@nous/core';
+import { getSupabaseClient } from '@useroothq/core';
 
 export const skillDownloadsRouter = Router();
 

@@ -1,14 +1,20 @@
-import { useState, useEffect, useRef, useMemo, Suspense, type ChangeEvent, type ReactNode } from "react";
-import { useNavigate, useSearchParams, useLocation, Link } from "react-router-dom";
+import { useState, useEffect, useMemo, Suspense, type ReactNode } from "react";
+import { useNavigate, useSearchParams, useLocation, Link, Navigate } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
 import {
-  Trash2, Copy, Check, Upload, ChevronDown, MoreHorizontal, Lock, Globe,
+  Trash2, Copy, Check, Upload, ChevronDown, MoreHorizontal, Lock, Globe, Sparkles, Shuffle,
 } from "lucide-react";
+import { CharacterFace, UserAvatar } from "@/components/ui/character-avatar";
+import { MemberAvatar } from "@/components/ui/member-avatar";
+import {
+  COLORS, COLOR_NAMES, FACES, characterLabel, colorLabel, faceName, formatCharacter, isCharacterValue, resolveAvatar,
+  shuffleCharacter, type Character,
+} from "@/lib/characterAvatar";
 import { AccountSecurity } from "@/contexts/auth/select";
 import { useAuth } from "@/contexts/AuthContext";
 import { usePlan } from "@/hooks/usePlan";
-import { SyncDoneRow } from "@/components/settings/SyncDoneRow";
 import { InstanceSetup } from "@/components/settings/InstanceSetup";
-import { isCorePlan, planTier } from "@/config/plans";
+import { AiSettings } from "@/components/settings/AiSettings";
 import { PREVIEW } from "@/lib/preview";
 import { useTheme } from "@/contexts/ThemeContext";
 import { toast } from "@/components/ui/sonner";
@@ -18,38 +24,45 @@ import {
   AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogFooter,
   AlertDialogTitle, AlertDialogDescription, AlertDialogAction, AlertDialogCancel,
 } from "@/components/ui/alert-dialog";
-import UsageBilling from "@/pages/UsageBilling";
 import ApiKeys from "@/pages/ApiKeys";
 import KeyDetail from "@/pages/KeyDetail";
 import Integrations from "@/pages/Integrations";
 import Webhooks from "@/pages/Webhooks";
-import { AutomationsPanel } from "@/components/AutomationsPanel";
 import { RepositoriesPane } from "@/components/settings/RepoPane";
-import { TeamChanges, TeamMember, agentLabel } from "@/components/settings/TeamMember";
-import MarketFocus from "@/pages/MarketFocus";
+import { TeamMember } from "@/components/settings/TeamMember";
 import { ApiActivity } from "@/components/settings/ApiActivity";
 import { activeTeam } from "@/lib/activeTeam";
 import { cloud } from "@/lib/cloud";
 import { cn } from "@/lib/utils";
+import { suggestedDomain } from "@/lib/ownDomain";
 import { PageTopBar } from "@/components/ui/page-top-bar";
-import { SettingsPage, SettingsGroup, SettingsRow, fieldCls, smallSwitchCls } from "@/components/settings/SettingsKit";
+import { SettingsPage, SettingsGroup, SettingsRow, SettingsField, SettingsSelect, SettingsEmpty, fieldCls, wideFieldCls, smallSwitchCls, settingsTableCls, settingsThCls, settingsTdCls, settingsTrCls } from "@/components/settings/SettingsKit";
 import { SecurityPreview } from "@/components/settings/SettingsSecurity";
 import {
-  effectiveNotifPrefs, notifRowsFor, isOn as isNotifOn, modeOf as notifModeOf,
-  setOn as setNotifOn, setMode as setNotifMode, type NotifPrefs,
+  effectiveNotifPrefs, notifRowsFor, isOn as isNotifOn,
+  setOn as setNotifOn, type NotifPrefs,
 } from "@/components/settings/notificationPrefs";
 import { Button } from "@/components/ui/button";
-import { SegmentedControl, ViewTabs } from "@/components/ui/view-tabs";
 import { PersonAvatar } from "@/components/ui/owner-filter";
 import {
   DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem,
   DropdownMenuCheckboxItem, DropdownMenuRadioGroup, DropdownMenuRadioItem,
 } from "@/components/ui/dropdown-menu";
 import { when } from "@/lib/format";
-import { SettingsRail } from "@/components/settings/SettingsRail";
+import { SettingsNavList, SettingsTabs } from "@/components/settings/SettingsRail";
+import { AppSidebar } from "@/components/AppSidebar";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { settingsNav, resolveSection, type SettingsGroup as NavGroup, type SettingsNavItem } from "@/components/settings/settingsNav";
+import { settingsNav, resolveSection, railIdOf, tabsOf, type SettingsGroup as NavGroup, type SettingsNavItem } from "@/components/settings/settingsNav";
 import { faviconUrl } from "@/lib/externalImages";
+import { lazyOr, SectionLoadFailed } from "@/lib/lazyChunk";
+import { SelfPage } from "@/components/settings/SelfPage";
+import { BrandingSettings } from "@/components/settings/BrandingSettings";
+import { BRANDING_ENABLED } from "@/lib/branding/apply";
+import { PermissionsSettings, MyMailSettings } from "@/components/settings/PermissionsSettings";
+import { CompetitorPages } from "@/components/settings/CompetitorPages";
+import { APP_LANGUAGES, LANGUAGE_NAMES, applyLanguage, getAppLanguage, resolveLanguage, useT, type AppLanguage, type TFn, type TKey } from "@/i18n";
+import { Trans } from "react-i18next";
+import { appLocale } from "@/i18n/languages";
 
 const apiUrl = import.meta.env.VITE_API_URL ?? "";
 
@@ -74,6 +87,21 @@ const JOB_ROLE_OPTIONS: { value: string; label: string }[] = [
   { value: "other",             label: "Other" },
 ];
 
+// A job role in the reader's language (GET-1216); the stored value never changes.
+const roleName = (t: TFn, value: string) =>
+  JOB_ROLE_OPTIONS.some((o) => o.value === value) ? t(`settings.roles.${value || "none"}` as TKey) : value;
+
+// The rail and its tabs in the reader's language: the nav data stays English (pinned by tests),
+// each row is named by its id at render.
+const navLabel = (t: TFn, id: string, fallback: string) => t(`settings.nav.${id}` as TKey, { defaultValue: fallback });
+function translateNav<T extends { id: string; label: string; tabLabel?: string }>(t: TFn, items: T[]): T[] {
+  return items.map((i) => ({
+    ...i,
+    label: navLabel(t, i.id, i.label),
+    ...(i.tabLabel ? { tabLabel: t(`settings.navTab.${i.id}` as TKey, { defaultValue: i.tabLabel }) } : {}),
+  }));
+}
+
 // A small segmented control for the agent's formatting preferences.
 function Seg({ value, onChange, options }: { value: string; onChange: (v: string) => void; options: { v: string; l: string }[] }) {
   return (
@@ -92,35 +120,6 @@ function Seg({ value, onChange, options }: { value: string; onChange: (v: string
   );
 }
 
-// Resize/crop an uploaded image to a centered 256x256 square and return a small
-// JPEG data URL. Keeps the stored avatar tiny (~20-40KB) so it fits the users
-// table's profile_picture_url column with no object-storage bucket to configure.
-function fileToAvatarDataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error("read failed"));
-    reader.onload = () => {
-      const img = new Image();
-      img.onerror = () => reject(new Error("decode failed"));
-      img.onload = () => {
-        const size = 256;
-        const canvas = document.createElement("canvas");
-        canvas.width = size;
-        canvas.height = size;
-        const ctx = canvas.getContext("2d");
-        if (!ctx) return reject(new Error("no canvas"));
-        const min = Math.min(img.width, img.height);
-        const sx = (img.width - min) / 2;
-        const sy = (img.height - min) / 2;
-        ctx.drawImage(img, sx, sy, min, min, 0, 0, size, size);
-        resolve(canvas.toDataURL("image/jpeg", 0.85));
-      };
-      img.src = reader.result as string;
-    };
-    reader.readAsDataURL(file);
-  });
-}
-
 // ── shared styles (work in both light + dark) ───────────────────────────────
 // The invite row's fields: the 32px field of the boards, sized by the row rather than fixed.
 const inviteFieldCls =
@@ -135,6 +134,30 @@ const NONE = "__none";
 const ghostSelectCls =
   "inline-flex h-[26px] max-w-[200px] items-center gap-1 rounded-[7px] px-2 text-[12.5px] text-foreground " +
   "transition-colors duration-fast hover:bg-hover";
+
+// A small picture of the app in each theme, for Preferences › Appearance (GET-1158). System is
+// split down the middle. Fixed colours on purpose: each swatch shows its theme whatever is on.
+function ThemeSwatch({ kind, on }: { kind: "light" | "system" | "dark"; on: boolean }) {
+  const pane = (dark: boolean) => (
+    <div className={cn("flex h-full w-full gap-1.5 p-2", dark ? "bg-[#1b1b1d]" : "bg-[#f6f6f4]")}>
+      <div className={cn("w-[28%] rounded-[5px]", dark ? "bg-[#26262a]" : "bg-[#e9e9e6]")} />
+      <div className={cn("flex flex-1 flex-col gap-1.5 rounded-[5px] p-1.5", dark ? "bg-[#232326]" : "bg-white")}>
+        <div className={cn("h-1.5 w-3/5 rounded-full", dark ? "bg-[#3a3a3f]" : "bg-[#dcdcd8]")} />
+        <div className={cn("h-1.5 w-2/5 rounded-full", dark ? "bg-[#33333a]" : "bg-[#e8e8e4]")} />
+      </div>
+    </div>
+  );
+  return (
+    <div className={cn(
+      "relative aspect-[16/10] w-full overflow-hidden rounded-xl border transition-shadow duration-fast",
+      on ? "border-foreground/70 shadow-[0_0_0_1px_hsl(var(--foreground)/0.7)]" : "border-border/70 group-hover:border-foreground/25",
+    )}>
+      {kind === "system"
+        ? <div className="flex h-full"><div className="w-1/2 overflow-hidden">{pane(false)}</div><div className="w-1/2 overflow-hidden">{pane(true)}</div></div>
+        : pane(kind === "dark")}
+    </div>
+  );
+}
 
 // A section is wrapped in this shell: the settings page kit (GET-625) — a
 // centered ~680px column (the top bar names it). `wide` is for the app pages embedded here (integrations,
@@ -151,8 +174,9 @@ const ASSIGNABLE_ROLES = JOB_ROLE_OPTIONS.filter((o) => o.value && o.value !== "
 // A multi-select of a member's role(s). The founder picks any combination; each becomes a
 // tab on that person's Reporting page, and SDR/BDR unlock Coaching.
 function MemberRoleEditor({ roles, onChange, disabled }: { roles: string[]; onChange: (r: string[]) => void; disabled?: boolean }) {
+  const t = useT();
   const toggle = (v: string) => onChange(roles.includes(v) ? roles.filter((r) => r !== v) : [...roles, v]);
-  const label = roles.length === 0 ? "Set roles" : roles.map((r) => ASSIGNABLE_ROLES.find((o) => o.value === r)?.label ?? r).join(", ");
+  const label = roles.length === 0 ? t("settings.roles.setRoles") : roles.map((r) => roleName(t, r)).join(", ");
   if (disabled) {
     return <span className="block max-w-[200px] truncate text-[12.5px] text-muted-foreground">{roles.length ? label : "—"}</span>;
   }
@@ -172,13 +196,20 @@ function MemberRoleEditor({ roles, onChange, disabled }: { roles: string[]; onCh
             onCheckedChange={() => toggle(o.value)}
             onSelect={(e) => e.preventDefault()}
           >
-            {o.label}
+            {roleName(t, o.value)}
           </DropdownMenuCheckboxItem>
         ))}
       </DropdownMenuContent>
     </DropdownMenu>
   );
 }
+
+// Settings › Data model (GET-1113): the schema editor, open source since GET-1617. Lazy, so the
+// diagram and its layout library stay out of the Settings chunk.
+const DataModelSettings = lazyOr<{ workspaceId: string }>(
+  () => import("@/components/dataModel/DataModel").then((m) => ({ default: m.DataModel })),
+  SectionLoadFailed,
+);
 
 // Running the workspace lives here, under Workspace (GET-430). It spent a while as the space's
 // Admin group, which made the sidebar carry two kinds of thing: where the company's knowledge
@@ -196,22 +227,18 @@ export default function Settings({ embedded = false, forceSection }: { embedded?
   // /me already reports both, so this is known on first paint (no fetch, no flash).
   const myWsRole = String(userData?.workspace_role ?? "").toLowerCase();
   const isWorkspaceAdmin = !!userData?.is_founder || ["founder", "owner", "admin"].includes(myWsRole);
-  const handleSignOut = async () => { try { await signOut(); } catch { /* ignore */ } };
   const { mode, setMode, theme } = useTheme();
+  const t = useT();
   const token = session?.access_token;
   const teamId = activeTeam(userData)?.id;
   const workspaceId = userData?.workspace?.id ?? "";
 
-  // ── The rail (GET-625). The registry and its plan rules live in settingsNav.ts so they can be
-  // tested without React: API vs Custom, admin gating, the hidden sections staying hidden.
-  // Core = the API plan (CORE_PLAN_IDS). It is where Repo shows, and where Billing is the
-  // Usage page.
-  const { planId: __planIdForNav, selfHosted, can: canForNav } = usePlan();
-  const core = isCorePlan(__planIdForNav);
-  const tier = planTier(__planIdForNav);
+  // ── The rail (GET-625). The registry and its rules live in settingsNav.ts so they can be
+  // tested without React: admin gating, self-host, the hidden sections staying hidden.
+  const { selfHosted, can: canForNav } = usePlan();
   const SECTIONS = useMemo(
-    () => settingsNav({ tier, isWorkspaceAdmin, isOwner, selfHosted, can: canForNav }, cloud.settings?.navRows),
-    [tier, isWorkspaceAdmin, isOwner, selfHosted, canForNav],
+    () => translateNav(t, settingsNav({ isWorkspaceAdmin, isOwner, selfHosted, can: canForNav }, cloud.settings?.navRows)),
+    [t, isWorkspaceAdmin, isOwner, selfHosted, canForNav],
   );
 
   // Two surfaces, one component. `/connect` shows the PERSONAL groups; `/settings` shows
@@ -219,7 +246,7 @@ export default function Settings({ embedded = false, forceSection }: { embedded?
   // a caller that mounts this under that path.)
   const location = useLocation();
   const scope: "personal" | "workspace" = !embedded && location.pathname.startsWith("/connect") ? "personal" : "workspace";
-  const PERSONAL_GROUPS: NavGroup[] = ["Account", "Connections", "Agent"];
+  const PERSONAL_GROUPS: NavGroup[] = ["Account", "Agent"];
   const inScope = scope === "personal" ? SECTIONS.filter(s => PERSONAL_GROUPS.includes(s.group)) : SECTIONS;
   const fallback: SettingsTab = "profile";
   const basePath = scope === "personal" ? "/connect" : "/settings";
@@ -227,11 +254,20 @@ export default function Settings({ embedded = false, forceSection }: { embedded?
   // Resolve the active section from `?section=`, honouring the legacy aliases (team → general,
   // usage → billing, privacy → profile, brains/market → general) so old deep links keep working.
   // Anything unknown or out of the rail falls back to Account.
-  const section: SettingsTab = forceSection ?? (resolveSection(searchParams.get("section"), inScope, fallback) as SettingsTab);
+  const resolved: SettingsTab = forceSection ?? (resolveSection(searchParams.get("section"), inScope, fallback) as SettingsTab);
+  // A page this viewer may not open (admins only) or that is not built yet (GET-1154) draws a
+  // one-line notice instead of its panel, and loads nothing.
+  const resolvedItem = inScope.find(s => s.id === resolved);
+  const blocked: "admins" | "soon" | null = resolvedItem?.soon ? "soon" : resolvedItem?.adminOnly && !isWorkspaceAdmin ? "admins" : null;
+  const section: SettingsTab = blocked ? ("__blocked" as SettingsTab) : resolved;
   // The Workspace layer's sections (GET-754); "billing" is its Billing for the workspace plans.
   const CloudSection = cloud.settings?.sections?.[section];
   const goto = (id: SettingsTab) => navigate(`${basePath}?section=${id}`);
-  const activeItem = inScope.find(s => s.id === section);
+  const activeItem = resolvedItem;
+  // The rail row it lights and the page's tabs (GET-1154): a tab lights its page.
+  const railId = railIdOf(resolved, inScope);
+  const railItem = inScope.find(s => s.id === railId) ?? activeItem;
+  const tabs = tabsOf(resolved, inScope);
   const person = isWorkspaceAdmin ? searchParams.get("person") : null;
 
   // A row that is its own page (integrations, webhooks, keys, billing — on every plan since
@@ -269,7 +305,7 @@ export default function Settings({ embedded = false, forceSection }: { embedded?
   const [notifSaving, setNotifSaving] = useState(false);
 
   // Team. The plan decides HOW a member is onboarded: on the API plan the TEAM layer
-  // is off, so members are headless — they self-provision over the CLI (`nous join`) and
+  // is off, so members are headless — they self-provision over the CLI (`root join`) and
   // work through their own agent, never as an in-app seat. So we hide the email invite and
   // lead with the CLI link. On the Growth-family plans (inAppAgent on) members are real
   // in-app collaborators, so the email invite leads and the CLI link is a secondary path.
@@ -299,6 +335,31 @@ export default function Settings({ embedded = false, forceSection }: { embedded?
   const [companyUrl, setCompanyUrl] = useState(userData?.workspace?.website ?? "");
   const [companyTimezone, setCompanyTimezone] = useState(userData?.workspace?.timezone ?? "");
   const [companySaving, setCompanySaving] = useState(false);
+  // The fields follow what is saved (GET-1087). They were seeded once, from whatever /me said when the
+  // page first drew: a page opened before /me answered, or before a save elsewhere came back, kept
+  // showing the old name, and saving General again wrote that old name back over the new one.
+  const savedTeamName = activeTeam(userData)?.name ?? "";
+  useEffect(() => { setWorkspaceName(savedTeamName); }, [savedTeamName]);
+  useEffect(() => { setCompanyName(userData?.workspace?.name ?? ""); }, [userData?.workspace?.name]);
+  useEffect(() => { setCompanyUrl(userData?.workspace?.website ?? ""); }, [userData?.workspace?.website]);
+  // No website yet: offer the work domain the connected tools sign in on (GET-1087).
+  const [domainOffer, setDomainOffer] = useState<string | null>(null);
+  useEffect(() => {
+    if (!token || !workspaceId || String(userData?.workspace?.website ?? "").trim()) return;
+    fetch(`${apiUrl}/api/workflow-providers/connections?workspace_id=${workspaceId}`, { headers: { Authorization: `Bearer ${token}` } })
+      .then((r) => (r.ok ? r.json() : null)).then((d) => setDomainOffer(suggestedDomain(d?.connections ?? []))).catch(() => {});
+  }, [token, workspaceId, userData?.workspace?.website]);
+  const adoptDomainOffer = async () => {
+    if (!domainOffer || !token) return;
+    const website = `https://${domainOffer}`;
+    const res = await fetch(`${apiUrl}/api/workspaces/${workspaceId}`, {
+      method: "PATCH", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify({ website }),
+    }).catch(() => null);
+    if (!res?.ok) { toast.error(t("settings.general.websiteFailed")); return; }
+    setCompanyUrl(website);
+    setDomainOffer(null);
+    toast.success(t("settings.general.websiteSaved"));
+  };
 
   // ── Privacy & data (GDPR export + self-service erasure) ──
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -313,10 +374,10 @@ export default function Settings({ embedded = false, forceSection }: { embedded?
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
-      a.href = url; a.download = "nous-export.json"; a.click();
+      a.href = url; a.download = "root-export.json"; a.click();
       URL.revokeObjectURL(url);
-      toast.success("Your data export downloaded.");
-    } catch { toast.error("Couldn't export right now — try again."); }
+      toast.success(t("settings.profile.exportDone"));
+    } catch { toast.error(t("settings.profile.exportFailed")); }
   };
 
   const deleteAccount = async () => {
@@ -328,13 +389,13 @@ export default function Settings({ embedded = false, forceSection }: { embedded?
         body: JSON.stringify({ confirm: true }),
       });
       if (!res.ok) throw new Error();
-      toast.success("Your account has been deleted.");
+      toast.success(t("settings.profile.deleted"));
       setTimeout(() => signOut(), 800);
-    } catch { toast.error("Couldn't delete your account — contact support."); setDeleting(false); }
+    } catch { toast.error(t("settings.profile.deleteFailed")); setDeleting(false); }
   };
   const saveCompany = async () => {
     if (!token || !workspaceId) {
-      toast.error("Workspace not ready yet — try again in a moment.");
+      toast.error(t("settings.general.notReady"));
       return;
     }
     setCompanySaving(true);
@@ -357,11 +418,11 @@ export default function Settings({ embedded = false, forceSection }: { embedded?
         const e = await res.json().catch(() => ({}));
         throw new Error(e.error || `HTTP ${res.status}`);
       }
-      toast.success("Company saved.");
+      toast.success(t("settings.general.companySaved"));
       refreshUserData();
     } catch (err: any) {
       console.error("saveCompany failed:", err);
-      toast.error(err?.message || "Couldn't save right now.");
+      toast.error(err?.message || t("common.couldNotSaveNow"));
     } finally {
       setCompanySaving(false);
     }
@@ -452,11 +513,13 @@ export default function Settings({ embedded = false, forceSection }: { embedded?
     const csv = ["timestamp,action,actor,member,target,via", ...rows].join("\n");
     const url = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
     const a = document.createElement("a");
-    a.href = url; a.download = `nous-audit-log-${new Date().toISOString().slice(0, 10)}.csv`; a.click();
+    a.href = url; a.download = `root-audit-log-${new Date().toISOString().slice(0, 10)}.csv`; a.click();
     URL.revokeObjectURL(url);
   };
 
   const [teamActivity, setTeamActivity] = useState<Record<string, { last_active_at: string | null; calls_7d: number; agents: { name: string; last_at: string }[] }>>({});
+  const [teamSkills, setTeamSkills] = useState<Record<string, number>>({});
+  const [skillTitle, setSkillTitle] = useState("");
   const loadTeam = async () => {
     if (!teamId || !token) return;
     setTeamLoading(true);
@@ -470,7 +533,7 @@ export default function Settings({ embedded = false, forceSection }: { embedded?
       // Each person's agents and last activity (GET-1120): admins only, and the table reads fine without it.
       if (workspaceId && isWorkspaceAdmin) {
         const aRes = await fetch(`${apiUrl}/api/usage/team?workspaceId=${workspaceId}`, { headers: h });
-        if (aRes.ok) setTeamActivity((await aRes.json()).members ?? {});
+        if (aRes.ok) { const a = await aRes.json(); setTeamActivity(a.members ?? {}); setTeamSkills(a.skills ?? {}); }
       }
       if (iRes.ok) setInvitations((await iRes.json()).invitations ?? []);
       // Each member's assigned role(s) — the founder edits these below.
@@ -509,11 +572,20 @@ export default function Settings({ embedded = false, forceSection }: { embedded?
   const personRow = person ? members.find((x) => (x.user_id ?? x.id) === person) : undefined;
   const personName: string = personRow?.name ?? personRow?.users?.name ?? personRow?.user?.name ?? "";
 
-  const avatarInputRef = useRef<HTMLInputElement>(null);
+  const queryClient = useQueryClient();
   const [avatarSaving, setAvatarSaving] = useState(false);
+
+  // The picked character shows at once; the saved value catches up on refreshUserData (GET-1206).
+  const [draftAvatar, setDraftAvatar] = useState<string | null | undefined>(undefined);
+  const storedAvatar = draftAvatar !== undefined ? draftAvatar : (userData?.user?.profile_picture_url ?? null);
+  const avatarSeed = userData?.user?.id || userData?.user?.email || "";
+  const shownAvatar = resolveAvatar(storedAvatar, avatarSeed);
+  const shownCharacter: Character | null = shownAvatar.kind === "character" ? { face: shownAvatar.face, color: shownAvatar.color } : null;
 
   const saveAvatar = async (value: string | null) => {
     if (!token) return;
+    const character = isCharacterValue(value);
+    setDraftAvatar(value);
     setAvatarSaving(true);
     try {
       const res = await fetch(`${apiUrl}/api/users/me`, {
@@ -521,21 +593,44 @@ export default function Settings({ embedded = false, forceSection }: { embedded?
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
         body: JSON.stringify({ profile_picture_url: value }),
       });
-      if (res.ok) { toast.success(value ? "Profile picture updated" : "Profile picture removed"); refreshUserData(); }
-      else { const e = await res.json().catch(() => ({})); toast.error(e.error || "Couldn't save picture"); }
-    } finally { setAvatarSaving(false); }
+      if (res.ok) {
+        // A character pick is quiet: you see it change. A photo or a removal says so.
+        if (!character) toast.success(value ? t("settings.profile.photoUpdated") : t("settings.profile.photoRemoved"));
+        await refreshUserData();
+        // Owner columns read faces from the members list; let them see the new one now (GET-1209).
+        void queryClient.invalidateQueries({ queryKey: ["workspace-members"] });
+      } else {
+        const e = await res.json().catch(() => ({}));
+        toast.error(e.error || t("settings.profile.pictureFailed"));
+      }
+    } finally { setDraftAvatar(undefined); setAvatarSaving(false); }
   };
+  const pickCharacter = (c: Character) => void saveAvatar(formatCharacter(c));
 
-  const onAvatarPick = async (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = ""; // let the same file be re-picked later
-    if (!file) return;
-    if (!file.type.startsWith("image/")) { toast.error("Please choose an image file"); return; }
-    setAvatarSaving(true);
+  // The app's language (GET-1216): applied at once, saved to the profile so it follows the person.
+  // If the save fails, the app goes back to what the profile says.
+  const language = getAppLanguage();
+  const [languageSaving, setLanguageSaving] = useState(false);
+  const saveLanguage = async (next: AppLanguage) => {
+    if (next === language) return;
+    const before = resolveLanguage(userData?.user?.language);
+    applyLanguage(next);
+    if (!token || PREVIEW) return;
+    setLanguageSaving(true);
     try {
-      const dataUrl = await fileToAvatarDataUrl(file);
-      await saveAvatar(dataUrl);
-    } catch { toast.error("Couldn't process that image"); setAvatarSaving(false); }
+      const res = await fetch(`${apiUrl}/api/users/me`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ language: next }),
+      });
+      if (res.ok) { toast.success(t("preferences.languageSaved")); refreshUserData(); return; }
+      const e = await res.json().catch(() => ({}));
+      applyLanguage(before);
+      toast.error(e.error === "language_not_available" ? t("preferences.languageNotAvailable") : t("common.couldNotSave"));
+    } catch {
+      applyLanguage(before);
+      toast.error(t("common.couldNotSave"));
+    } finally { setLanguageSaving(false); }
   };
 
   const saveName = async () => {
@@ -547,8 +642,8 @@ export default function Settings({ embedded = false, forceSection }: { embedded?
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
         body: JSON.stringify({ name: name.trim() }),
       });
-      if (res.ok) { toast.success("Name updated"); refreshUserData(); }
-      else { const e = await res.json().catch(() => ({})); toast.error(e.error || "Failed to update name"); }
+      if (res.ok) { toast.success(t("settings.profile.nameUpdated")); refreshUserData(); }
+      else { const e = await res.json().catch(() => ({})); toast.error(e.error || t("settings.profile.nameFailed")); }
     } finally { setNameSaving(false); }
   };
 
@@ -597,9 +692,9 @@ export default function Settings({ embedded = false, forceSection }: { embedded?
           agent_prefs: agentPrefs,
         }),
       });
-      if (res.ok) toast.success("Your agent has been updated");
-      else { const e = await res.json().catch(() => ({})); toast.error(e.error || "Failed to save"); }
-    } catch { toast.error("Failed to save"); }
+      if (res.ok) toast.success(t("settings.agent.updated"));
+      else { const e = await res.json().catch(() => ({})); toast.error(e.error || t("settings.agent.failed")); }
+    } catch { toast.error(t("settings.agent.failed")); }
     finally { setAgentSaving(false); }
   };
 
@@ -628,23 +723,34 @@ export default function Settings({ embedded = false, forceSection }: { embedded?
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
         body: JSON.stringify({ workspaceId, notification_prefs: next }),
       });
-      if (!res.ok) { const e = await res.json().catch(() => ({})); toast.error(e.error || "Couldn't save"); }
-    } catch { toast.error("Couldn't save"); }
+      if (!res.ok) { const e = await res.json().catch(() => ({})); toast.error(e.error || t("common.couldNotSave")); }
+    } catch { toast.error(t("common.couldNotSave")); }
     finally { setNotifSaving(false); }
   };
   const setDigest = (v: boolean) => saveNotifPrefs({ ...notif, daily_digest: v });
 
+  // GET-1235: never fail quietly. A missing session or team, a refusal and a network error each
+  // say so, in the reader's language.
   const saveWsName = async () => {
-    if (!token || !teamId) return;
+    if (!token || !teamId) { toast.error(t("settings.general.notReady")); return; }
+    const next = workspaceName.trim();
     setWsNameSaving(true);
     try {
       const res = await fetch(`${apiUrl}/api/teams/${teamId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ name: workspaceName.trim() }),
+        body: JSON.stringify({ name: next }),
       });
-      if (res.ok) { toast.success("Workspace name updated"); refreshUserData(); }
-      else { const e = await res.json().catch(() => ({})); toast.error(e.error || "Failed to update workspace name"); }
+      if (res.ok) {
+        toast.success(t("settings.general.wsNameUpdated"));
+        // /me reads the team fresh, so the rail, the switcher and the tab follow on this reload.
+        refreshUserData();
+      } else {
+        const e = await res.json().catch(() => ({}));
+        toast.error(e.error === "not_workspace_admin" ? t("settings.general.wsNameNotAllowed") : t("settings.general.wsNameFailed"));
+      }
+    } catch {
+      toast.error(t("settings.general.wsNameFailed"));
     } finally { setWsNameSaving(false); }
   };
 
@@ -660,24 +766,24 @@ export default function Settings({ embedded = false, forceSection }: { embedded?
       const data = await res.json().catch(() => ({}));
       if (res.ok) {
         if (data.emailSent) {
-          toast.success(`Invitation email sent to ${inviteEmail}`);
+          toast.success(t("settings.members.inviteEmailSent", { email: inviteEmail }));
         } else if (data.inviteLink) {
           // Email isn't configured (or the provider rejected it) — hand the
           // owner the link so the invite still works.
           await navigator.clipboard?.writeText(data.inviteLink).catch(() => {});
-          toast.success(`Invite created. Email couldn't be sent, so the link was copied to your clipboard — share it with ${inviteEmail}.`, { duration: 9000 });
+          toast.success(t("settings.members.inviteLinkFallback", { email: inviteEmail }), { duration: 9000 });
         } else {
-          toast.success(`Invitation created for ${inviteEmail}.`);
+          toast.success(t("settings.members.inviteCreatedFor", { email: inviteEmail }));
         }
         setInviteEmail(""); setShowInvite(false); await loadTeam();
       } else {
         // seat_limit_reached (402, Starter) and other errors carry a human message.
-        toast.error(data.message || data.error || "Failed to send invitation");
+        toast.error(data.message || data.error || t("settings.members.inviteFailed"));
       }
     } finally { setInviting(false); }
   };
 
-  // Mint a reusable join token and surface the `npx @opennous/cli join …` command a
+  // Mint a reusable join token and surface the `npx @useroothq/cli join …` command a
   // teammate runs to self-provision a member-scoped workspace inside their own agent.
   const generateJoinCommand = async () => {
     if (!teamId || !token) return;
@@ -699,21 +805,21 @@ export default function Settings({ embedded = false, forceSection }: { embedded?
         setJoinCopied(false);
         await navigator.clipboard?.writeText(data.command).catch(() => {});
         setJoinCopied(true);
-        toast.success(`Invite ready${inviteName ? ` for ${inviteName}` : ""} — command copied. Send it to them.`);
+        toast.success(inviteName ? t("settings.members.joinReadyFor", { name: inviteName }) : t("settings.members.joinReady"));
       } else {
-        toast.error(data.message || data.error || "Couldn't create a join link");
+        toast.error(data.message || data.error || t("settings.members.joinFailed"));
       }
     } finally { setJoinGenerating(false); }
   };
 
   const cancelInvitation = async (id: string) => {
-    if (!teamId || !token || !confirm("Cancel this invitation?")) return;
+    if (!teamId || !token || !confirm(t("settings.members.confirmCancelInvite"))) return;
     await fetch(`${apiUrl}/api/teams/${teamId}/invitations/${id}`, { method: "DELETE", headers: { Authorization: `Bearer ${token}` } });
     await loadTeam();
   };
 
   const removeMember = async (userId: string) => {
-    if (!teamId || !token || !confirm("Remove this member from the team?")) return;
+    if (!teamId || !token || !confirm(t("settings.members.confirmRemove"))) return;
     await fetch(`${apiUrl}/api/teams/${teamId}/members/${userId}`, { method: "DELETE", headers: { Authorization: `Bearer ${token}` } });
     await loadTeam();
   };
@@ -721,7 +827,7 @@ export default function Settings({ embedded = false, forceSection }: { embedded?
   // Two role labels only, Admin and Member. The founder + any owner/admin read as
   // "Admin"; everyone else is "Member".
   const roleLabel = (role?: string) =>
-    ["founder", "owner", "admin"].includes(String(role ?? "").toLowerCase()) ? "Admin" : "Member";
+    ["founder", "owner", "admin"].includes(String(role ?? "").toLowerCase()) ? t("settings.members.admin") : t("settings.members.member");
   // The value the role <select> shows — collapses every role onto the two we expose.
   const roleValue = (role?: string) =>
     ["founder", "owner", "admin"].includes(String(role ?? "").toLowerCase()) ? "admin" : "member";
@@ -735,9 +841,9 @@ export default function Settings({ embedded = false, forceSection }: { embedded?
         body: JSON.stringify({ role }),
       });
       if (!res.ok) throw new Error();
-      toast.success(role === "admin" ? "Promoted to admin" : "Changed to member");
+      toast.success(role === "admin" ? t("settings.members.promoted") : t("settings.members.demoted"));
       await loadTeam();
-    } catch { toast.error("Couldn't update the role — try again."); }
+    } catch { toast.error(t("settings.members.roleFailed")); }
   };
 
   // General: one Save for the company row (workspace record) and the workspace name (team).
@@ -754,147 +860,171 @@ export default function Settings({ embedded = false, forceSection }: { embedded?
   };
 
   const onRailSelect = (it: SettingsNavItem) => (it.href ? navigate(it.href) : goto(it.id as SettingsTab));
-  const planLabel = tier === "custom" ? "Custom plan" : "API plan";
   // On its way to the section's own page (the effect above): draw nothing rather than flash the
   // panel it no longer has.
   if (!embedded && !forceSection && pageHref) return null;
 
+  // The breadcrumb: the group, the page, then a person or a skill opened from it.
+  const pageCrumbs = [
+    { label: railItem?.group ? t(`settings.groups.${railItem.group}` as TKey) : t("settings.page.settings") },
+    section === "members" && person
+      ? [{ label: railItem?.label ?? t("settings.page.members"), href: `${basePath}?section=members` }, { label: personName || t("settings.page.person") }]
+      : section === "team-skills" && searchParams.get("skill")
+        ? [{ label: railItem?.label ?? t("settings.page.skills"), href: `${basePath}?section=team-skills` }, { label: skillTitle || t("settings.page.skill") }]
+        : [{ label: railItem?.label ?? t("settings.page.settings") }],
+  ].flat();
+
   return (
-    <div className={embedded ? "flex h-full w-full bg-background text-foreground" : "flex h-screen w-full flex-col overflow-hidden bg-frame text-foreground md:flex-row"}>
-      {/* ─── LEFT — the settings rail, in place of the app sidebar (GET-625). ─── */}
+    <div className={embedded ? "flex h-full w-full bg-background text-foreground" : "relative flex h-screen w-full overflow-clip bg-rail text-foreground"}>
+      {/* ─── LEFT — the app sidebar on its Settings tab (GET-1154). ─── */}
       {!embedded && (
-        <SettingsRail
-          items={inScope}
-          // Shared is Integrations' second tab (GET-1043): the rail lights Integrations for it.
-          active={section === "company-sources" ? "integrations" : section}
-          onSelect={onRailSelect}
-          onBack={() => navigate("/")}
-          onSignOut={handleSignOut}
-          workspaceName={userData?.workspace?.name || activeTeam(userData)?.name || ""}
-          planLabel={planLabel}
+        <AppSidebar
+          settings={({ collapsed, withTip }) => (
+            <SettingsNavList items={inScope} active={railId} onSelect={onRailSelect} collapsed={collapsed} withTip={withTip} />
+          )}
         />
       )}
 
       {/* ─── RIGHT — the active section, in the same white panel as every app page ─── */}
-      <main className={embedded ? "min-w-0 flex-1 overflow-y-auto" : "flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden p-2 pt-0 md:pl-0 md:pt-2"}>
-       <div className={embedded ? "" : "flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-black/[0.06] bg-background shadow-card dark:border-white/[0.06]"}>
-        {!embedded && <PageTopBar crumbs={section === "members" && person ? [{ label: "Team", href: `${basePath}?section=members` }, { label: personName || "Person" }] : [{ label: activeItem?.label ?? "Settings" }]} />}
+      <main className={embedded ? "min-w-0 flex-1 overflow-y-auto" : "flex min-w-0 flex-1 flex-col overflow-hidden"}>
+       <div className={embedded ? "" : "flex min-h-0 flex-1 flex-col overflow-hidden border-l border-hairline bg-background"}>
+        {!embedded && <PageTopBar crumbs={pageCrumbs} />}
+        {!embedded && tabs.length > 0 && <SettingsTabs tabs={tabs} active={resolved} onSelect={onRailSelect} />}
         <div className={embedded ? "" : "min-h-0 flex-1 overflow-y-auto"}>
+          {blocked && (
+            <SectionShell>
+              {/* Not built yet, or not yours to see: the kit's empty card, so it reads as part of Settings. */}
+              <SettingsGroup title={resolvedItem?.label}>
+                <SettingsEmpty icon={blocked === "soon" ? <Sparkles /> : <Lock />}
+                  title={blocked === "soon" ? t("settings.page.comingSoon") : t("settings.page.adminsOnly")} />
+              </SettingsGroup>
+            </SectionShell>
+          )}
 
-          {/* ── Account (GET-636, board SettingsAccount): profile, preferences, privacy. ── */}
+          {/* ── Profile (GET-1158, after Twenty's): who you are, then your data. Security is its second tab. ── */}
           {section === "profile" && (
-            <SectionShell title="Account" description="How you appear to your team.">
-              <SettingsGroup title="Profile">
-                <SettingsRow
-                  label="Photo"
-                  leading={
-                    <button
-                      type="button"
-                      onClick={() => avatarInputRef.current?.click()}
-                      disabled={avatarSaving}
-                      aria-label="Upload a new photo"
-                      className="group relative flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-full bg-muted"
-                    >
-                      {userData?.user?.profile_picture_url
-                        ? <img src={userData.user.profile_picture_url} alt="" className="h-full w-full object-cover" />
-                        : <span className="text-[12px] font-medium text-muted-foreground/80">{(name || userData?.user?.email || "?").trim().charAt(0).toUpperCase()}</span>}
-                      <span className="absolute inset-0 flex items-center justify-center bg-black/40 opacity-0 transition-opacity duration-fast group-hover:opacity-100">
-                        <Upload className="h-3.5 w-3.5 text-white" />
-                      </span>
-                    </button>
-                  }
-                >
-                  <Button variant="outline" onClick={() => avatarInputRef.current?.click()} disabled={avatarSaving}>
-                    {avatarSaving ? "Saving…" : "Upload"}
-                  </Button>
-                  {userData?.user?.profile_picture_url && (
-                    <Button variant="ghost" onClick={() => saveAvatar(null)} disabled={avatarSaving}>Remove</Button>
-                  )}
-                  <input ref={avatarInputRef} type="file" accept="image/*" className="hidden" onChange={onAvatarPick} />
-                </SettingsRow>
-                <SettingsRow label="Display name" htmlFor="settings-display-name">
+            <SectionShell title={t("settings.profile.title")}>
+              <SettingsField title={t("settings.profile.avatar")}>
+                <div className="flex items-center gap-4">
+                  <div className="flex h-[72px] w-[72px] shrink-0 items-center justify-center overflow-hidden rounded-xl border border-border/70 bg-muted/60">
+                    {shownAvatar.kind === "photo"
+                      ? <img src={shownAvatar.src} alt="" className="h-full w-full object-cover" />
+                      : <CharacterFace character={shownCharacter!} seed={avatarSeed} size={60} />}
+                  </div>
+                  <div className="flex flex-col gap-2">
+                    {shownCharacter && <span className="text-[14px] font-medium text-foreground">{characterLabel(shownCharacter)}</span>}
+                    {/* A photo from before (GET-1209): you can go back to a character. */}
+                    {shownAvatar.kind === "photo" && (
+                      <Button variant="ghost" size="sm" className="self-start" onClick={() => saveAvatar(null)} disabled={avatarSaving}>
+                        <Trash2 />{t("settings.profile.removePhoto")}
+                      </Button>
+                    )}
+                  </div>
+                </div>
+                {/* Your character (GET-1206): a face in your color, each with its name (GET-1209). Picking one replaces a photo. */}
+                <div className="mt-4 flex flex-col gap-2.5">
+                  <div className="flex flex-wrap items-center gap-1" role="group" aria-label={t("settings.profile.face")}>
+                    {FACES.map((face) => {
+                      const color = shownCharacter?.color ?? COLOR_NAMES[0];
+                      const on = shownCharacter?.face === face;
+                      return (
+                        <button key={face} type="button" title={faceName(face)} aria-label={faceName(face)} aria-pressed={on} disabled={avatarSaving && !on}
+                          onClick={() => pickCharacter({ face, color })}
+                          className={cn("rounded-full p-[3px] transition-shadow duration-fast hover:bg-hover", on ? "shadow-[0_0_0_2px_hsl(var(--foreground)/0.75)]" : "")}>
+                          <CharacterFace character={{ face, color }} size={30} />
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={t("settings.profile.color")}>
+                    {COLOR_NAMES.map((color) => {
+                      const face = shownCharacter?.face ?? FACES[0];
+                      const on = shownCharacter?.color === color;
+                      return (
+                        <button key={color} type="button" title={colorLabel(color)} aria-label={colorLabel(color)} aria-pressed={on} disabled={avatarSaving && !on}
+                          onClick={() => pickCharacter({ face, color })}
+                          style={{ background: COLORS[color] }}
+                          className={cn("h-5 w-5 rounded-full transition-shadow duration-fast", on ? "shadow-[0_0_0_2px_hsl(var(--background)),0_0_0_4px_hsl(var(--foreground)/0.75)]" : "hover:opacity-80")} />
+                      );
+                    })}
+                    <Button variant="ghost" size="sm" className="ml-1" disabled={avatarSaving}
+                      onClick={() => pickCharacter(shuffleCharacter(shownCharacter))}>
+                      <Shuffle />{t("settings.profile.shuffle")}
+                    </Button>
+                  </div>
+                </div>
+              </SettingsField>
+
+              <SettingsField title={t("settings.profile.name")}>
+                <div className="flex max-w-[520px] gap-2">
                   <input
                     id="settings-display-name"
+                    aria-label={t("settings.profile.name")}
                     value={name}
                     onChange={(e) => setName(e.target.value)}
                     onKeyDown={(e) => { if (e.key === "Enter" && name.trim()) saveName(); }}
-                    className={fieldCls}
+                    className={wideFieldCls}
                   />
                   {name.trim() !== (userData?.user?.name ?? "").trim() && (
-                    <Button onClick={saveName} disabled={nameSaving || !name.trim()}>{nameSaving ? "Saving…" : "Save"}</Button>
+                    <Button className="h-9" onClick={saveName} disabled={nameSaving || !name.trim()}>{nameSaving ? t("common.saving") : t("common.save")}</Button>
                   )}
-                </SettingsRow>
-                <SettingsRow label="Email">
-                  <span className="truncate text-[12px] text-muted-foreground/70">{userData?.user?.email}</span>
-                </SettingsRow>
-                {/* Read-only: the founder sets roles on Members. They decide how the agent briefs
-                    this person, so this is where they find out what it thinks they do. */}
-                <SettingsRow label="Role" hint={isWorkspaceAdmin ? "Set on Members" : "Set by your admin"}>
-                  {myRoles.length ? (
-                    <span className="flex flex-wrap justify-end gap-1.5">
-                      {myRoles.map(r => (
-                        <span key={r} className="inline-flex h-5 items-center rounded-md bg-muted px-[7px] text-[11.5px] text-ink-2">
-                          {JOB_ROLE_OPTIONS.find(o => o.value === r)?.label ?? r.replace(/_/g, " ")}
-                        </span>
-                      ))}
-                    </span>
-                  ) : (
-                    <span className="text-[12px] text-muted-foreground/60">Not set</span>
-                  )}
-                </SettingsRow>
-              </SettingsGroup>
+                </div>
+              </SettingsField>
 
-              <SettingsGroup title="Preferences">
-                <SettingsRow label="Theme" hint={mode === "system" ? `Following your system, currently ${theme}` : undefined}>
-                  <SegmentedControl
-                    aria-label="Theme"
-                    value={mode}
-                    onChange={(v) => setMode(v)}
-                    options={[
-                      { value: "light", label: "Light" },
-                      { value: "system", label: "System" },
-                      { value: "dark", label: "Dark" },
-                    ]}
-                  />
-                </SettingsRow>
-              </SettingsGroup>
+              <SettingsField title={t("settings.profile.email")}>
+                <input aria-label={t("settings.profile.email")} value={myEmail} disabled className={cn(wideFieldCls, "max-w-[520px]")} />
+              </SettingsField>
 
-              {/* Privacy and data used to be its own page. It is two actions about the account
-                  you are already looking at, so it sits at the foot of it. */}
-              <SettingsGroup title="Privacy & data">
-                <SettingsRow label="Export my data" hint="Everything Nous holds about you, as JSON">
-                  <Button variant="outline" onClick={exportMyData}>Export</Button>
+              {/* Read-only: the founder sets roles on Members. They decide how the agent briefs
+                  this person, so this is where they find out what it thinks they do. */}
+              <SettingsField title={t("settings.profile.role")} hint={isWorkspaceAdmin ? t("settings.profile.roleSetOnMembers") : t("settings.profile.roleSetByAdmin")}>
+                {myRoles.length ? (
+                  <span className="flex flex-wrap gap-1.5">
+                    {myRoles.map(r => (
+                      <span key={r} className="inline-flex h-6 items-center rounded-md bg-muted px-2 text-[12px] text-ink-2">
+                        {JOB_ROLE_OPTIONS.some(o => o.value === r) ? roleName(t, r) : r.replace(/_/g, " ")}
+                      </span>
+                    ))}
+                  </span>
+                ) : (
+                  <span className="text-[13px] text-muted-foreground/60">{t("settings.profile.notSet")}</span>
+                )}
+              </SettingsField>
+
+              {/* Privacy and data: two actions about this account, at its foot. */}
+              <SettingsGroup title={t("settings.profile.yourData")} description={t("settings.profile.yourDataHint")} className="mt-12">
+                <SettingsRow label={t("settings.profile.exportData")} hint={t("settings.profile.exportDataHint")}>
+                  <Button variant="outline" onClick={exportMyData}>{t("settings.profile.export")}</Button>
                 </SettingsRow>
-                <SettingsRow label="Delete account" hint="Removes you and revokes your integrations">
-                  <Button variant="ghost" className="text-risk hover:text-risk" onClick={() => setDeleteOpen(true)}>Delete account</Button>
+                <SettingsRow label={t("settings.profile.deleteAccount")} hint={t("settings.profile.deleteAccountHint")}>
+                  <Button variant="ghost" className="text-risk hover:text-risk" onClick={() => setDeleteOpen(true)}>{t("settings.profile.deleteAccount")}</Button>
                 </SettingsRow>
               </SettingsGroup>
 
               <AlertDialog open={deleteOpen} onOpenChange={(o) => { setDeleteOpen(o); if (!o) setDeleteText(""); }}>
                 <AlertDialogContent>
                   <AlertDialogHeader>
-                    <AlertDialogTitle>Delete your account?</AlertDialogTitle>
+                    <AlertDialogTitle>{t("settings.profile.deleteTitle")}</AlertDialogTitle>
                     <AlertDialogDescription>
-                      This permanently deletes your account and revokes your connected integrations.
-                      If you're the only member of your workspace, all of its data is deleted too.
-                      This can't be undone. Type <span className="font-semibold text-foreground">{myEmail}</span> to confirm.
+                      <Trans i18nKey="settings.profile.deleteBody" values={{ email: myEmail }}
+                        components={{ b: <span className="font-semibold text-foreground" /> }} />
                     </AlertDialogDescription>
                   </AlertDialogHeader>
                   <input
                     value={deleteText}
                     onChange={(e) => setDeleteText(e.target.value)}
                     placeholder={myEmail}
-                    aria-label="Type your email to confirm"
+                    aria-label={t("settings.profile.deleteConfirmLabel")}
                     className={fieldCls + " sm:w-full"}
                   />
                   <AlertDialogFooter>
-                    <AlertDialogCancel>Cancel</AlertDialogCancel>
+                    <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>
                     <AlertDialogAction
                       disabled={deleting || deleteText.trim().toLowerCase() !== myEmail.toLowerCase()}
                       onClick={(e) => { e.preventDefault(); deleteAccount(); }}
                       className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
                     >
-                      {deleting ? "Deleting…" : "Permanently delete"}
+                      {deleting ? t("common.deleting") : t("settings.profile.deletePermanently")}
                     </AlertDialogAction>
                   </AlertDialogFooter>
                 </AlertDialogContent>
@@ -902,38 +1032,66 @@ export default function Settings({ embedded = false, forceSection }: { embedded?
             </SectionShell>
           )}
 
+          {/* ── Preferences (GET-1158): how the app looks to you. ── */}
+          {section === "preferences" && (
+            <SectionShell title={t("settings.nav.preferences")}>
+              <SettingsField title={t("preferences.appearance")} hint={mode === "system" ? t("preferences.followingSystem", { theme: t(`preferences.themeLower.${theme}`) }) : undefined}>
+                <div role="radiogroup" aria-label={t("preferences.theme")} className="grid max-w-[560px] grid-cols-3 gap-3">
+                  {([
+                    { value: "light", label: t("preferences.light") },
+                    { value: "system", label: t("preferences.system") },
+                    { value: "dark", label: t("preferences.dark") },
+                  ] as const).map((o) => (
+                    <button
+                      key={o.value}
+                      type="button"
+                      role="radio"
+                      aria-checked={mode === o.value}
+                      onClick={() => setMode(o.value)}
+                      className="group flex flex-col gap-2 text-left"
+                    >
+                      <ThemeSwatch kind={o.value} on={mode === o.value} />
+                      <span className={cn("text-[13px]", mode === o.value ? "font-medium text-foreground" : "text-muted-foreground group-hover:text-foreground")}>{o.label}</span>
+                    </button>
+                  ))}
+                </div>
+              </SettingsField>
+
+              {/* Per person, saved to their profile (GET-1216). Each language is named in its own words. */}
+              <SettingsField title={t("preferences.language")}>
+                <SettingsSelect
+                  label={t("preferences.language")}
+                  value={language}
+                  onChange={saveLanguage}
+                  disabled={languageSaving}
+                  options={APP_LANGUAGES.map((l) => ({ value: l, label: LANGUAGE_NAMES[l] }))}
+                />
+              </SettingsField>
+            </SectionShell>
+          )}
+
+          {/* ── Security: Profile's second tab (GET-1158). ── */}
           {/* ── Notifications (GET-636, board SettingsNotifications). The digest, account signals
               and the API-plan alerts are emailed; the rest apply as each channel ships. ── */}
           {section === "notifications" && (
-            <SectionShell title="Notifications" description="What Nous tells you, and where.">
+            <SectionShell title={t("settings.notifications.title")} description={t("settings.notifications.description")}>
               {/* Every email goes to the address the member signed up with. */}
-              <SettingsGroup title="Email" action={userData?.user?.email && (
-                <span className="truncate text-[12px] text-muted-foreground/70">Sent to {userData.user.email}</span>
+              <SettingsGroup title={t("settings.notifications.email")} description={t("settings.notifications.emailHint")} action={userData?.user?.email && (
+                <span className="truncate text-[12px] text-muted-foreground/70">{t("settings.notifications.sentTo", { email: userData.user.email })}</span>
               )}>
-                <SettingsRow label="Daily digest" hint="A morning summary of what needs you today, in one email.">
-                  <Switch aria-label="Daily digest" className={smallSwitchCls} checked={notif.daily_digest} onCheckedChange={setDigest} disabled={!notifLoaded} />
+                <SettingsRow label={t("settings.notifications.dailyDigest")} hint={t("settings.notifications.dailyDigestHint")}>
+                  <Switch aria-label={t("settings.notifications.dailyDigest")} className={smallSwitchCls} checked={notif.daily_digest} onCheckedChange={setDigest} disabled={!notifLoaded} />
                 </SettingsRow>
               </SettingsGroup>
-              <SettingsGroup title="Notify me about">
-                {notifRowsFor(core).map((r) => {
+              <SettingsGroup title={t("settings.notifications.notifyMe")} description={t("settings.notifications.notifyMeHint")}>
+                {notifRowsFor().map((r) => {
                   const on = isNotifOn(notif, r.key);
+                  const rowLabel = t(`settings.notifications.rows.${r.key}.label` as TKey, { defaultValue: r.label });
+                  const rowDesc = t(`settings.notifications.rows.${r.key}.desc` as TKey, { defaultValue: r.desc });
                   return (
-                    <SettingsRow key={r.key} label={r.label} hint={r.desc}>
-                      {/* Custom picks where it lands; the API plan has no in-app inbox to choose. */}
-                      {!core && on && (
-                        <SegmentedControl
-                          aria-label={`${r.label} channel`}
-                          value={notifModeOf(notif, r.key)}
-                          onChange={(m) => saveNotifPrefs(setNotifMode(notif, r.key, m))}
-                          options={[
-                            { value: "email", label: "Email" },
-                            { value: "app", label: "App" },
-                            { value: "both", label: "Both" },
-                          ]}
-                        />
-                      )}
+                    <SettingsRow key={r.key} label={rowLabel} hint={rowDesc}>
                       <Switch
-                        aria-label={r.label}
+                        aria-label={rowLabel}
                         className={smallSwitchCls}
                         checked={on}
                         disabled={!notifLoaded}
@@ -943,15 +1101,27 @@ export default function Settings({ embedded = false, forceSection }: { embedded?
                   );
                 })}
               </SettingsGroup>
-              {notifSaving && <p className="mt-3 text-[11.5px] text-muted-foreground/60">Saving…</p>}
+              {notifSaving && <p className="mt-3 text-[11.5px] text-muted-foreground/60">{t("common.saving")}</p>}
             </SectionShell>
           )}
 
           {/* ── Security (GET-636, board SettingsSecurity). The auth provider's own account UI
               (GET-577): Clerk's sign-in method + sessions on Cloud, change-password + sign-out on
               self-host Supabase Auth. In the preview there is no provider, so it says so. ── */}
+          {section === "about-you" && (
+            <SelfPage which="person" />
+          )}
+          {section === "my-permissions" && (
+            <SectionShell title={t("settings.nav.my-permissions" as TKey, { defaultValue: "Permissions" })}>
+              <MyMailSettings />
+            </SectionShell>
+          )}
+          {section === "competitors" && <CompetitorPages />}
+          {section === "company" && (
+            <SelfPage which="company" />
+          )}
           {section === "security" && (
-            <SectionShell title="Security" description="How you sign in, and where you're signed in.">
+            <SectionShell title={t("settings.security.title")} description={t("settings.security.description")}>
               {PREVIEW ? <SecurityPreview /> : (
                 <Suspense fallback={null}>
                   <AccountSecurity theme={theme} />
@@ -962,12 +1132,11 @@ export default function Settings({ embedded = false, forceSection }: { embedded?
 
           {/* ── General (GET-637, board SettingsGeneral): what the company is, and where it sells. ── */}
           {section === "general" && (
-            <SectionShell title="General" description="What the company is, and where it sells.">
-              <SyncDoneRow />
-              <SettingsGroup title="Company">
+            <SectionShell title={t("settings.general.title")} description={t("settings.general.description")}>
+              <SettingsGroup title={t("settings.general.company")} description={t("settings.general.companyHint")}>
                 <SettingsRow
-                  label="Logo"
-                  hint={companyDomain ? "Pulled from your website" : "Add your website to pull it in"}
+                  label={t("settings.general.logo")}
+                  hint={companyDomain ? t("settings.general.logoFromSite") : t("settings.general.logoAddSite")}
                 >
                   <span className="flex h-8 w-8 items-center justify-center overflow-hidden rounded-lg bg-card text-[13px] font-medium text-muted-foreground/80 shadow-[inset_0_0_0_1px_hsl(var(--border)/0.6)]">
                     {faviconUrl(companyDomain)
@@ -975,13 +1144,18 @@ export default function Settings({ embedded = false, forceSection }: { embedded?
                       : (companyName || workspaceName || "?").trim().charAt(0).toUpperCase()}
                   </span>
                 </SettingsRow>
-                <SettingsRow label="Company name" htmlFor="g-name">
+                <SettingsRow label={t("settings.general.companyName")} htmlFor="g-name">
                   <input id="g-name" value={companyName} onChange={(e) => setCompanyName(e.target.value)} placeholder="Acme, Inc." className={fieldCls} />
                 </SettingsRow>
-                <SettingsRow label="Company website" htmlFor="g-web">
+                <SettingsRow label={t("settings.general.companyWebsite")} htmlFor="g-web">
                   <input id="g-web" value={companyUrl} onChange={(e) => setCompanyUrl(e.target.value)} placeholder="https://acme.com" inputMode="url" className={fieldCls} />
+                  {!companyUrl.trim() && domainOffer && (
+                    <button type="button" onClick={() => void adoptDomainOffer()} className="mt-1.5 text-[12px] text-muted-foreground underline decoration-border underline-offset-2 hover:text-foreground">
+                      {t("settings.general.useDomain", { domain: domainOffer })}
+                    </button>
+                  )}
                 </SettingsRow>
-                <SettingsRow label="Workspace name" htmlFor="g-ws">
+                <SettingsRow label={t("settings.general.workspaceName")} htmlFor="g-ws">
                   <input
                     id="g-ws"
                     value={workspaceName}
@@ -991,11 +1165,11 @@ export default function Settings({ embedded = false, forceSection }: { embedded?
                   />
                 </SettingsRow>
                 {/* Deadlines like "by Friday" in meetings and emails resolve against this calendar. */}
-                <SettingsRow label="Timezone" htmlFor="g-tz">
+                <SettingsRow label={t("settings.general.timezone")} htmlFor="g-tz">
                   <Select value={companyTimezone || NONE} onValueChange={(v) => setCompanyTimezone(v === NONE ? "" : v)}>
                     <SelectTrigger id="g-tz" className={cn(selectCls, "w-full sm:w-[260px]")}><SelectValue /></SelectTrigger>
                     <SelectContent className="max-h-80">
-                      <SelectItem value={NONE}>Server default</SelectItem>
+                      <SelectItem value={NONE}>{t("settings.general.serverDefault")}</SelectItem>
                       {/* Intl.supportedValuesOf is in every modern browser but not in this tsconfig's lib target, hence the cast */}
                       {(typeof (Intl as any).supportedValuesOf === "function" ? ((Intl as any).supportedValuesOf("timeZone") as string[]) : []).map((tz) => (
                         <SelectItem key={tz} value={tz}>{tz}</SelectItem>
@@ -1014,28 +1188,43 @@ export default function Settings({ embedded = false, forceSection }: { embedded?
                         setWorkspaceName(activeTeam(userData)?.name ?? "");
                       }}
                     >
-                      Discard
+                      {t("settings.general.discard")}
                     </Button>
                     <Button onClick={saveGeneral} disabled={companySaving || wsNameSaving}>
-                      {companySaving || wsNameSaving ? "Saving…" : "Save"}
+                      {companySaving || wsNameSaving ? t("common.saving") : t("common.save")}
                     </Button>
                   </div>
                 )}
-              </SettingsGroup>
-
-              {/* Market focus was a page of its own for one control. Set once by an admin, so it
-                  sits here with the company. */}
-              <SettingsGroup title="Market focus">
-                <div className="px-2 py-2"><MarketFocus /></div>
               </SettingsGroup>
 
               {cloud.settings?.generalGroups?.map((Group, i) => <Group key={i} />)}
             </SectionShell>
           )}
 
+          {/* ── Permissions (GET-1254): General's second tab. Account access and message content. ── */}
+          {section === "permissions" && (
+            <SectionShell title={t("settings.nav.permissions")}>
+              <PermissionsSettings />
+            </SectionShell>
+          )}
+
+          {/* ── Branding (GET-1231): General's second tab. The workspace's look, owners and admins only. ── */}
+          {section === "branding" && BRANDING_ENABLED && (
+            <SectionShell title={t("settings.nav.branding")}>
+              <BrandingSettings />
+            </SectionShell>
+          )}
+
+          {/* ── AI (GET-1447, was AI subscription GET-1294): who runs the AI, and your own Claude or Codex ── */}
+          {section === "inference" && (
+            <SectionShell title={t("settings.nav.inference")}>
+              <AiSettings />
+            </SectionShell>
+          )}
+
           {/* ── Instance setup (self-host only, GET-837) ── */}
           {section === "instance" && (
-            <SectionShell title="Instance setup" description="What this install has configured.">
+            <SectionShell title={t("settings.instance.title")} description={t("settings.instance.description")}>
               <InstanceSetup />
             </SectionShell>
           )}
@@ -1044,41 +1233,41 @@ export default function Settings({ embedded = false, forceSection }: { embedded?
           {section === "members" && person && <TeamMember workspaceId={workspaceId} userId={person} name={personName} email={personRow?.email ?? personRow?.users?.email ?? personRow?.user?.email ?? ""}
             avatar={personRow?.profile_picture_url ?? personRow?.users?.profile_picture_url ?? personRow?.user?.profile_picture_url} role={personRow ? roleLabel(personRow.role) : ""} />}
           {section === "members" && !person && (
-            <SectionShell title="Team" description="Who works here and what their agents are doing." wide>
+            <SectionShell title={t("settings.members.title")} description={t("settings.members.description")} wide>
               {/* Invite a teammate: set their name, access and GTM role now and hand them ONE
-                  command. When they run `nous join` they are already scoped to their role. */}
+                  command. When they run `root join` they are already scoped to their role. */}
               {isWorkspaceAdmin && (
-                <SettingsGroup title="Invite a teammate">
-                  <div className="flex flex-wrap items-center gap-2 px-2 py-2">
-                    <label htmlFor="m-name" className="sr-only">Name</label>
-                    <input id="m-name" value={inviteName} onChange={(e) => setInviteName(e.target.value)} placeholder="Name" className={inviteFieldCls + " flex-[1_1_100px]"} />
-                    <label htmlFor="m-email" className="sr-only">Email</label>
+                <SettingsGroup title={t("settings.members.inviteTitle")} description={t("settings.members.inviteHint")}>
+                  <div className="flex flex-wrap items-center gap-2 px-5 py-4">
+                    <label htmlFor="m-name" className="sr-only">{t("settings.members.name")}</label>
+                    <input id="m-name" value={inviteName} onChange={(e) => setInviteName(e.target.value)} placeholder={t("settings.members.name")} className={inviteFieldCls + " flex-[1_1_100px]"} />
+                    <label htmlFor="m-email" className="sr-only">{t("settings.members.email")}</label>
                     <input id="m-email" type="email" value={inviteEmail} onChange={(e) => setInviteEmail(e.target.value)} placeholder="email@example.com" className={inviteFieldCls + " flex-[1_1_150px]"} />
-                    <label htmlFor="m-access" className="sr-only">Workspace access</label>
+                    <label htmlFor="m-access" className="sr-only">{t("settings.members.workspaceAccess")}</label>
                     <Select value={inviteRole} onValueChange={setInviteRole}>
-                      <SelectTrigger id="m-access" title="Workspace access" className={cn(selectCls, "w-[104px] flex-none")}><SelectValue /></SelectTrigger>
+                      <SelectTrigger id="m-access" title={t("settings.members.workspaceAccess")} className={cn(selectCls, "w-[104px] flex-none")}><SelectValue /></SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="member">Member</SelectItem>
-                        <SelectItem value="admin">Admin</SelectItem>
+                        <SelectItem value="member">{t("settings.members.member")}</SelectItem>
+                        <SelectItem value="admin">{t("settings.members.admin")}</SelectItem>
                       </SelectContent>
                     </Select>
-                    <label htmlFor="m-role" className="sr-only">GTM role</label>
+                    <label htmlFor="m-role" className="sr-only">{t("settings.members.gtmRole")}</label>
                     {/* Unset shows the placeholder; "Not set" clears a pick. */}
                     <Select value={inviteGtmRole} onValueChange={(v) => setInviteGtmRole(v === NONE ? "" : v)}>
-                      <SelectTrigger id="m-role" title="GTM role" className={cn(selectCls, "w-[136px] flex-none")}><SelectValue placeholder="GTM role" /></SelectTrigger>
+                      <SelectTrigger id="m-role" title={t("settings.members.gtmRole")} className={cn(selectCls, "w-[136px] flex-none")}><SelectValue placeholder={t("settings.members.gtmRole")} /></SelectTrigger>
                       <SelectContent>
-                        {JOB_ROLE_OPTIONS.map((o) => <SelectItem key={o.value || NONE} value={o.value || NONE}>{o.value ? o.label : "Not set"}</SelectItem>)}
+                        {JOB_ROLE_OPTIONS.map((o) => <SelectItem key={o.value || NONE} value={o.value || NONE}>{roleName(t, o.value)}</SelectItem>)}
                       </SelectContent>
                     </Select>
-                    <Button onClick={generateJoinCommand} disabled={joinGenerating}>{joinGenerating ? "Creating…" : "Create invite"}</Button>
+                    <Button onClick={generateJoinCommand} disabled={joinGenerating}>{joinGenerating ? t("settings.members.creating") : t("settings.members.createInvite")}</Button>
                   </div>
                   {joinCmd && (
-                    <div className="px-2 pb-1">
+                    <div className="px-5 pb-4">
                       <button
                         type="button"
-                        onClick={async () => { await navigator.clipboard?.writeText(joinCmd).catch(() => {}); setJoinCopied(true); toast.success("Copied."); }}
+                        onClick={async () => { await navigator.clipboard?.writeText(joinCmd).catch(() => {}); setJoinCopied(true); toast.success(t("settings.members.copied")); }}
                         className="flex w-full items-center justify-between gap-2 rounded-lg bg-muted px-2.5 py-2 text-left font-mono text-[11.5px] text-foreground transition-colors duration-fast hover:bg-hover"
-                        title="Copy"
+                        title={t("settings.members.copy")}
                       >
                         <span className="truncate">{joinCmd}</span>
                         {joinCopied ? <Check className="h-3.5 w-3.5 flex-shrink-0 text-positive" /> : <Copy className="h-3.5 w-3.5 flex-shrink-0 text-muted-foreground" />}
@@ -1088,20 +1277,21 @@ export default function Settings({ embedded = false, forceSection }: { embedded?
                 </SettingsGroup>
               )}
 
-              <SettingsGroup title="People" bodyClassName="overflow-x-auto">
+              <SettingsGroup title={t("settings.members.people")} description={t("settings.members.peopleHint")} bodyClassName="overflow-x-auto">
                 {teamLoading && members.length === 0 ? (
-                  <div className="px-2 py-2 text-[13px] text-muted-foreground/70">Loading…</div>
+                  <div className="px-5 py-4 text-[13px] text-muted-foreground/70">{t("common.loading")}</div>
                 ) : (
-                  <table className="w-full min-w-[820px] border-collapse text-[13px]">
+                  <table className={cn(settingsTableCls, "min-w-[820px]")}>
                     <thead>
-                      <tr className="text-left text-[11.5px] text-muted-foreground/70">
-                        <th className="h-8 px-2 font-normal">Name</th>
-                        <th className="h-8 px-2 font-normal">Access</th>
-                        <th className="h-8 px-2 font-normal">GTM role</th>
-                        {isWorkspaceAdmin && <th className="h-8 px-2 font-normal">Agents</th>}
-                        {isWorkspaceAdmin && <th className="h-8 px-2 font-normal">Last active</th>}
-                        {isWorkspaceAdmin && <th className="h-8 px-2 text-right font-normal">Calls, 7 days</th>}
-                        <th className="h-8 w-12 px-2"><span className="sr-only">Actions</span></th>
+                      <tr>
+                        <th className={settingsThCls}>{t("settings.members.name")}</th>
+                        <th className={settingsThCls}>{t("settings.members.access")}</th>
+                        <th className={settingsThCls}>{t("settings.members.gtmRole")}</th>
+                        {isWorkspaceAdmin && <th className={settingsThCls}>{t("settings.members.agents")}</th>}
+                        {isWorkspaceAdmin && <th className={cn(settingsThCls, "text-right")}>{t("settings.members.skills")}</th>}
+                        {isWorkspaceAdmin && <th className={settingsThCls}>{t("settings.members.lastActive")}</th>}
+                        {isWorkspaceAdmin && <th className={cn(settingsThCls, "text-right")}>{t("settings.members.calls7d")}</th>}
+                        <th className={cn(settingsThCls, "w-12")}><span className="sr-only">{t("settings.members.actions")}</span></th>
                       </tr>
                     </thead>
                     <tbody>
@@ -1115,60 +1305,59 @@ export default function Settings({ embedded = false, forceSection }: { embedded?
                         // Only an admin, and only on someone who isn't the founder or themselves.
                         const canEditRole = isWorkspaceAdmin && !isFounder && !isSelf;
                         return (
-                          <tr key={m.id ?? m.user_id} className="transition-colors duration-fast hover:bg-hover [&>td:first-child]:rounded-l-lg [&>td:last-child]:rounded-r-lg">
-                            <td className="h-10 px-2">
+                          <tr key={m.id ?? m.user_id} className={settingsTrCls}>
+                            <td className={settingsTdCls}>
                               {/* The palette's row: avatar, the name, its email beside it in the quiet tone. */}
                               <span className="flex min-w-0 items-center gap-2.5">
-                                {avatar
-                                  ? <img src={avatar} alt="" className="h-6 w-6 shrink-0 rounded-full object-cover" />
-                                  : <PersonAvatar person={{ id: String(uid), name: mName === "—" ? mEmail : mName }} size={24} />}
+                                <UserAvatar id={uid ? String(uid) : null} email={mEmail} name={mName === "—" ? mEmail : mName} src={avatar} size={24} />
                                 <span className="flex min-w-0 items-baseline gap-2">
                                   {isWorkspaceAdmin
-                                    ? <Link to={`${basePath}?section=members&person=${uid}`} className="truncate text-foreground hover:underline">{mName}{isSelf && <span className="ml-1 text-muted-foreground/60">(you)</span>}</Link>
-                                    : <span className="truncate text-foreground">{mName}{isSelf && <span className="ml-1 text-muted-foreground/60">(you)</span>}</span>}
-                                  <span className="truncate text-[11.5px] text-muted-foreground/70">{mEmail}</span>
+                                    ? <Link to={`${basePath}?section=members&person=${uid}`} className="truncate font-medium text-foreground hover:underline">{mName}{isSelf && <span className="ml-1 text-muted-foreground/60">{t("settings.members.you")}</span>}</Link>
+                                    : <span className="truncate font-medium text-foreground">{mName}{isSelf && <span className="ml-1 text-muted-foreground/60">{t("settings.members.you")}</span>}</span>}
+                                  <span className="hidden truncate text-[11.5px] text-muted-foreground/70 min-[1700px]:inline">{mEmail}</span>
                                 </span>
                               </span>
                             </td>
-                            <td className="h-10 px-2">
+                            <td className={settingsTdCls}>
                               {canEditRole ? (
                                 <DropdownMenu>
                                   <DropdownMenuTrigger asChild>
-                                    <button type="button" aria-label={`Access for ${mName}`} className={ghostSelectCls}>
+                                    <button type="button" aria-label={t("settings.members.accessFor", { name: mName })} className={ghostSelectCls}>
                                       {roleLabel(m.role)}<ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
                                     </button>
                                   </DropdownMenuTrigger>
                                   <DropdownMenuContent align="start" className="w-36">
                                     <DropdownMenuRadioGroup value={roleValue(m.role)} onValueChange={(v) => changeMemberRole(uid, v)}>
-                                      <DropdownMenuRadioItem value="admin">Admin</DropdownMenuRadioItem>
-                                      <DropdownMenuRadioItem value="member">Member</DropdownMenuRadioItem>
+                                      <DropdownMenuRadioItem value="admin">{t("settings.members.admin")}</DropdownMenuRadioItem>
+                                      <DropdownMenuRadioItem value="member">{t("settings.members.member")}</DropdownMenuRadioItem>
                                     </DropdownMenuRadioGroup>
                                   </DropdownMenuContent>
                                 </DropdownMenu>
                               ) : (
                                 <span className="inline-flex h-[26px] items-center px-2 text-[12.5px] text-ink-2">
-                                  {isFounder ? "Founder" : roleLabel(m.role)}
+                                  {isFounder ? t("settings.members.founder") : roleLabel(m.role)}
                                 </span>
                               )}
                             </td>
-                            <td className="h-10 px-2">
+                            <td className={settingsTdCls}>
                               {/* GTM role(s): they drive this person's Reporting tabs and Coaching. */}
                               <MemberRoleEditor roles={memberRoles[uid] ?? []} onChange={(r) => saveMemberRoles(uid, r)} disabled={!isWorkspaceAdmin} />
                             </td>
-                            {isWorkspaceAdmin && <td className="h-10 px-2 text-[12.5px] text-ink-2">{teamActivity[uid]?.agents.length ? teamActivity[uid].agents.map((a) => agentLabel(a.name)).join(", ") : <span className="text-muted-foreground/70">Not connected</span>}</td>}
-                            {isWorkspaceAdmin && <td className="h-10 px-2 text-[12.5px] text-ink-2">{teamActivity[uid]?.last_active_at ? when(teamActivity[uid].last_active_at) : <span className="text-muted-foreground/70">Never</span>}</td>}
-                            {isWorkspaceAdmin && <td className="h-10 px-2 text-right text-[12.5px] tabular-nums text-ink-2">{teamActivity[uid]?.calls_7d ?? 0}</td>}
-                            <td className="h-10 px-2 text-right">
+                            {isWorkspaceAdmin && <td className={cn(settingsTdCls, "whitespace-nowrap")}>{teamActivity[uid]?.agents.length ? [...teamActivity[uid].agents.slice(0, 2).map((a) => a.name), ...(teamActivity[uid].agents.length > 2 ? [`+${teamActivity[uid].agents.length - 2}`] : [])].join(", ") : <span className="text-muted-foreground/70">{t("settings.members.notConnected")}</span>}</td>}
+                            {isWorkspaceAdmin && <td className={cn(settingsTdCls, "text-right tabular-nums")}>{teamSkills[uid] ?? 0}</td>}
+                            {isWorkspaceAdmin && <td className={cn(settingsTdCls, "whitespace-nowrap")}>{teamActivity[uid]?.last_active_at ? when(teamActivity[uid].last_active_at) : <span className="text-muted-foreground/70">{t("settings.members.never")}</span>}</td>}
+                            {isWorkspaceAdmin && <td className={cn(settingsTdCls, "text-right tabular-nums")}>{teamActivity[uid]?.calls_7d ?? 0}</td>}
+                            <td className={cn(settingsTdCls, "text-right")}>
                               {isWorkspaceAdmin && !isSelf && !isFounder && (
                                 <DropdownMenu>
                                   <DropdownMenuTrigger asChild>
-                                    <button type="button" aria-label={`More for ${mName}`} className="inline-flex h-7 w-7 items-center justify-center rounded-[7px] text-muted-foreground transition-colors duration-fast hover:bg-hover hover:text-foreground">
+                                    <button type="button" aria-label={t("settings.members.moreFor", { name: mName })} className="inline-flex h-7 w-7 items-center justify-center rounded-[7px] text-muted-foreground transition-colors duration-fast hover:bg-hover hover:text-foreground">
                                       <MoreHorizontal className="h-4 w-4" />
                                     </button>
                                   </DropdownMenuTrigger>
                                   <DropdownMenuContent align="end">
                                     <DropdownMenuItem className="text-risk focus:text-risk" onSelect={() => removeMember(uid)}>
-                                      <Trash2 className="mr-2 h-3.5 w-3.5" />Remove from workspace
+                                      <Trash2 className="mr-2 h-3.5 w-3.5" />{t("settings.members.removeFromWorkspace")}
                                     </DropdownMenuItem>
                                   </DropdownMenuContent>
                                 </DropdownMenu>
@@ -1179,20 +1368,20 @@ export default function Settings({ embedded = false, forceSection }: { embedded?
                       })}
                       {/* Pending invitations sit in the same list, greyed, until they are accepted. */}
                       {invitations.map((inv) => (
-                        <tr key={inv.id} className="text-muted-foreground/70 transition-colors duration-fast hover:bg-hover [&>td:first-child]:rounded-l-lg [&>td:last-child]:rounded-r-lg">
-                          <td className="h-10 px-2">
+                        <tr key={inv.id} className={cn(settingsTrCls, "text-muted-foreground/70")}>
+                          <td className={settingsTdCls}>
                             <span className="flex min-w-0 items-center gap-2.5">
                               <PersonAvatar person={{ id: String(inv.id), name: String(inv.email ?? "?") }} size={24} />
                               <span className="flex min-w-0 items-baseline gap-2">
                                 <span className="truncate text-foreground/80">{inv.email}</span>
-                                <span className="truncate text-[11.5px]">{inv.created_at ? `Invited ${when(inv.created_at)}` : "Invited"}</span>
+                                <span className="truncate text-[11.5px]">{inv.created_at ? t("settings.members.invitedWhen", { when: when(inv.created_at) }) : t("settings.members.invited")}</span>
                               </span>
                             </span>
                           </td>
-                          <td className="h-10 px-2">{roleLabel(inv.role)}</td>
-                          <td className="h-10 px-2">—</td>
-                          {isWorkspaceAdmin && <td className="h-10 px-2" colSpan={3} />}
-                          <td className="h-10 px-2 text-right">
+                          <td className={settingsTdCls}>{roleLabel(inv.role)}</td>
+                          <td className={settingsTdCls}>—</td>
+                          {isWorkspaceAdmin && <td className={settingsTdCls} colSpan={4} />}
+                          <td className={cn(settingsTdCls, "text-right")}>
                             <span className="inline-flex items-center gap-1">
                               {inv.token && (
                                 <Button
@@ -1200,25 +1389,24 @@ export default function Settings({ embedded = false, forceSection }: { embedded?
                                   size="sm"
                                   onClick={() => {
                                     navigator.clipboard?.writeText(`${window.location.origin}/accept-invitation?token=${inv.token}`);
-                                    toast.success("Invite link copied");
+                                    toast.success(t("settings.members.inviteLinkCopied"));
                                   }}
                                 >
-                                  Copy link
+                                  {t("settings.members.copyLink")}
                                 </Button>
                               )}
-                              <Button variant="ghost" size="sm" onClick={() => cancelInvitation(inv.id)}>Revoke</Button>
+                              <Button variant="ghost" size="sm" onClick={() => cancelInvitation(inv.id)}>{t("settings.members.revoke")}</Button>
                             </span>
                           </td>
                         </tr>
                       ))}
                       {members.length === 0 && invitations.length === 0 && (
-                        <tr><td colSpan={7} className="px-2 py-2 text-[13px] text-muted-foreground/70">No members yet</td></tr>
+                        <tr><td colSpan={8} className="px-2 py-2 text-[13px] text-muted-foreground/70">{t("settings.members.noMembers")}</td></tr>
                       )}
                     </tbody>
                   </table>
                 )}
               </SettingsGroup>
-              {isWorkspaceAdmin && <TeamChanges workspaceId={workspaceId} />}
             </SectionShell>
           )}
 
@@ -1228,15 +1416,15 @@ export default function Settings({ embedded = false, forceSection }: { embedded?
               match every other section. */}
           {section === "governance" && (
             <SectionShell title="Governance" wide>
-              {/* ── The estate at a glance — everything Nous holds for this workspace.
+              {/* ── The estate at a glance — everything Root holds for this workspace.
                   Same strip as the Overview / connect page: tiny label on top, one big
                   number, one quiet sub-line; divided cells in a single frame. ── */}
               {govEstate && (
                 <div className="mb-6 flex flex-col overflow-hidden rounded-2xl border border-border/70 bg-card sm:flex-row">
                   {[
-                    { label: "Accounts",     value: (govEstate.accounts ?? 0).toLocaleString(),     sub: `${(govEstate.people ?? 0).toLocaleString()} people` },
-                    { label: "Observations", value: (govEstate.observations ?? 0).toLocaleString(), sub: `${(govEstate.sources ?? 0).toLocaleString()} sources` },
-                    { label: "Members",      value: (govEstate.members ?? 0).toLocaleString(),      sub: "in this workspace" },
+                    { label: "Accounts",     value: (govEstate.accounts ?? 0).toLocaleString(appLocale()),     sub: `${(govEstate.people ?? 0).toLocaleString(appLocale())} people` },
+                    { label: "Observations", value: (govEstate.observations ?? 0).toLocaleString(appLocale()), sub: `${(govEstate.sources ?? 0).toLocaleString(appLocale())} sources` },
+                    { label: "Members",      value: (govEstate.members ?? 0).toLocaleString(appLocale()),      sub: "in this workspace" },
                   ].map((t, i, arr) => (
                     <div key={t.label} className={`flex-1 px-5 py-4 ${i < arr.length - 1 ? "border-b border-hairline sm:border-b-0 sm:border-r" : ""}`}>
                       <div className="truncate text-[11px] font-medium text-muted-foreground/55">{t.label}</div>
@@ -1304,9 +1492,7 @@ export default function Settings({ embedded = false, forceSection }: { embedded?
                   <div className="overflow-hidden rounded-2xl border border-border/70 bg-card p-2">
                     {govMembers.map((m) => (
                       <div key={m.user_id} className="flex min-h-10 items-center gap-2.5 rounded-lg px-2 py-1.5 transition-colors duration-fast hover:bg-hover">
-                        <div className="h-6 w-6 flex-shrink-0 rounded-full bg-muted overflow-hidden flex items-center justify-center text-[10.5px] font-medium text-muted-foreground/70">
-                          {m.avatar ? <img src={m.avatar} alt="" className="h-full w-full object-cover" /> : (m.name?.charAt(0).toUpperCase() || "?")}
-                        </div>
+                        <UserAvatar id={m.user_id} name={m.name} src={m.avatar} size={24} />
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-2">
                             <span className="truncate text-[13px] text-foreground">{m.name}</span>
@@ -1320,7 +1506,7 @@ export default function Settings({ embedded = false, forceSection }: { embedded?
                             { label: "Observations", value: m.observations },
                           ].map((c) => (
                             <div key={c.label} className="text-right">
-                              <div className="text-[14px] font-semibold leading-none text-foreground tabular-nums">{(c.value ?? 0).toLocaleString()}</div>
+                              <div className="text-[14px] font-semibold leading-none text-foreground tabular-nums">{(c.value ?? 0).toLocaleString(appLocale())}</div>
                               <div className="mt-1 text-[9.5px] text-muted-foreground/55">{c.label}</div>
                             </div>
                           ))}
@@ -1398,15 +1584,13 @@ export default function Settings({ embedded = false, forceSection }: { embedded?
                     const avatarImg = isActorEvent ? null : e.member_avatar;
                     return (
                       <div key={e.id} className="flex min-h-10 items-center gap-2.5 rounded-lg px-2 py-1.5 transition-colors duration-fast hover:bg-hover">
-                        <div className="h-6 w-6 flex-shrink-0 rounded-full bg-muted overflow-hidden flex items-center justify-center text-[10.5px] font-medium text-muted-foreground/70">
-                          {avatarImg ? <img src={avatarImg} alt="" className="h-full w-full object-cover" /> : (avatarName.charAt(0).toUpperCase() || "?")}
-                        </div>
+                        <MemberAvatar name={avatarName} src={avatarImg} size={24} />
                         <div className="flex min-w-0 flex-1 items-center gap-2">
                           <span className="truncate text-[13px] text-foreground">{sentence}</span>
                           {tag && <span className="inline-flex flex-shrink-0 items-center rounded-full bg-muted px-1.5 py-0.5 text-[9.5px] font-medium text-muted-foreground/70">{tag}</span>}
                         </div>
                         <div className="flex-shrink-0 text-[11px] tabular-nums text-muted-foreground/50">
-                          {new Date(e.at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}
+                          {new Date(e.at).toLocaleString(appLocale(), { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}
                         </div>
                       </div>
                     );
@@ -1416,52 +1600,39 @@ export default function Settings({ embedded = false, forceSection }: { embedded?
             </SectionShell>
           )}
 
-          {/* Automations — the built-in automations OpenNous ships (on/off) plus the user's own
-              custom sequences. Rendered inside the standard section shell so the title sits like
-              every other settings page. */}
-          {section === "sequences" && (
-            <SectionShell title="Workflows" wide>
-              <AutomationsPanel />
-            </SectionShell>
-          )}
-
           {/* Insights config (watch-topic categories) moved to the company surface → Categories tab. */}
           {/* Integrations: one page, Personal and Shared as tabs (GET-1043). Each tab keeps its own
               ?section= id, so old links and the cross-scope connect forwarding land on the right tab. */}
           {(section === "integrations" || section === "company-sources") && (
             <SectionShell>
-              <ViewTabs<"integrations" | "company-sources">
-                aria-label="Integrations"
-                value={section}
-                onChange={goto}
-                className="mb-5"
-                options={[{ value: "integrations", label: "Personal" }, { value: "company-sources", label: "Shared" }]}
-              />
               <Integrations key={section} embedded scope={section === "company-sources" ? "company" : "personal"} onWrongScope={forwardSource} />
             </SectionShell>
           )}
           {section === "webhooks"     && <SectionShell><Webhooks embedded /></SectionShell>}
           {/* Full width, like the other connection pages (GET-668). */}
           {/* Agent activity (GET-898, GET-900): when, how often and about what agents called the API and MCP. */}
-          {section === "activity-log" && <SectionShell title="Agent activity" wide><ApiActivity /></SectionShell>}
-          {section === "repo"         && <RepositoriesPane token={token ?? ""} workspaceId={workspaceId} />}
+          {section === "activity-log" && <SectionShell title={t("settings.sections.agentActivity")} wide><ApiActivity /></SectionShell>}
+          {/* Skills moved to Artifacts > Skills (GET-1250); old links land there. */}
+          {section === "team-skills" && <Navigate to={`/artifacts?tab=skills${searchParams.get("skill") ? `&skill=${searchParams.get("skill")}` : ""}`} replace />}
+          {/* Repository (GET-1441): the workspace's GitHub repo, the GTM Brain and company files. */}
+          {section === "repository"   && (
+            <SectionShell title={t("settings.repository.title")}>
+              <RepositoriesPane token={token ?? ""} workspaceId={workspaceId} />
+            </SectionShell>
+          )}
+          {/* Data model (GET-1113): the schema, fields and relationships of every table. Its own tabs and shell. */}
+          {section === "data-model"   && <Suspense fallback={null}><DataModelSettings workspaceId={workspaceId} /></Suspense>}
           {/* The Workspace layer's sections (memory, skills, config, models, changes, spend,
               adoption, reporting, insights, categories, agents, runs), each with its own shell. */}
-          {CloudSection && section !== "billing" && (
+          {CloudSection && (
             <Suspense fallback={null}><CloudSection token={token ?? ""} workspaceId={workspaceId} /></Suspense>
           )}
           {/* API keys, and one key opened from the list (?key=), both inside Settings. */}
           {section === "api-keys"     && (
-            <SectionShell title="API keys">
+            <SectionShell title={t("settings.sections.apiKeys")}>
               {searchParams.get("key")
                 ? <KeyDetail key={searchParams.get("key")} id={searchParams.get("key") ?? ""} embedded />
                 : <ApiKeys embedded />}
-            </SectionShell>
-          )}
-          {/* Usage and billing: the Usage page on every plan (GET-660), inside Settings; /usage forwards here. */}
-          {section === "billing"      && (
-            <SectionShell title="Usage and billing">
-              <UsageBilling embedded />
             </SectionShell>
           )}
 

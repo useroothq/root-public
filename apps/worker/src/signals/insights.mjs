@@ -7,7 +7,7 @@
 // Insights docs (never onto a contact's account). Runs once per call.
 
 import { setUser } from 'useleak';
-import { appendInsights, buildInsightExtractionPrompt, parseInsightsJson, loadWorkspaceContext, listInsightTopics, formatWatchTopics, embedBatch } from '@nous/core';
+import { appendInsights, buildInsightExtractionPrompt, parseInsightsJson, loadWorkspaceContext, listInsightTopics, formatWatchTopics, embedBatch } from '@useroothq/core';
 import { read, parseArray, acceptsArray } from '../noema/read.mjs';
 import { externalEvidence } from '../noema/externalEvidence.mjs';
 import { groundQuote, spokenByOurSide } from '../noema/grounding.mjs';
@@ -156,7 +156,13 @@ export async function readCallInsightItems({ supabase, workspaceId, transcript, 
 
 // onResult({ ok, reason }) — whether the model was reached: the Gmail reader holds its read marker
 // when it was not, so an outage does not mark a thread done without its insights.
+/** The insight pass is retired (GET-1302). An env switch brings it back for a one-off backfill. */
+const INSIGHTS_RETIRED = process.env.CALL_INSIGHTS !== 'on';
+
 export async function extractCallInsights({ supabase, workspaceId, transcript, sourceLabel, attendees, occurredAt, sourceRef, sourceSystem, onResult = null, evidenceMessages = null, structuredOnly = false, minTranscriptChars = 200, groundAgainst = null, ourNames = [] }) {
+  // Retired (GET-1302): the Insights board is gone and Pulse tags (Objection, Feature ask...) carry
+  // what customers say about us, so this second model pass per call no longer runs.
+  if (INSIGHTS_RETIRED) { onResult?.({ ok: true, reason: 'retired' }); return 0; }
   try {
     if (!transcript || transcript.length < minTranscriptChars) { onResult?.({ ok: true, reason: 'thin_source' }); return 0; }
     setUser({ id: String(workspaceId) });

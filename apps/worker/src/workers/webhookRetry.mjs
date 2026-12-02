@@ -7,7 +7,7 @@
 // same files as the inbound handlers so they share helpers (resolveContact,
 // logActivity, signal extraction).
 
-import { getSupabaseClient } from '@nous/core';
+import { getSupabaseClient } from '@useroothq/core';
 import { markProcessed, markRetry } from '../utils/webhookInbox.mjs';
 
 import { reprocessCalendly }  from '../webhooks/handlers/calendly.mjs';
@@ -15,6 +15,7 @@ import { reprocessCalCom }    from '../webhooks/handlers/calcom.mjs';
 import { reprocessFireflies } from '../webhooks/handlers/fireflies.mjs';
 import { reprocessFathom }    from '../webhooks/handlers/fathom.mjs';
 import { reprocessGranola }   from '../webhooks/handlers/granola.mjs';
+import { reprocessWispr }     from '../webhooks/handlers/wispr.mjs';
 import { reprocessFellow }    from '../webhooks/handlers/fellow.mjs';
 import { reprocessInstantly } from '../webhooks/handlers/instantly.mjs';
 import { reprocessEmailBison } from '../webhooks/handlers/emailbison.mjs';
@@ -31,6 +32,7 @@ const HANDLERS = {
   fireflies: reprocessFireflies,
   fathom:    reprocessFathom,
   granola:   reprocessGranola,
+  wispr:     reprocessWispr,
   fellow:    reprocessFellow,
   instantly: reprocessInstantly,
   emailbison: reprocessEmailBison,

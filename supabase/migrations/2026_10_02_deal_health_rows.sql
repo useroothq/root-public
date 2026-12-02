@@ -1,6 +1,6 @@
--- Nous deal health on the deal rows (2026-10-02).
+-- Northstar deal health on the deal rows (2026-10-02).
 --
--- Every open deal gets Nous's own health score (0-100) and a one-line reason, STORED, so the lists
+-- Every open deal gets Northstar's own health score (0-100) and a one-line reason, STORED, so the lists
 -- that show many deals at once (the Pipeline board, Home's "deals at risk", /api/companies/deals)
 -- read it off the row instead of computing it per request. Until now a per-deal score existed only
 -- when one deal was opened (accountDeals.mjs -> computeDealHealth), and a board is hundreds of
@@ -41,7 +41,7 @@ alter table public.entity_list_rows add column if not exists deal_health_reason 
 alter table public.entity_list_rows add column if not exists deal_health_at timestamptz;
 
 comment on column public.entity_list_rows.deal_health_score is
-  'Deal rows only: Nous deal health 0-100 for an OPEN deal, the same number the deal page computes. '
+  'Deal rows only: Northstar deal health 0-100 for an OPEN deal, the same number the deal page computes. '
   'Written by the worker (dealHealthRefresh.mjs), never by refresh_list_chunk. NULL until scored, '
   'and for any deal the deal page does not read as open.';
 comment on column public.entity_list_rows.deal_health_reason is

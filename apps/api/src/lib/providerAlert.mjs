@@ -13,7 +13,7 @@
 // type=… <provider's message, key-like strings removed>`, plus opsAlert (Slack when
 // OPS_ALERT_SLACK_WEBHOOK is set). One per provider+kind per 15 minutes: a burst of failing chats
 // is one incident. Provider internals and keys never reach the user.
-import { classifyProviderError, providerErrorSummary } from '@nous/core';
+import { classifyProviderError, providerErrorSummary } from '@useroothq/core';
 import { opsAlert } from './opsAlert.mjs';
 
 export const ALERT_WINDOW_MS = 15 * 60 * 1000;

@@ -1,4 +1,4 @@
-import { getSupabaseClient } from '@nous/core';
+import { getSupabaseClient } from '@useroothq/core';
 
 // Append-only audit-log writer. FIRE-AND-FORGET: recording an action must never
 // break or slow the action itself, so failures are swallowed with a warning.

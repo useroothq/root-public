@@ -13,7 +13,7 @@ export const ACCESS_TTL_S = 60 * 60;               // 1 hour
 export const REFRESH_TTL_S = 60 * 60 * 24 * 30;    // 30 days, rotated on every use
 export const CODE_TTL_MS = 60 * 1000;              // an approved code must be redeemed within a minute
 export const REQUEST_TTL_MS = 10 * 60 * 1000;      // time to sign in and approve
-export const SCOPE = 'nous';
+export const SCOPE = 'root';
 
 export const sha256 = (s) => crypto.createHash('sha256').update(String(s)).digest('hex');
 export const randomToken = (prefix, bytes = 32) => `${prefix}${crypto.randomBytes(bytes).toString('base64url')}`;
@@ -25,19 +25,23 @@ export function issuerUrl() {
   const url = e.OAUTH_ISSUER
     || (e.API_DOMAIN && `https://${e.API_DOMAIN}`)
     || (e.API_URL?.startsWith('https://') && e.API_URL)
-    || 'https://api.opennous.cloud';
+    || 'https://api.useroothq.com';
   return url.replace(/\/$/, '');
 }
 
+// The app's public address: APP_URL, else https://APP_DOMAIN, else Cloud's. A deploy that sets
+// only APP_DOMAIN (the compose stack) must not send the MCP consent screen, sign-in links or
+// review links to another app's address.
 export function appUrl() {
-  return (process.env.APP_URL || 'https://app.opennous.cloud').replace(/\/$/, '');
+  const e = process.env;
+  return (e.APP_URL || (e.APP_DOMAIN && `https://${e.APP_DOMAIN}`) || 'https://app.useroothq.com').replace(/\/$/, '');
 }
 
 // The MCP endpoint is the protected resource. Tokens are only issued for it.
 export function mcpResourceUrl() {
   if (process.env.MCP_URL) return `${process.env.MCP_URL.replace(/\/$/, '')}/mcp`;
   if (process.env.MCP_DOMAIN) return `https://${process.env.MCP_DOMAIN}/mcp`;
-  return 'https://mcp.opennous.cloud/mcp';
+  return 'https://mcp.useroothq.com/mcp';
 }
 
 // RFC 8414 authorization-server metadata.

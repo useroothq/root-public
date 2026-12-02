@@ -10,7 +10,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 // delivery log, retries and test send.
 //
 // It listens for conversation.call_ended, which fires at the same moment the old dispatch did:
-// after the call is reviewed, once per call. It sends event_type nous.meeting_held, the name every
+// after the call is reviewed, once per call. It sends event_type root.meeting_held, the name every
 // after-call workflow already installed listens for, so nothing in anyone's repo has to change.
 //
 // The seat stays the source of truth (the toggle flag, the repo, the token); this module only makes
@@ -21,7 +21,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 export const AFTER_CALL_MANAGED = 'after_call';
 export const AFTER_CALL_SEAT_EVENT = 'interaction.meeting_held';      // the flag the toggle sets
 export const AFTER_CALL_WEBHOOK_EVENT = 'conversation.call_ended';     // what the webhook listens for
-export const AFTER_CALL_GITHUB_EVENT_TYPE = 'nous.meeting_held';      // what installed workflows expect
+export const AFTER_CALL_GITHUB_EVENT_TYPE = 'root.meeting_held';      // what installed workflows expect
 
 interface Seat {
   workspace_id: string;

@@ -1,7 +1,7 @@
 // Documents (GET-197): the pure rules every surface shares — where a report is filed, what a
 // document reads as in plain text, how it is chunked, and what its ref looks like.
 //
-// Run: pnpm --filter @nous/core build && node --test packages/core/test/documents.test.mjs
+// Run: pnpm --filter @useroothq/core build && node --test packages/core/test/documents.test.mjs
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -31,7 +31,7 @@ test('the period is read from a title only when the title actually names one', (
   const at = '2026-09-12T23:24:09Z';
   const days = (p) => Math.round((Date.parse(p.end) - Date.parse(p.start)) / DAY);
   assert.equal(days(inferPeriodFromTitle('Market read — last 30 days', at)), 30);
-  assert.equal(days(inferPeriodFromTitle('OpenNous — How revenue actually moved, last six months', at)), 180);
+  assert.equal(days(inferPeriodFromTitle('Root — How revenue actually moved, last six months', at)), 180);
   assert.equal(days(inferPeriodFromTitle('Weekly pipeline', at)), 7);
   assert.equal(days(inferPeriodFromTitle('Pipeline this quarter', at)), 91);
   assert.equal(inferPeriodFromTitle('Revenue Pipeline Report — Fernpoint', at), null);
@@ -84,10 +84,10 @@ test('chunks follow sections, and a long section is packed by paragraph', () => 
 
 test('a document ref round-trips, with and without a section', () => {
   const id = '5c0ffee0-1d2e-4f3a-9b8c-7d6e5f4a3b21';
-  assert.equal(documentRef(id), `nous://doc/${id}`);
+  assert.equal(documentRef(id), `root://doc/${id}`);
   assert.deepEqual(parseDocumentRef(documentRef(id, 3)), { documentId: id, sectionIndex: 3 });
   assert.deepEqual(parseDocumentRef(documentRef(id)), { documentId: id, sectionIndex: null });
-  assert.equal(parseDocumentRef('nous://account/5c0ffee0-1d2e-4f3a-9b8c-7d6e5f4a3b21'), null);
+  assert.equal(parseDocumentRef('root://account/5c0ffee0-1d2e-4f3a-9b8c-7d6e5f4a3b21'), null);
   assert.equal(parseDocumentRef('source://fireflies/01EXAMPLE'), null);
 });
 

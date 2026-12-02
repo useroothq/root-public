@@ -4,9 +4,9 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { EVENT_FILTERS, EVENT_FILTER_GROUPS, rangeSince, sentenceCase, eventDay, eventTone, eventFamilyLabel, eventLabel, eventSummary, eventsUrl, filterLabel, mergeNewer, needsSubscription, type NousEvent } from "../src/lib/events.ts";
+import { EVENT_FILTERS, EVENT_FILTER_GROUPS, rangeSince, sentenceCase, eventDay, eventTone, eventFamilyLabel, eventLabel, eventSummary, eventsUrl, filterLabel, mergeNewer, needsSubscription, type RootEvent } from "../src/lib/events.ts";
 
-const ev = (type: string, extra: Partial<NousEvent> = {}): NousEvent => ({ id: "e1", type, occurred_at: "2026-10-16T10:00:00Z", ...extra });
+const ev = (type: string, extra: Partial<RootEvent> = {}): RootEvent => ({ id: "e1", type, occurred_at: "2026-10-16T10:00:00Z", ...extra });
 
 // eventsUrl
 test("names the workspace and only the filters that are set", () => {
@@ -46,9 +46,11 @@ test("labels: a known type by name, an unknown one from its own words", () => {
 });
 
 test("the filter offers every signal, and knows which families need a webhook", () => {
-  // Feature requested (claims about us, a customer asking for what we do not have) is the 23rd.
-  assert.equal(EVENT_FILTER_GROUPS[0].types.length, 23);
+  // Feature requested (claims about us, a customer asking for what we do not have) is the 23rd, and
+  // a monitor's find, the account mentioned outside (GET-1261), the 24th.
+  assert.equal(EVENT_FILTER_GROUPS[0].types.length, 24);
   assert.ok(EVENT_FILTER_GROUPS[0].types.includes("signal.feature_requested"));
+  assert.ok(EVENT_FILTER_GROUPS[0].types.includes("signal.market_mention"));
   // A next step agreed stays in the raw feed; missed and slipped join it (GET-954), and the four
   // product-usage signals from PostHog (GET-751).
   for (const t of ["signal.next_step", "signal.next_step_missed", "signal.next_step_slipped",
@@ -83,7 +85,7 @@ test("tones: won green, lost red, an objection amber, a call grey", () => {
 test("the interpreted events (GET-950) have a family, a line and a tone", () => {
   assert.equal(eventFamilyLabel("account.champion_left"), "Accounts");
   assert.equal(eventLabel("account.champion_left"), "Champion left");
-  assert.equal(eventLabel("deal.stalled"), "Deal stalled");
+  assert.equal(eventLabel("deal.stalled"), "Stale deal detected"); // renamed in GET-1035, same as eventText.mjs
   assert.equal(eventSummary(ev("account.champion_left", { data: { person: { name: "Mara Quill" }, replacement: { name: "Ines Varga" } } })), "Mara Quill left; Ines Varga takes over");
   assert.equal(eventSummary(ev("account.expansion_requested", { data: { product: "Lumen Scan" } })), "Asked for more Lumen Scan");
   assert.equal(eventSummary(ev("deal.stalled", { data: { stage: "Proposal sent", days_in_stage: 25 } })), "25 days in Proposal sent");
@@ -114,7 +116,7 @@ test("a Title Case signal reads in sentence case; acronyms and names keep their 
   assert.equal(sentenceCase("Not A Silver Bullet", fact), "Not a silver bullet");
   assert.equal(sentenceCase("Handoff PDF Verbosity", fact), "Handoff PDF verbosity");
   assert.equal(sentenceCase("Heavy Grokbot Experiments", "They run heavy experiments with Grokbot every week."), "Heavy Grokbot experiments");
-  assert.equal(sentenceCase("Grok vs Nous Data", "Compared Grok with what Nous gives them."), "Grok vs Nous data");
+  assert.equal(sentenceCase("Grok vs Root Data", "Compared Grok with what Root gives them."), "Grok vs Root data");
   assert.equal(sentenceCase("Champion Left: Sarah Chen", "Sarah Chen left the company."), "Champion left: Sarah Chen");
   // Nothing to check names against, or already sentence case: left alone.
   assert.equal(sentenceCase("Champion left: Sarah Chen", null), "Champion left: Sarah Chen");

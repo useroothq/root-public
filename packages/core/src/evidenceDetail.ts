@@ -30,6 +30,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { systemLabel, readableProperty, gist } from './evidence.js';
 import { resolveRaw } from './db/observations.js';
 import { rawVisible } from './db/readContext.js';
+import { loadMessageViewer, readableSourceRefs } from './privacy/messagePrivacy.mjs';
 import type { ReadContext } from './db/readContext.js';
 
 /** What kind of record this is, which decides how the panel draws it. */
@@ -85,12 +86,12 @@ export function meetingRefFrom(ref: string | null | undefined): string | null {
   // test that two action items from one call must normalize to one ref.
   //
   // `-` is in the separator class for the git pointers the plugin plan writes:
-  // `git://nous-raw/raw/acme/2026-04-02-fireflies-01QA2BC3D4EF….md` is the same call, filed
+  // `git://root-raw/raw/acme/2026-04-02-fireflies-01QA2BC3D4EF….md` is the same call, filed
   // in the operator's own repo rather than here.
   // Fathom's recording ids are short and all digits (`source://fathom/100200300`, 9 of them), so
   // a 12-character floor alone never matched the ref every insight carries, and those citations
   // resolved to no call. The digits-only branch comes second so a long id is still taken whole.
-  const m = /.*(fireflies|fathom|granola|fellow|ringcentral)[-_/]([0-9A-Za-z_-]{12,}|\d{6,})/.exec(ref);
+  const m = /.*(fireflies|fathom|granola|wispr|fellow|ringcentral)[-_/]([0-9A-Za-z_-]{12,}|\d{6,})/.exec(ref);
   if (!m) return null;
   // Strip what each pipeline APPENDS to the meeting's own id, so every citation from one
   // call normalizes to the same ref. Two suffixes, and the order matters:
@@ -178,6 +179,24 @@ export function excerptAround(
  * so several rows can match; any of them holds the same words, and `limit(1)` is correct
  * rather than lucky.
  */
+/**
+ * May the reader of `ctx` read this call's words (GET-1435)? The same rule as every other reader of a
+ * call's words (readableSourceRefs → canReadMeetingRaw): its owner, host and attendees; a business
+ * call under the Message content setting; Share meetings. No named reader is a system job. Fails closed.
+ */
+async function callWordsReadable(
+  supabase: SupabaseClient, workspaceId: string, meetingRef: string, entityId: string | null, ctx?: ReadContext,
+): Promise<boolean> {
+  if (!ctx?.viewerUserId) return true;
+  try {
+    const viewer = await loadMessageViewer(supabase, workspaceId, ctx.viewerUserId);
+    const readable: Set<string> = await readableSourceRefs(supabase, workspaceId, [meetingRef], viewer, { entityOf: (() => entityId) as () => null });
+    return readable.has(meetingRef);
+  } catch {
+    return false;
+  }
+}
+
 async function transcriptFor(
   supabase: SupabaseClient,
   workspaceId: string,
@@ -348,6 +367,8 @@ export async function getEvidenceDetail(
     // happens to exist under this ref, and is simply absent when one does not.
     const obs = await resolveRaw(supabase, workspaceId, ref, opts.ctx).catch(() => null);
     if (!doc && !obs) return null;
+    // The lines around the quote are the call's words: only for a reader who may open the call.
+    const wordsOk = doc ? await callWordsReadable(supabase, workspaceId, meetingRef, doc.entity_id, opts.ctx) : false;
     const rawMeta = (obs?.raw ?? {}) as Record<string, unknown>;
     return {
       kind: 'meeting',
@@ -366,7 +387,7 @@ export async function getEvidenceDetail(
         ?? (String(rawMeta.title ?? '').trim() || null),
       who: null,
       body: opts.quote ?? null,
-      context: doc ? excerptAround(doc.content, opts.quote) : null,
+      context: doc && wordsOk ? excerptAround(doc.content, opts.quote) : null,
       // Offered whether or not the quote could be located: even when we cannot show the
       // passage, knowing a transcript exists is what makes "ask it yourself" available.
       transcript: doc

@@ -1,33 +1,34 @@
 // The app's top bar (GET-598, interface refresh): one 48px bar above every standard page,
-// breadcrumb on the left, Priorities and (on Cloud) Ask Nous on the right. The breadcrumb comes from the
+// breadcrumb on the left and page-owned actions on the right. The breadcrumb comes from the
 // route; a page that knows better (an account's name, a deal's name) passes its own with
 // useTopBarCrumbs, and it is cleared when that page unmounts.
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useLocation, useSearchParams } from "react-router-dom";
 import {
-  Activity, BarChart3, Building2, Columns3, FileText, GraduationCap, HeartHandshake, Inbox, ListChecks,
-  Home as HomeIcon, KeyRound, Lightbulb, MessageCircle, Network, Plug, Radio, Video, Webhook, Zap, UserRound, Trophy,
+  Activity, BarChart3, Building2, Columns3, FileText, Inbox,
+  Home as HomeIcon, KeyRound, MessageCircle, Plug, Radio, Webhook, Workflow, Layers, UserRound, Trophy,
+  Flag, Atom, Brain, ListChecks,
 } from "lucide-react";
 import { PageTopBar, type Crumb } from "@/components/ui/page-top-bar";
-import { PrioritiesButton } from "@/components/shell/PrioritiesButton";
-import { isApiTier } from "@/config/plans";
 import { apiTopBarRoute } from "@/components/shell/ApiTopBar";
-import { usePlan } from "@/hooks/usePlan";
 import { cloud } from "@/lib/cloud";
 import { railTintFor } from "@/components/shell/rail";
 import { useDealPages } from "@/hooks/useDealPages";
+import { shellLabel } from "@/components/shell/labels";
 
 type Override = { crumbs: Crumb[] } | null;
 const TopBarContext = createContext<{
   override: Override; set: (o: Override) => void;
   /** The spot right after the breadcrumb, for a page to portal into (the record navigator). */
   slot: HTMLElement | null; setSlot: (el: HTMLElement | null) => void;
+  actionsSlot: HTMLElement | null; setActionsSlot: (el: HTMLElement | null) => void;
 } | null>(null);
 
 export function TopBarProvider({ children }: { children: ReactNode }) {
   const [override, set] = useState<Override>(null);
   const [slot, setSlot] = useState<HTMLElement | null>(null);
-  const value = useMemo(() => ({ override, set, slot, setSlot }), [override, slot]);
+  const [actionsSlot, setActionsSlot] = useState<HTMLElement | null>(null);
+  const value = useMemo(() => ({ override, set, slot, setSlot, actionsSlot, setActionsSlot }), [override, slot, actionsSlot]);
   return <TopBarContext.Provider value={value}>{children}</TopBarContext.Provider>;
 }
 
@@ -36,7 +37,21 @@ export function useTopBarSlot(): HTMLElement | null {
   return useContext(TopBarContext)?.slot ?? null;
 }
 
-/** A page's own breadcrumb, e.g. [{label:"Accounts", href:"/accounts"}, {label: account.name}]. */
+/** The top-right action slot, for page-owned controls. */
+export function useTopBarActionsSlot(): HTMLElement | null {
+  return useContext(TopBarContext)?.actionsSlot ?? null;
+}
+
+/** For a page that draws its own header instead of the top bar (the Brain, GET-1630): a ref for the
+ *  element its actions portal into, so the page's own controls still land in one place. */
+export function useOwnTopBarActions(): ((el: HTMLElement | null) => void) | undefined {
+  return useContext(TopBarContext)?.setActionsSlot;
+}
+
+/** Pages with no top bar (GET-1630): the Brain's own panel header names the page. */
+export const ownsHeader = (pathname: string) => pathname === "/brain" || pathname.startsWith("/brain/");
+
+/** A page's own breadcrumb, e.g. [{label:"Companies", href:"/companies"}, {label: company.name}]. */
 export function useTopBarCrumbs(crumbs: Crumb[] | null) {
   const ctx = useContext(TopBarContext);
   const key = JSON.stringify(crumbs?.map((c) => [typeof c.label === "string" ? c.label : "", c.href ?? ""]));
@@ -50,21 +65,20 @@ export function useTopBarCrumbs(crumbs: Crumb[] | null) {
 
 // Most specific first. The icon is the section's; the label its rail name.
 const SECTIONS: { prefix: string; icon: typeof HomeIcon; label: string }[] = [
+  { prefix: "/artifacts", icon: Layers, label: "Artifacts" },
+  { prefix: "/dashboards", icon: BarChart3, label: "Artifacts" },
   { prefix: "/pipeline", icon: Columns3, label: "Pipeline" },
-  { prefix: "/customers", icon: HeartHandshake, label: "Customers" },
-  { prefix: "/accounts", icon: Building2, label: "Accounts" },
+  { prefix: "/companies", icon: Building2, label: "Organizations" },
   { prefix: "/contacts", icon: UserRound, label: "Contacts" },
-  { prefix: "/tasks", icon: ListChecks, label: "Tasks" },
-  { prefix: "/meetings", icon: Video, label: "Meetings" },
+  { prefix: "/memory", icon: Atom, label: "Context Graph" },
+  { prefix: "/brain", icon: Brain, label: "Brain" },
   { prefix: "/inbox", icon: Inbox, label: "Inbox" },
-  { prefix: "/reporting", icon: BarChart3, label: "Reporting" },
-  { prefix: "/coaching", icon: GraduationCap, label: "Coaching" },
-  { prefix: "/insights", icon: Lightbulb, label: "Insights" },
+  { prefix: "/tasks", icon: ListChecks, label: "Tasks" },
+  { prefix: "/priorities", icon: Flag, label: "Priorities" },
   { prefix: "/win-loss", icon: Trophy, label: "Win/loss" },
-  { prefix: "/rev-plays", icon: Zap, label: "Rev Plays" },
+  { prefix: "/workflows", icon: Workflow, label: "Plays" },
   { prefix: "/activity", icon: Activity, label: "Activity" },
-  { prefix: "/graph", icon: Network, label: "Context" },
-  { prefix: "/knowledge", icon: FileText, label: "Documents" },
+  { prefix: "/wiki", icon: FileText, label: "Wiki" },
   { prefix: "/integrations", icon: Plug, label: "Integrations" },
   // The pages both plans share (GET-660): the API plan's bar names them the same way.
   { prefix: "/company-sources", icon: Plug, label: "Integrations" },
@@ -79,38 +93,49 @@ export function AppTopBar() {
   const ctx = useContext(TopBarContext);
   const { pathname } = useLocation();
   const [params] = useSearchParams();
-  const { plan } = usePlan();
   const dealPages = useDealPages();
 
   const inChat = pathname === "/" && ["thread", "ask", "chat"].some((k) => params.has(k));
   const section = SECTIONS.find((s) => pathname === s.prefix || pathname.startsWith(s.prefix + "/"));
   const Icon = inChat ? MessageCircle : section?.icon ?? HomeIcon;
+  // Home says Companies and People; Company Brain (?space=company) says Organizations and Contacts.
+  const personal = params.get("space") !== "company";
+  // Translated here (GET-1216); a page's own crumbs (an account's name) are its data and are not.
+  const label = shellLabel(personal && section?.prefix === "/companies" ? "Companies" : personal && section?.prefix === "/contacts" ? "People" : section?.label ?? "");
   const fallback: Crumb[] = inChat
-    ? [{ label: "Chats" }]
+    ? [{ label: shellLabel("Chats") }]
     : section
       ? pathname === section.prefix
-        ? [{ label: section.label }]
-        : [{ label: section.label, href: section.prefix }, { label: dealPages && pathname.includes("/deals/") ? "Deal" : "Details" }]
-      : [{ label: pathname === "/" ? "Home" : "Nous" }];
+        ? [{ label }]
+        : [{ label, href: section.prefix }, { label: shellLabel(dealPages && pathname.includes("/deals/") ? "Deal" : "Details") }]
+      : [{ label: pathname === "/" ? shellLabel("Home") : "Root" }];
   const crumbs = ctx?.override?.crumbs ?? fallback;
   // The API plan's pages draw their own bar (ApiTopBar, GET-621) with the same title; two bars
   // naming the page twice is one too many (polish pass, GET-657). Its other paths keep this one.
   // A Workspace-layer page may draw its own breadcrumb bar on every plan (cloud.shell.ownsTopBar, GET-864).
-  const apiBar = (isApiTier(plan) && !!apiTopBarRoute(pathname)) || !!cloud.shell?.ownsTopBar?.(pathname);
+  const apiBar = !!apiTopBarRoute(pathname) || !!cloud.shell?.ownsTopBar?.(pathname);
 
-  if (apiBar) return null;
+  // The browser tab names the page (GET-1357): the breadcrumb's last name, e.g. "Rhea Sethi · Root".
+  // When the API plan's own bar stands in for this one, its title names the page instead.
+  const apiTitle = !ctx?.override && apiBar ? apiTopBarRoute(pathname)?.title : undefined;
+  const last = apiTitle ? shellLabel(apiTitle) : crumbs[crumbs.length - 1]?.label;
+  useDocumentTitle(typeof last === "string" ? last : null);
+
+  if (apiBar || ownsHeader(pathname)) return null;
   return (
     <PageTopBar
       icon={<Icon className={inChat ? undefined : railTintFor(pathname) ?? undefined} />}
       crumbs={crumbs}
       after={ctx ? <span ref={ctx.setSlot} className="contents" /> : undefined}
-      actions={
-        <>
-          <PrioritiesButton />
-          {/* The Workspace layer's actions: Ask Nous, which opens the page agent (GET-754). */}
-          {cloud.shell?.topBarActions?.map((Action, i) => <Action key={i} inChat={inChat} />)}
-        </>
-      }
+      actions={ctx ? <span ref={ctx.setActionsSlot} className="contents" /> : undefined}
     />
   );
+}
+
+/** Sets the browser tab's title to "<name> · Root", or "Root" alone with no name (GET-1357). */
+export function useDocumentTitle(name: string | null) {
+  useEffect(() => {
+    document.title = name && name !== "Root" ? `${name} · Root` : "Root";
+    return () => { document.title = "Root"; };
+  }, [name]);
 }

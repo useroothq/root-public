@@ -5,7 +5,7 @@
 // transcript on it; Coaching ignores scorecards graded against another rubric; and a re-analysed
 // call versions under its own series, never another call's.
 //
-// Run: pnpm --filter @nous/core build && node --test packages/core/test/callPage.test.mjs
+// Run: pnpm --filter @useroothq/core build && node --test packages/core/test/callPage.test.mjs
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -116,7 +116,7 @@ test('went well / improve given as one string still read as text', () => {
 
 test('the page reads Summary → Transcript → Sales call score → Went well → Improve, without the transcript text', () => {
   const s = parseCallScoreJson(salesAnswer, rubric);
-  const sections = callPageSections(s, { title: 'Corin x OpenNous', source: 'granola', url: 'https://notes.granola.ai/d/abc' });
+  const sections = callPageSections(s, { title: 'Corin x Root', source: 'granola', url: 'https://notes.granola.ai/d/abc' });
   assert.deepEqual(sections.map(x => x.label), ['Summary', 'Transcript', 'Sales call score', 'Went well', 'Improve']);
   assert.equal(sections[1].body, '[![Granola](/provider-logos/granola.svg) Open the call in Granola](https://notes.granola.ai/d/abc)');
   assert.equal(sections[3].body, '- The question that made Corin name his own reason to buy.\n- Clear answers on data security.');
@@ -131,7 +131,7 @@ test('the page reads Summary → Transcript → Sales call score → Went well �
 test('the transcript section names the host and team and links every recording', () => {
   const s = parseCallScoreJson(salesAnswer, rubric);
   const sections = callPageSections(s, {
-    title: 'Harborline x OpenNous', source: 'granola', host: 'Theo Bramwell', team: ['Theo Bramwell', 'Avery Castellan'],
+    title: 'Harborline x Root', source: 'granola', host: 'Theo Bramwell', team: ['Theo Bramwell', 'Avery Castellan'],
     recordings: [
       { source: 'granola', url: 'https://notes.granola.ai/d/abc', meeting_id: 'not_1' },
       { source: 'fireflies', url: 'https://app.fireflies.ai/view/xyz', meeting_id: '01M' },
@@ -184,7 +184,7 @@ test('Coaching counts only scorecards graded against the current rubric', () => 
 
 test('a call page is titled with what it is, the call name and the day', async () => {
   const { callPageTitle } = await import('../dist/services/callPage.js');
-  assert.equal(callPageTitle('Harborline.example x OpenNous', '2026-09-14T16:50:14.828Z'), 'Call summary — Harborline.example x OpenNous — Sep 14, 2026');
+  assert.equal(callPageTitle('Harborline.example x Root', '2026-09-14T16:50:14.828Z'), 'Call summary — Harborline.example x Root — Sep 14, 2026');
   assert.equal(callPageTitle('', null), 'Call summary — Call');
 });
 
@@ -214,12 +214,14 @@ test('the prompt carries the measured talk per speaker', () => {
   assert.match(p, /MEASURED TALK TIME \(share of words spoken\): our team 62% — Avery Castellan 62% \(our team\), Rowan Achterberg 38%/);
 });
 
-test('a competitor is an alternative to us; a tool in their stack is status quo', async () => {
+test('a competitor is an alternative to us; a tool in their stack is tech_stack', async () => {
+  // Tools moved out of status_quo into their own category, tech_stack, in GET-776.
   const { claimCategoryPromptBlock } = await import('../dist/db/claimCategories.js');
   const block = claimCategoryPromptBlock();
   assert.match(block, /does the job WE sell/);
-  assert.match(block, /Never a tool in their stack that does something else \(that is status_quo\)/);
-  assert.match(block, /call recorder, meeting-notes or agenda tool, data vendor/);
+  assert.match(block, /Never a tool in their stack that does something else, and never a tool they built themselves \(both are tech_stack\)/);
+  assert.match(block, /- tech_stack — A tool, platform or vendor they use/);
+  assert.match(block, /- status_quo — [^\n]*NOT the tools they use \(that is tech_stack\)/);
 });
 
 test('recordings of one call merge once each, later copies filling gaps (GET-260 store)', async () => {

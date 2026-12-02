@@ -151,7 +151,7 @@ const D_ORPHAN = '77777777-7777-4777-8777-777777777777';
 
 const app = express();
 app.use(express.json());
-app.use((req, _res, next) => { req.workspaceId = WS; req.viewerScope = 'admin'; next(); });
+app.use((req, _res, next) => { req.workspaceId = WS; req.viewerScope = 'admin'; req.workspaceRole = 'admin'; next(); });
 app.use('/api/triggers', triggersRouter);
 app.use('/v2/webhooks', webhooksV2Router);
 const server = await new Promise((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
@@ -174,7 +174,7 @@ beforeEach(() => {
   receiverStatus = 200;
   tables = {
     trigger_subscriptions: [{
-      id: SUB, workspace_id: WS, name: 'n8n', url: 'https://hook.example/nous', events: ['deal.won'],
+      id: SUB, workspace_id: WS, name: 'n8n', url: 'https://hook.example/root', events: ['deal.won'],
       signing_secret: 'whsec_current', active: true, created_at: ago(500), updated_at: ago(1),
     }],
     outbound_events: [{ id: OE, workspace_id: WS, subscription_id: SUB, event_type: 'deal.won', payload: PAYLOAD }],
@@ -233,11 +233,11 @@ test('POST /api/triggers/deliveries/:id/resend re-sends the stored body, signed,
   assert.equal(r.status, 200);
   assert.equal(received.length, 1);
   const sent = received[0];
-  assert.equal(sent.url, 'https://hook.example/nous');
+  assert.equal(sent.url, 'https://hook.example/root');
   assert.deepEqual(JSON.parse(sent.body), PAYLOAD);
   const sig = crypto.createHmac('sha256', 'whsec_current').update(sent.body).digest('hex');
-  assert.equal(sent.headers['X-Nous-Signature'], `sha256=${sig}`);
-  assert.equal(sent.headers['X-Nous-Event-Id'], 'evt_1');
+  assert.equal(sent.headers['X-Root-Signature'], `sha256=${sig}`);
+  assert.equal(sent.headers['X-Root-Event-Id'], 'evt_1');
   assert.equal(r.body.delivery.resent_from, D_FAIL);
   assert.equal(r.body.delivery.ok, true);
   assert.equal(r.body.delivery.status_code, 204);
@@ -295,8 +295,8 @@ test('POST /api/triggers/:id/test sends now through the signed send, logs a webh
   assert.equal(r.status, 200);
   assert.equal(received.length, 1);
   const sent = received[0];
-  assert.equal(sent.headers['X-Nous-Event-Type'], 'webhook.test');
-  assert.equal(sent.headers['X-Nous-Signature'], `sha256=${crypto.createHmac('sha256', 'whsec_current').update(sent.body).digest('hex')}`);
+  assert.equal(sent.headers['X-Root-Event-Type'], 'webhook.test');
+  assert.equal(sent.headers['X-Root-Signature'], `sha256=${crypto.createHmac('sha256', 'whsec_current').update(sent.body).digest('hex')}`);
   const body = JSON.parse(sent.body);
   assert.equal(body.type, 'webhook.test');
   assert.equal(body.id, r.body.event_id);

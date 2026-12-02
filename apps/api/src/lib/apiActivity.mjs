@@ -12,7 +12,7 @@
 // Never returns ip_prefix or anything secret: a key appears by its name and id, never its hash.
 // Every Supabase call checks `error`: a failed read is an error, never a quiet zero.
 
-import { isUUID } from '@nous/core';
+import { isUUID } from '@useroothq/core';
 import { parseCursor, afterCursorFilter, nextCursor, BIGINT_ID } from './keysetCursor.mjs';
 
 const HOUR_MS = 3_600_000;

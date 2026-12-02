@@ -7,9 +7,9 @@
 // not bring it back. Now the yes is remembered on the job (`start_on_payment`) and the job
 // stays waiting; the subscription webhook starts it the moment the plan is live.
 
-import { trialHasLapsed } from '@nous/core';
+import { accessBlocked } from '@useroothq/core';
 import { billingEnabled } from './billingHooks.mjs';
-import { planIsLive, planMayBackfill, getPlanFromSubscription, isApiTier, isSelfHosted } from './plans.mjs';
+import { planIsLive, planMayBackfill, getPlanFromSubscription, isSelfHosted } from './plans.mjs';
 
 export const AWAITING = 'paused_awaiting_confirmation';
 
@@ -47,19 +47,21 @@ export async function workspaceSyncMode(supabase, workspaceId, { selfHosted = is
       .select('sync_only:state->>sync_only, started_at:state->>started_at, paid:state->>paid_backfill').eq('workspace_id', workspaceId);
     if ((jobs ?? []).some(j => j.sync_only || j.paid)) return true;
     if ((jobs ?? []).some(j => j.started_at)) return false;
-    return isApiTier(getPlanFromSubscription(await workspaceSubscription(supabase, workspaceId)));
+    // A metered plan syncs history and reads it only when asked (on a subscription or on usage, GET-1446).
+    return !!getPlanFromSubscription(await workspaceSubscription(supabase, workspaceId))?.metered;
   } catch {
     return false;   // the old path asks before it does anything
   }
 }
 
 /**
- * A no-card trial that ran out (GET-1087): syncing stops, the data stays read-only. Free rows and
- * self-host never match. The same answer as planIsLive and the worker's gate: trialHasLapsed.
+ * Blocked entirely: a no-card trial that ran out (GET-1087), or a canceled plan past its 7 more
+ * days (GET-1455). Syncing stops. Free rows and self-host never match. The same answer as the
+ * worker's gate: accessBlocked.
  */
 export async function workspaceTrialLapsed(supabase, workspaceId, { selfHosted = isSelfHosted() } = {}) {
   if (selfHosted) return false;
-  return trialHasLapsed(await workspaceSubscription(supabase, workspaceId));
+  return accessBlocked(await workspaceSubscription(supabase, workspaceId));
 }
 
 /**
@@ -72,10 +74,12 @@ export async function workspacePlanLive(supabase, workspaceId) {
   return planMayBackfill(sub);
 }
 
-/** Whether this workspace is on the Free plan (GET-682). */
-export async function workspaceOnFree(supabase, workspaceId) {
-  const sub = await workspaceSubscription(supabase, workspaceId);
-  return !!sub && planIsLive(sub) && !sub.is_comp && String(sub.plan_id ?? '').toLowerCase() === 'free';
+/**
+ * Whether this workspace is on the Free plan (GET-682). There is no Free since GET-1445: always
+ * false. SHIM kept for the onboarding and backfill-preview answers (`on_free`) until GET-1447.
+ */
+export async function workspaceOnFree() {
+  return false;
 }
 
 /**
@@ -85,7 +89,7 @@ export async function workspaceOnFree(supabase, workspaceId) {
 export async function workspacePlanCredits(supabase, workspaceId) {
   const sub = await workspaceSubscription(supabase, workspaceId);
   if (!sub || !planMayBackfill(sub) || sub.is_comp) return null;
-  return getPlanFromSubscription(sub)?.aiCreditsPerMonth ?? null;
+  return getPlanFromSubscription(sub)?.creditsPerMonth ?? null;
 }
 
 async function workspaceSubscription(supabase, workspaceId) {
@@ -101,7 +105,7 @@ async function workspaceSubscription(supabase, workspaceId) {
  *
  * Returns { ok, job_id, window_days } or { ok: false, status, error, message }.
  */
-export async function startAwaitingBackfill(supabase, workspaceId, { short = false, ownerUserId = null } = {}) {
+export async function startAwaitingBackfill(supabase, workspaceId, { short = false, ownerUserId = null, windowDays: askedDays = null, usage = null } = {}) {
   const { data: job } = await ownerJobFilter(supabase
     .from('contact_enrichment_jobs')
     .select('job_id, status, paused_reason, window_days, state')
@@ -115,10 +119,11 @@ export async function startAwaitingBackfill(supabase, workspaceId, { short = fal
   if (job.paused_reason === 'over_ceiling') {
     return { ok: false, status: 409, error: 'needs_support', message: 'This import is larger than onboarding runs on its own.' };
   }
-  if (job.paused_reason === 'over_allowance' && !short) {
+  // On usage (GET-1446) the old backfill allowance does not apply: usage pays for what it reads.
+  if (job.paused_reason === 'over_allowance' && !short && !usage) {
     return { ok: false, status: 409, error: 'over_allowance', message: 'Three months is over the backfill allowance; the last 30 days fits.' };
   }
-  const windowDays = short ? 30 : (job.window_days ?? 90);
+  const windowDays = askedDays ?? (short ? 30 : (job.window_days ?? 90));
   const now = new Date().toISOString();
   const { start_on_payment: _drop, ...state } = job.state ?? {};
 
@@ -128,7 +133,7 @@ export async function startAwaitingBackfill(supabase, workspaceId, { short = fal
     .from('contact_enrichment_jobs')
     .update({
       status: 'pending', paused_reason: null, paused_at: null, updated_at: now, window_days: windowDays,
-      state: { ...state, started_at: now, confirmed_window_days: windowDays },
+      state: { ...state, started_at: now, confirmed_window_days: windowDays, ...(usage ? { source: 'usage', usage_estimate_usd: usage.estimateUsd } : {}) },
     })
     .eq('job_id', job.job_id)
     .eq('status', AWAITING)
@@ -168,7 +173,7 @@ export async function rememberStartOnPayment(supabase, workspaceId, { short = fa
  *                 (start_on_payment) starts. Nothing else re-runs.
  *
  * A SUBSCRIPTION NEVER STARTS A READ IN SYNC MODE (GET-1087). There, history is read through
- * `nous backfill` or a paid "Run it for me", so subscribing, from a trial included, starts nothing.
+ * `root backfill` or a paid "Run it for me", so subscribing, from a trial included, starts nothing.
  * The one exception is a yes someone already gave on a row from before the sync (start_on_payment).
  * Workspaces outside sync mode (a confirmed backfill behind them, Custom) keep everything above.
  *

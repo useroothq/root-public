@@ -1,11 +1,11 @@
 // /v2/intelligence — the workspace's Intelligence files, for agents (GET-1042). The MCP's
-// read_intelligence reads it: the Objection playbook, Battlecards, Win/loss and the ICP's learned
+// the Objection playbook, Battlecards, Win/loss and the ICP's learned
 // block, whole within a budget, each point ending in its id. For one account's cut, get_context
 // (POST /v2/context) already carries it.
 //
-// Same reader as every other surface (@nous/core intelligenceFor). The workspace is the key's.
+// Same reader as every other surface (@useroothq/core intelligenceFor). The workspace is the key's.
 import { Router } from 'express';
-import { getSupabaseClient, intelligenceFor } from '@nous/core';
+import { getSupabaseClient, intelligenceFor } from '@useroothq/core';
 import { allowQueryParams } from '../../lib/v2Query.mjs';
 
 export const intelligenceV2Router = Router();

@@ -16,6 +16,7 @@ import { Freshness } from "@/components/ui/freshness";
 import { usePref } from "@/hooks/usePref";
 import { optimistic, useOptimisticMutation } from "@/hooks/useOptimisticMutation";
 import { due, money, signed, time, when } from "@/lib/format";
+import { appLocale } from "@/i18n/languages";
 
 // Fixture data for the gallery only (GET-594).
 type Deal = { id: string; name: string; account: string; owner: Person; amount: number | null; stage: string; close: string };
@@ -30,7 +31,7 @@ const deals: Deal[] = [
   { id: "3", name: "Team plan", account: "Ardent Health", owner: people[2], amount: 68000, stage: "Security review", close: "31 Oct" },
   { id: "4", name: "Starter", account: "Brightline Studio", owner: people[2], amount: null, stage: "Lead", close: "Not set" },
 ];
-const usd = (n: number | null) => (n === null ? "—" : `$${n.toLocaleString("en-US")}`);
+const usd = (n: number | null) => (n === null ? "—" : `$${n.toLocaleString(appLocale("en-US"))}`);
 const columns: Column<Deal>[] = [
   { key: "deal", header: "Deal", width: "30%", cell: (d) => <Truncate className="font-medium">{d.name}</Truncate> },
   { key: "account", header: "Account", cell: (d) => d.account, footer: "4 deals" },
@@ -70,8 +71,8 @@ export default function UiGallery() {
       <main className="overflow-hidden rounded-xl border border-border bg-background shadow-card">
         <PageTopBar
           icon={<Building2 />}
-          crumbs={[{ label: "Accounts", href: "/accounts" }, { label: "Pipeline" }]}
-          actions={<Button variant="outline" size="sm">Ask Nous</Button>}
+          crumbs={[{ label: "Accounts", href: "/companies" }, { label: "Pipeline" }]}
+          actions={<Button variant="outline" size="sm">Ask Root</Button>}
         />
         <PageToolbar>
           <ViewTabs

@@ -14,7 +14,7 @@
 
 import { dealWindowFilter, accountWindowFilter, personWindowFilter } from './dealListWindow.mjs';
 import { ownerFilter } from './ownerScope.mjs';
-import { isUsablePhotoUrl } from '@nous/core';
+import { isUsablePhotoUrl } from '@useroothq/core';
 
 /** Has this workspace been flattened yet? */
 export async function hasListRows(supabase, workspaceId, kind) {
@@ -45,11 +45,30 @@ export function isFocusCountry(country, focusCountry) {
 //   detail   also select industry, won_deals and (once migrated) last_inbound_at
 //   refine   (query, { ready, inbound }) => query — extra PostgREST filters, ANDed with the rest
 //   orderBy  { col, ascending } — the primary order; entity_id stays the tie-break
-export async function listRows(supabase, workspaceId, kind, { q = '', limit = 200, offset = 0, companyId = null, country = null, focusCountry = null, windowed = false, windowDays = undefined, windowStages = undefined, owner = null, detail = false, refine = null, orderBy = null, excludeIds = [] } = {}) {
+//   company  read Company Brain's rows only: in the CRM, or shared (GET-1139)
+// `hidden` (GET-1143): ids this reader may not see, a teammate's personal records. Too many for a
+// `not in`, so the list is walked in pages and paged by what is left; `total` is then the count less
+// the hidden rows the walk met, which is exact once it reaches the end.
+export async function listRows(supabase, workspaceId, kind, opts = {}) {
+  const { hidden = null, limit = 200, offset = 0 } = opts;
+  if (!hidden?.size) return listRowsPage(supabase, workspaceId, kind, opts);
+  const PAGE = 1000;
+  const seen = [];
+  let total = 0; let skipped = 0;
+  for (let from = 0, n = 0; n < 20; from += PAGE, n++) {
+    const page = await listRowsPage(supabase, workspaceId, kind, { ...opts, offset: from, limit: PAGE });
+    total = page.total;
+    for (const r of page.rows) { if (hidden.has(r.entity_id)) skipped++; else seen.push(r); }
+    if (page.rows.length < PAGE || seen.length >= offset + limit) break;
+  }
+  return { rows: seen.slice(offset, offset + limit), total: Math.max(seen.length, total - skipped) };
+}
+
+async function listRowsPage(supabase, workspaceId, kind, { company = false, q = '', limit = 200, offset = 0, companyId = null, country = null, focusCountry = null, windowed = false, windowDays = undefined, windowStages = undefined, owner = null, detail = false, refine = null, orderBy = null, excludeIds = [] } = {}) {
   const [ready, inbound, engaged] = await Promise.all([hasOwnershipColumns(supabase), hasInboundColumn(supabase), hasEngagedColumn(supabase)]);
   let cols = ready ? `${LEGACY_ACCOUNT_COLS}, owner_name, owner_email` : LEGACY_ACCOUNT_COLS;
   if (detail) cols += `, industry${ready ? ', won_deals' : ''}${inbound ? ', last_inbound_at' : ''}`;
-  let query = supabase.from('entity_list_rows')
+  let query = supabase.from(company ? 'company_list_rows' : 'entity_list_rows')
     .select(cols, { count: 'exact' })
     .eq('workspace_id', workspaceId).eq('kind', kind);
   if (refine) query = refine(query, { ready, inbound });
@@ -199,14 +218,15 @@ export async function facesForAccounts(supabase, workspaceId, companyIds) {
  * the last 12 months (see dealWindow.mjs). Off by default, so a caller that must read the whole
  * history keeps reading it.
  */
-export async function listDealRows(supabase, workspaceId, { status = null, country = null, focusCountry = null, windowed = false, owner = null, pipelineRef = null } = {}) {
+export async function listDealRows(supabase, workspaceId, { status = null, country = null, focusCountry = null, windowed = false, owner = null, pipelineRef = null, company = false } = {}) {
   // PAGED, because `.limit(20000)` is not a limit: PostgREST answers with at most 1000 rows and says
   // nothing about the rest, so the board silently showed 1,000 of several thousand deals.
   const [ready, health] = await Promise.all([hasOwnershipColumns(supabase), hasDealHealthColumns(supabase)]);
   const cols = `${LEGACY_DEAL_COLS}${ready ? ', pipeline' : ''}${health ? ', deal_health_score, deal_health_reason, deal_health_at' : ''}`;
   const data = [];
   for (let from = 0; ; from += 1000) {
-    let q = supabase.from('entity_list_rows')
+    // Company Brain's deals (GET-1087): from the CRM, or on an account that is the company's.
+    let q = supabase.from(company ? 'company_list_rows' : 'entity_list_rows')
       .select(cols)
       .eq('workspace_id', workspaceId).eq('kind', 'deal');
     if (status && status !== 'all') q = q.eq('status', status);
@@ -253,7 +273,7 @@ export async function listDealRows(supabase, workspaceId, { status = null, count
   ]);
   return rows.map(d => {
     const people = faces.get(d.company_id) ?? [];
-    // Nous deal health, stored twice a day by the worker (dealHealthRefresh.mjs) with the deal page's
+    // Root deal health, stored twice a day by the worker (dealHealthRefresh.mjs) with the deal page's
     // own computation. Open deals only: a closed deal's last score describes a deal that is gone.
     const open = String(d.status ?? '').toLowerCase() === 'open';
     return {

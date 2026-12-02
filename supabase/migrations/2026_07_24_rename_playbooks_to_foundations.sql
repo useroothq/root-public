@@ -1,7 +1,7 @@
 -- Rename the playbooks table → foundations.
 --
 -- "Playbook" stopped fitting once the Vault holds two doc types: context docs the
--- user authors (voice, outreach, icp, positioning) and insights Nous learns from
+-- user authors (voice, outreach, icp, positioning) and insights Northstar learns from
 -- calls. The authored docs are the "foundations"; get_playbook/sync_playbook are
 -- now get_foundation/sync_foundation. This preserves all rows and the unique
 -- (workspace_id, kind) slotting; only names change.

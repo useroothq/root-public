@@ -133,18 +133,24 @@ async function loadPeople(supabase, workspaceId) {
  * reproduce its own answer is worth less than no audit, because it teaches people
  * to ignore it. Order by the primary key and the pages become a partition.
  */
-async function pageAll(supabase, table, select, workspaceId, tweak) {
+// Every row of a workspace's table, read once. Pages go "after the last id", never by offset: an
+// offset makes each page walk every row before it again, which made this audit a third of all the
+// database's reads (GET-1478).
+export async function pageAll(supabase, table, select, workspaceId, tweak) {
+  const cols = /(^|,)\s*id\s*(,|$)/.test(select) ? select : `id, ${select}`;
   const rows = [];
-  for (let from = 0; from < 200_000; from += PAGE) {
-    let q = supabase.from(table).select(select).eq('workspace_id', workspaceId)
-      .order('id', { ascending: true })
-      .range(from, from + PAGE - 1);
+  let after = null;
+  for (let page = 0; page < 200; page++) {
+    let q = supabase.from(table).select(cols).eq('workspace_id', workspaceId);
+    if (after) q = q.gt('id', after);
+    q = q.order('id', { ascending: true }).limit(PAGE);
     if (tweak) q = tweak(q);
     const { data, error } = await q;
     if (error) throw error;
     if (!data?.length) break;
     rows.push(...data);
     if (data.length < PAGE) break;
+    after = data[data.length - 1].id;
   }
   return rows;
 }

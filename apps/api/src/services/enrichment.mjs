@@ -9,7 +9,8 @@ import {
   listNotes, listActivities,
   resolveEntity, getOrCreateEntity, identifiersFromContactData,
   recordEnrichmentObservations, normalizeStage,
-} from '@nous/core';
+  systemReadContext,
+} from '@useroothq/core';
 import { decrypt } from '../utils/encryption.js';
 
 // Attribute fields written as observations with the TRUE enrichment source, and
@@ -39,7 +40,7 @@ async function logSysEvent(supabase, workspaceId, source, eventType, summary, co
 export const PROSPEO_BASE = 'https://api.prospeo.io';
 const FINDYMAIL_BASE = 'https://app.findymail.com';
 
-// The platform-owned Prospeo key: Nous's money, not the customer's.
+// The platform-owned Prospeo key: Root's money, not the customer's.
 //
 // It used to be an unconditional fallback, so any workspace without its own key
 // silently enriched on ours — and `resolveContact` fires enrichment on EVERY
@@ -96,7 +97,7 @@ export async function getSignalBaseKey(supabase, workspaceId) {
   return _getProviderKey(supabase, workspaceId, 'signalbase', { requireEnrichmentToggle: false });
 }
 
-// Returns the workspace's Findymail BYOK key if connected. Always BYOK — Nous
+// Returns the workspace's Findymail BYOK key if connected. Always BYOK — Root
 // funds no built-in Findymail key, so this rung only ever spends the user's
 // own credits (which is why it ranks above the built-in Prospeo fallback).
 export async function getFindymailEnrichmentKey(supabase, workspaceId) {
@@ -342,7 +343,7 @@ export async function enrichContact(supabase, contact, { apolloKey = undefined }
   const hasUsableKey = Boolean(realEmail || contact.linkedin_url || (hasName && contact.domain));
   if (!hasUsableKey) return false;
 
-  // BYOK keys spend the user's own credits; the built-in Prospeo key is Nous's
+  // BYOK keys spend the user's own credits; the built-in Prospeo key is Root's
   // COGS, so it runs LAST and only when the workspace brought no Prospeo key.
   const apolloK = apolloKey !== undefined
     ? apolloKey
@@ -367,7 +368,7 @@ export async function enrichContact(supabase, contact, { apolloKey = undefined }
   const ladder = [];
   for (const name of pref) if (make[name]) ladder.push(make[name]);
 
-  // Built-in Prospeo (Nous's cost) is the final safety net — appended only when
+  // Built-in Prospeo (Root's cost) is the final safety net — appended only when
   // the workspace has no BYOK Prospeo key, so Prospeo never runs twice.
   if (!prospeoByokK && prospeoBuiltinK) {
     ladder.push((c) => enrichContactViaProspeo(supabase, c, prospeoBuiltinK));
@@ -655,7 +656,7 @@ async function enrichContactViaProspeo(supabase, contact, prospeoKey) {
     // primary email already exists, as long as it DIFFERS: enrichment surfaces
     // the found address in the activity summary regardless, so if we don't also
     // store it as an identifier, check_leads/get_account can't resolve the very
-    // address Nous just showed (it reads as net_new / 404s). The primary column
+    // address Root just showed (it reads as net_new / 404s). The primary column
     // is left untouched (enrich-not-overwrite); this is purely an additive
     // known-identifier so lookups and dedup agree with what was surfaced.
     const foundEmailLc = foundEmail ? foundEmail.toLowerCase().trim() : null;
@@ -853,7 +854,7 @@ async function enrichContactViaFindymail(supabase, contact, findymailKey) {
 export async function enrichCompany(supabase, workspaceId, domain) {
   // The workspace's own key first. This function used to reach straight for
   // PROSPERO_API_KEY with no BYOK path at all, so every company enrichment was
-  // billed to Nous even when the customer had connected Prospeo themselves.
+  // billed to Root even when the customer had connected Prospeo themselves.
   const prospeoKey =
     (await getProspeoEnrichmentKey(supabase, workspaceId)) || builtinProspeoKey();
 
@@ -1035,7 +1036,7 @@ export async function scoreICP(supabase, workspaceId, contact) {
       const memories = await listNotes(supabase, workspaceId, {
         categories: ['ICP', 'Market', 'Company', 'Product'],
         limit: 60,
-      });
+      }, systemReadContext(workspaceId));
 
       const prompt = memories.length
         ? `Workspace ICP criteria:\n${memories.map(m => `[${m.category}] ${m.content}`).join('\n')}\n\nContact:\n${contactSummary}\n\nScore this contact's ICP fit 0-100 and give a one-sentence reason. Respond as JSON: {"score": <int>, "fit": <bool>, "reasoning": "<one sentence>"}`

@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { getSupabaseClient } from '@nous/core';
+import { getSupabaseClient } from '@useroothq/core';
 import { requireAdminKey } from '../../lib/v2Query.mjs';
 import { writeIcp } from '../../lib/icp.mjs';
 import { markWorkspaceActivated } from '../../lib/onboardingState.mjs';
@@ -7,11 +7,11 @@ import { learnedIcpModel } from '../../lib/icpScorer.mjs';
 
 // Agent-facing foundations (the policy layer). Auth is the pk_ API key (verifyApiKey
 // sets req.workspaceId), so MCP tools can read the rules before acting and push file
-// edits back. The one foundation Nous keeps: icp.
+// edits back. The one foundation Root keeps: icp.
 export const foundationsV2Router = Router();
 
-// ICP-only (2026-08-22). Nous holds the ICP and nothing else — positioning, voice,
-// outreach and the rest are not foundations Nous tracks.
+// ICP-only (2026-08-22). Root holds the ICP and nothing else — positioning, voice,
+// outreach and the rest are not foundations Root tracks.
 const KINDS = ['icp'];
 const TITLES = { icp: 'ICP' };
 
@@ -53,7 +53,7 @@ export async function writeFoundation(supabase, workspaceId, kind, body) {
   await markWorkspaceActivated(supabase, workspaceId, 'plugin:set_icp');
   await writeIcp(supabase, workspaceId, {
     body_md,
-    source: file_path ? 'claude_code' : 'nous',
+    source: file_path ? 'claude_code' : 'root',
     file_path: file_path ?? null,
   });
 
@@ -61,7 +61,7 @@ export async function writeFoundation(supabase, workspaceId, kind, body) {
   // this the ICP is just text and the scorecard is empty. force:false builds when no
   // model exists (the fix) and no-ops if one already exists, so a re-sync never wipes
   // signals the learning loop trained. Best-effort — never fail set_icp on a build error.
-  // The scoring model is the learned ICP scorer's, Nous Cloud's (GET-754 slice 8): without it
+  // The scoring model is the learned ICP scorer's, Root Cloud's (GET-754 slice 8): without it
   // `model` stays null and the workspace scores its accounts itself (POST /v2/scores).
   let model = null;
   const learned = await learnedIcpModel();

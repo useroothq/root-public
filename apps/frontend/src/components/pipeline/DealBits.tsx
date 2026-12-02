@@ -2,10 +2,10 @@
 
 import { useState } from "react";
 import { cn } from "@/lib/utils";
-import { PersonAvatar } from "@/components/ui/owner-filter";
 import { EntityAvatar } from "@/components/EntityAvatar";
 import type { DealFlag } from "./dealModel";
 import { faviconUrl } from "@/lib/externalImages";
+import { MemberAvatar } from "@/components/ui/member-avatar";
 
 /** The account's logo in the palette's tile (24px, 6px radius, hairline inset), the way Home's rows
  *  and the ⌘K palette lead a row. `size` 18 or 20 for a table cell. */
@@ -37,18 +37,18 @@ export function AccountLogo({ name, domain, size = 16, className }: { name: stri
   );
 }
 
-/** The deal owner (the AE in the CRM), as a tinted initial circle with the name on hover. Same
- *  tint as the owner filter, so a person reads as one face everywhere. */
+/** The deal owner (the AE in the CRM), as their face with the name on hover: the teammate's photo,
+ *  else their character (GET-1206), so a person reads as one face everywhere. */
 export function OwnerAvatar({ name, size = 18 }: { name: string | null | undefined; size?: number }) {
   if (!name) return null;
   return (
     <span title={name} className="inline-flex flex-shrink-0">
-      <PersonAvatar person={{ id: name, name }} size={size} />
+      <MemberAvatar name={name} size={size} />
     </span>
   );
 }
 
-// Nous deal health, never the CRM's: the tooltip says whose number it is and why it is what it is.
+// Root deal health, never the CRM's: the tooltip says whose number it is and why it is what it is.
 // Just the number in the quiet tone, no chip around it (GET-658); red only under 50, where the deal
 // counts as at risk.
 
@@ -56,7 +56,7 @@ export function DealHealthBadge({ score, reason }: { score: number | null | unde
   if (score == null || Number.isNaN(Number(score))) return null;
   const h = Math.round(Number(score));
   return (
-    <span title={`Nous deal health ${h}/100${reason ? `. ${reason}` : ""}`}
+    <span title={`Root deal health ${h}/100${reason ? `. ${reason}` : ""}`}
       className={cn("inline-flex flex-shrink-0 cursor-help items-center text-[11.5px] tabular-nums",
         h < 50 ? "text-risk" : "text-muted-foreground/70")}>
       {h}

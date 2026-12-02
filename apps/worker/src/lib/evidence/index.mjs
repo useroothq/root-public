@@ -1,4 +1,4 @@
-import { registerActivityHook } from '@nous/core';
+import { registerActivityHook } from '@useroothq/core';
 import { writeEvidenceFile } from './writeEvidence.mjs';
 import { normalizeEmail } from './email.mjs';
 

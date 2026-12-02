@@ -29,7 +29,12 @@ export function registerTokenGetter(fn: TokenGetter) {
 export async function freshAccessToken(opts?: { force?: boolean }): Promise<string | null> {
   // Preview mode has no auth provider — the stub token keeps the header
   // present so callers behave identically; the mock API ignores it.
-  if (PREVIEW) return "preview-token";
+  if (PREVIEW) {
+    // The preview's mock reads which seat the Manager/Rep switch picked off the token (GET-1143).
+    let role = "admin";
+    try { role = localStorage.getItem("root.preview.role") === "member" ? "member" : "admin"; } catch { /* ignore */ }
+    return `preview-token.${role}`;
+  }
   if (!tokenGetter) return null;
   try {
     return await tokenGetter(opts);

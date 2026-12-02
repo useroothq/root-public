@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 
 for (const k of ['OPENROUTER_API_KEY', 'LLM_API_KEY', 'LLM_BASE_URL', 'EXTRACTION_MODEL', 'EXTRACTION_FALLBACK_MODEL', 'INSIGHT_BOARD_MODEL']) delete process.env[k];
 
-const { registerAnthropicClient } = await import('@nous/core');
+const { registerAnthropicClient } = await import('@useroothq/core');
 const {
   readReply, needsRepair, repairTurn, readWithRepair, usableFacts, isKnownCategory, splitOnOverflow, factProblem, OVERFLOW_FLOOR,
 } = await import('../src/signals/extractionReply.mjs');

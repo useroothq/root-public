@@ -7,11 +7,13 @@
 
 import { Router } from 'express';
 import {
-  getSupabaseClient, resolveFocus, listDocuments, getDocument, searchDocuments, labelEntities,
-  documentRef, sectionText, sectionsFromMarkdown, systemLabel, writeDocument, DOCUMENT_KINDS,
-} from '@nous/core';
-import { viewerVisibleAccountSet, entityVisibleToMember } from '../../lib/visibility.mjs';
+  getSupabaseClient, listDocuments, getDocument, searchDocuments, labelEntities,
+  documentRef, documentPath, sectionText, sectionsFromMarkdown, systemLabel, writeDocument, DOCUMENT_KINDS,
+  redactQuotesByRef, derivedViewerForContext, readContextFromReq, readableSourceRefs, TEAM_VIEWER, memoryVisibility,
+} from '@useroothq/core';
+import { resolveFocusFor, viewerVisibleAccountSet, entityVisibleToMember } from '../../lib/visibility.mjs';
 import { sanitizeBlocks, asText, BLOCK_TYPES } from '../../lib/reportBlocks.mjs';
+import { logView } from '../../lib/viewLog.mjs';
 
 export const documentsV2Router = Router();
 
@@ -54,7 +56,7 @@ documentsV2Router.get('/', async (req, res) => {
 
     let subjectIds;
     if (req.query.focus) {
-      const r = await resolveFocus(supabase, workspaceId, String(req.query.focus));
+      const r = await resolveFocusFor(req, supabase, workspaceId, String(req.query.focus));
       if (r.status === 'not_found') return res.status(404).json({ error: 'entity_not_found' });
       if (r.status === 'ambiguous') return res.json({ status: 'ambiguous', candidates: r.candidates });
       if (!visible(r.entity_id)) return res.status(404).json({ error: 'entity_not_found' });
@@ -101,6 +103,7 @@ documentsV2Router.get('/:id', async (req, res) => {
     const visible = await visibility(supabase, req);
     const doc = detail.document;
     if (doc.subject_entity_id && !visible(doc.subject_entity_id)) return res.status(404).json({ error: 'not_found' });
+    logView(req, 'document', req.params.id);
 
     const sectionIdx = req.query.section != null && req.query.section !== '' ? Number(req.query.section) : null;
     const section = Number.isInteger(sectionIdx) ? doc.sections[sectionIdx] : null;
@@ -126,10 +129,11 @@ documentsV2Router.get('/:id', async (req, res) => {
         : section
           ? { section: { index: sectionIdx, label: section.label }, content: sectionText(section) }
           : { content: body.slice(0, 40000), ...(body.length > 40000 ? { truncated: true } : {}) }),
-      sources: detail.sources.filter(s => s.cited).map(s => ({
+      // A cited call or email keeps its words only for who may read it (GET-1269).
+      sources: await redactQuotesByRef(supabase, req.workspaceId, detail.sources.filter(s => s.cited).map(s => ({
         ref: s.ref, system: s.system, detail: s.detail, when: s.occurred_at, quote: s.quote, speaker: s.speaker,
         sections: s.section_indexes,
-      })),
+      })), await derivedViewerForContext(supabase, readContextFromReq(req)), { entityOf: () => doc.subject_entity_id ?? null }),
       mentions: detail.mentions.filter(m => visible(m.id)).map(m => ({ entity_id: m.id, name: m.name })),
       links_to: detail.outgoing.map(d => ({ document_id: d.id, title: d.title })),
       linked_from: detail.backlinks.map(d => ({ document_id: d.id, title: d.title })),
@@ -141,7 +145,7 @@ documentsV2Router.get('/:id', async (req, res) => {
   }
 });
 
-// POST /v2/documents — file a finished document into Pages (GET-204).
+// POST /v2/documents — file a finished document (GET-204). It lands in Artifacts > Pages (GET-1379).
 //
 // The revenue plugin used to leave its briefs and reports in the chat, or in the operator's
 // repo, where nothing else could find them. This files them where the app's own documents live:
@@ -194,7 +198,7 @@ documentsV2Router.post('/', async (req, res) => {
     let subjectEntityId = null;
     let subjectName = null;
     if (b.account) {
-      const r = await resolveFocus(supabase, workspaceId, String(b.account));
+      const r = await resolveFocusFor(req, supabase, workspaceId, String(b.account));
       if (r.status === 'ambiguous') return res.json({ status: 'ambiguous', candidates: r.candidates });
       if (r.status === 'not_found') {
         if (kind !== 'report') return res.status(404).json({ error: 'account_not_found', account: b.account });
@@ -231,13 +235,23 @@ documentsV2Router.post('/', async (req, res) => {
       .filter(x => x && typeof x.ref === 'string' && x.ref.trim())
       .slice(0, 100)
       .map(x => {
-        const fromRef = /^source:\/\/([a-z0-9_]+)\//i.exec(x.ref)?.[1] ?? (x.ref.startsWith('nous://') ? 'nous' : null);
+        const fromRef = /^source:\/\/([a-z0-9_]+)\//i.exec(x.ref)?.[1] ?? (x.ref.startsWith('root://') ? 'root' : null);
         return {
           ref: x.ref.trim(),
           system: x.system ? String(x.system) : systemLabel(fromRef),
           detail: x.detail ?? null, when: x.when ?? null, quote: x.quote ?? null, speaker: x.speaker ?? null,
         };
       });
+
+    // A page is read by everyone who sees its account (G10, 2026-11-17), so it carries only what every
+    // reader may see. A source the team may not open (a teammate's or a private call, an email thread)
+    // keeps no quote longer than the quote rule's short one; the page is built with its author's access
+    // and says so.
+    const teamRefs = await readableSourceRefs(supabase, workspaceId, sources.map(x => x.ref), TEAM_VIEWER).catch(() => new Set());
+    const closed = sources.filter(x => !teamRefs.has(x.ref));
+    const business = await businessRefs(supabase, workspaceId, closed.map(x => x.ref)).catch(() => new Set());
+    for (const x of closed) if (x.quote) x.quote = business.has(x.ref) ? memoryVisibility.shortQuote(x.quote) : null;
+    const privateSources = closed.length;
 
     const doc = await writeDocument(supabase, workspaceId, {
       kind,
@@ -252,9 +266,11 @@ documentsV2Router.post('/', async (req, res) => {
       skill: b.skill ? String(b.skill).slice(0, 60) : null,
       writtenBy: 'plugin',
       sources,
+      // A page kept current (GET-1383): the same key rewrites the same page, the old text a version.
+      pageKey: b.page_key ? String(b.page_key).slice(0, 80) : null,
     });
 
-    const appUrl = (process.env.APP_URL || 'https://app.opennous.cloud').replace(/\/$/, '');
+    const appUrl = (process.env.APP_URL || 'https://app.useroothq.com').replace(/\/$/, '');
     return res.status(201).json({
       document_id: doc.id,
       ref: documentRef(doc.id),
@@ -262,11 +278,32 @@ documentsV2Router.post('/', async (req, res) => {
       kind: doc.kind,
       version: doc.version,
       cadence: doc.cadence,
-      url: `${appUrl}/pages/${doc.id}`,
+      // A page opens in Artifacts > Pages' side panel, a report in the report view (GET-1386).
+      url: `${appUrl}${documentPath(doc)}`,
       sources: sources.length,
+      ...(privateSources ? {
+        private_sources: privateSources,
+        note: 'Everyone who sees this account reads this page. Some sources are conversations not everyone may open: their quotes were cut to one short line. Keep anything from a personal or internal conversation out of the text.',
+      } : {}),
     });
   } catch (err) {
     console.error('[POST /v2/documents]', err);
     return res.status(500).json({ error: 'internal_error' });
   }
 });
+
+/** Of these conversation refs, the ones that were business (the quote rule): their facts say so. */
+async function businessRefs(supabase, workspaceId, refs) {
+  const out = new Set();
+  const list = [...new Set(refs)].slice(0, 100);
+  if (!list.length) return out;
+  const { data, error } = await supabase.from('claims').select('value')
+    .eq('workspace_id', workspaceId).gte('property', 'note.').lt('property', 'note/').is('invalid_at', null)
+    .is('value->metadata->>doc_type', null).in('value->metadata->>source_ref', list).limit(2000);
+  if (error) return out;
+  for (const r of data ?? []) {
+    const m = r.value?.metadata;
+    if (m?.source_ref && memoryVisibility.isBusinessFact(m)) out.add(m.source_ref);
+  }
+  return out;
+}

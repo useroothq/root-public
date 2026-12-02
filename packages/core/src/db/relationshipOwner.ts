@@ -258,12 +258,13 @@ export async function inTouchEntityIds(
   const out = new Set<string>();
   if (!viewerUserId) return out;
 
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from('claims')
     .select('entity_id, value')
     .eq('workspace_id', workspaceId)
     .eq('property', RELATIONSHIP_OWNER)
     .is('invalid_at', null);
+  if (error) throw Object.assign(new Error(`book: ${error.message}`), { code: 'access_unavailable', status: 503 });
 
   for (const row of (data ?? []) as { entity_id: string; value: RelationshipOwner | null }[]) {
     const v = row.value;

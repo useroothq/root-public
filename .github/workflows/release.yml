@@ -4,21 +4,21 @@ name: Release
 # api, worker, mcp and frontend from the open-source tree for linux/amd64 + linux/arm64 and
 # pushes them to GHCR:
 #
-#   ghcr.io/nousc/opennous-api       :1.2.3  :1.2  :latest   (:1.2 and :latest only when this is
+#   ghcr.io/useroothq/root-api       :1.2.3  :1.2  :latest   (:1.2 and :latest only when this is
 #                                                           the newest stable tag; not for -rc or backports)
-#   ghcr.io/nousc/opennous-worker    (same tags)
-#   ghcr.io/nousc/opennous-mcp
-#   ghcr.io/nousc/opennous-frontend
+#   ghcr.io/useroothq/root-worker    (same tags)
+#   ghcr.io/useroothq/root-mcp
+#   ghcr.io/useroothq/root-frontend
 #
 # Cut a release: tag the public repo, e.g.  git tag v1.2.3 && git push origin v1.2.3
-# (tags are not exported by Copybara; they are made on NousC/opennous itself).
-# Self-hosters use them through docker-compose.release.yaml and NOUS_VERSION (see update.sh).
+# (tags are not exported by Copybara; they are made on useroothq/root-public itself).
+# Self-hosters use them through docker-compose.release.yaml and ROOT_VERSION (see update.sh).
 #
 # The frontend image is built with placeholders for the per-install values (Supabase URL
-# and anon key, the MCP address); apps/frontend/docker/40-nous-runtime-config.sh fills them
+# and anon key, the MCP address); apps/frontend/docker/40-root-runtime-config.sh fills them
 # in on start.
 #
-# This file also lives in the private repo (NousC/opennous-cloud), where it must never run:
+# This file also lives in the private repo (useroothq/root), where it must never run:
 # the private tree holds the Cloud layer. Two guards: the repository name, and a check that
 # no cloud/ folder or private file is in the checkout.
 
@@ -33,7 +33,7 @@ permissions:
 
 jobs:
   images:
-    if: github.repository == 'NousC/opennous'
+    if: github.repository == 'useroothq/root-public'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
@@ -84,7 +84,7 @@ jobs:
       - id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ghcr.io/nousc/opennous-${{ matrix.name }}
+          images: ghcr.io/useroothq/root-${{ matrix.name }}
           flavor: |
             latest=false
           tags: |
@@ -92,8 +92,8 @@ jobs:
             type=semver,pattern={{major}}.{{minor}},enable=${{ steps.newest.outputs.latest }}
             type=raw,value=latest,enable=${{ steps.newest.outputs.latest }}
           labels: |
-            org.opencontainers.image.title=opennous-${{ matrix.name }}
-            org.opencontainers.image.source=https://github.com/NousC/opennous
+            org.opencontainers.image.title=root-${{ matrix.name }}
+            org.opencontainers.image.source=https://github.com/useroothq/root-public
 
       - uses: docker/build-push-action@v6
         with:
@@ -109,10 +109,10 @@ jobs:
           build-args: |
             VITE_AUTH_PROVIDER=supabase
             VITE_CLERK_PUBLISHABLE_KEY=
-            VITE_SUPABASE_URL=__NOUS_RUNTIME_SUPABASE_URL__
-            VITE_SUPABASE_ANON_KEY=__NOUS_RUNTIME_SUPABASE_ANON_KEY__
+            VITE_SUPABASE_URL=__ROOT_RUNTIME_SUPABASE_URL__
+            VITE_SUPABASE_ANON_KEY=__ROOT_RUNTIME_SUPABASE_ANON_KEY__
             VITE_API_URL=
-            VITE_MCP_URL=__NOUS_RUNTIME_MCP_URL__
+            VITE_MCP_URL=__ROOT_RUNTIME_MCP_URL__
             VITE_EXTERNAL_IMAGES=true
           cache-from: type=gha,scope=${{ matrix.name }}
           cache-to: type=gha,scope=${{ matrix.name }},mode=max

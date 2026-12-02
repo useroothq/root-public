@@ -6,7 +6,7 @@ alter table public.personal_files drop constraint if exists personal_files_folde
 alter table public.personal_files add constraint personal_files_folder_check
   check (folder in ('inbox','thoughts','decisions','projects','briefs','content','company','accounts','people'));
 
--- 'sync' = Nous wrote it automatically from a connector (not a human file, not an agent
+-- 'sync' = Northstar wrote it automatically from a connector (not a human file, not an agent
 -- proposal that waits in the inbox) — it's filed straight away and pushes to the repo.
 alter table public.personal_files drop constraint if exists personal_files_source_check;
 alter table public.personal_files add constraint personal_files_source_check

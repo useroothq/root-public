@@ -5,7 +5,7 @@
 import { decryptToken } from './webhookDestination.mjs';
 import {
   getSupabaseClient, buildEventRecord, eventEnvelope, sendTestDelivery, createResendLimiter, TEST_EVENT_TYPE,
-} from '@nous/core';
+} from '@useroothq/core';
 import { shapeDelivery } from './webhookDeliveryRoutes.mjs';
 
 // 50 test sends per webhook per minute, per API process — the same budget as Resend.

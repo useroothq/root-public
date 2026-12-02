@@ -1,6 +1,6 @@
 // The auth provider seam (GET-577).
 //
-// Nous Cloud authenticates with Clerk. A self-hosted instance authenticates with
+// Root Cloud authenticates with Clerk. A self-hosted instance authenticates with
 // plain Supabase Auth, so an operator needs nothing beyond the Supabase project
 // they already run the database on. Everything outside this folder talks to the
 // provider through the functions below and never imports a provider SDK itself:

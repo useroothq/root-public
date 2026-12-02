@@ -2,7 +2,7 @@
 // whether it closed, which is how hundreds of Harborline's business reviews and training calls were
 // being marked down for not doing a job nobody on them was doing.
 //
-// Run: pnpm --filter @nous/core build && node --test packages/core/test/callTypeRubric.test.mjs
+// Run: pnpm --filter @useroothq/core build && node --test packages/core/test/callTypeRubric.test.mjs
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

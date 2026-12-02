@@ -89,7 +89,7 @@ test("a waiting draft is a row to approve: account, automation and subject, date
   assert.equal(i.domain, "a1.example");
   assert.equal(i.at, "2026-10-02T10:00:00");
   assert.equal(i.by, "Deal risk detection");
-  assert.equal(i.href, "/accounts/c-a1");
+  assert.equal(i.href, "/companies/c-a1");
   assert.equal(buildItems({ actions: [draft("a2", { account: null })] }, NOW)[0].title, "Pat Lee");
   assert.equal(buildItems({ actions: [draft("a3", { kind: "linkedin_message", subject: null, origin: { source: "play", name: "Deal rescue" } })] }, NOW)[0].sub, "Deal rescue · LinkedIn message");
   assert.equal(buildItems({ actions: [draft("a4", { origin: { source: "rec", name: "Stale deal detection", why: "Deal sat in Proposal for 16 days." } })] }, NOW)[0].why, "Deal sat in Proposal for 16 days.");
@@ -131,7 +131,7 @@ test("an automation run waiting on review sits under Drafts to review, named by 
   });
   assert.equal(items.length, 1);
   assert.deepEqual([items[0].key, items[0].kind, items[0].title, items[0].sub, items[0].href],
-    ["run:r1", "approve", "Ridgeway Haulage", "Call summary · Email draft · 3 tasks", "/accounts/c1"]);
+    ["run:r1", "approve", "Ridgeway Haulage", "Call summary · Email draft · 3 tasks", "/companies/c1"]);
 });
 
 // GET-944: the Deal signals drafts are a signal's next move, listed under From signals.
@@ -217,9 +217,9 @@ test("tabs: only finished runs, newest first; a run that wrote a page opens it",
     outcome("bad", { status: "error" }),
   ] }, NOW);
   assert.deepEqual(items.map((i) => i.key), ["out:new", "out:old"]);
-  assert.equal(items[0].href, "/pages/doc9");
+  assert.equal(items[0].href, "/artifacts/pages/doc9");
   assert.equal(items[0].sub, "Pipeline, week 40");
-  assert.equal(items[1].href, "/rev-plays/wf1?tab=runs");
+  assert.equal(items[1].href, "/workflows/wf1?tab=runs");
 });
 
 // Follow-ups' columns (2026-10-29).

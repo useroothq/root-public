@@ -1,13 +1,14 @@
 // The small pieces the account page is built from: card and section chrome, the category tones
 // the Intel tab and the Overview's Intel preview share, and the two health badges.
 //
-// Two health numbers live on a customer's page and they are not the same claim. Nous account
+// Two health numbers live on a customer's page and they are not the same claim. Root account
 // health is ours (0-100, derived from the conversation). The CRM's customer health is the score the
-// customer's own CS team maintains; Nous reads it and never computes it. Every place one is drawn
-// says whose it is: the Nous badge carries the word, the CRM's carries HubSpot's orange dot.
+// customer's own CS team maintains; Root reads it and never computes it. Every place one is drawn
+// says whose it is: the Root badge carries the word, the CRM's carries HubSpot's orange dot.
 import type { ReactNode } from "react";
 import { Zap } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { appLocale } from "@/i18n/languages";
 
 export const CARD = "rounded-xl border border-border bg-card shadow-[0_1px_2px_rgba(15,23,42,0.04)]";
 
@@ -102,18 +103,18 @@ export function HubSpotDot({ title = "From HubSpot" }: { title?: string }) {
 }
 
 // Same cut-offs as RecordParts.bandOf, so the badge and the Deal Health read agree.
-const nousTone = (s: number) => s >= 70
+const rootTone = (s: number) => s >= 70
   ? "bg-emerald-50 text-emerald-700 ring-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:ring-emerald-500/30"
   : s >= 40
     ? "bg-amber-50 text-amber-700 ring-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:ring-amber-500/30"
     : "bg-red-50 text-red-700 ring-red-200 dark:bg-red-500/15 dark:text-red-300 dark:ring-red-500/30";
 
-/** Nous health, ours. `label` names whose it is on the badge itself (the header); a row may omit it. */
-export function NousHealthBadge({ score, title, label, big = false }: { score: number | null | undefined; title?: string; label?: string; big?: boolean }) {
+/** Root health, ours. `label` names whose it is on the badge itself (the header); a row may omit it. */
+export function RootHealthBadge({ score, title, label, big = false }: { score: number | null | undefined; title?: string; label?: string; big?: boolean }) {
   if (score == null) return null;
   return (
     <span title={title} className={cn("inline-flex flex-shrink-0 cursor-help items-center gap-1 rounded-md font-semibold tabular-nums ring-1 ring-inset",
-      big ? "px-2 py-1 text-[12px]" : "px-1.5 py-0.5 text-[11px]", nousTone(score))}>
+      big ? "px-2 py-1 text-[12px]" : "px-1.5 py-0.5 text-[11px]", rootTone(score))}>
       <Zap className={big ? "h-3.5 w-3.5" : "h-3 w-3"} strokeWidth={2.2} />{Math.round(score)}
       {label && <span className="font-medium opacity-75">{label}</span>}
     </span>
@@ -131,7 +132,7 @@ const crmTone = (h: number) => h >= 70
 export function CrmHealthBadge({ score }: { score: number | null }) {
   if (score == null) return null;
   return (
-    <span title="HubSpot's own customer health score. Nous reads it, never computes it."
+    <span title="HubSpot's own customer health score. Root reads it, never computes it."
       className={cn("inline-flex flex-shrink-0 cursor-help items-center gap-1.5 rounded-md px-2 py-1 text-[12px] font-medium ring-1 ring-inset", crmTone(score))}>
       <HubSpotDot title="HubSpot's score" />{Math.round(score)} · {crmHealthWord(score)}
     </span>
@@ -150,7 +151,7 @@ export function updatedAgo(iso: string | null | undefined): string | null {
   if (hrs < 24) return `updated ${hrs}h ago`;
   const days = Math.round(hrs / 24);
   if (days < 30) return `updated ${days}d ago`;
-  return `updated ${new Date(t).toLocaleDateString("en-US", { month: "short", day: "numeric" })}`;
+  return `updated ${new Date(t).toLocaleDateString(appLocale("en-US"), { month: "short", day: "numeric" })}`;
 }
 
 /** Tone text for a health signal: good / warn / bad / unknown. */

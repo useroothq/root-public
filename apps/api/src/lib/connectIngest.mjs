@@ -23,7 +23,7 @@
 // valid API key has connected the tool, whatever the import then does.
 
 import { backfillOwnerFor, workspaceSyncMode } from './backfillStart.mjs';
-import { getSupabaseClient, syncCrmProvider, adoptCrmStages, writePrimaryPipelineRef, hubspotImportScope, settleClaimQueue, hasLearnedIcpScorer, salesforceAccess } from '@nous/core';
+import { getSupabaseClient, syncCrmProvider, adoptCrmStages, writePrimaryPipelineRef, settleClaimQueue, hasLearnedIcpScorer, salesforceAccess, crmCursorAfterRun, HUBSPOT_CLOSED_DEAL_MONTHS } from '@useroothq/core';
 import { runClosedDeals } from './closedDealsRecord.mjs';
 import { decrypt } from '../providers/crypto.mjs';
 import { enqueueWorkspaceHistoryBackfill } from './historyBackfill.mjs';
@@ -83,7 +83,7 @@ export async function adoptStagesAfterSync(supabase, workspaceId, provider, toke
 const LIVE_ONLY_ON_CONNECT = new Set(['fellow', 'ringcentral', 'posthog']);
 
 const DAY = 86400000;
-/** How far back a connect-time CRM import reaches: accounts touched inside this, and their conversations. */
+/** How far back an operator's named-accounts import reads conversations (only with sync_engagements on). */
 const IMPORT_MONTHS = 12;
 /**
  * Above this many accounts, the history backfill is NOT started by the connect (GET-281). That job
@@ -202,49 +202,38 @@ export async function importFromCrm(
     await adoptStagesAfterSync(supabase, workspaceId, provider, token, 'onboarding')
       .catch(e => console.error('[CONNECT_INGEST] stage adoption failed:', e?.message || e));
 
-    // WHICH ACCOUNTS (GET-281). A portal is not a customer list: a real one holds tens of
-    // thousands of companies of which only about a fifth are a customer, carry a deal, or were
-    // spoken to this year. Import
-    // those; the rest are scraped rows that would fill the account list and teach the ICP model
-    // from records that were never a deal. Their people, deals, conversations and invoices come
-    // with them. If the scope call fails we import everything, as before — never block the connect.
+    // WHAT TO READ. HubSpot syncs the CRM's verdicts, the same on connect as on every later run
+    // (syncCrmProvider, 2026-11-17): deals open or closed in 24 months in the pipelines that count,
+    // the companies they sit on plus customers, and the people on those deals as identity links. No
+    // HubSpot conversations unless the workspace turns them on. The connect used to resolve its own,
+    // wider scope (every customer, anything with a deal, anything contacted in a year, with all their
+    // people and conversations) and the twice-daily sync then read the whole portal: two scopes, and
+    // the workspace drifted to the larger one.
+    //
+    // An operator can still name the companies to import (scripts/crmImportNow.mjs → companyIds).
     let scope = null;
     if (provider === 'hubspot') {
-      try {
-        // Working out which accounts are in scope costs about a hundred searches, and HubSpot's search limit
-        // is per SECOND across the whole portal. Several runs sharing the work must not each pay
-        // that toll at the same moment — so the caller can hand over the answer (GET-291).
-        const resolved = companyIds?.length ? { companyIds } : await hubspotImportScope(token, { months: IMPORT_MONTHS });
-        {
-          const { companyIds } = resolved;
-          if (companyIds.length) {
-          scope = {
-            hubspotCompanyIds: companyIds,
-            engagementsSince: since ?? new Date(Date.now() - IMPORT_MONTHS * 30 * DAY).toISOString(),
-            ...(until ? { engagementsUntil: until } : {}),
-          };
-          await log(supabase, workspaceId, provider, 'sync_scoped',
-            `Importing ${companyIds.length} accounts: customers, anything with a deal, anything spoken to in ${IMPORT_MONTHS} months`,
-            { trigger: 'connect', accounts: companyIds.length, months: IMPORT_MONTHS });
-        }
-        }
-      } catch (e) {
-        // NEVER widen on failure (GET-291). This used to fall through to "import everything",
-        // and when HubSpot rate-limited the scope call that is exactly what happened: calls from
-        // years back and tens of thousands of missed-call rows from companies nobody sells to, in
-        // a workspace that asked for twelve months of its own accounts. A scope that cannot be resolved is
-        // a run that must not start.
-        await log(supabase, workspaceId, provider, 'sync_failed',
-          `Could not work out which accounts to import — ${e?.message || e}`, { trigger: 'connect' });
-        return { error: `scope: ${e?.message || e}` };
+      if (companyIds?.length) {
+        scope = {
+          hubspotCompanyIds: companyIds,
+          engagementsSince: since ?? new Date(Date.now() - IMPORT_MONTHS * 30 * DAY).toISOString(),
+          ...(until ? { engagementsUntil: until } : {}),
+        };
       }
+      await log(supabase, workspaceId, provider, 'sync_scoped',
+        scope
+          ? `Importing ${companyIds.length} named accounts`
+          : `Importing deals (open, and closed in ${HUBSPOT_CLOSED_DEAL_MONTHS} months), their companies, customers and the people on those deals`,
+        { trigger: 'connect', ...(scope ? { accounts: companyIds.length } : { closed_deal_months: HUBSPOT_CLOSED_DEAL_MONTHS }) });
     }
 
-    const result = await syncCrmProvider(supabase, workspaceId, provider, token, null, { ...(scope ? { scope } : {}), ...(only?.length ? { only } : {}) });
+    const result = await syncCrmProvider(supabase, workspaceId, provider, token, null, { trigger: 'connect', ...(scope ? { scope } : {}), ...(only?.length ? { only } : {}) });
 
     // A run that hit the page cap resumes from the newest record it saw, never from "now" —
-    // otherwise the rest of the portal is skipped forever.
-    const cursorAt = !result.truncated?.length ? startedAt : (result.resumeFrom ?? null);
+    // otherwise the rest of the portal is skipped forever. A clean one starts the next run a few
+    // minutes back, for HubSpot's search index lag (crmCursorAfterRun). The connect has always set
+    // the cursor despite errors, so the first nightly is incremental; that stays.
+    const cursorAt = crmCursorAfterRun(result, startedAt, { requireClean: false });
 
     // The config row is written only AFTER a pull worked, and it is what the nightly
     // auto-sync worker reads. Writing it on connect would have the nightly picking up a

@@ -15,11 +15,13 @@
 // summary_stage), projected to claims like every other company field. The companies view
 // has no column for it; applyCompanyOverlay reads the claims.
 
-import { teamReadContext } from '@nous/core';
+import { teamReadContext } from '@useroothq/core';
 import { listAccountNotes, listActivities, recordObservation, activityDirection,
-  normalizeStage, stageRank, getSupabaseClient } from '@nous/core';
+  normalizeStage, stageRank, getSupabaseClient } from '@useroothq/core';
 import { read, parseProse, acceptsProse } from '../noema/read.mjs';
 import { loadOurSide, ourSideLabel } from './extractionText.mjs';
+import { openDealsOf, refreshDealOverview } from './dealOverview.mjs';
+import { summaryFacts, factLine, accountsBehind, pulseFor } from './summaryInputs.mjs';
 
 // Facts arriving from one conversation come in bursts (a transcript persists part by part).
 // Wait this long after the first so the summary reads the whole conversation.
@@ -118,14 +120,12 @@ export async function refreshCompanySummary(supabase, workspaceId, companyId, { 
     contactIds.length ? listActivities(supabase, { contactIds, since, limit: 15 }, teamReadContext(workspaceId)) : Promise.resolve([]),
     loadOurSide(supabase, workspaceId),
   ]);
-  const facts = notes.filter(n => n.source === 'signal_extraction').slice(0, 25);
+  // Every writer's facts, newest first (GET-1255): a meeting reader's, an agent's, a person's.
+  const facts = summaryFacts(notes, 25);
   if (!facts.length && !acts.length) return { skipped: 'nothing to summarize' };
 
   const we = ourSideLabel(ourSide);
-  const factLines = facts.map(f => {
-    const who = f.metadata?.voiced_by_contact_id ? nameById.get(f.metadata.voiced_by_contact_id) : null;
-    return `- [${f.category}] ${f.content}${who ? ` (said by ${who})` : ''}`;
-  }).join('\n');
+  const factLines = facts.map(f => factLine(f, nameById)).join('\n');
   const actLines = acts.slice(0, 10).map(a => {
     const person = nameById.get(a.contact_id) || 'someone at the company';
     const from = activityDirection(a) === 'sent' ? `${we} → ${person}` : `${person} → ${we}`;
@@ -136,10 +136,14 @@ export async function refreshCompanySummary(supabase, workspaceId, companyId, { 
 
   // ONE SUMMARY, 3–5 SENTENCES (GET-792, GET-797): the account page's AI Overview is this paragraph
   // and nothing else, so it carries what the "what we know / what they want / key concerns" lists did.
-  const prompt = `Write a 3–5 sentence summary of the account ${company.name} for a sales rep at ${ourSide?.companyName || 'our company'}. One paragraph of plain prose — no markdown, no bullets, no headings.
-The summary is about ${company.name}, the company. Name a person only when what they said matters to the deal.
-Cover, in this order: what ${company.name} is and where the deal stands${stage ? ` (stage: ${stage})` : ''}; what they want from us; what concerns or blocks them; and the single most important thing to do next.
-Use only what is written below. Do not guess at anything that is not stated.${people ? `\n\nPeople at ${company.name}: ${people}` : ''}${factLines ? `\n\nFacts on the account record:\n${factLines}` : ''}${actLines ? `\n\nRecent activity (last 30 days):\n${actLines}` : ''}\n\nSummary:`;
+  // A portrait of the company, not a log (GET-1281): what they are, what they are to us, who
+  // matters there, what they want and what worries them, then one line on where it stands.
+  const pulse = await pulseFor(supabase, workspaceId, companyId).catch(() => []);
+  const pulseLines = pulse.map(p => `- ${p.topic}: ${p.text}`).join('\n');
+  const prompt = `Write a short portrait of ${company.name} for anyone at ${ourSide?.companyName || 'our company'}: 3 to 5 sentences, one paragraph of plain prose, no markdown, no bullets, no headings.
+Say what ${company.name} is (what they do, for whom, how big when known), what they are to us${stage ? ` (stage: ${stage})` : ''}, who matters there, what they want from us and what worries or blocks them. End with one sentence on where things stand now.
+It is not a log: never list or count meetings, emails or messages.
+Use only what is written below. Do not guess at anything that is not stated. A fact about how they want our product, our reports or our service to work is a request to us: name it as their request.${people ? `\n\nPeople at ${company.name}: ${people}` : ''}${pulseLines ? `\n\nWhat we know about ${company.name}, by topic:\n${pulseLines}` : ''}${factLines ? `\n\nFacts on the account record, newest first:\n${factLines}` : ''}${actLines ? `\n\nRecent activity (for the last sentence only):\n${actLines}` : ''}\n\nSummary:`;
 
   // A summary has no shape to check, so the only unusable answer is no answer — and 'empty answer'
   // was a string in a return value nobody stores, gone with the next container (GET-320).
@@ -165,6 +169,17 @@ Use only what is written below. Do not guess at anything that is not stated.${pe
   if (stage) await recordObservation(supabase, { ...base, property: 'summary_stage', value: stage });
 
   console.log(`[COMPANY_SUMMARY] ${reason} — ${company.name} (${companyId})`);
+  // What the account learned changes its deals too (GET-1170): their summaries are rewritten now,
+  // from the same facts, so a deal page never waits for one. After new facts only, never on a stage
+  // sweep or a refresh press; a failure leaves the account's summary standing.
+  if (reason === 'facts') {
+    try {
+      for (const dealId of await openDealsOf(supabase, workspaceId, companyId)) {
+        await refreshDealOverview(supabase, workspaceId, companyId, dealId)
+          .catch(err => console.warn('[DEAL_OVERVIEW_ERROR]', dealId, err.message));
+      }
+    } catch (err) { console.warn('[DEAL_OVERVIEW_ERROR]', err.message); }
+  }
   return { summary, generated_at: now };
 }
 
@@ -241,4 +256,72 @@ export async function runCompanySummaryStageSweep() {
     }
   }
   if (written) console.log(`[COMPANY_SUMMARY_SWEEP] ${written} account(s) rewritten after a stage change or retired facts`);
+}
+
+// ── Catch-up: accounts whose facts are newer than their summary (GET-1255) ──────────────────
+// The 2-minute wait after new facts is a timer in this process, so a deploy or a restart drops every
+// summary still waiting, and an account whose first facts landed on its people (not a rollup
+// category) was never queued at all. This reads the data instead: every account with a live fact
+// written in the window that is newer than its summary gets one. Capped per run, so a first deploy
+// writes the missing ones over a few runs instead of all at once.
+const CATCH_UP_WINDOW_MS = 14 * 86_400_000;
+const CATCH_UP_MAX = 20;
+
+/** The accounts behind their facts, newest first. Exported for the tests. */
+export async function accountsNeedingSummary(supabase, since) {
+  const { data: rows, error } = await supabase.from('claims')
+    .select('workspace_id, entity_id, computed_at')
+    .like('property', 'note.%')
+    .is('invalid_at', null)
+    .gte('computed_at', since)
+    .limit(5000);
+  if (error) { console.warn('[ACCOUNT_SUMMARY_CATCHUP]', error.message); return []; }
+  if (!rows?.length) return [];
+  const ids = [...new Set(rows.map(r => r.entity_id))];
+  const companyOf = new Map();
+  const companyIds = new Set();
+  for (let i = 0; i < ids.length; i += 200) {
+    const chunk = ids.slice(i, i + 200);
+    const [{ data: cos }, { data: people }] = await Promise.all([
+      supabase.from('companies').select('id').in('id', chunk),
+      supabase.from('contacts').select('id, company_id').in('id', chunk).not('company_id', 'is', null),
+    ]);
+    for (const c of cos || []) companyIds.add(c.id);
+    for (const p of people || []) companyOf.set(p.id, p.company_id);
+  }
+  const accounts = [...new Set([...companyIds, ...companyOf.values()])];
+  const summaryAt = new Map();
+  for (let i = 0; i < accounts.length; i += 200) {
+    const { data } = await supabase.from('claims')
+      .select('entity_id, value')
+      .in('entity_id', accounts.slice(i, i + 200))
+      .eq('property', 'summary_generated_at')
+      .is('invalid_at', null);
+    for (const r of data || []) if (typeof r.value === 'string') summaryAt.set(r.entity_id, r.value);
+  }
+  return accountsBehind(rows, { companyOf, companyIds, summaryAt });
+}
+
+// An account tried once for its newest fact is not tried again for the same fact: an answer the
+// model keeps returning empty would otherwise be bought every 15 minutes.
+const triedFor = new Map();   // companyId → newestFactAt
+
+export async function runAccountSummaryCatchUp({ supabase = getSupabaseClient(), max = CATCH_UP_MAX } = {}) {
+  const since = new Date(Date.now() - CATCH_UP_WINDOW_MS).toISOString();
+  const behind = (await accountsNeedingSummary(supabase, since)).filter(a => triedFor.get(a.companyId) !== a.newestFactAt);
+  let written = 0;
+  for (const { workspaceId, companyId, newestFactAt } of behind.slice(0, max)) {
+    try {
+      triedFor.set(companyId, newestFactAt);
+      // 'facts': the same rules as the timer path, the 10-minute spacing included.
+      const r = await refreshCompanySummary(supabase, workspaceId, companyId, { reason: 'facts' });
+      if (r?.summary) written++;
+      if (r?.deferMs) triedFor.delete(companyId);   // too soon after the last one: the next run writes it
+    } catch (err) {
+      triedFor.delete(companyId);                   // an outage: try again next run
+      console.warn('[ACCOUNT_SUMMARY_CATCHUP]', companyId, err.message);
+    }
+  }
+  if (written) console.log(`[ACCOUNT_SUMMARY_CATCHUP] ${written} of ${behind.length} account(s) behind their facts written`);
+  return { behind: behind.length, written };
 }

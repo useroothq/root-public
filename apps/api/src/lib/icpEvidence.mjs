@@ -13,7 +13,7 @@
 // whether to fit anything to it.
 
 import { pageAll } from './pageAll.mjs';
-import { getSupabaseClient } from '@nous/core';
+import { getSupabaseClient } from '@useroothq/core';
 
 /**
  * Wilson score interval for a binomial proportion.
@@ -131,6 +131,7 @@ export async function icpEvidence(workspaceId, {
 
   const total = decided.length;
   const wonTotal = decided.filter(r => r.outcome === 'won').length;
+  // metric-ok: the base rate a feature's lift is measured against, a model statistic
   const baseRate = total ? wonTotal / total : 0;
 
   // Every (feature, value) pair that appears, with its win count.
@@ -170,6 +171,7 @@ export async function icpEvidence(workspaceId, {
     const withoutWon = m.won - e.won;
     const p = fisherExact(e.won, e.deals - e.won, withoutWon, withoutDeals - withoutWon);
     // Lift is against the cohort's own base rate for the same reason.
+    // metric-ok: a feature's own base rate for its confidence interval, a model statistic
     const featureBase = m.deals > 0 ? m.won / m.deals : 0;
     return { ...e, ci, p, measured: m.deals, lift: featureBase > 0 ? ci.p / featureBase : null };
   });

@@ -15,8 +15,8 @@ test('the allowance is the pool minus what earlier backfills used', () => {
   assert.equal(checkBackfillBudget({ planId: 'api', counts: { email_thread: 1 }, used: 9_999 }).allowance, 0);
 });
 
-test('Custom has no pool to run out of', () => {
-  assert.equal(checkBackfillBudget({ planId: 'custom', counts: { email_thread: 50_000 }, used: 1e6 }).allowance, null);
+test('Enterprise has no pool to run out of', () => {
+  assert.equal(checkBackfillBudget({ planId: 'enterprise', counts: { email_thread: 50_000 }, used: 1e6 }).allowance, null);
 });
 
 test('a member sees their own job; the founder sees the workspace job', () => {

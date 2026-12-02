@@ -2,12 +2,13 @@
 // in llm_usage with request_id `automation-run:<run id>:step:<n>` (automationRun.mjs makeArtifact),
 // or, for the calls that shape an AI step's words for a later step, `automation-run:<run id>:dataset:<step id>`
 // (an Add to table row) and `automation-run:<run id>:slack:<step id>` (a Slack layout) (GET-881), so a
-// run's cost is the sum of its rows, and a step's is the sum of that step's. Credits are the
-// plan's own rate (REQUESTED_USD_PER_CREDIT, the one the credit meter bills at: one credit per
-// $0.005), rounded up, so History and Usage and billing say what the meter charged (GET-721).
-import { REQUESTED_USD_PER_CREDIT } from '@nous/core';
+// run's cost is the sum of its rows, and a step's is the sum of that step's. What it spent is USAGE
+// at list price (usageUsdFromCost, the usage meter's rate, GET-1446), so History, Usage and billing
+// say what the meter counted. The fields keep their old name `credits` for the app until its pages
+// move (GET-1447); each carries `usage_usd` too, the same number.
+import { usageUsdFromCost, workflowEstimate } from '@useroothq/core';
 
-const costToCredits = (usd) => (usd > 0 ? Math.ceil(usd / REQUESTED_USD_PER_CREDIT - 1e-9) : 0);
+const toUsage = (usd) => (usd > 0 ? Math.round(usageUsdFromCost(usd) * 10_000) / 10_000 : 0);
 
 const PAGE = 1000;
 
@@ -43,7 +44,27 @@ function stepNumbers(run) {
   return new Map(log.filter(e => e?.id && Number.isFinite(e?.step)).map(e => [e.id, e.step]));
 }
 
-/** Credits per run, with each step's share. Map runId → { credits, steps: [{ step, credits }] }. */
+/** Usage per run (dollars at list price), with each step's share. Map runId → { credits, steps: [{ step, credits }] }. */
+/**
+ * The data credits each run spent (GET-1544): the searches, people and emails its data steps
+ * charged, recorded with ref "play:<run>:<step>". A test run charges none. -> Map(runId -> credits)
+ */
+export async function dataCreditsForRuns(supabase, workspaceId, runs) {
+  const out = new Map();
+  if (!runs.length) return out;
+  const wanted = new Set(runs.map(r => r.id));
+  const oldest = runs.map(r => r.started_at).filter(Boolean).sort()[0] ?? null;
+  let q = supabase.from('data_credit_usage').select('credits, ref').eq('workspace_id', workspaceId).like('ref', 'play:%');
+  if (oldest) q = q.gte('created_at', oldest);
+  const { data, error } = await q.limit(5000);
+  if (error) return out;
+  for (const row of data ?? []) {
+    const runId = /^play:([0-9a-f-]{36}):/i.exec(String(row.ref ?? ''))?.[1];
+    if (runId && wanted.has(runId)) out.set(runId, (out.get(runId) ?? 0) + (Number(row.credits) || 0));
+  }
+  return out;
+}
+
 export async function creditsForRuns(supabase, workspaceId, runs) {
   const out = new Map();
   if (!runs.length) return out;
@@ -63,14 +84,15 @@ export async function creditsForRuns(supabase, workspaceId, runs) {
   for (const [runId, steps] of cost) {
     const total = [...steps.values()].reduce((a, b) => a + b, 0);
     out.set(runId, {
-      credits: costToCredits(total),
-      steps: [...steps.entries()].sort(([a], [b]) => a - b).map(([step, usd]) => ({ step, credits: costToCredits(usd) })),
+      credits: toUsage(total),
+      usage_usd: toUsage(total),
+      steps: [...steps.entries()].sort(([a], [b]) => a - b).map(([step, usd]) => ({ step, credits: toUsage(usd), usage_usd: toUsage(usd) })),
     });
   }
   return out;
 }
 
-/** Credits by automation over a window, most expensive first: [{ routine_id, name, runs, credits }]. */
+/** Usage by automation over a window, most expensive first: [{ routine_id, name, runs, credits, usage_usd }]. */
 export async function creditsByAutomation(supabase, workspaceId, { days = 30 } = {}) {
   const since = new Date(Date.now() - days * 86_400_000).toISOString();
   const byRun = new Map();
@@ -96,6 +118,19 @@ export async function creditsByAutomation(supabase, workspaceId, { days = 30 } =
     : { data: [] };
   const names = new Map((autos ?? []).map(a => [a.id, a.name]));
   return [...per.entries()]
-    .map(([routine_id, e]) => ({ routine_id, name: names.get(routine_id) ?? 'Deleted workflow', runs: e.runs, credits: costToCredits(e.usd) }))
+    .map(([routine_id, e]) => ({ routine_id, name: names.get(routine_id) ?? 'Deleted workflow', runs: e.runs, credits: toUsage(e.usd), usage_usd: toUsage(e.usd) }))
     .sort((a, b) => b.credits - a.credits);
+}
+
+/** A workflow's estimate per run and its cap, as the API answers them: { estimate_usd, cap_usd, basis, runs }. */
+export async function workflowCostOut(supabase, workspaceId, routine) {
+  const e = await workflowEstimate(supabase, workspaceId, routine);
+  return { estimate_usd: e.estimateUsd, cap_usd: e.capUsd, cap_set: routine?.run_cap_usd != null, basis: e.basis, runs: e.runs };
+}
+
+/** A run cap from a body: a positive number of dollars (at most $1,000), null to use the default, or undefined when invalid. */
+export function parseRunCap(v) {
+  if (v === null) return null;
+  const n = Number(v);
+  return Number.isFinite(n) && n > 0 && n <= 1000 ? Math.round(n * 100) / 100 : undefined;
 }

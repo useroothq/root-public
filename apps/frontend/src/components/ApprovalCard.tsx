@@ -15,6 +15,7 @@ import { ListTile } from "@/components/ui/list";
 import { toolLogo } from "@/lib/toolLogo";
 import { MailboxPicker } from "@/components/MailboxPicker";
 import { cn } from "@/lib/utils";
+import { useT } from "@/i18n";
 
 export type PendingAction = {
   id: string;
@@ -53,6 +54,7 @@ export function ApprovalCard({
   /** Replaces the card's top margin (chat spaces it under the message). */
   className?: string;
 }) {
+  const t = useT();
   const [body, setBody] = useState(action.body);
   const [subject, setSubject] = useState(action.subject ?? "");
   const [to, setTo] = useState(action.recipient_email ?? "");
@@ -79,40 +81,41 @@ export function ApprovalCard({
       });
       if (!res.ok && res.status !== 204) {
         const d = await res.json().catch(() => ({}));
-        throw new Error(d.detail ?? d.error ?? `Failed (${res.status})`);
+        throw new Error(d.detail ?? d.error ?? t("workflows.approvalCard.failedStatus", { status: res.status }));
       }
       onDecided(what === "send" ? "sent" : "rejected");
     } catch (e) {
       // It did not send. Say so and leave the card exactly as it was, because the
       // one unacceptable outcome is someone believing a message went out when it
       // did not — and following up twice, or never.
-      setError(`Nothing was sent. ${e instanceof Error ? e.message : "Something went wrong."}`);
+      setError(`${t("workflows.approvalCard.nothingSent")} ${e instanceof Error ? e.message : t("workflows.approvalCard.somethingWrong")}`);
     }
     setBusy(null);
   };
 
   // Already decided: a quiet line, not a card. It's history now.
   if (action.status === "sent") {
-    const what = isEmail ? "Email sent" : isInvite ? "Connection request sent" : "Message sent";
+    const to = isEmail ? (action.recipient_email || action.recipient) : action.recipient;
+    const what = isEmail ? t("workflows.approvalCard.emailSentTo", { to }) : isInvite ? t("workflows.approvalCard.requestSentTo", { to }) : t("workflows.approvalCard.messageSentTo", { to });
     return (
       <p className="mt-3 flex items-center gap-1.5 text-[12px] text-muted-foreground">
         <Check className="h-3.5 w-3.5 text-positive" />
-        {what} to {isEmail ? (action.recipient_email || action.recipient) : action.recipient}
+        {what}
       </p>
     );
   }
   if (action.status === "rejected") {
     return (
       <p className="mt-3 text-[12px] text-muted-foreground/60">
-        {labels?.discarded ?? "Draft discarded."}
+        {labels?.discarded ?? t("workflows.approvalCard.discarded")}
       </p>
     );
   }
 
-  const heading = isEmail ? "Draft email" : isInvite ? "Connection request" : "LinkedIn message";
+  const heading = isEmail ? t("workflows.approvalCard.draftEmail") : isInvite ? t("workflows.approvalCard.connectionRequest") : t("workflows.approvalCard.linkedinMessage");
   // We do not know the exact mailbox here, only the channel the approve route sends through:
   // the operator's own connected Gmail, or their LinkedIn.
-  const sendsFrom = isEmail ? "Sends when you approve" : "Sends from your LinkedIn";
+  const sendsFrom = isEmail ? t("workflows.approvalCard.sendsOnApprove") : t("workflows.approvalCard.sendsFromLinkedin");
 
   return (
     <div className={cn("overflow-hidden rounded-2xl border border-border/70 bg-card", className ?? "mt-4")}>
@@ -124,14 +127,14 @@ export function ApprovalCard({
         </ListTile>
         <span className="text-[13.5px] font-medium tracking-[-0.01em] text-foreground">{heading}</span>
         <span className="text-[11.5px] text-muted-foreground/60">
-          {isInvite ? "300 characters max" : "Not sent yet"}
+          {isInvite ? t("workflows.approvalCard.maxChars") : t("workflows.approvalCard.notSentYet")}
         </span>
         <button
           type="button"
           onClick={() => bodyRef.current?.focus()}
           className="ml-auto inline-flex h-[26px] items-center rounded-md px-2 text-[12px] text-ink-2 transition-colors duration-fast hover:bg-hover hover:text-foreground"
         >
-          Edit
+          {t("common.edit")}
         </button>
       </div>
 
@@ -140,7 +143,7 @@ export function ApprovalCard({
           {/* From (GET-745), then To and Subject, both editable in place. */}
           <MailboxPicker value={from} onChange={setFrom} className="border-t border-hairline px-3.5 py-2" />
           <label className="flex items-center gap-2.5 border-t border-hairline px-3.5 py-2 text-[12.5px]">
-            <span className="w-[52px] shrink-0 text-[11.5px] text-muted-foreground/70">To</span>
+            <span className="w-[52px] shrink-0 text-[11.5px] text-muted-foreground/70">{t("workflows.versions.to")}</span>
             {action.recipient && action.recipient !== to && (
               <span className="shrink-0 text-foreground">{action.recipient}</span>
             )}
@@ -155,11 +158,11 @@ export function ApprovalCard({
             />
           </label>
           <label className="flex items-center gap-2.5 border-t border-hairline px-3.5 py-2 text-[12.5px]">
-            <span className="w-[52px] shrink-0 text-[11.5px] text-muted-foreground/70">Subject</span>
+            <span className="w-[52px] shrink-0 text-[11.5px] text-muted-foreground/70">{t("workflows.versions.subject")}</span>
             <input
               value={subject}
               onChange={e => setSubject(e.target.value)}
-              placeholder="Subject"
+              placeholder={t("workflows.versions.subject")}
               className="min-w-0 flex-1 bg-transparent text-foreground focus:outline-none"
             />
           </label>
@@ -175,7 +178,7 @@ export function ApprovalCard({
         <>
           {action.recipient && (
             <div className="flex items-center gap-2.5 border-t border-hairline px-3.5 py-2 text-[12.5px]">
-              <span className="w-[52px] shrink-0 text-[11.5px] text-muted-foreground/70">To</span>
+              <span className="w-[52px] shrink-0 text-[11.5px] text-muted-foreground/70">{t("workflows.versions.to")}</span>
               <span className="truncate text-foreground">{action.recipient}</span>
             </div>
           )}
@@ -195,7 +198,7 @@ export function ApprovalCard({
 
       <div className="flex items-center gap-1.5 border-t border-hairline px-3.5 py-2.5">
         <span className="min-w-0 flex-1 truncate text-[11.5px] text-muted-foreground/60">
-          {sendsFrom}{edited ? " · edited, your version is what sends" : ""}
+          {sendsFrom}{edited ? ` · ${t("workflows.approvalCard.edited")}` : ""}
         </span>
         <button
           type="button"
@@ -203,7 +206,7 @@ export function ApprovalCard({
           disabled={!!busy}
           className="inline-flex h-[26px] items-center rounded-md px-2.5 text-[12px] text-ink-2 transition-colors duration-fast hover:bg-hover hover:text-foreground disabled:opacity-50"
         >
-          {labels?.discard ?? "Discard"}
+          {labels?.discard ?? t("workflows.approvalCard.discard")}
         </button>
         <button
           type="button"
@@ -212,7 +215,7 @@ export function ApprovalCard({
           className="inline-flex h-[26px] items-center gap-1.5 rounded-[7px] bg-primary px-2.5 text-[12px] font-medium text-primary-foreground shadow-[0_1px_2px_rgba(20,20,18,0.18)] transition-colors duration-fast hover:bg-primary/90 disabled:opacity-40"
         >
           {busy === "send" && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-          {labels?.send ?? `Send${isInvite ? " request" : ""}`}
+          {labels?.send ?? (isInvite ? t("workflows.approvalCard.sendRequest") : t("workflows.approvalCard.send"))}
         </button>
       </div>
     </div>

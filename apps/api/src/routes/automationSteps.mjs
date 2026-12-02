@@ -3,10 +3,14 @@
 // POST /internal/automation-steps/slack        { workspaceId, channel, text, format?, content? } →  { ok, reason? }
 // POST /internal/automation-steps/gmail-draft  { workspaceId, userId, to, cc?, subject, body, connectionId? }  →  { status, … }
 //
+// POST /internal/automation-steps/record-write { workspaceId, action, recordId?, object?, name?, values, link?, linkTo?, source }
+//                                                → { ok, id?, values?, reason? }  (GET-1215)
+//
 // Mounted unauthenticated and guarded by WORKER_SECRET, like /internal/detector-drafts.
 import { Router } from 'express';
-import { getSupabaseClient } from '@nous/core';
+import { getSupabaseClient } from '@useroothq/core';
 import { postAutomationSlack, automationGmailDraft, meterAutomation, automationSmtpSend } from '../lib/automationSteps.mjs';
+import { recordWriter } from '../lib/recordWrites.mjs';
 
 export const automationStepsInternalRouter = Router();
 
@@ -66,5 +70,30 @@ automationStepsInternalRouter.post('/smtp-send', async (req, res) => {
   } catch (err) {
     console.error('[POST /internal/automation-steps/smtp-send]', err);
     return res.status(500).json({ ok: false, reason: 'internal_error' });
+  }
+});
+
+/** The worker's record-write body as the record writer's arguments. Pure. */
+export function recordWriteArgs(b) {
+  const { workspaceId, action, recordId, object, name, values, link, linkTo, source, lenient } = b ?? {};
+  const s = source && typeof source === 'object' ? source : {};
+  return {
+    workspaceId, action: action === 'create' ? 'create' : 'update', recordId: recordId ?? null, object: object ?? null, name: name ?? null,
+    values: Array.isArray(values) ? values.slice(0, 60) : [], link: link ?? null, linkTo: linkTo ?? null,
+    // Save rows (GET-1372, GET-1381): a value that doesn't fit its field is left out, not the whole row.
+    ...(lenient === true ? { lenient: true } : {}),
+    // test survives the worker's hop (GET-1530): dropped here, a worker test's rows would fire real Plays.
+    source: { routineId: s.routineId ?? null, routineName: s.routineName ?? null, runId: s.runId ?? null, depth: Number(s.depth) || 1, ...(s.test === true ? { test: true } : {}) },
+  };
+}
+
+automationStepsInternalRouter.post('/record-write', async (req, res) => {
+  const { workspaceId } = req.body ?? {};
+  if (typeof workspaceId !== 'string' || !workspaceId) return res.status(400).json({ ok: false, reason: 'workspace_required' });
+  try {
+    return res.json(await recordWriter().write(recordWriteArgs(req.body)));
+  } catch (err) {
+    console.error('[POST /internal/automation-steps/record-write]', err);
+    return res.status(500).json({ ok: false, reason: 'record_write_failed' });
   }
 });

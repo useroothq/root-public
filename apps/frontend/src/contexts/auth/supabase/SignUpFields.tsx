@@ -11,7 +11,7 @@ import { getSupabaseAuthClient } from "./client";
 // email's link brings them back to `afterAuth`. With it off they are signed in
 // at once and the auth context takes it from there.
 // Self-host set-up (setupRequired): the owner's sign-up carries the setup token in
-// user_metadata.nous_setup_token, which the API checks before making them the owner, and the
+// user_metadata.root_setup_token, which the API checks before making them the owner, and the
 // company name in user_metadata.company_name, which names their team and workspace. Nobody
 // can have an account yet then, so there is no "Sign in" link.
 export function SignUpFields({ fixedEmail, afterAuth, signInHref, setupRequired, setupToken }: {
@@ -35,7 +35,7 @@ export function SignUpFields({ fixedEmail, afterAuth, signInHref, setupRequired,
         data: {
           ...(name.trim() ? { name: name.trim(), full_name: name.trim() } : {}),
           ...(setupRequired && company.trim() ? { company_name: company.trim() } : {}),
-          ...(setup.trim() ? { nous_setup_token: setup.trim() } : {}),
+          ...(setup.trim() ? { root_setup_token: setup.trim() } : {}),
         },
         emailRedirectTo: `${window.location.origin}${afterAuth}`,
       },
@@ -47,15 +47,15 @@ export function SignUpFields({ fixedEmail, afterAuth, signInHref, setupRequired,
 
   if (sentTo) {
     return (
-      <div className="mt-6 rounded-md bg-white p-4 text-[14px] leading-relaxed text-[#2B303A] shadow-[inset_0_0_0_1px_rgba(14,17,22,0.08)]">
-        We sent a confirmation link to <span className="font-normal text-[#0E1116]">{sentTo}</span>. Open it to finish signing up.
+      <div className="mt-6 rounded-lg bg-[#FBFAF7] p-4 text-[14.5px] leading-relaxed text-[#33322F] shadow-[inset_0_0_0_1px_#E3332F]">
+        We sent a confirmation link to <span className="font-medium text-[#1D1D1B]">{sentTo}</span>. Open it to finish signing up.
       </div>
     );
   }
 
   return (
     <>
-      <form onSubmit={submit} className="mt-6 space-y-4">
+      <form onSubmit={submit} className="mt-5 space-y-3.5">
         {setupRequired && (
           <Field label="Company name" htmlFor="su-company">
             <Input id="su-company" placeholder="Acme" value={company} onChange={(e) => setCompany(e.target.value)}
@@ -75,7 +75,7 @@ export function SignUpFields({ fixedEmail, afterAuth, signInHref, setupRequired,
             required minLength={8} disabled={busy} className={inputCls} autoComplete="new-password" />
         </Field>
         {setupRequired && !setupToken && (
-          <Field label="Setup token" htmlFor="su-setup" hint="SELFHOST_SETUP_TOKEN in nous.env">
+          <Field label="Setup token" htmlFor="su-setup" hint="SELFHOST_SETUP_TOKEN in root.env">
             <Input id="su-setup" value={setup} onChange={(e) => setSetup(e.target.value)}
               required disabled={busy} className={inputCls} autoComplete="off" />
           </Field>
@@ -86,7 +86,7 @@ export function SignUpFields({ fixedEmail, afterAuth, signInHref, setupRequired,
         </Button>
       </form>
       {!setupRequired && (
-        <p className="mt-6 border-t border-[rgba(14,17,22,0.06)] pt-[18px] text-[15px] text-[#6E7480]">
+        <p className="mt-5 text-center text-[13.5px] text-[#6E6D68]">
           Already have an account? <Link to={signInHref} className={linkCls}>Sign in</Link>
         </p>
       )}

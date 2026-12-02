@@ -10,7 +10,7 @@ export const decidedBy = (req) => (req.noContent ? null : req.memberUserId ?? re
 export async function refuseApproval(supabase, req, res, runId) {
   if (!req.isApiKeyAuth) return false;
   if (req.noContent) {
-    res.status(403).json({ error: 'approver_must_be_person', message: 'An approval needs a person. Use a member key, or approve it in OpenNous.' });
+    res.status(403).json({ error: 'approver_must_be_person', message: 'An approval needs a person. Use a member key, or approve it in Root.' });
     return true;
   }
   const { data: run } = await supabase.from('agent_routine_runs').select('started_by_key')
@@ -21,7 +21,7 @@ export async function refuseApproval(supabase, req, res, runId) {
   const { data: starter } = await supabase.from('api_keys').select('owner_user_id')
     .eq('id', run.started_by_key).maybeSingle();
   if (run.started_by_key === req.apiKeyId || (starter?.owner_user_id && starter.owner_user_id === req.memberUserId)) {
-    res.status(403).json({ error: 'cannot_approve_own_run', message: 'The agent that started this run can\'t approve it. Approve it in OpenNous.' });
+    res.status(403).json({ error: 'cannot_approve_own_run', message: 'The agent that started this run can\'t approve it. Approve it in Root.' });
     return true;
   }
   return false;

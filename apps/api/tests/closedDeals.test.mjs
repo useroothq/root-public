@@ -1,6 +1,6 @@
 // Closed-deal import normalisation.
 //
-// This is the only path into Nous for real closed deals when a workspace has no CRM, so it
+// This is the only path into Root for real closed deals when a workspace has no CRM, so it
 // is the only way such a workspace ever gets a deal amount or a win date. It used to keep
 // the domain and discard everything else, stamping every import with now() — which meant a
 // year of history all landed on today, every win read as closing this morning, and no money

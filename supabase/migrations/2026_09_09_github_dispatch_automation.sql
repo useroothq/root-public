@@ -1,5 +1,5 @@
 -- Automation layer (GET-73 / GET-74): the server side of "the plugin works your
--- calls". When an automation-relevant interaction lands (v1: meeting_held), Nous
+-- calls". When an automation-relevant interaction lands (v1: meeting_held), Northstar
 -- fans out a GitHub repository_dispatch to every automation-enabled seat repo, so
 -- that seat's GitHub Action runs the plugin headlessly (the after-call / weekly
 -- skills) on their OWN tokens. This mirrors the outbound_events trigger outbox,

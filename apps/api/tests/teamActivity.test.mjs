@@ -2,26 +2,31 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { agentOf, summarize, loadTeamActivity, topTools, touched } = await import('../src/lib/teamActivity.mjs');
+const { agentOf, connectedApp, summarize, loadTeamActivity, topTools, touched } = await import('../src/lib/teamActivity.mjs');
 const { makeTeamActivityHandler, makeTeamMemberHandler } = await import('../src/routes/api/apiActivity.mjs');
 
 const NOW = Date.parse('2026-11-10T12:00:00Z');
 const ago = (d) => new Date(NOW - d * 86_400_000).toISOString();
 
-test('an agent is named by its client, without the version', () => {
-  assert.equal(agentOf('claude-code/2.1.0'), 'claude-code');
-  assert.equal(agentOf('cursor'), 'cursor');
-  assert.equal(agentOf(null), '');
+test('a connection is named for what it is, and a script is not an agent', () => {
+  assert.equal(agentOf({ client: 'Claude-User', surface: 'mcp' }), 'Claude MCP');
+  assert.equal(agentOf({ client: 'claude-code/2.1.0', surface: 'mcp' }), 'Claude Code MCP');
+  assert.equal(agentOf({ client: 'claude-code/2.1.0', surface: 'rest' }), 'Claude Code');
+  assert.equal(agentOf({ client: 'grok/1', surface: 'mcp' }), 'Grok Bot MCP');
+  for (const client of ['Python-urllib/3.11', 'node', 'curl/8.1', null, 'n8n']) assert.equal(agentOf({ client, surface: 'rest' }), null, client);
+  assert.equal(agentOf({ client: 'node', surface: 'mcp', keyName: 'Grok (connected app) a1b2' }), 'Grok MCP', 'the approved app wins');
+  assert.equal(connectedApp('Claude (connected app) ff01'), 'Claude');
+  assert.equal(connectedApp('My script key'), null);
 });
 
 test('a person: newest activity, calls this week, agents newest first', () => {
   const out = summarize([
-    { at: ago(1), client: 'claude-code/2.1.0' }, { at: ago(3), client: 'claude-code/2.0.0' },
-    { at: ago(0.5), client: 'grok/1' }, { at: ago(20), client: 'cursor/1' }, { at: ago(2), client: null },
+    { at: ago(1), agent: 'Claude Code MCP' }, { at: ago(3), agent: 'Claude Code MCP' },
+    { at: ago(0.5), agent: 'Grok Bot MCP' }, { at: ago(20), agent: 'Cursor MCP' }, { at: ago(2), agent: null },
   ], NOW);
   assert.equal(out.last_active_at, ago(0.5));
-  assert.equal(out.calls_7d, 4);
-  assert.deepEqual(out.agents.map(a => a.name), ['grok', 'claude-code', 'cursor']);
+  assert.equal(out.calls_7d, 4, 'a script still counts as a call');
+  assert.deepEqual(out.agents.map(a => a.name), ['Grok Bot MCP', 'Claude Code MCP', 'Cursor MCP']);
   assert.equal(out.agents[1].last_at, ago(1));
 });
 
@@ -45,15 +50,16 @@ function db(tables) {
 
 test('two keys count for one person, a workspace key and other workspaces for no one', async () => {
   const sb = db({
+    workspace_assignments: [], workspace_members: [],
     api_keys: [{ id: 'k1', workspace_id: 'w', owner_user_id: 'u1' }, { id: 'k2', workspace_id: 'w', owner_user_id: 'u1' },
       { id: 'k3', workspace_id: 'w', owner_user_id: null }, { id: 'k4', workspace_id: 'w', owner_user_id: 'quiet' }, { id: 'k5', workspace_id: 'other', owner_user_id: 'u9' }],
-    api_request_log: [{ workspace_id: 'w', api_key_id: 'k1', at: ago(1), client: 'claude-code/2' }, { workspace_id: 'w', api_key_id: 'k2', at: ago(2), client: 'grok/1' },
+    api_request_log: [{ workspace_id: 'w', api_key_id: 'k1', at: ago(1), client: 'claude-code/2', surface: 'mcp' }, { workspace_id: 'w', api_key_id: 'k2', at: ago(2), client: 'grok/1', surface: 'mcp' },
       { workspace_id: 'w', api_key_id: 'k3', at: ago(1), client: 'n8n' }, { workspace_id: 'w', api_key_id: 'k1', at: ago(60), client: 'old/1' }],
   });
   const { members } = await loadTeamActivity(sb, { workspaceId: 'w', now: NOW });
   assert.deepEqual(Object.keys(members), ['u1']);
   assert.equal(members.u1.calls_7d, 2);
-  assert.deepEqual(members.u1.agents.map(a => a.name), ['claude-code', 'grok']);
+  assert.deepEqual(members.u1.agents.map(a => a.name), ['Claude Code MCP', 'Grok Bot MCP']);
 });
 
 test('the route is for admins', async () => {

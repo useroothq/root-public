@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import crypto from 'crypto';
-import { getSupabaseClient, recogniseTeamMembers } from '@nous/core';
+import { getSupabaseClient, recogniseTeamMembers } from '@useroothq/core';
 import { verifySupabaseAuth } from '../../middleware/supabaseAuth.mjs';
 import { ensureUserAndTeam } from '../../lib/auth.mjs';
 import { apiKeyScopeFor, grantCapability } from '../../lib/apiKeyScope.mjs';
@@ -29,7 +29,7 @@ const TTL_MS = 10 * 60 * 1000; // 10 minutes
 const INTERVAL_S = 4;
 
 function appUrl() {
-  return process.env.APP_URL || 'https://app.opennous.cloud';
+  return process.env.APP_URL || 'https://app.useroothq.com';
 }
 
 // POST /api/cli/auth/start — begin a request. Returns the codes + the URL the CLI opens.
@@ -195,7 +195,7 @@ async function approveJoin(req, res, supabase, row) {
   // The approver's identity. By the time the browser can approve, /api/me has
   // provisioned their user row, so skipTeamCreation is safe (no stray team minted here).
   let { user } = await ensureUserAndTeam(req.user, true);
-  // Self-host (Supabase Auth): a new teammate may have no Nous user yet, and with
+  // Self-host (Supabase Auth): a new teammate may have no Root user yet, and with
   // DISABLE_SIGNUPS=true /me never makes one for them. The join token is the proof, so
   // provision them straight into the token's team (after the domain checks below).
   // Cloud (Clerk) keeps the old path: /me provisions first, this retries on 409.
@@ -223,7 +223,12 @@ async function approveJoin(req, res, supabase, row) {
     return res.status(403).json({ error: 'email_unverified' });
   }
   if (provisionHere) {
-    ({ user } = await ensureUserAndTeam(req.user, false, { invitation: { team_id: jt.team_id } }));
+    try {
+      ({ user } = await ensureUserAndTeam(req.user, false, { invitation: { team_id: jt.team_id } }));
+    } catch (err) {
+      // Past the free seats on a self-hosted server (team licence).
+      throw err;
+    }
     if (!user) return res.status(409).json({ error: 'provisioning', retry: true });
   }
 

@@ -16,10 +16,10 @@ export function AuthCard({ heading, sub, footer, children }: {
 }) {
   return (
     <div className="relative z-10 w-full">
-      <h1 className="m-0 text-[30px] font-light leading-[1.1] tracking-[-0.03em] text-[#0E1116]">{heading}</h1>
-      {sub && <p className="mt-2 text-[15px] leading-normal text-[#6E7480]">{sub}</p>}
+      <h1 className="auth-v4-title">{heading}</h1>
+      {sub && <p className="auth-v4-sub mt-1.5">{sub}</p>}
       {children}
-      {footer && <div className="mt-6 border-t border-[rgba(14,17,22,0.06)] pt-[18px] text-center text-[15px] text-[#6E7480]">{footer}</div>}
+      {footer && <div className="mt-5 text-center text-[13.5px] text-[#6E6D68]">{footer}</div>}
     </div>
   );
 }
@@ -28,28 +28,27 @@ export function AuthCard({ heading, sub, footer, children }: {
 export function Field({ label, hint, htmlFor, children }: { label: string; hint?: string; htmlFor: string; children: ReactNode }) {
   return (
     <div className="space-y-1.5">
-      <label htmlFor={htmlFor} className="block text-[13.5px] font-normal text-[#2B303A]">{label}</label>
+      <label htmlFor={htmlFor} className="block text-[13px] font-medium text-[#1D1D1B]">{label}</label>
       {children}
-      {hint && <p className="text-[12px] text-[#9AA0AA]">{hint}</p>}
+      {hint && <p className="text-[12.5px] text-[#9A968D]">{hint}</p>}
     </div>
   );
 }
 
-// The website's fields and buttons (canvas Sign in / Sign up boards).
+// The auth pages' fields and buttons, in Root's light design (GET-1657).
 export const inputCls =
-  "h-11 rounded-md border-0 bg-white px-3.5 text-[15px] font-normal text-[#0E1116] shadow-[inset_0_0_0_1px_rgba(14,17,22,0.12)] placeholder:font-light placeholder:text-[#9AA0AA] " +
-  "focus-visible:shadow-[inset_0_0_0_1px_#C2410C,0_0_0_3px_rgba(194,65,12,0.14)] focus-visible:ring-0 focus-visible:ring-offset-0";
+  "h-11 rounded-[10px] border-0 bg-white px-3 text-[14px] font-normal text-[#1D1D1B] shadow-[inset_0_0_0_1px_#E3E1DB] placeholder:text-[#9A968D] " +
+  "focus-visible:shadow-[inset_0_0_0_1px_#1D1D1B,0_0_0_3px_rgba(127,194,65,0.18)] focus-visible:ring-0 focus-visible:ring-offset-0";
 
 const submitBase =
-  "mt-2 flex h-[46px] w-full items-center justify-center gap-2 rounded-md px-4 text-[16px] font-normal text-white " +
-  "transition-transform hover:-translate-y-px focus-visible:ring-2 focus-visible:ring-[rgba(194,65,12,0.3)] disabled:opacity-60 disabled:hover:translate-y-0";
+  "mt-2 flex h-11 w-full items-center justify-center gap-2 rounded-[10px] px-4 text-[14px] font-medium text-[#FBFAF7] " +
+  "transition-colors focus-visible:ring-2 focus-visible:ring-[rgba(127,194,65,0.35)] disabled:opacity-60";
 
-/** Sign in: ink. */
-export const submitCls = `${submitBase} bg-[#0E1116] shadow-[0_13px_27px_-12px_rgba(14,17,22,0.5)] hover:bg-[#0E1116]`;
-/** Sign up: the accent, as on the website's "Start for free". */
-export const submitAccentCls = `${submitBase} bg-[#C2410C] shadow-[0_13px_27px_-12px_rgba(194,65,12,0.45),inset_0_1px_0_rgba(255,255,255,0.16)] hover:bg-[#C2410C]`;
+/** Sign in and sign up: the same ink button (GET-1657). */
+export const submitCls = `${submitBase} bg-[#1D1D1B] hover:bg-[#33322F]`;
+export const submitAccentCls = submitCls;
 
-export const linkCls = "font-normal text-[#C2410C] underline-offset-4 hover:underline";
+export const linkCls = "font-medium text-[#5E7F2E] hover:text-[#4B6A22]";
 
 export function SubmitArrow() {
   return <ArrowRight className="h-4 w-4" aria-hidden="true" />;

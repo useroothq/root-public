@@ -9,6 +9,9 @@ import { Button } from "@/components/ui/button";
 import { ListCard, ListEmpty, ListHeader, ListAction, ListText, ListTile, listRowClass } from "@/components/ui/list";
 import { ApiWebhooks, CopyField } from "@/components/webhooks/ApiWebhooks";
 import { cn } from "@/lib/utils";
+import { AddSourceCard, SourceCard, SourceGrid } from "@/components/integrations/SourceCards";
+import type { SourceStatus } from "@/components/integrations/sourceCardModel";
+import { appLocale } from "@/i18n/languages";
 
 const apiUrl = import.meta.env.VITE_API_URL ?? "";
 
@@ -84,7 +87,7 @@ function formatRelative(iso: string | null | undefined): string {
   if (hr < 24)   return `${hr}h ago`;
   const day = Math.floor(hr / 24);
   if (day < 30)  return `${day}d ago`;
-  return new Date(then).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  return new Date(then).toLocaleDateString(appLocale(), { month: "short", day: "numeric" });
 }
 
 function statusTip(status?: WebhookStatus, lastEventAt?: string | null): string {
@@ -119,16 +122,16 @@ function StatusPill({ status, lastEventAt }: { status?: WebhookStatus; lastEvent
 
 // ─── Per-source setup guide config ──────────────────────────────────────────
 // Add new providers here as their integrations stabilise. Each guide tells the
-// user (a) whether Nous wires the webhook automatically or expects a paste,
+// user (a) whether Root wires the webhook automatically or expects a paste,
 // (b) exactly which provider events we listen for and what they become inside
-// Nous, (c) which events we deliberately skip and why, and (d) how to add more
+// Root, (c) which events we deliberately skip and why, and (d) how to add more
 // events manually if their setup is non-default.
 
 type WebhookMode = "auto" | "paste";
 
 interface EventMapping {
   source_event: string;
-  nous_activity: string;
+  root_activity: string;
 }
 
 interface SkippedEvent {
@@ -158,39 +161,39 @@ const WEBHOOK_GUIDES: Record<string, WebhookGuide> = {
     mode: "auto",
     modeNote: "Set up automatically through your LinkedIn (Unipile) connection. Nothing for you to do here.",
     events: [
-      { source_event: "message_received", nous_activity: "linkedin_message_received" },
-      { source_event: "new_relation",     nous_activity: "linkedin_connection_accepted" },
+      { source_event: "message_received", root_activity: "linkedin_message_received" },
+      { source_event: "new_relation",     root_activity: "linkedin_connection_accepted" },
     ],
-    docsUrl: "https://docs.opennous.cloud/providers/linkedin",
+    docsUrl: "https://docs.useroothq.com/providers/linkedin",
   },
 
   calendly: {
     mode: "auto",
     modeNote: "Set up automatically when you connected. Nothing for you to do here.",
     events: [
-      { source_event: "invitee.created",  nous_activity: "meeting_scheduled" },
-      { source_event: "invitee.canceled", nous_activity: "meeting_cancelled" },
+      { source_event: "invitee.created",  root_activity: "meeting_scheduled" },
+      { source_event: "invitee.canceled", root_activity: "meeting_cancelled" },
     ],
-    docsUrl: "https://docs.opennous.cloud/providers/calendly",
+    docsUrl: "https://docs.useroothq.com/providers/calendly",
   },
 
   cal_com: {
     mode: "auto",
     modeNote: "Set up automatically when you connected. Nothing for you to do here.",
     events: [
-      { source_event: "BOOKING_CREATED",     nous_activity: "meeting_scheduled" },
-      { source_event: "BOOKING_CANCELLED",   nous_activity: "meeting_cancelled" },
-      { source_event: "BOOKING_RESCHEDULED", nous_activity: "meeting_rescheduled" },
+      { source_event: "BOOKING_CREATED",     root_activity: "meeting_scheduled" },
+      { source_event: "BOOKING_CANCELLED",   root_activity: "meeting_cancelled" },
+      { source_event: "BOOKING_RESCHEDULED", root_activity: "meeting_rescheduled" },
     ],
-    docsUrl: "https://docs.opennous.cloud/providers/cal-com",
+    docsUrl: "https://docs.useroothq.com/providers/cal-com",
   },
 
   posthog: {
     mode: "auto",
-    modeNote: "Set up automatically when you connected: we created an HTTP Webhook destination called OpenNous in your PostHog project, signed with a secret only this workspace knows. It sends your signup event and your key events as they happen. Change which events in Integrations → PostHog → Edit events. Usage is also read once a day, so nothing is lost if a delivery is missed.",
+    modeNote: "Set up automatically when you connected: we created an HTTP Webhook destination called Root in your PostHog project, signed with a secret only this workspace knows. It sends your signup event and your key events as they happen. Change which events in Integrations → PostHog → Edit events. Usage is also read once a day, so nothing is lost if a delivery is missed.",
     events: [
-      { source_event: "your signup event (signed_up)", nous_activity: "signed_up, the person and their account" },
-      { source_event: "your key events", nous_activity: "product event (feature adopted, workflows)" },
+      { source_event: "your signup event (signed_up)", root_activity: "signed_up, the person and their account" },
+      { source_event: "your key events", root_activity: "product event (feature adopted, plays)" },
     ],
   },
 
@@ -198,9 +201,9 @@ const WEBHOOK_GUIDES: Record<string, WebhookGuide> = {
     mode: "auto",
     modeNote: "Set up automatically from your Granola key when you connected. Granola only offers webhooks on Business and Enterprise plans; your notes are also imported every 15 minutes as a backup.",
     events: [
-      { source_event: "note.generated",      nous_activity: "meeting_held" },
-      { source_event: "note.edited",         nous_activity: "meeting_held" },
-      { source_event: "note.access_granted", nous_activity: "meeting_held" },
+      { source_event: "note.generated",      root_activity: "meeting_held" },
+      { source_event: "note.edited",         root_activity: "meeting_held" },
+      { source_event: "note.access_granted", root_activity: "meeting_held" },
     ],
   },
 
@@ -208,16 +211,16 @@ const WEBHOOK_GUIDES: Record<string, WebhookGuide> = {
     mode: "auto",
     modeNote: "Set up automatically when you connected. Nothing for you to do here.",
     events: [
-      { source_event: "CONNECTION_REQUEST_SENT", nous_activity: "linkedin_connection_sent" },
-      { source_event: "MESSAGE_SENT",            nous_activity: "linkedin_message_sent" },
-      { source_event: "INMAIL_SENT",             nous_activity: "linkedin_message_sent" },
-      { source_event: "FOLLOW_SENT",             nous_activity: "linkedin_follow_sent" },
-      { source_event: "LIKED_POST",              nous_activity: "linkedin_like" },
-      { source_event: "VIEWED_PROFILE",          nous_activity: "linkedin_profile_view" },
-      { source_event: "CAMPAIGN_COMPLETED",      nous_activity: "campaign_completed" },
-      { source_event: "LEAD_TAG_UPDATED",        nous_activity: "tag_updated" },
+      { source_event: "CONNECTION_REQUEST_SENT", root_activity: "linkedin_connection_sent" },
+      { source_event: "MESSAGE_SENT",            root_activity: "linkedin_message_sent" },
+      { source_event: "INMAIL_SENT",             root_activity: "linkedin_message_sent" },
+      { source_event: "FOLLOW_SENT",             root_activity: "linkedin_follow_sent" },
+      { source_event: "LIKED_POST",              root_activity: "linkedin_like" },
+      { source_event: "VIEWED_PROFILE",          root_activity: "linkedin_profile_view" },
+      { source_event: "CAMPAIGN_COMPLETED",      root_activity: "campaign_completed" },
+      { source_event: "LEAD_TAG_UPDATED",        root_activity: "tag_updated" },
     ],
-    docsUrl: "https://docs.opennous.cloud/providers/heyreach",
+    docsUrl: "https://docs.useroothq.com/providers/heyreach",
   },
 
   // ─── Paste-required ───────────────────────────────────────────────────────
@@ -226,14 +229,14 @@ const WEBHOOK_GUIDES: Record<string, WebhookGuide> = {
     mode: "paste",
     modeNote: "EmailBison doesn't expose a webhook-registration API, so the URL below has to be pasted into EmailBison once.",
     events: [
-      { source_event: "REPLY_RECEIVED",   nous_activity: "email_received" },
-      { source_event: "EMAIL_REPLIED",    nous_activity: "email_received" },
-      { source_event: "INTERESTED",       nous_activity: "email_received" },
-      { source_event: "EMAIL_SENT",       nous_activity: "email_sent" },
-      { source_event: "EMAIL_OPENED",     nous_activity: "email_opened" },
-      { source_event: "EMAIL_CLICKED",    nous_activity: "email_opened" },
-      { source_event: "EMAIL_BOUNCED",    nous_activity: "email_bounced" },
-      { source_event: "UNSUBSCRIBED",     nous_activity: "email_bounced" },
+      { source_event: "REPLY_RECEIVED",   root_activity: "email_received" },
+      { source_event: "EMAIL_REPLIED",    root_activity: "email_received" },
+      { source_event: "INTERESTED",       root_activity: "email_received" },
+      { source_event: "EMAIL_SENT",       root_activity: "email_sent" },
+      { source_event: "EMAIL_OPENED",     root_activity: "email_opened" },
+      { source_event: "EMAIL_CLICKED",    root_activity: "email_opened" },
+      { source_event: "EMAIL_BOUNCED",    root_activity: "email_bounced" },
+      { source_event: "UNSUBSCRIBED",     root_activity: "email_bounced" },
     ],
     manualConfig: {
       intro: "Configure the webhook once in EmailBison and every event from then on flows automatically:",
@@ -244,20 +247,20 @@ const WEBHOOK_GUIDES: Record<string, WebhookGuide> = {
         "Save the webhook",
       ],
     },
-    docsUrl: "https://docs.opennous.cloud/providers/emailbison",
+    docsUrl: "https://docs.useroothq.com/providers/emailbison",
   },
 
   smartlead: {
     mode: "paste",
     modeNote: "Smartlead webhooks can be set up globally for your workspace or scoped to a single campaign. Pick whichever fits your setup.",
     events: [
-      { source_event: "EMAIL_REPLIED",         nous_activity: "email_received" },
-      { source_event: "EMAIL_SENT",            nous_activity: "email_sent" },
-      { source_event: "EMAIL_OPENED",          nous_activity: "email_opened" },
-      { source_event: "EMAIL_CLICKED",         nous_activity: "email_opened" },
-      { source_event: "EMAIL_BOUNCED",         nous_activity: "email_bounced" },
-      { source_event: "LEAD_UNSUBSCRIBED",     nous_activity: "email_bounced" },
-      { source_event: "LEAD_CATEGORY_UPDATED", nous_activity: "lead_category_updated" },
+      { source_event: "EMAIL_REPLIED",         root_activity: "email_received" },
+      { source_event: "EMAIL_SENT",            root_activity: "email_sent" },
+      { source_event: "EMAIL_OPENED",          root_activity: "email_opened" },
+      { source_event: "EMAIL_CLICKED",         root_activity: "email_opened" },
+      { source_event: "EMAIL_BOUNCED",         root_activity: "email_bounced" },
+      { source_event: "LEAD_UNSUBSCRIBED",     root_activity: "email_bounced" },
+      { source_event: "LEAD_CATEGORY_UPDATED", root_activity: "lead_category_updated" },
     ],
     manualConfig: {
       intro: "The simplest setup is to add one webhook per campaign — Smartlead also supports a workspace-wide webhook if you'd rather:",
@@ -269,7 +272,7 @@ const WEBHOOK_GUIDES: Record<string, WebhookGuide> = {
         "Save, then repeat for every other campaign you want signals from",
       ],
     },
-    docsUrl: "https://docs.opennous.cloud/providers/smartlead",
+    docsUrl: "https://docs.useroothq.com/providers/smartlead",
   },
 
   lemlist: {
@@ -277,24 +280,24 @@ const WEBHOOK_GUIDES: Record<string, WebhookGuide> = {
     modeNote: "Set up automatically when you connected. Nothing for you to do here.",
     events: [
       // Email
-      { source_event: "emailsSent",         nous_activity: "email_sent" },
-      { source_event: "emailsOpened",       nous_activity: "email_opened" },
-      { source_event: "emailsClicked",      nous_activity: "email_opened" },
-      { source_event: "emailsReplied",      nous_activity: "email_received" },
-      { source_event: "emailsInterested",   nous_activity: "email_received" },
-      { source_event: "emailsBounced",      nous_activity: "email_bounced" },
-      { source_event: "emailsFailed",       nous_activity: "email_bounced" },
-      { source_event: "emailsUnsubscribed", nous_activity: "email_bounced" },
+      { source_event: "emailsSent",         root_activity: "email_sent" },
+      { source_event: "emailsOpened",       root_activity: "email_opened" },
+      { source_event: "emailsClicked",      root_activity: "email_opened" },
+      { source_event: "emailsReplied",      root_activity: "email_received" },
+      { source_event: "emailsInterested",   root_activity: "email_received" },
+      { source_event: "emailsBounced",      root_activity: "email_bounced" },
+      { source_event: "emailsFailed",       root_activity: "email_bounced" },
+      { source_event: "emailsUnsubscribed", root_activity: "email_bounced" },
       // LinkedIn (outbound only)
-      { source_event: "linkedinSent",             nous_activity: "linkedin_message_sent" },
-      { source_event: "linkedinOpened",           nous_activity: "linkedin_message_opened" },
-      { source_event: "linkedinInviteDone",       nous_activity: "linkedin_connection_sent" },
-      { source_event: "linkedinFollowDone",       nous_activity: "linkedin_follow_sent" },
-      { source_event: "linkedinVisitDone",        nous_activity: "linkedin_profile_view" },
-      { source_event: "linkedinLikeLastPostDone", nous_activity: "linkedin_like" },
-      { source_event: "linkedinVoiceNoteDone",    nous_activity: "linkedin_message_sent" },
+      { source_event: "linkedinSent",             root_activity: "linkedin_message_sent" },
+      { source_event: "linkedinOpened",           root_activity: "linkedin_message_opened" },
+      { source_event: "linkedinInviteDone",       root_activity: "linkedin_connection_sent" },
+      { source_event: "linkedinFollowDone",       root_activity: "linkedin_follow_sent" },
+      { source_event: "linkedinVisitDone",        root_activity: "linkedin_profile_view" },
+      { source_event: "linkedinLikeLastPostDone", root_activity: "linkedin_like" },
+      { source_event: "linkedinVoiceNoteDone",    root_activity: "linkedin_message_sent" },
       // Lifecycle
-      { source_event: "campaignComplete",         nous_activity: "campaign_completed" },
+      { source_event: "campaignComplete",         root_activity: "campaign_completed" },
     ],
     skipped: [
       { event: "linkedinReplied",        reason: "Native LinkedIn integration already logs this" },
@@ -312,19 +315,19 @@ const WEBHOOK_GUIDES: Record<string, WebhookGuide> = {
         "Save",
       ],
     },
-    docsUrl: "https://docs.opennous.cloud/providers/lemlist",
+    docsUrl: "https://docs.useroothq.com/providers/lemlist",
   },
 
   instantly: {
     mode: "paste",
     modeNote: "Configure the webhook once in Instantly's settings and every event from then on flows automatically.",
     events: [
-      { source_event: "reply_received", nous_activity: "email_received" },
-      { source_event: "email_replied",  nous_activity: "email_received" },
-      { source_event: "email_sent",     nous_activity: "email_sent" },
-      { source_event: "email_opened",   nous_activity: "email_opened" },
-      { source_event: "email_bounced",  nous_activity: "email_bounced" },
-      { source_event: "unsubscribed",   nous_activity: "email_bounced" },
+      { source_event: "reply_received", root_activity: "email_received" },
+      { source_event: "email_replied",  root_activity: "email_received" },
+      { source_event: "email_sent",     root_activity: "email_sent" },
+      { source_event: "email_opened",   root_activity: "email_opened" },
+      { source_event: "email_bounced",  root_activity: "email_bounced" },
+      { source_event: "unsubscribed",   root_activity: "email_bounced" },
     ],
     manualConfig: {
       intro: "Add the webhook in Instantly's webhook settings:",
@@ -336,14 +339,14 @@ const WEBHOOK_GUIDES: Record<string, WebhookGuide> = {
         "Save the webhook",
       ],
     },
-    docsUrl: "https://docs.opennous.cloud/providers/instantly",
+    docsUrl: "https://docs.useroothq.com/providers/instantly",
   },
 
   fireflies: {
     mode: "paste",
     modeNote: "Fireflies pushes transcripts via webhook once a meeting finishes. Paste the URL below into your Fireflies notebook integrations.",
     events: [
-      { source_event: "transcript_ready", nous_activity: "meeting_held" },
+      { source_event: "transcript_ready", root_activity: "meeting_held" },
     ],
     manualConfig: {
       intro: "Set up the webhook once in Fireflies and every recorded meeting flows in automatically:",
@@ -353,14 +356,14 @@ const WEBHOOK_GUIDES: Record<string, WebhookGuide> = {
         "Toggle the webhook on and save",
       ],
     },
-    docsUrl: "https://docs.opennous.cloud/providers/fireflies",
+    docsUrl: "https://docs.useroothq.com/providers/fireflies",
   },
 
   fathom: {
     mode: "paste",
     modeNote: "Fathom pushes recordings via webhook once the meeting summary is ready. Paste the URL below into Fathom's integrations.",
     events: [
-      { source_event: "meeting_ready", nous_activity: "meeting_held" },
+      { source_event: "meeting_ready", root_activity: "meeting_held" },
     ],
     manualConfig: {
       intro: "Set up the webhook once in Fathom and every recorded meeting flows in automatically:",
@@ -371,14 +374,14 @@ const WEBHOOK_GUIDES: Record<string, WebhookGuide> = {
         "Save",
       ],
     },
-    docsUrl: "https://docs.opennous.cloud/providers/fathom",
+    docsUrl: "https://docs.useroothq.com/providers/fathom",
   },
 
   rb2b: {
     mode: "paste",
     modeNote: "RB2B pushes de-anonymised website visitors to a webhook. Paste the URL below into your RB2B destination settings.",
     events: [
-      { source_event: "visitor_identified", nous_activity: "website_visit" },
+      { source_event: "visitor_identified", root_activity: "website_visit" },
     ],
     manualConfig: {
       intro: "RB2B sends one event per identified visitor. Set it up once:",
@@ -388,7 +391,7 @@ const WEBHOOK_GUIDES: Record<string, WebhookGuide> = {
         "Save",
       ],
     },
-    docsUrl: "https://docs.opennous.cloud/providers/rb2b",
+    docsUrl: "https://docs.useroothq.com/providers/rb2b",
   },
 };
 
@@ -415,7 +418,7 @@ function WebhookGuideSheet({
   const eventsTable = guide && (
     <div>
       <div className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground/70 mb-2">
-        Events Nous listens for <span className="text-muted-foreground/50 font-normal">({guide.events.length})</span>
+        Events Root listens for <span className="text-muted-foreground/50 font-normal">({guide.events.length})</span>
       </div>
       <div className="rounded-lg border border-border overflow-hidden">
         {guide.events.map((e, i) => (
@@ -424,7 +427,7 @@ function WebhookGuideSheet({
             <Check className="h-3 w-3 text-emerald-600 flex-shrink-0" />
             <code className="font-mono text-foreground/80 flex-shrink-0">{e.source_event}</code>
             <ArrowRight className="h-3 w-3 text-muted-foreground/50 mx-1 flex-shrink-0" />
-            <code className="font-mono text-muted-foreground/80 truncate">{e.nous_activity}</code>
+            <code className="font-mono text-muted-foreground/80 truncate">{e.root_activity}</code>
           </div>
         ))}
       </div>
@@ -468,7 +471,7 @@ function WebhookGuideSheet({
               <div className="rounded-lg border border-dashed border-border p-4">
                 <p className="text-[13px] font-medium text-foreground/80 mb-1">Setup guide coming soon</p>
                 <p className="text-[12px] text-muted-foreground/70">
-                  Paste the URL below into the provider's webhook settings — Nous will route incoming events automatically.
+                  Paste the URL below into the provider's webhook settings — Root will route incoming events automatically.
                 </p>
               </div>
               {webhookUrlBlock}
@@ -514,7 +517,7 @@ function WebhookGuideSheet({
               {guide.skipped && guide.skipped.length > 0 && (
                 <div>
                   <div className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground/70 mb-2">
-                    Events Nous skips <span className="text-muted-foreground/50 font-normal">({guide.skipped.length})</span>
+                    Events Root skips <span className="text-muted-foreground/50 font-normal">({guide.skipped.length})</span>
                   </div>
                   <div className="rounded-lg border border-border overflow-hidden mb-2">
                     {guide.skipped.map((s, i) => (
@@ -558,7 +561,7 @@ function WebhookGuideSheet({
 }
 
 // ─── Your tools (every plan's Webhooks page) ─────────────────────────────────
-// The tools that push events INTO Nous (GET-675): one row per tool with whether events are
+// The tools that push events INTO Root (GET-675): one row per tool with whether events are
 // flowing; opening a row shows that tool's inbound URL and its own setup steps, the way the
 // endpoint rows open to their deliveries. Replaces the old "Inbound webhooks" card (one tool at a
 // time) and the "From your tools" list with its long URLs.
@@ -589,7 +592,7 @@ function ToolRow({ w, open, onOpenChange, copied, busy, onCopy, onGuide, onRemov
           <ListText
             titleClassName="flex-shrink-0"
             title={name}
-            sub={w.auto_registered ? <span title="Nous registered this webhook with the provider for you.">Set up for you</span> : undefined}
+            sub={w.auto_registered ? <span title="Root registered this webhook with the provider for you.">Set up for you</span> : undefined}
           />
         </button>
         <span title={statusTip(w.status, w.last_event_at)} className="flex-shrink-0 whitespace-nowrap text-[12px] tabular-nums">
@@ -812,88 +815,74 @@ export default function Webhooks({ embedded = false }: { embedded?: boolean } = 
     );
   }
 
+  // In Settings › Integrations › Webhooks (GET-1158): the Integrations gallery. One card per webhook
+  // (logo, name, how it was set up, status, its URL to copy, last event, the manage menu), then the
+  // dashed card that adds one.
+  const titled = (src: string) => label(src).replace(/\b\w/g, (c) => c.toUpperCase());
+  const cardStatus = (w: WebhookUrl): SourceStatus =>
+    w.status === "live" ? { kind: "live", label: "Live" } : w.status === "stale" ? { kind: "warn", label: "Quiet" } : { kind: "syncing", label: "Waiting" };
   return (
-    <div className={embedded ? "" : "h-full overflow-y-auto bg-background"}>
-      <div className={embedded ? "" : "px-8 py-7"}>
-        {/* Laid out exactly like the Sources page: title + Plus-icon add on the right,
-            then a bottom-bordered tab row, then the list. */}
-        {embedded ? (
-          // The settings top bar already names the section (round 2): just the add action.
-          <div className="mb-3 flex justify-end">{addButton}</div>
-        ) : (
-          <PageHeader title="Webhooks" actions={addButton} />
-        )}
+    <div>
+      {/* Warning — a feed that should be live has gone quiet. */}
+      {stale.length > 0 && (
+        <div className="mb-5 flex items-start gap-3 rounded-xl border border-[hsl(var(--warning-dot)/0.35)] bg-[hsl(var(--warning-dot)/0.08)] px-4 py-3">
+          <AlertTriangle className="mt-0.5 h-4 w-4 flex-shrink-0 text-warning" />
+          <p className="text-[13px] leading-relaxed text-foreground">
+            <span className="font-medium">
+              {stale.length === 1
+                ? `No events from ${titled(stale[0].source)} in over a week.`
+                : `${stale.length} webhooks have gone quiet for over a week.`}
+            </span>{" "}
+            <span className="text-muted-foreground">Open the setup guide to check, or reconnect the integration.</span>
+          </p>
+        </div>
+      )}
 
-        {/* One tab ("All") was a tab row with nothing to switch to; the count lives on the card. */}
-
-        {/* Warning — a feed that should be live has gone quiet. */}
-        {stale.length > 0 && (
-          <div className="flex items-start gap-2.5 mb-5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3">
-            <AlertTriangle className="h-4 w-4 text-amber-600 mt-0.5 flex-shrink-0" />
-            <div className="text-[12.5px] text-amber-800 leading-relaxed">
-              <span className="font-semibold">
-                {stale.length === 1
-                  ? `No events from ${stale[0].source.replace(/_/g, " ")} in over a week.`
-                  : `${stale.length} integrations have gone quiet for over a week.`}
-              </span>{" "}
-              They may have been disconnected on the provider's side — open the setup guide to check, or reconnect the integration.
-            </div>
-          </div>
-        )}
-
-        {/* Endpoints — the URLs, on top. */}
-        {loading ? (
-          <div className="space-y-px rounded-xl overflow-hidden border border-border">
-            {[...Array(3)].map((_, i) => <div key={i} className="h-16 bg-muted/50 animate-pulse" />)}
-          </div>
-        ) : activeUrls.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-border/70 py-10 text-center">
-            <p className="text-[13px] text-foreground/80">No webhooks yet</p>
-            <p className="mt-0.5 text-[12px] text-muted-foreground/60">Connect an integration and its webhook shows up here.</p>
-          </div>
-        ) : (
-          <div className="rounded-2xl border border-border/70 bg-card p-2 overflow-hidden">
-            {activeUrls.map(w => (
-              <div key={w.source}
-                className="flex min-h-12 items-center gap-3 rounded-lg px-2 py-2 hover:bg-hover transition-colors duration-fast">
-                <ProviderLogo source={w.source} />
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-2">
-                    <p className="text-[13px] text-foreground capitalize">{label(w.source)}</p>
-                    {w.auto_registered && (
-                      <span
-                        title="Nous registered this webhook for you via the provider's API. No paste step needed — but the status pill still shows whether events are flowing."
-                        className="flex-shrink-0 text-[11px] text-muted-foreground/60">
-                        Auto-registered
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-[12px] text-muted-foreground/70 font-mono truncate mt-0.5">{w.url}</p>
-                </div>
-                <StatusPill status={w.status} lastEventAt={w.last_event_at} />
-                <button onClick={() => setGuideSource(w.source)}
-                  title="Setup guide — which events to enable, where to paste, what's auto-registered"
-                  className="flex-shrink-0 inline-flex items-center justify-center h-9 w-9 rounded-lg bg-background border border-border text-foreground/60 hover:text-foreground hover:bg-muted/50 transition-colors">
-                  <Info className="h-4 w-4" />
+      {loading && urls.length === 0 ? (
+        <SourceGrid>{[0, 1, 2].map((i) => <div key={i} className="h-[118px] animate-pulse rounded-xl bg-muted/50" />)}</SourceGrid>
+      ) : (
+        <SourceGrid>
+          {activeUrls.map((w) => (
+            <SourceCard key={w.source}
+              logoUrl={`/provider-logos/${w.source}.${PNG_SOURCES.has(w.source) ? "png" : "svg"}`}
+              name={titled(w.source)}
+              account={w.auto_registered ? "Registered for you" : w.manual ? "Added by hand" : "From the integration"}
+              status={cardStatus(w)}
+              synced={w.last_event_at ? `Last event ${formatRelative(w.last_event_at)}` : "No events yet"}
+              actions={[
+                { label: "Copy URL", onSelect: () => copyUrl(w.url, w.source) },
+                { label: "Setup guide", onSelect: () => setGuideSource(w.source) },
+                ...(w.manual ? ["separator" as const, { label: busySource === w.source ? "Removing…" : "Remove", destructive: true, disabled: busySource === w.source, onSelect: () => removeWebhook(w.source) }] : []),
+              ]}>
+              <div className="flex h-8 min-w-0 items-center gap-1 rounded-lg bg-muted/50 pl-2.5 pr-1">
+                <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-muted-foreground" title={w.url}>{w.url}</span>
+                <button type="button" onClick={() => copyUrl(w.url, w.source)} aria-label={`Copy the ${titled(w.source)} webhook URL`}
+                  className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-[12px] text-ink-2 transition-colors duration-fast hover:bg-hover hover:text-foreground">
+                  {copied === w.source ? <><Check className="h-3.5 w-3.5 text-positive" />Copied</> : <><Copy className="h-3.5 w-3.5" />Copy</>}
                 </button>
-                <button onClick={() => copyUrl(w.url, w.source)}
-                  className="flex-shrink-0 inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg bg-background border border-border text-foreground/80 text-[13px] font-semibold hover:bg-accent transition-colors">
-                  {copied === w.source
-                    ? <><Check className="h-3.5 w-3.5 text-emerald-600" /> Copied</>
-                    : <><Copy className="h-3.5 w-3.5" /> Copy</>}
-                </button>
-                {w.manual && (
-                  <button onClick={() => removeWebhook(w.source)} disabled={busySource === w.source}
-                    title="Remove this webhook"
-                    className="flex-shrink-0 inline-flex items-center justify-center h-9 w-9 rounded-lg bg-background border border-border text-muted-foreground/60 hover:text-foreground hover:bg-muted/50 transition-colors disabled:opacity-50">
-                    <X className="h-4 w-4" />
-                  </button>
-                )}
               </div>
-            ))}
-          </div>
-        )}
-      </div>
+            </SourceCard>
+          ))}
+          <Popover open={addOpen} onOpenChange={setAddOpen}>
+            <PopoverTrigger asChild>
+              <AddSourceCard label="Add webhook" disabled={available.length === 0} title={available.length === 0 ? "Every source is already added" : undefined} />
+            </PopoverTrigger>
+            <PopoverContent align="start" className="w-64 p-1.5">
+              <div className="px-2 pb-1 pt-1.5 text-[11px] font-medium text-muted-foreground/60">Add a webhook</div>
+              <div className="max-h-72 overflow-y-auto">
+                {available.map(w => (
+                  <button key={w.source} onClick={() => addWebhook(w.source)} disabled={busySource === w.source}
+                    className="flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-accent disabled:opacity-50">
+                    <ProviderLogo source={w.source} />
+                    <span className="flex-1 truncate text-[13px] font-medium text-foreground">{titled(w.source)}</span>
+                    <Plus className="h-3.5 w-3.5 text-muted-foreground/60" />
+                  </button>
+                ))}
+              </div>
+            </PopoverContent>
+          </Popover>
+        </SourceGrid>
+      )}
 
       <WebhookGuideSheet
         source={guideSource}

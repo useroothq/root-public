@@ -1,153 +1,147 @@
-// HubSpot engagement → Nous activity mapping. Property names and value vocab are from a
+// HubSpot engagement → Root activity mapping. Property names and value vocab are from a
 // live portal's schema (scripts/hubspot-profile.mjs, 2026-09-09).
+//
+// GET-1705 (decided 2026-12-01): a CRM sync never imports content. Engagements arrive as dated
+// activities (type, when, direction, status, duration, owner, who and which deal), never with a body,
+// subject, title, summary, recording or transcript. Conversations come from Gmail, calendar and the
+// note-takers, where they are complete.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { hubspotEngagementToActivity } from '../dist/integrations/crm/index.js';
+import { hubspotEngagementToActivity, HUBSPOT_ENGAGEMENT_PROPS, HUBSPOT_CONTENT_PROPS } from '../dist/integrations/crm/index.js';
 
 const T = '2026-08-12T14:00:00.000Z';
 
-test('calls: direction and status decide the type; AI summary beats rep notes for summary', () => {
+// Every content field HubSpot has on these objects. If one ever appears in a request, the rule broke.
+const CONTENT = [
+  'hs_call_title', 'hs_call_body', 'hs_call_summary', 'hs_ai_summary', 'hs_call_recording_url', 'hs_call_video_recording_url',
+  'hs_call_has_transcript', 'hs_call_transcription_id',
+  'hs_email_subject', 'hs_email_text', 'hs_email_html', 'hs_body_preview',
+  'hs_meeting_title', 'hs_meeting_body', 'hs_internal_meeting_notes', 'hs_meeting_summary', 'hs_meeting_recording_url',
+  'hs_has_meeting_transcript', 'hs_meeting_transcription_id', 'hs_has_call_with_transcript',
+  'hs_note_body',
+];
+
+test('no content property is ever requested from HubSpot', () => {
+  for (const [object, props] of Object.entries(HUBSPOT_ENGAGEMENT_PROPS)) {
+    for (const p of props) {
+      assert.ok(!CONTENT.includes(p), `${object} requests ${p}, which is content`);
+      assert.ok(!HUBSPOT_CONTENT_PROPS.has(p), `${object} requests ${p}, which is content`);
+    }
+    assert.ok(props.includes('hs_timestamp'), `${object} needs its date`);
+    assert.ok(props.includes('hubspot_owner_id'), `${object} needs its owner`);
+  }
+  for (const p of CONTENT) assert.ok(HUBSPOT_CONTENT_PROPS.has(p), `${p} should be listed as content`);
+});
+
+// Even if a portal or a proxy sends content anyway, the mapping drops it.
+const loaded = {
+  hs_call_title: 'Pricing call', hs_call_body: '<p>They said budget is frozen</p>', hs_ai_summary: 'AI summary',
+  hs_email_subject: 'Re: contract', hs_email_text: 'Here is the redline', hs_email_html: '<p>Here</p>',
+  hs_meeting_title: 'Harborline <> Root', hs_meeting_body: 'Agenda', hs_internal_meeting_notes: 'secret',
+  hs_note_body: 'Champion is leaving', hs_call_recording_url: 'https://rec.example/1', hs_call_transcription_id: 't1',
+};
+const noContent = (m) => {
+  const blob = JSON.stringify(m);
+  for (const v of ['budget', 'redline', 'Agenda', 'secret', 'Champion', 'Pricing call', 'contract', 'rec.example', 'AI summary', 'Harborline']) {
+    assert.ok(!blob.includes(v), `content leaked: ${v}`);
+  }
+  assert.equal(m.summary, null);
+  assert.equal(m.text, null);
+  assert.equal(m.docType, null);
+};
+
+test('calls: direction and status decide the type; duration and disposition kept; no content', () => {
   const m = hubspotEngagementToActivity('calls', { id: '1', properties: {
-    hs_timestamp: T, hs_call_title: 'Discovery call', hs_call_direction: 'OUTBOUND', hs_call_status: 'COMPLETED',
-    hs_call_body: '<p>Budget frozen until Q1.</p>', hs_ai_summary: 'Prospect raised budget timing; wants a pilot.',
-    hs_call_duration: '900000', hs_call_recording_url: 'https://r/1', hs_call_has_transcript: 'true', hs_call_transcription_id: '77',
-    hubspot_owner_id: '5',
+    ...loaded, hs_timestamp: T, hs_call_direction: 'OUTBOUND', hs_call_status: 'COMPLETED',
+    hs_call_duration: '120000', hs_call_disposition: 'f240bbac', hubspot_owner_id: '9',
   } });
   assert.equal(m.type, 'call_made');
   assert.equal(m.occurredAt, T);
-  assert.equal(m.description, 'Discovery call');
-  assert.equal(m.summary, 'Prospect raised budget timing; wants a pilot.');
-  assert.match(m.text, /Summary\nProspect raised/);
-  assert.match(m.text, /Notes\nBudget frozen/);
-  assert.equal(m.docType, 'meeting_notes');
-  assert.equal(m.ownerExternalId, '5');
-  assert.equal(m.meta.duration_ms, 900000);
-  assert.equal(m.meta.has_transcript, true);
-  assert.equal(m.meta.transcription_id, '77');
+  assert.equal(m.description, 'Call');
+  assert.equal(m.meta.duration_ms, 120000);
+  assert.equal(m.meta.direction, 'OUTBOUND');
+  assert.equal(m.ownerExternalId, '9');
+  noContent(m);
 });
 
 test('calls: inbound and not-completed', () => {
-  assert.equal(hubspotEngagementToActivity('calls', { id: '1', properties: { hs_timestamp: T, hs_call_direction: 'INBOUND', hs_call_status: 'COMPLETED' } }).type, 'call_received');
-  assert.equal(hubspotEngagementToActivity('calls', { id: '1', properties: { hs_timestamp: T, hs_call_direction: 'OUTBOUND', hs_call_status: 'NO_ANSWER' } }).type, 'call_missed');
-  const bare = hubspotEngagementToActivity('calls', { id: '1', properties: { hs_timestamp: T } });
-  assert.equal(bare.type, 'call_made');
-  assert.equal(bare.text, null);
-  assert.equal(bare.docType, null);
+  assert.equal(hubspotEngagementToActivity('calls', { id: '2', properties: { hs_timestamp: T, hs_call_direction: 'INBOUND', hs_call_status: 'COMPLETED' } }).type, 'call_received');
+  const missed = hubspotEngagementToActivity('calls', { id: '3', properties: { hs_timestamp: T, hs_call_status: 'NO_ANSWER' } });
+  assert.equal(missed.type, 'call_missed');
+  assert.equal(missed.description, 'Missed call');
 });
 
-test('emails: direction maps to sent/received; body rides on meta, never a document', () => {
-  const inb = hubspotEngagementToActivity('emails', { id: '2', properties: {
-    hs_timestamp: T, hs_email_subject: 'Re: pricing', hs_email_direction: 'INCOMING_EMAIL', hs_email_text: 'Can you send the SOC 2 report?',
+test('emails: direction maps to sent/received; participants and thread kept for matching; no content', () => {
+  const m = hubspotEngagementToActivity('emails', { id: '4', properties: {
+    ...loaded, hs_timestamp: T, hs_email_direction: 'INCOMING_EMAIL', hs_email_status: 'SENT',
+    hs_email_thread_id: 'th1', hs_email_from_email: 'ana@harborline.example', hs_email_to_email: 'me@root.example',
   } });
-  assert.equal(inb.type, 'email_received');
-  assert.equal(inb.description, 'Re: pricing');
-  assert.equal(inb.summary, 'Can you send the SOC 2 report?');
-  assert.equal(inb.docType, null);
-  assert.equal(inb.meta.body, 'Can you send the SOC 2 report?');
-  assert.equal(hubspotEngagementToActivity('emails', { id: '3', properties: { hs_timestamp: T, hs_email_direction: 'EMAIL' } }).type, 'email_sent');
-  assert.equal(hubspotEngagementToActivity('emails', { id: '3', properties: { hs_timestamp: T, hs_email_direction: 'FORWARDED_EMAIL' } }).type, 'email_sent');
+  assert.equal(m.type, 'email_received');
+  assert.equal(m.description, 'Email received');
+  assert.equal(m.meta.thread_id, 'th1');
+  assert.equal(m.meta.from, 'ana@harborline.example');
+  noContent(m);
+  assert.equal(hubspotEngagementToActivity('emails', { id: '5', properties: { hs_timestamp: T, hs_email_direction: 'EMAIL' } }).type, 'email_sent');
 });
 
-test('meetings: outcome decides the type; start time wins over hs_timestamp', () => {
-  const held = hubspotEngagementToActivity('meetings', { id: '4', properties: {
-    hs_timestamp: '2026-08-01T00:00:00.000Z', hs_meeting_start_time: T, hs_meeting_title: 'Demo', hs_meeting_outcome: 'COMPLETED',
-    hs_meeting_body: 'Demo of core workflow', hs_ai_summary: 'Strong interest; CFO to join next call.', hs_internal_meeting_notes: 'Champion is Solveig.',
-    hs_has_meeting_transcript: true, hs_meeting_transcription_id: 91,
+test('meetings: outcome decides the type; start time wins over hs_timestamp; no content', () => {
+  const start = '2026-08-12T15:00:00.000Z';
+  const m = hubspotEngagementToActivity('meetings', { id: '6', properties: {
+    ...loaded, hs_timestamp: T, hs_meeting_start_time: start, hs_meeting_end_time: '2026-08-12T15:30:00.000Z', hs_meeting_outcome: 'COMPLETED',
   } });
-  assert.equal(held.type, 'meeting_held');
-  assert.equal(held.occurredAt, T);
-  assert.match(held.text, /Summary\nStrong interest/);
-  assert.match(held.text, /Internal notes\nChampion is Solveig/);
-  assert.equal(held.meta.has_transcript, true);
-  assert.equal(held.meta.transcription_id, 91);
-  assert.equal(hubspotEngagementToActivity('meetings', { id: '5', properties: { hs_timestamp: T, hs_meeting_outcome: 'CANCELED' } }).type, 'meeting_cancelled');
-  assert.equal(hubspotEngagementToActivity('meetings', { id: '5', properties: { hs_timestamp: T, hs_meeting_outcome: 'NO_SHOW' } }).type, 'meeting_no_show');
-  assert.equal(hubspotEngagementToActivity('meetings', { id: '5', properties: { hs_timestamp: T, hs_meeting_outcome: 'SCHEDULED' } }).type, 'meeting_scheduled');
+  assert.equal(m.type, 'meeting_held');
+  assert.equal(m.occurredAt, start);
+  assert.equal(m.description, 'Meeting');
+  assert.equal(m.meta.end_time, '2026-08-12T15:30:00.000Z');
+  noContent(m);
+  assert.equal(hubspotEngagementToActivity('meetings', { id: '7', properties: { hs_timestamp: T, hs_meeting_outcome: 'CANCELED' } }).type, 'meeting_cancelled');
+  assert.equal(hubspotEngagementToActivity('meetings', { id: '8', properties: { hs_timestamp: T, hs_meeting_outcome: 'NO_SHOW' } }).type, 'meeting_no_show');
 });
 
 test('meetings: a past meeting with no outcome counts as held; a future one as scheduled', () => {
-  const future = new Date(Date.now() + 7 * 864e5).toISOString();
-  assert.equal(hubspotEngagementToActivity('meetings', { id: '6', properties: { hs_meeting_start_time: T } }).type, 'meeting_held');
-  assert.equal(hubspotEngagementToActivity('meetings', { id: '6', properties: { hs_meeting_start_time: future } }).type, 'meeting_scheduled');
+  assert.equal(hubspotEngagementToActivity('meetings', { id: '9', properties: { hs_timestamp: '2020-01-01T00:00:00Z' } }).type, 'meeting_held');
+  assert.equal(hubspotEngagementToActivity('meetings', { id: '10', properties: { hs_timestamp: '2099-01-01T00:00:00Z' } }).type, 'meeting_scheduled');
 });
 
-test('notes: HTML is stripped; an empty note is dropped', () => {
-  const n = hubspotEngagementToActivity('notes', { id: '7', properties: { hs_timestamp: T, hs_note_body: '<div>Sent the deck.<br>Follow up Friday.</div>' } });
-  assert.equal(n.type, 'note_added');
-  assert.equal(n.text, 'Sent the deck.\nFollow up Friday.');
-  assert.equal(n.docType, 'note');
-  assert.equal(hubspotEngagementToActivity('notes', { id: '8', properties: { hs_timestamp: T, hs_note_body: '<p></p>' } }), null);
+test('notes: the fact that a note was logged, and when; never the note', () => {
+  const m = hubspotEngagementToActivity('notes', { id: '11', properties: { ...loaded, hs_timestamp: T, hubspot_owner_id: '9' } });
+  assert.equal(m.type, 'note_added');
+  assert.equal(m.description, 'Note');
+  noContent(m);
 });
 
 test('no timestamp → null', () => {
-  assert.equal(hubspotEngagementToActivity('calls', { id: '9', properties: { hs_call_title: 'x' } }), null);
+  assert.equal(hubspotEngagementToActivity('calls', { id: '12', properties: { hs_call_status: 'COMPLETED' } }), null);
 });
 
-// An HTML-only inbound email (GET-396).
-//
-// HubSpot leaves hs_email_text EMPTY when the message arrived as HTML, which is what a real
-// person's mail client sends. The importer asked for text alone, so on Harborline about a third of
-// received emails — and rising — were stored with no body at all, while our
-// own sent mail was nearly all intact because it goes out through HubSpot and does populate text.
-//
-// That asymmetry is the whole bug, and it lands exactly where it hurts most: the two-sided guard
-// means a claim about the customer may only quote the CUSTOMER's messages.
-test('emails: an HTML-only message still has a body', () => {
-  const m = hubspotEngagementToActivity('emails', { id: '9', properties: {
-    hs_timestamp: T, hs_email_subject: 'Re: reporting tool', hs_email_direction: 'INCOMING_EMAIL',
-    hs_email_text: '',                       // HubSpot's text field, empty — the failure
-    hs_email_html: '<div dir="ltr">We&#39;re on Motorlane CRM.<br>Can it pull status?</div>',
-  } });
-  assert.equal(m.type, 'email_received');
-  assert.equal(m.meta.body, "We're on Motorlane CRM.\nCan it pull status?",
-    'the HTML body is the fallback, parsed to text, with entities decoded and <br> as a break');
+// A query-recording stand-in for the one read mailboxTwin makes.
+function fakeObservations(rows, { error = null } = {}) {
+  const calls = [];
+  const q = {
+    select() { return q; },
+    eq(c, v) { calls.push(['eq', c, v]); return q; },
+    in(c, v) { calls.push(['in', c, v]); return q; },
+    gte(c, v) { calls.push(['gte', c, v]); return q; },
+    lte(c, v) { calls.push(['lte', c, v]); return q; },
+    limit() { return Promise.resolve({ data: rows, error }); },
+  };
+  return { calls, client: { from: () => q } };
+}
+
+test('a CRM-logged email with a mailbox copy on the same person is the same message', async () => {
+  const { mailboxTwin, MAILBOX_SOURCES } = await import('../dist/integrations/crm/index.js');
+  const f = fakeObservations([{ id: 'obs-gmail-1' }]);
+  assert.equal(await mailboxTwin(f.client, 'ws', 'person-1', 'email_received', T), 'obs-gmail-1');
+  assert.deepEqual(f.calls.find(c => c[1] === 'property'), ['eq', 'property', 'interaction.email_received']);
+  assert.deepEqual(f.calls.find(c => c[1] === 'source')[2], [...MAILBOX_SOURCES]);
+  const gte = Date.parse(f.calls.find(c => c[0] === 'gte')[2]);
+  const lte = Date.parse(f.calls.find(c => c[0] === 'lte')[2]);
+  assert.equal(lte - gte, 10 * 60 * 1000, 'five minutes either side');
 });
 
-test('emails: the stylesheet is not the body', () => {
-  // The local stripHtml deletes tags but keeps what is BETWEEN them, so a <style> block becomes
-  // CSS filed as what the customer said. messageBodyText drops the element (GET-249).
-  const m = hubspotEngagementToActivity('emails', { id: '10', properties: {
-    hs_timestamp: T, hs_email_direction: 'INCOMING_EMAIL',
-    hs_email_html: '<head><style>.x{color:#fff;font-size:11px}</style></head><body><p>Approved.</p></body>',
-  } });
-  assert.equal(m.meta.body, 'Approved.');
-  assert.doesNotMatch(m.meta.body, /font-size|color:/);
-});
-
-test('emails: text wins when HubSpot has both', () => {
-  // Not merely a preference: HubSpot's own text extraction is better than ours, and using it
-  // keeps every already-imported row byte-identical so the re-sync touches only empty ones.
-  const m = hubspotEngagementToActivity('emails', { id: '11', properties: {
-    hs_timestamp: T, hs_email_direction: 'INCOMING_EMAIL',
-    hs_email_text: 'Plain wins.', hs_email_html: '<p>HTML loses.</p>',
-  } });
-  assert.equal(m.meta.body, 'Plain wins.');
-});
-
-test('emails: quoted history is still dropped, in HTML as well as text', () => {
-  // GET-277: HubSpot puts the whole thread in the body and every reply is its own row, so keeping
-  // the quote files the same conversation again on each message.
-  const m = hubspotEngagementToActivity('emails', { id: '12', properties: {
-    hs_timestamp: T, hs_email_direction: 'INCOMING_EMAIL',
-    hs_email_html: '<div>Yes, Friday works.</div><blockquote>On Tue, Piers wrote: are you free?</blockquote>',
-  } });
-  assert.equal(m.meta.body, 'Yes, Friday works.');
-});
-
-test('emails: a message with neither field stores null, not "undefined"', () => {
-  const m = hubspotEngagementToActivity('emails', { id: '13', properties: {
-    hs_timestamp: T, hs_email_direction: 'INCOMING_EMAIL', hs_email_subject: 'Read receipt',
-  } });
-  assert.equal(m.meta.body, null);
-  assert.equal(m.summary, null);
-});
-
-test('the importer actually requests the html field', () => {
-  // The mapping above is correct and was ALSO correct before this change for any row that
-  // happened to carry html — it never did, because the fetch did not ask for it. The property
-  // list is the fix; the mapping is what makes the fix usable.
-  const src = readFileSync(new URL('../src/integrations/crm/index.ts', import.meta.url), 'utf8');
-  const emails = src.slice(src.indexOf('emails: ['), src.indexOf(']', src.indexOf('emails: [')));
-  assert.match(emails, /'hs_email_html'/, 'hs_email_html must be in ENGAGEMENT_PROPERTIES.emails');
+test('no mailbox copy, a failed read, or not an email: no twin, so the CRM row is filed', async () => {
+  const { mailboxTwin } = await import('../dist/integrations/crm/index.js');
+  assert.equal(await mailboxTwin(fakeObservations([]).client, 'ws', 'p', 'email_sent', T), null);
+  assert.equal(await mailboxTwin(fakeObservations(null, { error: { message: 'x' } }).client, 'ws', 'p', 'email_sent', T), null);
+  assert.equal(await mailboxTwin(fakeObservations([{ id: 'x' }]).client, 'ws', 'p', 'call_made', T), null);
 });

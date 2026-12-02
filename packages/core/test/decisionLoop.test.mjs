@@ -4,7 +4,7 @@
 // and a real rewrite counted as a clean acceptance (inflating how good our advice looks).
 // Plus the draft-vs-send split, which is what keeps an unsent draft out of the "we acted" column.
 //
-// Run: pnpm --filter @nous/core build && node --test packages/core/test/decisionLoop.test.mjs
+// Run: pnpm --filter @useroothq/core build && node --test packages/core/test/decisionLoop.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { editMetrics, hashBody, confirmByAction, proposeDecision, summarizeDecisions, mirrorDraftAsDecision, recordVerdict } from '../dist/db/decisions.mjs';
@@ -307,12 +307,12 @@ test('a draft is mirrored with its body and the rationale the agent already gave
     id: 'act-1', entity_id: 'e-1', recipient: 'Jory Pellew', recipient_email: 'jory@quillfield.example',
     subject: 'Loose ends from our call', body: 'Hey Jory, been a minute.',
     rationale: 'closes the security question and the partner-program call',
-  }, { actionType: 'email_send', surface: 'app', agent: 'nous-chat' });
+  }, { actionType: 'email_send', surface: 'app', agent: 'root-chat' });
 
   const row = db.writes[0];
   assert.equal(row.decision_id, 'app:act-1');
   assert.equal(row.recipient, 'jory@quillfield.example');
-  assert.equal(row.agent, 'nous-chat');
+  assert.equal(row.agent, 'root-chat');
   assert.equal(row.rationale, 'closes the security question and the partner-program call');
   // Without the hash the edit label cannot be checked at all, which is the GET-68 failure.
   assert.ok(row.proposal_hash, 'the drafted body must be hashed so the edit can be checked');

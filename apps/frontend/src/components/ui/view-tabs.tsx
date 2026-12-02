@@ -2,11 +2,12 @@ import * as React from "react";
 import { Columns3, List } from "lucide-react";
 
 import { cn } from "@/lib/utils";
+import { useT } from "@/i18n";
 
 /**
  * Tabs, chips and toggles of the interface refresh (GET-594). Three shapes, one look:
- *  - ViewTabs: a page's views ("Open deals 19", "Active this week 12") — soft fill on the
- *    active one, the count in grey, an optional colour square.
+ *  - ViewTabs: a page's views ("Open deals 19", "Active this week 12") — a segmented group
+ *    (GET-1644): the active view a raised white tab, the count in grey, an optional colour square.
  *  - FilterChips: round chips for a filter inside a view (stages, Customers buckets).
  *  - SegmentedControl: two to four mutually exclusive options (Open / Done, Board / List).
  */
@@ -33,7 +34,7 @@ const count = (n?: number) =>
 
 export function ViewTabs<V extends string>({ options, value, onChange, className, ...aria }: ChoiceProps<V>) {
   return (
-    <div role="tablist" aria-label={aria["aria-label"]} className={cn("flex flex-wrap gap-0.5", className)}>
+    <div role="tablist" aria-label={aria["aria-label"]} className={cn("inline-flex flex-wrap gap-0.5 rounded-lg border border-border bg-muted/70 p-0.5", className)}>
       {options.map((o) => {
         const on = o.value === value;
         return (
@@ -44,10 +45,10 @@ export function ViewTabs<V extends string>({ options, value, onChange, className
             aria-selected={on}
             onClick={() => onChange(o.value)}
             className={cn(
-              "inline-flex h-7 items-center gap-[7px] whitespace-nowrap rounded-[7px] px-2.5 text-[12.5px] font-medium transition-colors duration-fast",
+              "inline-flex h-6 items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-[12.5px] font-medium transition-colors duration-fast",
               on
-                ? "bg-muted text-foreground shadow-[inset_0_0_0_1px_hsl(var(--border))]"
-                : "text-ink-2 hover:bg-hover hover:text-foreground",
+                ? "bg-card text-foreground shadow-[0_1px_2px_rgba(16,24,40,0.08),0_0_0_1px_hsl(var(--border))]"
+                : "text-ink-2 hover:text-foreground",
             )}
           >
             {o.swatch && <span className={cn("size-2 rounded-[2.5px]", o.swatch)} />}
@@ -121,15 +122,16 @@ export type Layout = "board" | "list";
 
 /** Board / List, the same everywhere it appears (Pipeline, Tasks). */
 export function ViewToggle({ value, onChange, className }: { value: Layout; onChange: (v: Layout) => void; className?: string }) {
+  const t = useT();
   return (
     <SegmentedControl<Layout>
-      aria-label="Layout"
+      aria-label={t("logs.components.layout")}
       className={className}
       value={value}
       onChange={onChange}
       options={[
-        { value: "board", label: "Board", icon: <Columns3 /> },
-        { value: "list", label: "List", icon: <List /> },
+        { value: "board", label: t("logs.components.board"), icon: <Columns3 /> },
+        { value: "list", label: t("logs.components.list"), icon: <List /> },
       ]}
     />
   );

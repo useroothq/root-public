@@ -96,7 +96,7 @@ test('task properties: subject, the quote and the meeting in the body, due 9:00 
   const p = hubspotTaskProperties({ task: APPROVED.tasks[0], meeting: card().meetings[0], ownerId: '42', timeZone: 'America/New_York', now: new Date('2026-10-02T16:00:00Z') });
   assert.equal(p.hs_task_subject, 'Send the pilot quote');
   assert.match(p.hs_task_body, /Can we see a quote by Friday\?/);
-  assert.match(p.hs_task_body, /From: Pricing call, Oct 1, 2026 via Nous/);
+  assert.match(p.hs_task_body, /From: Pricing call, Oct 1, 2026 via Root/);
   assert.equal(p.hs_timestamp, '2026-10-09T13:00:00.000Z', '9:00 in New York (EDT) is 13:00 UTC');
   assert.equal(p.hs_task_status, 'NOT_STARTED');
   assert.equal(p.hs_task_type, 'TODO');
@@ -117,7 +117,7 @@ test('the note: one short list of the approved updates, escaped, and who approve
   const p = hubspotNoteProperties({ updates: approvedUpdates(card().content, ['u1', 'u2']), meeting: card().meetings[0], approverName: 'Tamsin Rowe', timeZone: 'UTC', now: new Date('2026-10-02T16:00:00Z') });
   assert.match(p.hs_note_body, /<li>Next step: Pilot quote by Friday<\/li><li>Note: Security review &lt;first&gt;<\/li>/);
   assert.doesNotMatch(p.hs_note_body, /not approved/);
-  assert.match(p.hs_note_body, /Approved by Tamsin Rowe via Nous/);
+  assert.match(p.hs_note_body, /Approved by Tamsin Rowe via Root/);
   assert.equal(p.hs_timestamp, '2026-10-02T16:00:00.000Z');
 });
 
@@ -287,7 +287,7 @@ const fakeSupabase = (tables) => {
   };
 };
 
-test('a tick closes the HubSpot task Nous created; a reopen reopens it; only the status is sent', async () => {
+test('a tick closes the HubSpot task Root created; a reopen reopens it; only the status is sent', async () => {
   const sb = fakeSupabase({ follow_up_settings: { crm_writeback: true } });
   const done = await syncTaskStatusToHubspot({ supabase: sb, workspaceId: 'ws1', hubspotTaskId: '123', done: true, token: 'pat-test' });
   assert.equal(done.ok, true);
@@ -317,7 +317,7 @@ test('a refused task update is logged, never thrown', async () => {
   assert.equal(sb.inserted[0].row.event_type, 'writeback_not_allowed');
 });
 
-test('the HubSpot id of a Nous task: on its value, else only a follow-up task is looked up', async () => {
+test('the HubSpot id of a Root task: on its value, else only a follow-up task is looked up', async () => {
   const sb = fakeSupabase({ observations: [{ value: { hubspot_task_id: '777' } }] });
   assert.equal(await hubspotTaskIdOf(sb, 'ws1', 'e1', 'action_item.x', { hubspot_task_id: 55 }), '55');
   assert.equal(await hubspotTaskIdOf(sb, 'ws1', 'e1', 'action_item.call_1_t1', {}), null, 'not a follow-up task: no read');
@@ -338,7 +338,7 @@ test('the note sits on the call\'s own date, not the day it was added', () => {
   });
   assert.equal(props.hs_timestamp, '2026-07-01T15:00:00.000Z');
   assert.match(props.hs_note_body, /Call summary: Pricing call, Jul 1, 2026/);
-  assert.match(props.hs_note_body, /Added by Rhea via Nous/);
+  assert.match(props.hs_note_body, /Added by Rhea via Root/);
 });
 
 test('one note lands on the company, the deal and the people, and nowhere else', async () => {

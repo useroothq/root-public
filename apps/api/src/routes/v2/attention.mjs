@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { getSupabaseClient, getAttention, readContextFromReq } from '@nous/core';
+import { getSupabaseClient, getAttention, readContextFromReq } from '@useroothq/core';
 
 export const attentionV2Router = Router();
 

@@ -28,7 +28,7 @@ interface AuthContextType {
   onboardingCompleted: boolean;
   refreshUserData: () => void;
   // Why /me gave no user, when the API said so: 'signups_disabled' on a closed
-  // self-host instance (the login exists, the Nous account does not yet; a join or
+  // self-host instance (the login exists, the Root account does not yet; a join or
   // invite token can still admit it). Supabase provider only; unset elsewhere.
   meError?: string | null;
 }

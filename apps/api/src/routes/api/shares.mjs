@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { getSupabaseClient } from '@nous/core';
+import { getSupabaseClient } from '@useroothq/core';
 
 // Sharing an account/person with a teammate (entity_shares). The record shows up on the
 // recipient's "Shared with me" page. Supabase-JWT (frontend) auth.

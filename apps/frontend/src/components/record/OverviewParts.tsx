@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { ArrowRight, FileText, Mail, MessageSquare, Video, Zap } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { ListMeta, ListText, ListTile, listRowClass } from "@/components/ui/list";
+import { useT } from "@/i18n";
 
 // The search palette's card (GET-658): hairline border, 16px radius, no shadow. The same look as
 // ui/list's ListCard, so a record's cards and Home's read as one product.
@@ -46,16 +47,17 @@ export function TileStrip({ children, cols = 3, className }: { children: ReactNo
 }
 
 /** A card's heading row, the palette's ListHeader: the title, a quiet count, "View all" on the right. */
-export function CardHead({ title, count, right, onAll, allLabel = "View all", className }: {
+export function CardHead({ title, count, right, onAll, allLabel, className }: {
   title: ReactNode; count?: number; right?: ReactNode; onAll?: () => void; allLabel?: string; className?: string;
 }) {
+  const t = useT();
   return (
     <div className={cn("flex min-h-8 min-w-0 items-center gap-2 px-2", className)}>
       <H3 className="truncate">{title}</H3>
       {count != null && <span className="text-[12px] tabular-nums text-muted-foreground/60">{count}</span>}
       <span className="flex-1" />
       {right}
-      {onAll && <button type="button" onClick={onAll} className="flex-shrink-0 rounded-md px-1.5 py-0.5 text-[12px] text-muted-foreground/70 transition-colors duration-fast hover:bg-hover hover:text-foreground">{allLabel}</button>}
+      {onAll && <button type="button" onClick={onAll} className="flex-shrink-0 rounded-md px-1.5 py-0.5 text-[12px] text-muted-foreground/70 transition-colors duration-fast hover:bg-hover hover:text-foreground">{allLabel ?? t("recordPage.overview.viewAll")}</button>}
     </div>
   );
 }

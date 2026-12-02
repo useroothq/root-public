@@ -13,8 +13,10 @@
 // Provider handlers normalize their payload into the `meeting` shape and call
 // resolveMeetingContacts(); all the matching/learning lives here, once.
 
-import { saveNote, upsertIdentifier, getInternalEntityIds, getInternalIdentities, recordObservation } from '@nous/core';
-import { resolveContact } from './resolveContact.mjs';
+import { saveNote, upsertIdentifier, getInternalEntityIds, getInternalIdentities, recordObservation } from '@useroothq/core';
+import { resolveContact, createNamedPerson } from './resolveContact.mjs';
+import { firstNamesAgree } from './identityMatch.mjs';
+import { calendarGuestsAt } from './calendarGuests.mjs';
 
 const CO_ATTENDANCE_WINDOW_MS = 2 * 60 * 60 * 1000; // ±2h around the meeting start
 
@@ -109,8 +111,16 @@ async function resolveBySpeakerName(supabase, workspaceId, speakerNames, hostEma
         .eq('workspace_id', workspaceId)
         .ilike('first_name', first).ilike('last_name', last)
         .limit(2);
-      if (!data || data.length !== 1) continue;          // unique full-name match only
-      const c = data[0];
+      let matches = data ?? [];
+      // "Tamsin Pellow" is the "Tam Pellow" a mailbox signed as: same surname, one first name.
+      if (!matches.length) {
+        const { data: sameLast } = await supabase.from('contacts')
+          .select('id, company_id, email, first_name, last_name, channels')
+          .eq('workspace_id', workspaceId).ilike('last_name', last).limit(5);
+        matches = (sameLast ?? []).filter(c => firstNamesAgree(c.first_name, first));
+      }
+      if (matches.length !== 1) continue;                // unique full-name match only
+      const c = matches[0];
       if (host && c.email && c.email.toLowerCase().trim() === host) continue; // never the self/host
       out.push(c);
       continue;
@@ -192,6 +202,37 @@ export async function fillMissingName(supabase, workspaceId, contact, attendee, 
   }
 }
 
+const flatName = (s) => String(s ?? '').toLowerCase().normalize('NFKD').replace(/[^a-z0-9]/g, '');
+
+/** Whether a contact is one of our members' own records: an address of theirs, or their name with spaces ignored. */
+async function ownContactTest(supabase, workspaceId, internalEmails) {
+  const { data } = await supabase.from('workspace_members').select('users:user_id(name, email)').eq('workspace_id', workspaceId);
+  const names = new Set((data ?? []).flatMap((r) => { const u = Array.isArray(r.users) ? r.users[0] : r.users; return [u?.name, String(u?.email ?? '').split('@')[0]]; })
+    .map(flatName).filter((n) => n.length >= 4));
+  return {
+    names,
+    isOwn: (c) => internalEmails.has(String(c?.email ?? '').toLowerCase()) || names.has(flatName(`${c?.first_name ?? ''}${c?.last_name ?? ''}`)),
+  };
+}
+
+/**
+ * The name for an address that gives none (umarbajwa0100@…): the one person who spoke on the call,
+ * by full name, whose name is in that address, and who is neither us nor someone already matched.
+ * `alone`: this is the only address nobody could name, so the only such speaker is them even when
+ * their name is not in it. Anything less certain: null. Pure.
+ */
+export function speakerNameFor(email, speakerNames = [], resolved = [], own = { names: new Set() }, { alone = false } = {}) {
+  const local = String(email ?? '').split('@')[0].toLowerCase().replace(/[^a-z]/g, '');
+  const taken = new Set(resolved.map((c) => flatName(`${c.first_name ?? ''}${c.last_name ?? ''}`)));
+  const others = [...new Set(speakerNames.map((n) => String(n ?? '').replace(/\s+/g, ' ').trim()))]
+    .filter((n) => n.split(' ').length >= 2 && !/\d|@|^speaker\b/i.test(n))
+    .filter((n) => !own.names.has(flatName(n)) && !taken.has(flatName(n)));
+  const fits = local.length < 3 ? [] : others.filter((n) => n.toLowerCase().split(' ').some((w) => { const x = w.replace(/[^a-z]/g, ''); return x.length >= 3 && local.includes(x); }));
+  if (fits.length === 1) return fits[0];
+  // One address nobody could name, and one person who spoke whom nobody matched: the same person.
+  return !fits.length && alone && others.length === 1 ? others[0] : null;
+}
+
 export function nameFromEmail(email) {
   const local = String(email || '').split('@')[0]?.toLowerCase().trim();
   if (!local || local.length < 2) return null;
@@ -204,7 +245,8 @@ export function nameFromEmail(email) {
 }
 
 export async function resolveMeetingContacts(supabase, workspaceId, meeting) {
-  const { startTime, title, attendees = [], organizerEmail = null, source = 'meeting', speakerNames = [], createMissing = false } = meeting;
+  const { startTime, title, organizerEmail = null, source = 'meeting', speakerNames = [], namedPeople = [], createMissing = false, calendar = createMissing } = meeting;
+  let attendees = meeting.attendees ?? [];
   const hostEmail = organizerEmail ? organizerEmail.toLowerCase().trim() : null;
 
   // Team/self entities (is_internal=true) and their emails. A meeting attaches to
@@ -217,6 +259,25 @@ export async function resolveMeetingContacts(supabase, workspaceId, meeting) {
   const internalIdentities = await getInternalIdentities(supabase, workspaceId).catch(() => []);
   const internalEmails = new Set(internalIdentities.filter(i => i.kind === 'email').map(i => i.value));
   const hostIsInternal = hostEmail ? internalEmails.has(hostEmail) : false;
+
+  // (0) The calendar invite for this meeting (GET-1174): when the notes give someone without a name,
+  // or nobody outside at all, the invite at the same time names them and gives their address.
+  const outside = attendees.filter(a => a?.email && !internalEmails.has(String(a.email).toLowerCase()));
+  if (calendar && (!outside.length || outside.some(a => !String(a.name ?? '').trim()))) {
+    const guests = await calendarGuestsAt(supabase, workspaceId, {
+      startIso: startTime, title, speakerNames, ownEmails: internalEmails,
+      attendeeEmails: attendees.map(a => a?.email).filter(Boolean),
+    });
+    if (guests.length) {
+      const byEmail = new Map(attendees.map(a => [String(a?.email ?? '').toLowerCase(), a]));
+      attendees = attendees.map(a => {
+        const g = guests.find(x => x.email === String(a?.email ?? '').toLowerCase());
+        return g?.name && !String(a.name ?? '').trim() ? { ...a, name: g.name } : a;
+      });
+      for (const g of guests) if (!byEmail.has(g.email) && !internalEmails.has(g.email)) attendees.push({ email: g.email, name: g.name, fromCalendar: true });
+      console.log(`[MEETING_RESOLVE] calendar invite gave ${guests.length} guest(s) for "${title}"`);
+    }
+  }
 
   const resolved = new Map();   // contactId -> contact
   const unresolved = [];        // non-host attendee emails that matched no contact
@@ -265,7 +326,10 @@ export async function resolveMeetingContacts(supabase, workspaceId, meeting) {
   const speakerMatches = speakerNames.length
     ? await resolveBySpeakerName(supabase, workspaceId, speakerNames, hostEmail, internalIds)
     : [];
-  for (const c of speakerMatches) if (!resolved.has(c.id)) resolved.set(c.id, c);
+  // A member's own contact ("Bennet Glinder", an old address) is never someone they met: the
+  // transcript naming them is them speaking, so it does not attach the call there (GET-1174).
+  const own = await ownContactTest(supabase, workspaceId, internalEmails);
+  for (const c of speakerMatches) if (!own.isOwn(c) && !resolved.has(c.id)) resolved.set(c.id, c);
 
   // (3) Email learning. When co-attendance pins exactly ONE prospect and there is
   // exactly ONE unresolved non-host attendee email, that address is almost
@@ -308,7 +372,7 @@ export async function resolveMeetingContacts(supabase, workspaceId, meeting) {
       // without a name we would be inventing a record for the person running the call, who
       // is usually us. A named host still creates normally.
       const nm = String(u.name || '').trim()
-        || (u.email !== hostEmail ? (nameFromEmail(u.email) || '') : '');
+        || (u.email !== hostEmail ? (nameFromEmail(u.email) || speakerNameFor(u.email, speakerNames, [...resolved.values()], own, { alone: unresolved.length === 1 }) || '') : '');
       if (!nm) continue;                                   // still nothing usable — never create email-only
       const parts = nm.split(/\s+/).filter(Boolean);
       const first_name = parts[0];
@@ -323,6 +387,20 @@ export async function resolveMeetingContacts(supabase, workspaceId, meeting) {
         resolved.set(contact.id, contact);
         if (created) console.log(`[MEETING_RESOLVE] created contact "${nm}" <${u.email}> from ${source} meeting`);
       }
+    }
+  }
+
+  // (5) Someone named on purpose, with no address (GET-1087). Often all a call has: you met them,
+  // never mailed them. Only a full name a person set, never one heard in a transcript.
+  if (createMissing) {
+    const known = [...resolved.values()];
+    for (const name of namedPeople) {
+      const [first, ...rest] = name.toLowerCase().split(/\s+/);
+      const last = rest.join(' ');
+      const here = known.some(c => String(c.last_name ?? '').toLowerCase() === last && firstNamesAgree(c.first_name, first));
+      if (here) continue;
+      const person = await createNamedPerson(supabase, workspaceId, name, source);
+      if (person && !resolved.has(person.id)) resolved.set(person.id, person);
     }
   }
 
@@ -374,9 +452,9 @@ export async function resolveMeetingContacts(supabase, workspaceId, meeting) {
 //
 // Only a RECORDING counts (GET-240). The calendar scan writes meeting_held for every calendar
 // meeting, and HubSpot writes them for CRM meetings; neither carries a transcript. Counting
-// them threw away the Granola recording of "Harborline x OpenNous" because the calendar had
+// them threw away the Granola recording of "Harborline x Root" because the calendar had
 // already marked the meeting held — no timeline, no notes, no extraction, no score.
-export const NOTE_TAKER_SOURCES = new Set(['fireflies', 'fathom', 'granola', 'fellow', 'recall']);
+export const NOTE_TAKER_SOURCES = new Set(['fireflies', 'fathom', 'granola', 'wispr', 'fellow', 'recall']);
 
 export async function sameMeetingAlreadyLogged(supabase, workspaceId, { contactIds, occurredAt, externalIdPrefix, windowHours = 3 }) {
   if (!Array.isArray(contactIds) || contactIds.length === 0 || !occurredAt) return false;

@@ -14,7 +14,7 @@ test('a signup carries the user id, the workspace, and the person fields as $set
   const b = productEventBody({ distinctId: 'u-1', event: 'signed_up', set: { email: 'sorrel@harborline.example', name: 'Sorrel Pike' }, workspaceId: 'ws-1', at }, 'phc_test');
   assert.deepEqual(b, {
     api_key: 'phc_test', event: 'signed_up', distinct_id: 'u-1', timestamp: '2026-10-19T12:00:00.000Z',
-    properties: { $lib: 'opennous-api', workspace_id: 'ws-1', $set: { email: 'sorrel@harborline.example', name: 'Sorrel Pike' } },
+    properties: { $lib: 'root-api', workspace_id: 'ws-1', $set: { email: 'sorrel@harborline.example', name: 'Sorrel Pike' } },
   });
 });
 

@@ -1,7 +1,7 @@
 // The learned ICP scorer's door in the API — GET-754 slice 8.
 //
-// A workspace's accounts are scored by Nous's learned scorecard or by the workspace's own model,
-// posted to POST /v2/scores (GET-586). The learned half is Nous Cloud's: building the scorecard
+// A workspace's accounts are scored by Root's learned scorecard or by the workspace's own model,
+// posted to POST /v2/scores (GET-586). The learned half is Root Cloud's: building the scorecard
 // from the ICP (cloud/lib/scorecardSeed.mjs), learning from closed deals, the learned-model export
 // (lib/icpModel.mjs, whose code is open source since 2026-10-29), and the POST /v2/score verb
 // (cloud/lib/scoreIdentifier.mjs). Public
@@ -20,6 +20,6 @@ export function cloudOnlyIcp(res) {
   return res.status(403).json({
     error: 'cloud_only_feature',
     feature: 'icpScoring',
-    message: "Nous's learned ICP scorer is available on Nous Cloud only. Score accounts with your own model and post the results to POST /v2/scores.",
+    message: "Root's learned ICP scorer is available on Root Cloud only. Score accounts with your own model and post the results to POST /v2/scores.",
   });
 }

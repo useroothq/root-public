@@ -88,8 +88,8 @@ const FELLOW_FIELDS = [
 ];
 
 const RINGCENTRAL_FIELDS = [
-  { name: 'jwt',           label: 'JWT credential',          type: 'password', placeholder: 'Paste the JWT', description: 'RingCentral Developer Console → Credentials → Create JWT, as a Super Admin service user, restricted to the OpenNous app. It is shown once.' },
-  { name: 'client_id',     label: 'Client ID (optional)',     type: 'text',     placeholder: 'Only for your own RingCentral app', description: 'Leave empty to connect through the OpenNous app. Fill in only if your admin created a private app for us.', optional: true },
+  { name: 'jwt',           label: 'JWT credential',          type: 'password', placeholder: 'Paste the JWT', description: 'RingCentral Developer Console → Credentials → Create JWT, as a Super Admin service user, restricted to the Root app. It is shown once.' },
+  { name: 'client_id',     label: 'Client ID (optional)',     type: 'text',     placeholder: 'Only for your own RingCentral app', description: 'Leave empty to connect through the Root app. Fill in only if your admin created a private app for us.', optional: true },
   { name: 'client_secret', label: 'Client secret (optional)', type: 'password', placeholder: 'Only with your own client ID', description: "Your private app's client secret, if you entered a client ID.", optional: true },
 ];
 
@@ -134,7 +134,7 @@ export const CATALOGUE = {
     // is the exact failure mode we are trying to end. Manual until a live key settles it.
     webhook: 'manual',
     webhookUrl: null,
-    webhookNote: 'Smartlead binds webhooks to a campaign, so add this URL to each campaign you want flowing into Nous.',
+    webhookNote: 'Smartlead binds webhooks to a campaign, so add this URL to each campaign you want flowing into Root.',
   },
   emailbison: {
     display: 'EmailBison', category: 'outbound', auth: 'api_key',
@@ -197,6 +197,14 @@ export const CATALOGUE = {
     // you), so each rep connects their own — same shape as Fathom/Fireflies.
     webhookNote: 'Granola only offers webhooks on Business and Enterprise plans. On other plans we still import your notes on a schedule, just not in realtime. Granola keys are personal, so each person connects their own to bring in the meetings they attended.',
   },
+  wispr: {
+    display: 'Wispr Flow', category: 'meetings', auth: 'oauth2',
+    keyHint: 'Sign in with Wispr Flow. Each person connects their own, to bring in the meetings they recorded.',
+    // No webhooks and no API keys at Wispr: the sign-in is OAuth against its MCP, and
+    // pollers/wispr.mjs is the ingest path (GET-1136).
+    webhook: 'none',
+    logoInDb: true,
+  },
   fellow: {
     display: 'Fellow', category: 'meetings',
     // Two fields, not one: Fellow's API lives on the customer's own subdomain
@@ -222,11 +230,12 @@ export const CATALOGUE = {
     keyUrl:  process.env.RINGCENTRAL_CLIENT_ID
       ? `https://developers.ringcentral.com/console/my-credentials/create?client_id=${encodeURIComponent(process.env.RINGCENTRAL_CLIENT_ID)}`
       : 'https://developers.ringcentral.com/console/my-credentials',
-    keyHint: 'Sign in to the RingCentral Developer Console as a Super Admin (ideally a service user, so the connection survives people leaving) → Credentials → Create JWT → restrict it to the OpenNous app → paste it here. We read your company call log and, if you have RingSense, its call transcripts.',
+    keyHint: 'Sign in to the RingCentral Developer Console as a Super Admin (ideally a service user, so the connection survives people leaving) → Credentials → Create JWT → restrict it to the Root app → paste it here. We read your company call log and, if you have RingSense, its call transcripts.',
     // RingCentral has no account-level "call ended" event: the worker polls the company call log
     // every 5 minutes (pollers/ringcentral.mjs). Nothing to register.
     webhook: 'none',
     webhookNote: 'One RingCentral connection covers the whole company. Calls import every 5 minutes. Calls transcribed by RingSense are analysed and scored; other calls are logged on the contact with their duration and direction.',
+    hidden: true, hiddenWhy: 'Hidden for now on request (2026-11-17). The integration still works for anyone already connected.',
   },
 
   // ── CRM ───────────────────────────────────────────────────────────────────
@@ -234,6 +243,7 @@ export const CATALOGUE = {
     display: 'Salesforce', category: 'crm', auth: 'oauth2',   // PKCE handler mounted in index.mjs
     keyHint: 'Sign in with Salesforce.',
     webhook: 'none',
+    hidden: true, hiddenWhy: 'Hidden for now on request (2026-11-17). The integration still works for anyone already connected.',
   },
   hubspot: {
     display: 'HubSpot', category: 'crm', auth: 'api_key',
@@ -251,7 +261,7 @@ export const CATALOGUE = {
     keyUrl:  'https://app.pipedrive.com/settings/api',
     keyHint: 'Settings → Personal preferences → API → copy your personal API token.',
     webhook: 'none',
-    hidden: true, hiddenWhy: 'Removed from the catalogue on request. The gated CRMs are Salesforce, HubSpot and Attio.',
+    hidden: true, hiddenWhy: 'Removed from the catalogue on request. HubSpot is the CRM we offer.',
   },
   attio: {
     display: 'Attio', category: 'crm', auth: 'api_key',
@@ -259,6 +269,7 @@ export const CATALOGUE = {
     keyHint: 'Settings → Developers → New access token. You must be an admin.',
     // Same as Pipedrive: their API allows it, our worker has no /inbound/attio route yet.
     webhook: 'none',
+    hidden: true, hiddenWhy: 'Removed from the shared integrations on request (2026-11-17).',
   },
 
   // ── Enrichment ────────────────────────────────────────────────────────────
@@ -359,6 +370,17 @@ export const CATALOGUE = {
     keyHint: 'Sign in with Slack. Reads only your own DMs with customers. Only you see the messages; what is learned from them builds the shared account record.',
     webhook: 'none',
   },
+  // A teammate's own WhatsApp (GET-1354), linked in Unipile's hosted window (a QR code), the vendor
+  // LinkedIn already uses. Reads only 1:1 chats with people already in the workspace, matched by
+  // phone number. On every plan. The Connect path is routes/api/oauthWhatsApp.mjs.
+  whatsapp: {
+    display: 'WhatsApp', category: 'communication', auth: 'oauth2',
+    description: 'Reads your WhatsApp chats with customers. Only you see them.',
+    logoInDb: true,
+    keyHint: 'Scan a QR code with WhatsApp on your phone. Reads only your 1:1 chats with people already in Root, matched by phone number. Only you see the messages; what is learned from them builds the shared account record.',
+    webhook: 'none',
+    hidden: true, hiddenWhy: 'Hidden for now on request (2026-11-17). The integration still works for anyone already connected.',
+  },
   smtp: {
     display: 'Custom SMTP / IMAP', category: 'communication', auth: 'credentials',
     authFields: SMTP_FIELDS,
@@ -373,6 +395,7 @@ export const CATALOGUE = {
     // Writes, not reads: insight topics go to Linear as issues (GET-825). Status sync back is
     // the follow-up; until its /inbound route exists the webhook stays 'none'.
     webhook: 'none',
+    hidden: true, hiddenWhy: 'Hidden for now on request (2026-11-17). The integration still works for anyone already connected.',
   },
 
   // ── Database ──────────────────────────────────────────────────────────────
@@ -409,7 +432,7 @@ export const CATALOGUE = {
   mailchimp:        { display: 'Mailchimp',         category: 'marketing',     auth: 'api_key', webhook: 'none', hidden: true, hiddenWhy: 'Not a GTM surface.' },
   stripe:           { display: 'Stripe',            category: 'payment',       auth: 'api_key', webhook: 'none', hidden: true, hiddenWhy: 'Billing, wired separately — not a user-connectable integration.' },
   // Your own model (GET-528). Connected, an automation's agent step runs on YOUR key and bills
-  // your provider instead of spending OpenNous credits — the point for self-serve, where the
+  // your provider instead of spending Root credits — the point for self-serve, where the
   // operator already pays a model provider. Was hidden as "model keys are ours"; reversed on
   // Product decision, 2026-09-29.
   anthropic:        { display: 'Claude',            category: 'ai',            auth: 'api_key', webhook: 'none',
@@ -493,6 +516,7 @@ const SCOPE_OVERRIDES = {
   fireflies: 'personal',
   fathom: 'personal',
   granola: 'personal',
+  wispr: 'personal',
   // Fellow is the exception among note-takers: a Super Admin key reads the whole Fellow
   // workspace and its webhook can be workspace-scoped, so one connection covers the team.
   // Must agree with COMPANY_BY_NAME in sourceScope.mjs (tests/sourceScope.test.mjs checks).
@@ -508,6 +532,8 @@ const SCOPE_OVERRIDES = {
   // Slack is the company's room, not a person's. A person's own Slack DMs are theirs (GET-985).
   slack: 'workspace',
   slack_personal: 'personal',
+  // A person's own WhatsApp, like their LinkedIn (GET-1354).
+  whatsapp: 'personal',
   // Linear is the company's issue tracker: one connection, issues filed for the team (GET-825).
   linear: 'workspace',
 };
@@ -527,6 +553,7 @@ const LOGO_EXCEPTIONS = {
   emailbison: 'emailbison.png',
   heyreach: 'heyreach.png',
   fellow: 'fellow.png',
+  wispr: 'wispr.png',
   smartlead: 'smartlead.png',
   leadmagic: 'leadmagic.png',
   millionverifier: 'millionverifier.png',

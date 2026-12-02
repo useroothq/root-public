@@ -3,7 +3,7 @@
 // their company's deal and stack facts, the stack is grouped by tool, and what a newer claim
 // replaced lately is listed old → new.
 //
-// Run: pnpm --filter @nous/core build && node --test packages/core/test/dealContext.test.mjs
+// Run: pnpm --filter @useroothq/core build && node --test packages/core/test/dealContext.test.mjs
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -23,7 +23,7 @@ const fact = (category, content, date, extra = {}) => ({ category, content, date
 
 test('the current position is deal topics only: status quo, adoption and pain stay out', () => {
   const pos = dealPosition([
-    fact('buying_signal', 'Dana Reyes wants to present Nous to the other stakeholders.', daysAgo(1)),
+    fact('buying_signal', 'Dana Reyes wants to present Root to the other stakeholders.', daysAgo(1)),
     fact('buying_signal', 'Dana Reyes asked for the DPA.', daysAgo(10)),
     fact('status_quo', 'Acme routes leads by hand.', daysAgo(1)),
     fact('adoption', 'Acme reps open the app daily.', daysAgo(1)),
@@ -33,7 +33,7 @@ test('the current position is deal topics only: status quo, adoption and pain st
   ], NOW);
   assert.deepEqual(pos.map(f => f.category).sort(), ['buying_signal', 'timeline']);
   assert.equal(pos.find(f => f.category === 'buying_signal').content,
-    'Dana Reyes wants to present Nous to the other stakeholders.');
+    'Dana Reyes wants to present Root to the other stakeholders.');
   assert.ok(DEAL_POSITION_CATEGORIES.includes('blocker') && DEAL_POSITION_CATEGORIES.includes('requirement'));
 });
 
@@ -123,7 +123,7 @@ function tables() {
     ],
     claims: [
       // Dana's own
-      claim('d1', DANA, 'buying_signal', 'Dana Reyes wants to present Nous to the other stakeholders.', daysAgo(1), {}),
+      claim('d1', DANA, 'buying_signal', 'Dana Reyes wants to present Root to the other stakeholders.', daysAgo(1), {}),
       claim('d2', DANA, 'status_quo', 'Dana Reyes routes leads by hand today.', daysAgo(1)),
       claim('d3', DANA, 'preference', 'Dana Reyes prefers short calls.', daysAgo(3)),
       claim('d0', DANA, 'timeline', 'Dana Reyes needs another couple of months.', daysAgo(9), { superseded_by: 'd1' }, daysAgo(1)),
@@ -219,7 +219,7 @@ test('get_account on a person: deal position across the account, tech stack, rec
   const pos = rec.current_position.map(f => f.content);
   assert.ok(pos.includes('Security review is pending.') && pos.includes('Legal has not signed the DPA.'));
   assert.ok(pos.includes('Acme needs SSO.'));
-  assert.ok(pos.includes('Dana Reyes wants to present Nous to the other stakeholders.'));
+  assert.ok(pos.includes('Dana Reyes wants to present Root to the other stakeholders.'));
   assert.ok(!pos.includes('Budget freeze.'));
   assert.ok(!rec.current_position.some(f => f.category === 'status_quo'));
   assert.deepEqual(rec.tech_stack.map(g => g.tool), ['HubSpot', 'RingCentral']);
@@ -244,7 +244,7 @@ test('get_context on a person carries the same position, stack and replacements'
   assert.equal(ctx.current_position.filter(f => f.category === 'blocker').length, 2);
   assert.ok(ctx.current_position.every(f => DEAL_POSITION_CATEGORIES.includes(f.category)));
   assert.deepEqual(ctx.tech_stack.map(g => g.tool), ['HubSpot', 'RingCentral']);
-  assert.equal(ctx.recently_replaced[0].new.content, 'Dana Reyes wants to present Nous to the other stakeholders.');
+  assert.equal(ctx.recently_replaced[0].new.content, 'Dana Reyes wants to present Root to the other stakeholders.');
   assert.equal(ctx.meta.facts_total, ctx.facts.length);
 });
 
@@ -252,6 +252,6 @@ test('get_context on a company includes its people\'s deal facts', async () => {
   const ctx = await assembleContext(fakeSupabase(), WS, ACME, 'account_review');
   const pos = ctx.current_position.map(f => f.content);
   assert.ok(pos.includes('Lee pushed back on the annual commitment.'));
-  assert.ok(pos.includes('Dana Reyes wants to present Nous to the other stakeholders.'));
+  assert.ok(pos.includes('Dana Reyes wants to present Root to the other stakeholders.'));
   assert.ok(![...pos, ...ctx.facts.map(f => f.content)].includes('Lee likes email.'));
 });

@@ -77,18 +77,13 @@ export function useHotkey(combo: string, handler: Handler, enabled = true) {
 export const SHORTCUTS: { group: string; items: { keys: string[]; label: string }[] }[] = [
   { group: "Anywhere", items: [
     { keys: ["⌘", "K"], label: "Search" },
-    { keys: ["⌘", "J"], label: "Ask Nous" },
-    { keys: ["C"], label: "New task" },
     { keys: ["?"], label: "Keyboard shortcuts" },
   ] },
   { group: "Go to", items: [
     { keys: ["G", "H"], label: "Home" },
-    { keys: ["G", "A"], label: "Accounts" },
-    { keys: ["G", "P"], label: "Pipeline" },
-    { keys: ["G", "C"], label: "Customers" },
-    { keys: ["G", "T"], label: "Tasks" },
-    { keys: ["G", "R"], label: "Reporting" },
-    { keys: ["G", "I"], label: "Insights" },
+    { keys: ["G", "W"], label: "Plays" },
+    { keys: ["G", "A"], label: "Companies" },
+    { keys: ["G", "M"], label: "Brain" },
   ] },
   { group: "In a list", items: [
     { keys: ["J"], label: "Next row" },
@@ -104,5 +99,5 @@ export const SHORTCUTS: { group: string; items: { keys: string[]; label: string 
 
 /** The go-to sequences and where they lead. */
 export const GO_TO: Record<string, string> = {
-  "g h": "/", "g a": "/accounts", "g p": "/pipeline", "g c": "/customers", "g t": "/tasks", "g r": "/reporting", "g i": "/insights",
+  "g h": "/", "g w": "/workflows", "g a": "/companies", "g m": "/brain",
 };

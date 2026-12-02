@@ -4,7 +4,7 @@ name: Context Graph
 #   (1) is guarded — a clean substrate module may never import closed product code, and
 #   (2) is flagged — on merge to main it (will) sync to the OSS mirror repo.
 # Auto-push activates once the mirror exists: set the repo variable CONTEXT_GRAPH_REPO
-# (e.g. NousC/context-graph) + a deploy token, and the sync step below runs. Until then it
+# (e.g. useroothq/context-graph) + a deploy token, and the sync step below runs. Until then it
 # prints a pending notice. Path set mirrors context-graph.paths.json (source of truth).
 
 on:

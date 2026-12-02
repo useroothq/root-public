@@ -20,7 +20,8 @@ import {
   loadDealCandidates, getDealObservationIds, dealStageHops, accountStage, TERMINAL_STAGES,
   getRelationshipOwners, getWorkspaceMemberProfiles, accountOwnerIds,
   readPrimaryPipelineRef, CLOSE_RECORD_PROPERTY, CLOSE_WHY_PROPERTY,
-} from '@nous/core';
+  teamReadContext,
+} from '@useroothq/core';
 import { intelTopicsFor } from './intelTopics.mjs';
 import { viewerReadContext } from './messagePrivacy.mjs';
 
@@ -303,7 +304,7 @@ export async function listAccountDeals(supabase, req, workspaceId, company) {
 
 const accountTopics = (supabase, workspaceId, acc) =>
   intelTopicsFor(supabase, workspaceId, acc.company.id, acc.notes,
-    () => listAccountNotes(supabase, workspaceId, acc.company.id, acc.contacts.map(c => c.id))).catch(() => null);
+    () => listAccountNotes(supabase, workspaceId, acc.company.id, acc.contacts.map(c => c.id), {}, teamReadContext(workspaceId))).catch(() => null);
 
 /** GET /api/companies/:id/deals/:dealId — one deal in full, or null when it isn't on this account. */
 export async function getAccountDeal(supabase, req, workspaceId, company, dealId) {

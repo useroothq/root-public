@@ -52,8 +52,8 @@ test('a successful delivery marks the outbox delivered and records one attempt r
 
   assert.equal(sent.length, 1);
   const expected = crypto.createHmac('sha256', 'whsec_test').update(sent[0].body).digest('hex');
-  assert.equal(sent[0].headers['X-Nous-Signature'], `sha256=${expected}`);
-  assert.equal(sent[0].headers['X-Nous-Event-Id'], 'evt_9');
+  assert.equal(sent[0].headers['X-Root-Signature'], `sha256=${expected}`);
+  assert.equal(sent[0].headers['X-Root-Event-Id'], 'evt_9');
 
   assert.ok(outboxUpdates(sb)[0].delivered_at, 'outbox marked delivered');
   const rows = logRows(sb);

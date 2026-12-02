@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { getSupabaseClient, recomputeClaim } from '@nous/core';
+import { getSupabaseClient, recomputeClaim } from '@useroothq/core';
 import { recordObservations } from '../../lib/recordObservations.mjs';
 
 export const observationsV2Router = Router();

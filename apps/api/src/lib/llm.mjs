@@ -1,4 +1,4 @@
-// The API's handle on the model door. The door itself lives in @nous/core
+// The API's handle on the model door. The door itself lives in @useroothq/core
 // (src/llm/modelDoor.mjs) so the API and the worker share one implementation — GET-242.
 //
 // Importing this module registers the API's instrumented Anthropic client (useleak tracks spend
@@ -7,7 +7,7 @@
 // provider's tool protocol.
 
 import Anthropic from 'useleak';
-import { registerAnthropicClient, registerUsageSink, claudeClientOptions, getSupabaseClient } from '@nous/core';
+import { registerAnthropicClient, registerUsageSink, claudeClientOptions, getSupabaseClient } from '@useroothq/core';
 
 // Claude goes through OpenRouter when OPENROUTER_API_KEY is set, else Anthropic direct (GET-885).
 const claude = claudeClientOptions();
@@ -25,4 +25,4 @@ export {
   createMessage, messageText, parseJsonArray, ModelUnavailableError,
   pipelineModel, pipelineFallbackModel, writingModel, writingFallbackModel, tierModels,
   modelEndpoint, modelRoute, modelSetupStatus,
-} from '@nous/core';
+} from '@useroothq/core';

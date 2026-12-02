@@ -17,7 +17,7 @@ import { createHash } from 'node:crypto';
 
 const HEADING = /^(#{1,6})\s+(.*\S)\s*$/;
 const FENCE = /^\s*(```+|~~~+)/;
-// The section that holds what comes before the first heading (none in a file OpenNous made).
+// The section that holds what comes before the first heading (none in a file Root made).
 export const PREAMBLE_ID = 'preamble';
 
 const sha8 = (text) => createHash('sha1').update(text, 'utf8').digest('hex').slice(0, 8);
@@ -90,7 +90,7 @@ export const fragments = (text) => splitRaw(String(text ?? '')).flatMap(s => s.b
 
 /**
  * Markdown -> { sections: [{ id, heading, level, blocks: [{ id, text }] }] }. Pure.
- * With `prior` (the doc as OpenNous last wrote it), ids are kept wherever they can be: a section whose
+ * With `prior` (the doc as Root last wrote it), ids are kept wherever they can be: a section whose
  * heading is unchanged keeps its id; a block whose text is unchanged keeps its id (same section first,
  * then anywhere, so a moved block keeps it too); a block edited in place (same section, same position,
  * its old text gone) keeps its id. That is how a hand edit is taken in (GET-1054) without every id

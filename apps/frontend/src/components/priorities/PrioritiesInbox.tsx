@@ -39,6 +39,7 @@ import type { ItemChip } from "@/lib/cloud";
 import { buildItems, builtinOf, followUpLine, meetingWhen, signalOf, tabOf, type InboxItem, type InboxRead, type InboxTab } from "./inboxModel";
 import { decidedKey, draftsKey, markDraftDecided } from "./drafts";
 import { Checkbox } from "@/components/ui/checkbox";
+import { useTaskDialog } from "@/components/tasks/TaskDialog";
 import { toast } from "sonner";
 import { ApprovalPane as RunReviewPane, type Approval } from "@/components/AutomationApprovals";
 import { OutputView, type RunOutput } from "@/components/AutomationRunDetail";
@@ -69,7 +70,7 @@ const dateOf = (i: InboxItem) => {
 const EMPTY: Record<InboxTab, string> = {
   meetings: "No meetings waiting on a follow-up.",
   act: "No follow-ups waiting. Signals and drafts land here.",
-  workflows: "No workflow results in the last 14 days.",
+  workflows: "No play results in the last 14 days.",
 };
 
 /** A follow-up card's decision, as its row shows it. */
@@ -244,7 +245,7 @@ const COLUMNS: Record<InboxTab, Column<InboxItem>[]> = {
   ],
   act: [],
   workflows: [
-    { key: "name", header: "Workflow", width: "36%", className: FIT, cell: nameCell },
+    { key: "name", header: "Play", width: "36%", className: FIT, cell: nameCell },
     { key: "output", header: "Output", className: FIT, cell: (i) => quiet(i.run ? "Needs approval" : i.outcome?.document_title, i) },
     dateCol,
   ],
@@ -287,7 +288,7 @@ function ItemPane(p: PaneProps) {
   const { item } = p;
   const m = item.meeting;
   const o = item.outcome;
-  const openLabel = m ? "Open on Home" : o ? (o.document_id ? "Open page" : "Open workflow") : "Open account";
+  const openLabel = m ? "Open on Home" : o ? (o.document_id ? "Open page" : "Open play") : "Open account";
   // A meeting: "Halcyon Retail · Security review", "After the call · Today 15:00". A draft: the
   // account, "Drafted by Stale deal detection · 14:42".
   const title = m && m.title ? `${item.title} · ${m.title}` : item.title;
@@ -297,7 +298,7 @@ function ItemPane(p: PaneProps) {
     ? [item.run.automation.name, item.why].filter(Boolean).join(" · ")
     : m
     ? [`After the ${m.kind.toLowerCase()}`, meetingWhen(m.at)].filter(Boolean).join(" · ")
-    : [`Drafted by ${item.by ?? "OpenNous"}`, item.at ? (isToday(item.at) ? time(item.at) : day(item.at)) : null].filter(Boolean).join(" · ");
+    : [`Drafted by ${item.by ?? "Root"}`, item.at ? (isToday(item.at) ? time(item.at) : day(item.at)) : null].filter(Boolean).join(" · ");
   return (
     <div className="flex min-h-full flex-col">
       {/* In the sheet: room on the right for its ✕. */}
@@ -409,13 +410,15 @@ function MeetingPane({ item, ws, token, data, decided, go, onDecided, onDismisse
     queryFn: async () => (await getJson<{ recommendation: RecDetailFull }>(`/api/home/recommendations/${id}?workspaceId=${ws}`, token)).recommendation,
   }).then((d): RecDetail | null => (d ? { impact: d.impact ?? null, sources: d.sources ?? [] } : null), () => null), [queryClient, ws, token]);
   const dealChange = (data?.deal_changes ?? []).find((d) => d.account_id && d.account_id === r.account.id) as DealChange | undefined;
+  const taskDialog = useTaskDialog({ recordName: r.account.name });
 
   return (
+    <>
     <FollowUpCard variant="pane" r={r} tasks={null} dealChange={dealChange ?? null}
       loadDetail={loadDetail} actions={actions}
       onChange={(rec, fu) => { onDecided(rec, fu); onAfterChange(); }}
       onReview={(rec) => go(`/home/${rec.id}`)}
-      onOpenAccount={(rec) => rec.account.id && go(`/accounts/${rec.account.id}`)}
+      onOpenAccount={(rec) => rec.account.id && go(`/companies/${rec.account.id}`)}
       onSkip={(rec) => {
         onDismissed(item.key);
         onAfterChange();
@@ -424,7 +427,9 @@ function MeetingPane({ item, ws, token, data, decided, go, onDecided, onDismisse
           method: "POST", headers: { Authorization: `Bearer ${t ?? token ?? ""}`, "Content-Type": "application/json" }, body: "{}",
         })).then(() => queryClient.invalidateQueries({ queryKey: ["home", ws] }), () => {});
       }}
-      onTask={(t) => go(`/tasks/${encodeURIComponent(t.id)}`)} />
+      onTask={taskDialog.open} />
+    {taskDialog.dialog}
+    </>
   );
 }
 

@@ -10,7 +10,7 @@ import { runApiNotificationEmails } from '../src/workers/apiNotificationEmails.m
 // /internal/* call failed with ECONNREFUSED.
 
 test('the internal URL wins over the public one', () => {
-  assert.equal(apiInternalBase({ NOUS_API_INTERNAL_URL: 'http://api:3000', API_URL: 'https://api.acme.example' }), 'http://api:3000');
+  assert.equal(apiInternalBase({ ROOT_API_INTERNAL_URL: 'http://api:3000', API_URL: 'https://api.acme.example' }), 'http://api:3000');
 });
 
 test('without the internal URL it falls back to API_URL, so Cloud keeps working', () => {
@@ -19,24 +19,24 @@ test('without the internal URL it falls back to API_URL, so Cloud keeps working'
 
 test('neither set reads as not configured', () => {
   assert.equal(apiInternalBase({}), null);
-  assert.equal(apiInternalBase({ NOUS_API_INTERNAL_URL: '  ', API_URL: '' }), null);
+  assert.equal(apiInternalBase({ ROOT_API_INTERNAL_URL: '  ', API_URL: '' }), null);
 });
 
 test('a trailing slash is dropped so paths join cleanly', () => {
-  assert.equal(apiInternalBase({ NOUS_API_INTERNAL_URL: 'http://api:3000///' }), 'http://api:3000');
+  assert.equal(apiInternalBase({ ROOT_API_INTERNAL_URL: 'http://api:3000///' }), 'http://api:3000');
 });
 
 test('a worker sweep calls the API on the internal URL, not the public one', async () => {
-  const prev = { s: process.env.WORKER_INTERNAL_SECRET, u: process.env.API_URL, i: process.env.NOUS_API_INTERNAL_URL };
+  const prev = { s: process.env.WORKER_INTERNAL_SECRET, u: process.env.API_URL, i: process.env.ROOT_API_INTERNAL_URL };
   process.env.WORKER_INTERNAL_SECRET = 'test-secret';
   process.env.API_URL = 'https://api.acme.example';
-  process.env.NOUS_API_INTERNAL_URL = 'http://api:3000';
+  process.env.ROOT_API_INTERNAL_URL = 'http://api:3000';
   const urls = [];
   const fetchImpl = async (url) => { urls.push(url); return { ok: true, json: async () => ({ queued: [] }) }; };
   try {
     await runApiNotificationEmails(['usage_80'], { fetchImpl, send: async () => {} });
   } finally {
-    for (const [k, v] of [['WORKER_INTERNAL_SECRET', prev.s], ['API_URL', prev.u], ['NOUS_API_INTERNAL_URL', prev.i]]) {
+    for (const [k, v] of [['WORKER_INTERNAL_SECRET', prev.s], ['API_URL', prev.u], ['ROOT_API_INTERNAL_URL', prev.i]]) {
       if (v === undefined) delete process.env[k]; else process.env[k] = v;
     }
   }
@@ -47,7 +47,7 @@ test('a worker sweep calls the API on the internal URL, not the public one', asy
 test('the compose file gives the worker the internal URL', () => {
   const compose = readFileSync(fileURLToPath(new URL('../../../docker-compose.yaml', import.meta.url)), 'utf8');
   const worker = compose.split(/\n  worker:\n/)[1].split(/\n  [a-z]+:\n/)[0];
-  assert.match(worker, /NOUS_API_INTERNAL_URL: http:\/\/api:3000/);
+  assert.match(worker, /ROOT_API_INTERNAL_URL: http:\/\/api:3000/);
 });
 
 test('the self-host Caddy does not route /internal/* from outside', () => {

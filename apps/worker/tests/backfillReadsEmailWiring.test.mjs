@@ -14,18 +14,17 @@ const JOBS = readFileSync(new URL('../src/workers/contactEnrichmentJobs.mjs', im
 const DAILY = readFileSync(new URL('../src/workers/emailThreadsDaily.mjs', import.meta.url), 'utf8');
 
 test('the job reads the filed email before it says done', () => {
-  const read = JOBS.indexOf('await readBackfilledEmail(supabase, job);');
+  const read = JOBS.indexOf('await readBackfilledEmail(supabase, job, { meetings });');
   const done = JOBS.indexOf("status: 'done', done: true", read);
   assert.ok(read >= 0, 'readBackfilledEmail is called');
   assert.ok(done > read, 'and the job is marked done after it');
 });
 
-test('the read covers the job window, capped at the allowance, under the reader lock', () => {
+test('the read covers the job window, while there is usage, under the reader lock', () => {
   const fn = JOBS.slice(JOBS.indexOf('async function readBackfilledEmail'), JOBS.indexOf('async function pauseForCredits'));
   assert.match(fn, /job\.window_days/);
-  // What is left of the backfill's own allowance (GET-699), not the month's.
+  // The usage gate (GET-1446): a backfill on our models is paid from usage like any read.
   assert.match(fn, /backfillCreditState\(supabase, job\)/);
-  assert.match(fn, /remaining \/ CREDIT_SCALE/);
   assert.match(fn, /countsAgainstMonth:/);
   assert.match(fn, /withBackfillLock\(supabase, job\.workspace_id, 'emailThreads'/);
   assert.match(fn, /onProgress:/);

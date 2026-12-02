@@ -9,7 +9,7 @@ export const oneLine = (s) => String(s ?? '').replace(/[\s\u0000-\u001f\u007f\u2
 async function rows(q) { const { data, error } = await q; if (error) throw error; return data ?? []; }
 async function one(q) { const { data, error } = await q; if (error) throw error; return data; }
 const now = () => new Date().toISOString();
-const COLS = 'id, kind, title, body, target_user_id, target_role, status, updated_at';
+const COLS = 'id, kind, title, body, target_user_id, target_role, status, created_at, updated_at, created_by';
 const FIELDS = ['kind', 'title', 'body', 'target_user_id', 'target_role', 'status'];
 const pick = (a) => Object.fromEntries(FIELDS.map(k => [k, a[k] ?? null]));
 
@@ -29,6 +29,22 @@ export async function rolesOf(sb, ws, userId) {
   const m = await one(sb.from('workspace_members').select('job_roles, job_role').eq('workspace_id', ws).eq('user_id', userId).maybeSingle());
   return Array.isArray(m?.job_roles) && m.job_roles.length ? m.job_roles : m?.job_role ? [m.job_role] : [];
 }
+
+/** A skill someone made for themselves: theirs, on their own desk. Pure. */
+export const isOwnSkill = (a) => a.kind === 'skill' && !!a.target_user_id && a.created_by === a.target_user_id;
+
+/** Save a person's own skill. With `id` it must already be theirs, so nobody edits what an operator assigned. */
+export async function saveOwnSkill(sb, ws, userId, { id, title, body }) {
+  if (id) {
+    const mine = await one(sb.from('workspace_assignments').select(COLS).eq('workspace_id', ws).eq('id', id).eq('status', 'active').maybeSingle());
+    if (!mine || !isOwnSkill(mine) || mine.created_by !== userId) fail(404, 'Skill not found.');
+    return saveAssignment(sb, ws, userId, { id, ...(title !== undefined ? { title } : {}), ...(body !== undefined ? { body } : {}) });
+  }
+  return saveAssignment(sb, ws, userId, { kind: 'skill', title, body, target_user_id: userId });
+}
+
+/** How many active skills reach each person. `people`: [{ userId, roles }]. Pure. */
+export const skillCounts = (assignments, people) => Object.fromEntries(people.map(p => [p.userId, assignments.filter(a => a.kind === 'skill' && assignedTo(a, p)).length]));
 
 export async function logChange(sb, ws, actor, entry) {
   return one(sb.from('workspace_changes').insert({ workspace_id: ws, actor_user_id: actor, ...entry }).select('id').single());
@@ -103,11 +119,107 @@ export async function rollbackChange(sb, ws, actor, changeId) {
 }
 
 /** What a person's agent should know now. New means changed since the agent last looked. */
-export async function deskFor(sb, ws, { userId, roles, documents }) {
+export async function deskFor(sb, ws, { userId, roles, documents, peek = false }) {
   const seen = (await one(sb.from('workspace_desk_seen').select('seen_at').eq('workspace_id', ws).eq('user_id', userId).maybeSingle()))?.seen_at ?? null;
   const fresh = (at) => !seen || Date.parse(at) > Date.parse(seen);
   const assigned = (await assignmentsFor(sb, ws, { userId, roles })).map(a => ({ id: a.id, kind: a.kind, title: oneLine(a.title), new: fresh(a.updated_at), ...(a.kind === 'pin' ? { body: a.body } : {}) }));
   const docs = documents.filter(d => fresh(d.updated_at)).map(d => ({ id: d.id, title: oneLine(d.title), folder: oneLine(d.folder ?? 'Library'), updated_at: d.updated_at }));
-  await one(sb.from('workspace_desk_seen').upsert({ workspace_id: ws, user_id: userId, seen_at: now() }, { onConflict: 'workspace_id,user_id' }).select('user_id').single());
+  // A client listing its slash commands isn't the agent reading its desk.
+  if (!peek) await one(sb.from('workspace_desk_seen').upsert({ workspace_id: ws, user_id: userId, seen_at: now() }, { onConflict: 'workspace_id,user_id' }).select('user_id').single());
   return { seen_at: seen, pins: assigned.filter(a => a.kind === 'pin'), skills: assigned.filter(a => a.kind === 'skill'), new_documents: docs };
+}
+
+/** What reaches this person, with its text, for Artifacts > Skills (GET-1250). A person reading the
+ *  list is not their agent reading its desk, so nothing is marked seen and no open is counted. */
+export async function deskLibrary(sb, ws, { userId, roles }) {
+  const mine = await assignmentsFor(sb, ws, { userId, roles });
+  const people = await workspacePeople(sb, ws);
+  const makers = await creatorsOf(sb, mine);
+  return mine.map(a => ({
+    id: a.id, kind: a.kind, title: oneLine(a.title), body: a.body, audience: isOwnSkill(a) ? 'Only me' : audienceOf(a), own: isOwnSkill(a), updated_at: a.updated_at,
+    created_at: a.created_at ?? null, creator: makers.get(a.created_by) ?? null, created_by: makers.get(a.created_by)?.name ?? null,
+    shared: reachOf(a, people),
+  }));
+}
+
+/** Who made each assignment, as a face for Artifacts > Skills' Created by (GET-1340): id, name, photo. */
+async function creatorsOf(sb, list) {
+  const ids = [...new Set(list.map(a => a.created_by).filter(Boolean))];
+  if (!ids.length) return new Map();
+  const users = await rows(sb.from('users').select('id, name, email, profile_picture_url').in('id', ids));
+  return new Map(users.map(u => [u.id, { id: u.id, name: u.name || u.email || 'Someone', avatar: u.profile_picture_url ?? null }]));
+}
+
+/** The workspace's people with their GTM roles and photo, to show who a skill reaches (GET-1250). */
+export async function workspacePeople(sb, ws) {
+  const seats = await rows(sb.from('workspace_members').select('user_id, job_roles, job_role').eq('workspace_id', ws));
+  const ids = seats.map(x => x.user_id).filter(Boolean);
+  if (!ids.length) return [];
+  const users = new Map((await rows(sb.from('users').select('id, name, email, profile_picture_url').in('id', ids))).map(u => [u.id, u]));
+  return seats.filter(x => x.user_id).map(x => {
+    const u = users.get(x.user_id) ?? {};
+    return { id: x.user_id, name: u.name || u.email || 'Someone', avatar: u.profile_picture_url ?? null, roles: Array.isArray(x.job_roles) && x.job_roles.length ? x.job_roles : x.job_role ? [x.job_role] : [] };
+  });
+}
+
+/** The people an active assignment reaches, as faces: id, name, photo. Pure. */
+export const reachOf = (a, people) => people.filter(p => assignedTo({ ...a, status: 'active' }, { userId: p.id, roles: p.roles })).map(({ id, name, avatar }) => ({ id, name, avatar }));
+
+const HISTORY_ACTION = { assigned: 'created', updated: 'updated', removed: 'removed' };
+/**
+ * Every version of one skill or guideline, newest first (GET-1250): what it said, who changed it and
+ * when. Only the newest change still standing can be undone, as rollbackChange decides.
+ */
+export async function skillHistory(sb, ws, assignmentId) {
+  const changes = await rows(sb.from('workspace_changes').select('id, action, after, actor_user_id, rolled_back_at, created_at').eq('workspace_id', ws).eq('assignment_id', assignmentId).order('created_at', { ascending: false }).limit(200));
+  const ids = [...new Set(changes.map(c => c.actor_user_id).filter(Boolean))];
+  const users = ids.length ? await rows(sb.from('users').select('id, name, email').in('id', ids)) : [];
+  const names = Object.fromEntries(users.map(u => [u.id, u.name || u.email || 'Someone']));
+  const standing = changes.find(c => c.action !== 'rolled_back' && !c.rolled_back_at)?.id ?? null;
+  return changes.map(c => ({
+    id: c.id, action: c.action === 'rolled_back' ? 'restored' : HISTORY_ACTION[String(c.action).split('_').pop()] ?? c.action,
+    at: c.created_at, by: names[c.actor_user_id] ?? null, title: c.after?.title ?? null, body: c.after?.body ?? null,
+    undone: !!c.rolled_back_at, can_undo: c.id === standing,
+  }));
+}
+
+/** An agent opened this skill. Best-effort: a failed log never stops the skill from loading. */
+export async function recordSkillOpen(sb, ws, assignmentId, userId) {
+  try { await sb.from('workspace_skill_opens').insert({ workspace_id: ws, assignment_id: assignmentId, user_id: userId }); }
+  catch (e) { console.warn('[skills] open not logged:', e?.message ?? e); }
+}
+
+/** Opens over the last 30 days, one row per skill: who and when. `opens`: [{ assignment_id, user_id, opened_at }]. Pure. */
+export function openStats(opens) {
+  const out = new Map();
+  for (const o of opens) {
+    const s = out.get(o.assignment_id) ?? { opens: 0, last_opened_at: null, people: new Set() };
+    s.opens++; s.people.add(o.user_id);
+    if (!s.last_opened_at || Date.parse(o.opened_at) > Date.parse(s.last_opened_at)) s.last_opened_at = o.opened_at;
+    out.set(o.assignment_id, s);
+  }
+  return out;
+}
+
+/** Every skill for the Skills page: who it's for, who made it, when it changed, who opens it.
+ *  `withPins` (Artifacts > Skills, GET-1250): the pins too, shown there as Guidelines. */
+export async function skillOverview(sb, ws, { now = Date.now(), withPins = false } = {}) {
+  const skills = (await listAssignments(sb, ws)).filter(a => a.kind === 'skill' || (withPins && a.kind === 'pin'));
+  const since = new Date(now - 30 * 86_400_000).toISOString();
+  const opens = await rows(sb.from('workspace_skill_opens').select('assignment_id, user_id, opened_at').eq('workspace_id', ws).gte('opened_at', since).limit(10000));
+  const stats = openStats(opens);
+  const ids = [...new Set([...skills.flatMap(s => (s.created_by ? [s.created_by] : [])), ...skills.flatMap(s => (s.target_user_id ? [s.target_user_id] : [])), ...opens.map(o => o.user_id)])];
+  const users = ids.length ? await rows(sb.from('users').select('id, name, email').in('id', ids)) : [];
+  const names = Object.fromEntries(users.map(u => [u.id, u.name || u.email || 'Someone']));
+  const people = await workspacePeople(sb, ws);
+  const makers = await creatorsOf(sb, skills);
+  return skills.map(s => {
+    const st = stats.get(s.id);
+    return {
+      id: s.id, kind: s.kind, title: s.title, body: s.body, target_user_id: s.target_user_id, target_role: s.target_role, audience: audienceOf(s, names), own: isOwnSkill(s), created_by: names[s.created_by] ?? null, updated_at: s.updated_at,
+      created_at: s.created_at ?? null, creator: makers.get(s.created_by) ?? null,
+      opens_30d: st?.opens ?? 0, last_opened_at: st?.last_opened_at ?? null, used_by: st ? [...st.people].map(id => names[id] ?? 'Someone') : [],
+      shared: reachOf(s, people),
+    };
+  });
 }

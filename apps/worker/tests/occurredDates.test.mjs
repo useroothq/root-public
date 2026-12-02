@@ -5,9 +5,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-for (const k of ['OPENROUTER_API_KEY', 'LLM_API_KEY', 'LLM_BASE_URL', 'EXTRACTION_MODEL', 'EXTRACTION_FALLBACK_MODEL', 'INSIGHT_BOARD_MODEL', 'NOUS_DEFAULT_TIMEZONE']) delete process.env[k];
+for (const k of ['OPENROUTER_API_KEY', 'LLM_API_KEY', 'LLM_BASE_URL', 'EXTRACTION_MODEL', 'EXTRACTION_FALLBACK_MODEL', 'INSIGHT_BOARD_MODEL', 'ROOT_DEFAULT_TIMEZONE']) delete process.env[k];
 
-const { registerAnthropicClient } = await import('@nous/core');
+const { registerAnthropicClient } = await import('@useroothq/core');
 const {
   renderAnchor, anchorLine, strictIsoDate, normalizeOccurred, relativeOccurred, occurredMetaFor, OCCURRED_RULES, YEARS_BACK, YEARS_AHEAD,
 } = await import('../src/signals/occurredDates.mjs');

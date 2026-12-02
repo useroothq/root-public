@@ -1,11 +1,11 @@
 // CRM hygiene — daily tick that runs each hygiene-enabled CRM config that's due
-// per its cadence. The orchestration lives in @nous/core (runHygieneForConfig);
+// per its cadence. The orchestration lives in @useroothq/core (runHygieneForConfig);
 // this file owns scheduling + selecting due configs, injects the worker's
 // enrichment function, and resolves a read-only CRM token for the reconcile
 // pass. v1 is PROPOSE-ONLY — nothing is written to a CRM.
 // See docs/crm-sync.md and packages/core/src/services/crmHygiene.ts.
 
-import { getSupabaseClient, runHygieneForConfig, hygieneDue } from '@nous/core';
+import { getSupabaseClient, runHygieneForConfig, hygieneDue } from '@useroothq/core';
 import { enrichContact } from '../utils/enrichContact.mjs';
 import { decrypt } from '../utils/encryption.mjs';
 

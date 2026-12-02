@@ -1,6 +1,6 @@
 // The one door between the public API and the Workspace (Cloud) layer — GET-754.
 //
-// Everything that only runs on app.opennous.cloud lives under src/cloud/. The open-source
+// Everything that only runs on app.useroothq.com lives under src/cloud/. The open-source
 // export is this repo minus those folders, so nothing outside src/cloud/ imports from it
 // (scripts/check-cloud-imports.mjs enforces that). This file is the only place that reaches
 // in, and it checks the folder exists first: without it, loadCloud() resolves to null and the
@@ -19,6 +19,16 @@ export const HAS_CLOUD = existsSync(fileURLToPath(CLOUD_ENTRY));
 // to start rather than run Cloud in the wrong mode.
 if (!HAS_CLOUD && process.env.CLERK_SECRET_KEY) {
   throw new Error('cloud/ is missing but CLERK_SECRET_KEY is set: this looks like a Cloud deploy built without the Workspace layer. Refusing to start.');
+}
+
+// The MCP tools only the Cloud module registers (apps/mcp/src/cloud/index.js, plus the old name
+// `reports`). The policy table that says who may use a tool is shared, so on an open-source build
+// whoami would list these too and send an agent to a tool that is not there (GET-1716).
+export const CLOUD_TOOLS = Object.freeze(['metrics', 'reports', 'audit_answers', 'api_search', 'execute']);
+
+/** The tools this build actually serves: Cloud's are dropped where the Cloud module is absent. Pure. */
+export function toolsOnThisBuild(tools, { hasCloud = HAS_CLOUD } = {}) {
+  return hasCloud ? tools : tools.filter((t) => !CLOUD_TOOLS.includes(t));
 }
 
 let loading = null;

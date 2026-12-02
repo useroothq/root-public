@@ -9,7 +9,7 @@
 // model changes, a door is one place; forty call sites are forty places and the ones you miss
 // fail quietly.
 //
-// So there is one door, here in @nous/core where both apps can reach it:
+// So there is one door, here in @useroothq/core where both apps can reach it:
 //
 //   createMessage({ feature, tier, model, max_tokens, system, messages, accept, fallback })
 //
@@ -37,10 +37,15 @@ import AnthropicSDK from '@anthropic-ai/sdk';
 import { claudeClientOptions, claudeProvider, routeClaudeClient } from './claudeRoute.mjs';
 import { classifyProviderError } from './providerError.mjs';
 import { usageRowsFor } from './usageCost.mjs';
+import { usageTag } from '../meters.mjs';
 
 const OPENROUTER_BASE = 'https://openrouter.ai/api/v1';
 const DEFAULT_MODEL = 'claude-haiku-4-5-20251001';
 const DEFAULT_WRITING_MODEL = 'z-ai/glm-5.2';
+// The GTM Brain's research setup (GET-1442): picked from a 9-model test on one real website, for
+// quality at the lowest price (about 1.5 cents a whole setup; Sonnet 5.5 was 22, GLM 5.2 3 and flatter).
+const DEFAULT_BRAIN_MODEL = 'openai/gpt-5.6-luna';
+const DEFAULT_BRAIN_FALLBACK_MODEL = 'deepseek/deepseek-v4.1-flash';
 
 // Reasoning models spend max_tokens on thinking BEFORE the answer. A budget sized for a
 // 12-fact JSON array can be eaten entirely by reasoning and return an empty answer. Open
@@ -52,21 +57,29 @@ const DEFAULT_REASONING_HEADROOM = 16_000;
 const DEFAULT_TIMEOUT_MS = 120_000;
 
 // ── A person's own model (GET-1085) ──────────────────────────────────────────────
-// A backfill run through `nous backfill` reads on that person's own Claude or ChatGPT plan. The
+// A backfill run through `root backfill` reads on that person's own Claude or ChatGPT plan. The
 // whole production read still runs here (filter, prompts, quote grounding, guards, the write path);
 // only its model calls leave, each answered by the person's CLI. So the route belongs to the run,
 // not to the process, and there is never a fallback: a call this person's plan could not answer
 // must not quietly land on ours.
 const ownModelRun = new AsyncLocalStorage();
 
-/** Run `work` with every door call inside it answered by `ask`: ({ feature, system, messages, max_tokens, temperature }) => { text, model?, usage? }. */
-export function withOwnModel(ask, work) {
-  return ownModelRun.run({ ask }, work);
+/**
+ * Run `work` with every door call inside it answered by `ask`: ({ feature, system, messages, max_tokens, temperature }) => { text, model?, usage? }.
+ * `ownerUserId`: whose read this is, stamped on what it files so the top bar can count it (GET-1211).
+ */
+export function withOwnModel(ask, work, { ownerUserId = null } = {}) {
+  return ownModelRun.run({ ask, ownerUserId }, work);
 }
 
 /** Whether this code is running inside a person's own-plan read: what it reads is not ours to bill. */
 export function ownModelActive() {
   return !!ownModelRun.getStore();
+}
+
+/** Whose own-plan read this code runs in, when the run said so (GET-1211). Null outside one. */
+export function ownModelOwner() {
+  return ownModelRun.getStore()?.ownerUserId ?? null;
 }
 
 // The states a person's backfill is open in. While one is open its history is its own to read:
@@ -123,9 +136,14 @@ export function registerUsageSink(sink) {
   usageSink = typeof sink === 'function' ? sink : null;
 }
 
+/** Record usage for a model call made outside the door (Jev, GET-1546): msg { model, usage, cost_usd }. */
+export function recordModelUsage(msg, feature, meter) { recordUsage(msg, feature, meter); }
+
 function recordUsage(msg, feature, meter) {
   if (!usageSink || !meter || typeof meter !== 'object' || !msg) return;
-  const { workspaceId = null, userId = null, requestId = null } = meter ?? {};
+  const { workspaceId = null, userId = null } = meter ?? {};
+  // A run tagged as a whole (a backfill job, GET-1446) names the calls that do not name themselves.
+  const requestId = meter?.requestId ?? usageTag();
   try {
     Promise.resolve(usageSink(usageRowsFor(msg, { workspaceId, userId, feature: feature || 'pipeline', requestId })))
       .catch(e => console.warn(`[llm_usage] ${feature} record failed:`, e?.message || e));
@@ -175,6 +193,17 @@ export function pipelineFallbackModel() {
 /** The writing tier's model. */
 export function writingModel() {
   return env('WRITING_MODEL') || DEFAULT_WRITING_MODEL;
+}
+
+/** The brain tier (GET-1442): the GTM Brain's research setup. BRAIN_MODEL, else GPT-5.6 Luna. */
+export function brainModel() {
+  return env('BRAIN_MODEL') || DEFAULT_BRAIN_MODEL;
+}
+
+/** The brain tier's fallback: BRAIN_FALLBACK_MODEL, else DeepSeek V4.1 Flash. */
+export function brainFallbackModel() {
+  const m = env('BRAIN_FALLBACK_MODEL') || DEFAULT_BRAIN_FALLBACK_MODEL;
+  return m && m !== brainModel() ? m : null;
 }
 
 /** The writing tier's fallback: WRITING_FALLBACK_MODEL, else the extraction model. */
@@ -233,6 +262,7 @@ export function modelSetupStatus() {
     jobs: [
       job('extraction', 'Reading calls and email', pipelineModel(), pipelineFallbackModel()),
       job('writing', 'Writing summaries and reports', writingModel(), writingFallbackModel()),
+      job('brain', 'Researching your GTM Brain', brainModel(), brainFallbackModel()),
       job('insights', 'Insights board', insightBoardModel(), null),
     ],
   };
@@ -240,6 +270,7 @@ export function modelSetupStatus() {
 
 /** [primary, fallback] for a tier. */
 export function tierModels(tier = 'extraction') {
+  if (tier === 'brain') return [brainModel(), brainFallbackModel()];
   return tier === 'writing'
     ? [writingModel(), writingFallbackModel()]
     : [pipelineModel(), pipelineFallbackModel()];
@@ -253,6 +284,8 @@ function providerPinFor(model) {
   // The board's own model is pinned only by its own setting. Inheriting EXTRACTION_PROVIDER pinned
   // Haiku to the pipeline's host, which does not serve it: OpenRouter answered "no endpoints".
   if (model === insightBoardModel() && model !== pipelineModel()) return list('INSIGHT_BOARD_PROVIDER');
+  // The brain's models are pinned only by BRAIN_PROVIDER: the pipeline's host may not serve them.
+  if ((model === brainModel() || model === brainFallbackModel()) && model !== pipelineModel() && model !== pipelineFallbackModel()) return list('BRAIN_PROVIDER');
   if (model === pipelineFallbackModel()) return list('EXTRACTION_FALLBACK_PROVIDER');
   if (model === writingModel() && list('WRITING_PROVIDER').length) return list('WRITING_PROVIDER');
   return list('EXTRACTION_PROVIDER');
@@ -429,7 +462,7 @@ async function openRouterMessage({ feature, model, max_tokens, system, messages,
       headers: {
         ...(ep.key ? { Authorization: `Bearer ${ep.key}` } : {}),
         'Content-Type': 'application/json',
-        ...(ep.openRouter ? { 'X-Title': `opennous:${feature || 'pipeline'}` } : {}),
+        ...(ep.openRouter ? { 'X-Title': `root:${feature || 'pipeline'}` } : {}),
       },
       body: JSON.stringify(body),
     });

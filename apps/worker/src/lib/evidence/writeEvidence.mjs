@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { embed } from '@nous/core';
+import { embed, resolvePlan } from '@useroothq/core';
 import { pushEvidenceFile } from './pushEvidence.mjs';
 
 // The evidence writer — files the RAW of one touch (an email thread, a call, a Slack
@@ -10,24 +10,26 @@ import { pushEvidenceFile } from './pushEvidence.mjs';
 
 // Evidence files land in the member's OWN vault (and their git) — that's the headless,
 // API-plan data-ownership model: on API your team works through their own agents and owns
-// their data. On Custom (run-it-for-you) the team works in our app, so raw stays in Nous
+// their data. On Custom (run-it-for-you) the team works in our app, so raw stays in Root
 // and we do NOT scatter it into vault files. So the writer is gated to API-plan workspaces.
 // Cached per workspace (5-min TTL) so it's not a plan lookup on every single touch.
+// One plan at levels (GET-1445): every level and the trial own their data this way; Enterprise
+// (their own database) and a workspace with no plan do not.
+const metered = (planId) => !!planId && planId !== 'enterprise';
 const _planCache = new Map();   // workspaceId -> { planId, at }
 export async function isApiPlanWorkspace(supabase, workspaceId) {
   const hit = _planCache.get(workspaceId);
-  if (hit && Date.now() - hit.at < 5 * 60_000) return hit.planId === 'api';
-  let planId = 'free';
+  if (hit && Date.now() - hit.at < 5 * 60_000) return metered(hit.planId);
+  let planId = null;
   try {
     const { data: ws } = await supabase.from('workspaces').select('team_id').eq('id', workspaceId).maybeSingle();
     if (ws?.team_id) {
-      const { data: sub } = await supabase.from('subscriptions').select('plan_id, status').eq('team_id', ws.team_id).maybeSingle();
-      const dead = sub && ['canceled', 'incomplete_expired', 'unpaid'].includes(sub.status);
-      planId = (!sub || dead) ? 'free' : (sub.plan_id || 'free');
+      const { data: sub } = await supabase.from('subscriptions').select('plan_id, status, is_comp, trial_ends_at, stripe_subscription_id').eq('team_id', ws.team_id).maybeSingle();
+      planId = resolvePlan(sub ?? null).planId;
     }
-  } catch { /* on any error, default free → not api → skip (fail closed) */ }
+  } catch { /* on any error, no plan → skip (fail closed) */ }
   _planCache.set(workspaceId, { planId, at: Date.now() });
-  return planId === 'api';
+  return metered(planId);
 }
 
 const hashOf = (s) => createHash('sha256').update(String(s ?? '')).digest('hex');
@@ -63,7 +65,7 @@ export async function writeEvidenceFile(supabase, {
 }) {
   try {
     if (!workspaceId || !ownerUserId || !entityId || !markdown || !dedupKey) return;
-    // API plan only (headless data-ownership). Custom keeps raw in Nous — skip the file.
+    // API plan only (headless data-ownership). Custom keeps raw in Root — skip the file.
     if (!(await isApiPlanWorkspace(supabase, workspaceId))) return;
     const { account, person } = await resolveFiling(supabase, entityId, companyId);
     const target = account ? { folder: 'accounts', slug: account.slug } : person ? { folder: 'people', slug: person.slug } : null;
@@ -79,7 +81,7 @@ export async function writeEvidenceFile(supabase, {
       account ? `account: ${account.id}` : null,
       person ? `people: [${person.id}]` : null,
       `owner: ${ownerUserId}`,
-      'ingested_by: nous-sync',
+      'ingested_by: root-sync',
       '---',
       '',
     ].filter((l) => l != null).join('\n');
@@ -102,7 +104,7 @@ export async function writeEvidenceFile(supabase, {
       const vec = await embed(`${target.folder}\n${target.slug}\n${name}\n${content.slice(0, 8000)}`).catch(() => null);
       if (vec) await supabase.from('personal_files').update({ embedding: JSON.stringify(vec) }).eq('id', id);
     }
-    // Export to the owning member's connected GitHub repo — the Nous → user lane. Nous owns
+    // Export to the owning member's connected GitHub repo — the Root → user lane. Root owns
     // accounts/ + people/; one-way, best-effort (never blocks the write above).
     if (id) {
       await pushEvidenceFile(supabase, {

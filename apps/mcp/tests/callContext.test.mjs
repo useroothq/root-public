@@ -19,8 +19,8 @@ const api = http.createServer((req, res) => {
 let client;
 before(async () => {
   await new Promise((r) => api.listen(0, '127.0.0.1', r));
-  process.env.NOUS_API_URL = `http://127.0.0.1:${api.address().port}`;
-  process.env.NOUS_API_KEY = 'pk_test';
+  process.env.ROOT_API_URL = `http://127.0.0.1:${api.address().port}`;
+  process.env.ROOT_API_KEY = 'pk_test';
   const { createServer } = await import('../src/server.js');
   const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
   const { InMemoryTransport } = await import('@modelcontextprotocol/sdk/inMemory.js');
@@ -31,14 +31,14 @@ before(async () => {
 });
 after(async () => { await client?.close(); api.close(); });
 
-test('a tool call sends X-Nous-Tool and the MCP client name as X-Nous-Agent', async () => {
+test('a tool call sends X-Root-Tool and the MCP client name as X-Root-Agent', async () => {
   seen.length = 0;
-  await client.callTool({ name: 'get_context', arguments: { focus: 'sarah@acme.com', intent: 'draft_email' } });
+  await client.callTool({ name: 'context', arguments: { focus: 'sarah@acme.com', intent: 'draft_email' } });
   assert.ok(seen.length >= 1, 'the tool reached the API');
   for (const s of seen) {
-    assert.equal(s.headers['x-nous-client'], 'mcp');
-    assert.equal(s.headers['x-nous-tool'], 'get_context');
-    assert.equal(s.headers['x-nous-agent'], 'claude-code/2.1.4');
+    assert.equal(s.headers['x-root-client'], 'mcp');
+    assert.equal(s.headers['x-root-tool'], 'context');
+    assert.equal(s.headers['x-root-agent'], 'claude-code/2.1.4');
   }
 });
 
@@ -46,7 +46,7 @@ test('the tool header follows the tool, call by call', async () => {
   seen.length = 0;
   await client.callTool({ name: 'whoami', arguments: {} });
   assert.ok(seen.length >= 1);
-  assert.ok(seen.every((s) => s.headers['x-nous-tool'] === 'whoami'));
+  assert.ok(seen.every((s) => s.headers['x-root-tool'] === 'whoami'));
 });
 
 test('outside a tool call, no tool header is sent', async () => {
@@ -54,13 +54,13 @@ test('outside a tool call, no tool header is sent', async () => {
   seen.length = 0;
   await get('/v2/workspace/status');
   assert.equal(seen.length, 1);
-  assert.equal(seen[0].headers['x-nous-tool'], undefined);
+  assert.equal(seen[0].headers['x-root-tool'], undefined);
 });
 
 test('the hosted server forwards the caller User-Agent when there is no clientInfo', async () => {
   const { runWithApiKey, get } = await import('../src/client.js');
   seen.length = 0;
   await runWithApiKey('pk_other', () => get('/v2/workspace/status'), { agent: 'n8n/1.80 \u0000evil' });
-  assert.equal(seen[0].headers['x-nous-agent'], 'n8n/1.80 evil');
+  assert.equal(seen[0].headers['x-root-agent'], 'n8n/1.80 evil');
   assert.equal(seen[0].headers.authorization, 'Bearer pk_other');
 });

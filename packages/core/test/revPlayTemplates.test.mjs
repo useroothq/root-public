@@ -1,7 +1,7 @@
-// RevPlay templates on the server (GET-1087), the columns a flow's first AI step becomes, and what a
+// Workflow templates on the server (GET-1087), the columns a flow's first AI step becomes, and what a
 // scheduled flow reads when no step above it read anything.
 //
-// Run: pnpm --filter @nous/core build && node --test packages/core/test/revPlayTemplates.test.mjs
+// Run: pnpm --filter @useroothq/core build && node --test packages/core/test/revPlayTemplates.test.mjs
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -10,7 +10,7 @@ import { agentColumnsOf, scheduledRead, JOB_PROMPTS, registerStepHandler } from 
 
 test('every template has a flow the API accepts: a trigger and uniquely named steps', () => {
   const all = listRevPlayTemplates();
-  assert.equal(all.length, 10);
+  assert.equal(all.length, 14);   // + Reddit and keyword monitor (GET-1261), + three win/loss (GET-1375)
   for (const t of all) {
     assert.ok(t.id && t.name && t.does && t.group, t.id);
     assert.equal(typeof t.flow.trigger.kind, 'string');

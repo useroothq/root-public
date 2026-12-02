@@ -78,3 +78,19 @@ export function corroboratesIdentity(candidate, incomingDomain) {
 
   return false;
 }
+
+/**
+ * Two personal mailboxes on one full name (GET-1087). A free address says nothing about an employer,
+ * so no domain can ever corroborate it, and requiring one split people with two Gmails in two. Only
+ * when every address involved is personal: a work address elsewhere is a reason to doubt it. Pure.
+ */
+export function sameFreeMailPerson(emailDomains, incomingDomain) {
+  if (!incomingDomain || !FREE_EMAIL_DOMAINS.has(incomingDomain) || !emailDomains?.length) return false;
+  return emailDomains.every(d => FREE_EMAIL_DOMAINS.has(d));
+}
+
+/** "Dom" and "Dominic" are one first name: the shorter opens the longer, at three letters or more. Pure. */
+export function firstNamesAgree(a, b) {
+  const [x, y] = [String(a ?? '').toLowerCase(), String(b ?? '').toLowerCase()].sort((p, q) => p.length - q.length);
+  return x.length >= 3 && y.startsWith(x);
+}

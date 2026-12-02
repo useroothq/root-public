@@ -1,7 +1,7 @@
 // Unit tests for the normalised email local-part identity tier
 // (docs/identity-resolution.md §Planned). Pure functions, no DB.
 //
-// Run: pnpm --filter @nous/core build && node --test packages/core/test/localPartMatch.test.mjs
+// Run: pnpm --filter @useroothq/core build && node --test packages/core/test/localPartMatch.test.mjs
 //
 // gmail.com is used on purpose where the case is about a free-mail address; every local part
 // is invented (fake…), never a real mailbox.
@@ -32,8 +32,14 @@ test('emailDomain lowercases and drops www', () => {
 });
 
 test('pickLocalPartMatch: the Lena Quist case — unique same-domain twin resolves', () => {
+  const existing = [{ entity_id: 'linkedin-lena', email: 'fakelenaquist15@acme.example' }];
+  assert.equal(pickLocalPartMatch(['fakelenaquist9@acme.example'], existing), 'linkedin-lena');
+});
+
+test('pickLocalPartMatch: a free-mail domain is no corroboration, so it never resolves', () => {
+  // On gmail a shared domain proves nothing, and two different people can normalise to one key.
   const existing = [{ entity_id: 'linkedin-lena', email: 'fakelenaquist15@gmail.com' }];
-  assert.equal(pickLocalPartMatch(['fakelenaquist9@gmail.com'], existing), 'linkedin-lena');
+  assert.equal(pickLocalPartMatch(['fakelenaquist9@gmail.com'], existing), null);
 });
 
 test('pickLocalPartMatch: different domain never collapses', () => {
@@ -61,8 +67,8 @@ test('pickLocalPartMatch: no distinctive incoming key → null', () => {
 
 test('pickLocalPartMatch: two entities but only ONE matches the incoming key → resolves', () => {
   const existing = [
-    { entity_id: 'lena', email: 'fakelenaquist15@gmail.com' },
-    { entity_id: 'bob', email: 'fakebobjones4@gmail.com' },
+    { entity_id: 'lena', email: 'fakelenaquist15@acme.example' },
+    { entity_id: 'bob', email: 'fakebobjones4@acme.example' },
   ];
-  assert.equal(pickLocalPartMatch(['fakelenaquist9@gmail.com'], existing), 'lena');
+  assert.equal(pickLocalPartMatch(['fakelenaquist9@acme.example'], existing), 'lena');
 });

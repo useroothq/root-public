@@ -29,7 +29,7 @@ before(async () => {
   await new Promise((r) => api.listen(0, "127.0.0.1", r));
   const port = 30000 + Math.floor(Math.random() * 20000);
   mcp = spawn(process.execPath, [HTTP_JS], {
-    env: { ...process.env, PORT: String(port), NOUS_API_URL: `http://127.0.0.1:${api.address().port}`,
+    env: { ...process.env, PORT: String(port), ROOT_API_URL: `http://127.0.0.1:${api.address().port}`,
            MCP_URL: "https://mcp.example", OAUTH_ISSUER: "https://api.example" },
     stdio: ["ignore", "pipe", "inherit"],
   });

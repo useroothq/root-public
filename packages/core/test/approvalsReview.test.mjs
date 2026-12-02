@@ -2,7 +2,7 @@
 // still shows its HubSpot tasks one by one; a call's described product behaviour is never a task;
 // every email draft is short.
 //
-// Run: pnpm --filter @nous/core build && node --test packages/core/test/approvalsReview.test.mjs
+// Run: pnpm --filter @useroothq/core build && node --test packages/core/test/approvalsReview.test.mjs
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -75,11 +75,11 @@ test('test triggers: one row per call however many people were on it, newest fir
 test('an AI step never reads more than the ceiling, however much an account holds (GET-739)', async () => {
   const { fitMaterial, MATERIAL_CHARS } = await import('../dist/services/automationRun.mjs');
   const big = 'x'.repeat(3_000);
-  const m = { account: { name: 'OpenNous' }, intel: Array.from({ length: 35 }, (_, i) => ({ content: `${i} ${big}` })),
+  const m = { account: { name: 'Root' }, intel: Array.from({ length: 35 }, (_, i) => ({ content: `${i} ${big}` })),
     recent_activity: [{ what: 'call' }], this_call: { transcript: 'y'.repeat(60_000) } };
   const out = fitMaterial(m);
   assert.ok(JSON.stringify(out).length <= MATERIAL_CHARS, `got ${JSON.stringify(out).length}`);
-  assert.equal(out.account.name, 'OpenNous');
+  assert.equal(out.account.name, 'Root');
   assert.equal(out.intel[0].content.startsWith('0 '), true, 'the newest intel is kept first');
   const small = { account: { name: 'A' }, intel: [{ content: 'short' }], recent_activity: [] };
   assert.equal(fitMaterial(small), small, 'under the ceiling nothing changes');

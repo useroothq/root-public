@@ -1,6 +1,6 @@
 // The API plan's Add integration popup (GET-638). Two panes: a rail with search, the catalogue's
 // categories and "Your own data → API"; a grid of the real provider catalogue. Connect opens the
-// tool's detail step in the same dialog: what Nous reads, what it never does (only where the code
+// tool's detail step in the same dialog: what Root reads, what it never does (only where the code
 // guarantees it), who sees it, and the provider's own connect flow, passed in by the page.
 import * as React from "react";
 import { ArrowLeft, ArrowRight, Check, Lock, Search, X } from "lucide-react";
@@ -51,7 +51,7 @@ export function AddIntegrationDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent hideCloseButton
         className="flex h-[min(600px,calc(100dvh-2rem))] w-[calc(100vw-2rem)] max-w-[820px] flex-col gap-0 overflow-hidden rounded-[14px] p-0 sm:flex-row">
-        <DialogDescription className="sr-only">Connect a tool to Nous.</DialogDescription>
+        <DialogDescription className="sr-only">Connect a tool to Root.</DialogDescription>
 
         {/* Rail: search, categories, and the API for your own data. */}
         <aside className="flex shrink-0 flex-col gap-0.5 border-b border-hairline bg-muted/30 p-2.5 sm:w-[200px] sm:border-b-0 sm:border-r sm:px-2.5 sm:py-3">
@@ -62,7 +62,8 @@ export function AddIntegrationDialog({
               className="w-full min-w-0 border-0 bg-transparent text-[12.5px] text-foreground outline-none placeholder:text-muted-foreground" />
           </label>
           <div role="tablist" aria-label="Categories" className="flex gap-0.5 overflow-x-auto sm:flex-col">
-            {RAIL.map((r) => {
+            {/* A tab that offers no CRM shows no CRM row (GET-1141). */}
+            {RAIL.filter((r) => r.key === "all" || counts[r.key] > 0).map((r) => {
               const on = rail === r.key;
               return (
                 <button key={r.key} type="button" role="tab" aria-selected={on}
@@ -134,10 +135,15 @@ export function AddIntegrationDialog({
                         ) : connected ? (
                           // Every tool can hold more than one connection, so a connected tile still
                           // opens its connect step — as "add another".
-                          <button type="button" onClick={() => onSelect(p)} aria-label={`Connect another ${p.display_name}`}
-                            className="inline-flex h-[26px] items-center gap-[5px] self-start text-[12px] text-muted-foreground transition-colors duration-fast hover:text-foreground">
-                            <Check className="size-[13px] text-positive" strokeWidth={2} />Connected
-                          </button>
+                          <div className="flex h-[26px] items-center justify-between gap-2">
+                            <span className="inline-flex items-center gap-[5px] text-[12px] text-muted-foreground">
+                              <Check className="size-[13px] text-positive" strokeWidth={2} />Connected
+                            </span>
+                            <button type="button" onClick={() => onSelect(p)} aria-label={`Connect another ${p.display_name}`}
+                              className="text-[12px] font-medium text-foreground underline-offset-2 hover:underline">
+                              Add another
+                            </button>
+                          </div>
                         ) : (
                           <Button variant="outline" size="sm" className="h-[26px] self-start" onClick={() => onSelect(p)} aria-label={`Connect ${p.display_name}`}>
                             {state === "locked" && <Lock className="!size-3" />}Connect
@@ -183,7 +189,7 @@ function DetailStep({ provider, scope, workspaceName, form, cta, notice, onCance
 
         {(reads.length > 0 || never) && (
           <div className="flex flex-col gap-2.5 text-[13px]">
-            {reads.length > 0 && <span className="text-[12px] font-medium text-ink-2">What Nous reads</span>}
+            {reads.length > 0 && <span className="text-[12px] font-medium text-ink-2">What Root reads</span>}
             {reads.map((r) => (
               <div key={r} className="flex items-start gap-2.5">
                 <span className="mt-px inline-flex size-[18px] shrink-0 items-center justify-center rounded-full bg-[hsl(var(--positive)/0.12)] text-positive">

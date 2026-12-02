@@ -3,10 +3,10 @@
 //      from the pause itself (st.bundle: each pending action's kind, recipients, URL host, HubSpot
 //      object and write), never from the model. The model's words ride along only as a labelled
 //      "Summary (AI-written)"; the buttons are always "Approve" / "Deny".
-//   3. The card carries a pause token (index + nonce) kept on the run; a decision made in OpenNous
-//      closes the card ("Decided in OpenNous by X") and a Slack decision must match the current pause.
+//   3. The card carries a pause token (index + nonce) kept on the run; a decision made in Root
+//      closes the card ("Decided in Root by X") and a Slack decision must match the current pause.
 //
-// Run: pnpm --filter @nous/core build && node --test packages/core/test/slackApprovalCard.test.mjs
+// Run: pnpm --filter @useroothq/core build && node --test packages/core/test/slackApprovalCard.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { runStepsForTest as runSteps, registerStepHandler, decideAutomationRun, runOutcomeForTest } from '../dist/services/automationRun.mjs';
@@ -136,7 +136,7 @@ test('approvalCardContent: every bundle item, the URL host only, fixed kinds; th
   assert.deepEqual(c.token, { index: 1, nonce: 'abcdef012345' });
 });
 
-// ── decideAutomationRun: the pause token, and a decision in OpenNous closing the card ──────────
+// ── decideAutomationRun: the pause token, and a decision in Root closing the card ──────────
 
 function runDb(run) {
   const tables = { agent_routine_runs: [structuredClone(run)], agent_routines: [], documents: [], users: [{ id: 'u-dana', name: 'Dana Scully', email: 'dana@x.example' }] };
@@ -160,7 +160,7 @@ function runDb(run) {
 const waiting = () => ({ id: RUN, workspace_id: 'ws', routine_id: 'r1', status: 'awaiting_approval', step_index: 2, step_log: [],
   state: { preview: { step: 'Step 3 · Gmail' }, bundle: [{ index: 2, type: 'gmail', rows: [] }], resume: {}, slack_card: { channel: 'C1', ts: '1.2', step_id: 'ask', index: 2, nonce: 'abcdef012345' } } });
 
-test('finding 3: a decision in OpenNous closes the Slack card (best effort); a Slack decision does not touch it here', async () => {
+test('finding 3: a decision in Root closes the Slack card (best effort); a Slack decision does not touch it here', async () => {
   const calls = [];
   registerStepHandler('slack', async (a) => { calls.push(a); return { ok: true }; });
   try {
@@ -170,7 +170,7 @@ test('finding 3: a decision in OpenNous closes the Slack card (best effort); a S
     assert.equal(sb.tables.agent_routine_runs[0].status, 'rejected');
     assert.equal(calls.length, 1);
     assert.deepEqual(calls[0].update, { channel: 'C1', ts: '1.2' });
-    assert.match(calls[0].text, /^Decided in OpenNous by Dana Scully: denied/);
+    assert.match(calls[0].text, /^Decided in Root by Dana Scully: denied/);
     assert.equal(calls[0].workspaceId, 'ws');
     // The card's own buttons: the Slack reply replaces it, so nothing is updated from here.
     calls.length = 0;

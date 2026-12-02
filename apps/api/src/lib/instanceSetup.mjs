@@ -1,9 +1,9 @@
 // What a self-hosted install has configured, for Settings → Instance setup (GET-837). Read from
-// the environment the api runs with (nous.env), never from the database, because these are the
-// operator's decisions, made in nous.env. Values are never returned: only whether each is set.
+// the environment the api runs with (root.env), never from the database, because these are the
+// operator's decisions, made in root.env. Values are never returned: only whether each is set.
 import { nativeGoogleConfigured } from '../providers/googleNative.mjs';
 
-const GUIDE = 'https://github.com/NousC/opennous/blob/main/docs/self-host-bundled.md';
+const GUIDE = 'https://github.com/useroothq/root-public/blob/main/docs/self-host-bundled.md';
 const set = (env, k) => {
   const v = String(env[k] ?? '').trim();
   // Example values count as unset ("placeholder", "your-…", "sk-ant-...").
@@ -32,6 +32,7 @@ export function integrationStatus(env = process.env) {
     keyPaste('fireflies', 'Fireflies', 'Meeting notes'),
     keyPaste('granola', 'Granola', 'Meeting notes'),
     keyPaste('fathom', 'Fathom', 'Meeting notes'),
+    keyPaste('wispr', 'Wispr Flow', 'Meeting notes'),   // signs in with nothing to set up here
   ];
 }
 

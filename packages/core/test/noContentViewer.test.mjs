@@ -62,6 +62,8 @@ test('getObservations gives nobody the row, not its payload', async () => {
 test('admin scope does not skip the owner cut for a workspace key', () => {
   assert.equal(ownerScoped(ctx), true);
   assert.equal(ownerScoped({ workspaceId: 'w', viewerUserId: 'rep', viewerScope: 'member' }), true);
-  assert.equal(ownerScoped({ workspaceId: 'w', viewerUserId: 'founder', viewerScope: 'admin' }), false);
+  // A named admin is cut to their own raw too (GET-1143); only the system is not.
+  assert.equal(ownerScoped({ workspaceId: 'w', viewerUserId: 'founder', viewerScope: 'admin' }), true);
+  assert.equal(ownerScoped({ workspaceId: 'w', viewerUserId: null, viewerScope: 'admin' }), false);
   assert.equal(ownerScoped(undefined), false);
 });

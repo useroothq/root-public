@@ -1,7 +1,7 @@
 // When a HubSpot field changes (GET-781): read from HubSpot's own field history, one change per
 // history entry inside the window, filtered by the value it changes to or from.
 //
-// Run: pnpm --filter @nous/core build && node --test packages/core/test/hubspotFieldTrigger.test.mjs
+// Run: pnpm --filter @useroothq/core build && node --test packages/core/test/hubspotFieldTrigger.test.mjs
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

@@ -16,7 +16,7 @@
 // is capped per connection. Anything left is picked up on the next tick.
 
 import { withoutLapsedTrials } from '../lib/trialGate.mjs';
-import { getSupabaseClient } from '@nous/core';
+import { getSupabaseClient } from '@useroothq/core';
 import { reprocessFellow, getFellowConnections, fellowApiBase, callFromRecording, fellowAccountEmail } from '../webhooks/handlers/fellow.mjs';
 
 const MAX_RECORDINGS_PER_RUN = 40;

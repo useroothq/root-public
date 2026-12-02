@@ -10,15 +10,15 @@
 // the domain makes `isEntityInternal` right for all of them at once, rather than each ingest path
 // learning the same lesson separately.
 //
-// One implementation, used by the cron and by scripts/resolveOwnDomains.mjs. The rule that decides
-// who counts as staff must not exist twice.
+// One implementation, used by the cron. The rule that decides who counts as staff must not exist twice.
 
-import { recogniseOwnPeople } from '@nous/core';
+import { recogniseOwnPeople, sweepSharedTools } from '@useroothq/core';
+import { mergePersonalTwins } from './personalTwins.mjs';
 
 /**
  * Resolve the workspace's own domains and mark its people internal.
  *
- * The rule itself lives in @nous/core (recogniseOwnPeople), because connect runs it too and the
+ * The rule itself lives in @useroothq/core (recogniseOwnPeople), because connect runs it too and the
  * question of who counts as staff must not be answered in two places — that duplication is what
  * produced four separate bugs on 2026-09-17. This wrapper adds the one thing only the worker can
  * do: ask a note-taker whose key it holds, which is the second source of evidence.
@@ -49,6 +49,12 @@ export async function sweepOwnDomains(supabase) {
     try {
       const r = await resolveAndMarkOwnPeople(supabase, ws);
       if (r.marked) { touched += r.marked; console.log(`[OWN_DOMAINS] ws=${ws} marked ${r.marked} new internal person(s)`); }
+      // After who is ours is known, so a teammate a shared tool filed is never shared (GET-1087).
+      // Before anything is shared, so a merged-away twin is not shared on its own (GET-1087).
+      const twins = await mergePersonalTwins(supabase, ws);
+      if (twins) console.log(`[PERSONAL_TWINS] ws=${ws} merged ${twins} duplicate person(s)`);
+      const shared = await sweepSharedTools(supabase, ws);
+      if (shared) console.log(`[SHARED_TOOLS] ws=${ws} shared ${shared} record(s) from shared tools`);
     } catch (err) {
       console.warn(`[OWN_DOMAINS] ws=${ws} sweep failed: ${err?.message || err}`);
     }

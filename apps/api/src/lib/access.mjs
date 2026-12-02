@@ -1,25 +1,20 @@
 // Server-side feature gating + usage gating.
 //
 // `requireFeature` blocks a request if the team's current plan does not
-// include the named feature. `requireOpsBalance` blocks when the month's
-// included ops are exhausted. `requireEnrichmentQuota` blocks when the
+// include the named feature. `requireEnrichmentQuota` blocks when the
 // month's enrichment allowance is exhausted.
 //
 // Self-hosted bypass: if SELF_HOSTED=true, every gate passes. There is no
 // concept of a paid plan on self-host — operators can do anything.
 
-import { getSupabaseClient } from '@nous/core';
+import { getSupabaseClient, CREDIT_COSTS } from '@useroothq/core';
 import { ensureUserAndTeam } from './auth.mjs';
+import { requireDataCredits, teamMeters } from './meters.mjs';
 import {
   getPlan,
   getPlanFromSubscription,
-  getTeamOpsUsage,
-  getTeamOpsState,
-  getTeamAccountsState,
-  getTeamEnrichmentUsage,
   hasFeature,
   isSelfHosted,
-  OPS_GRACE_DAYS,
 } from './plans.mjs';
 
 /**
@@ -103,12 +98,12 @@ export async function resolveTeamAndPlan(req) {
 // The line is simple: cloud-only = runs on OUR infrastructure or OUR model bill.
 // Everything that runs on the operator's own box + own API key is open on self-host.
 //
-//   Since GET-576 (2026-10-01) self-host is the Self-serve plan: CRM sync (HubSpot,
-//   Salesforce), lead lists, webhooks and automations run on the operator's own box and keys.
+//   Since GET-576 (2026-10-01) CRM sync (HubSpot, Salesforce), lead lists, webhooks and
+//   automations run on a self-hosted operator's own box and keys.
 //
-//   What stays cloud-only is the WORKSPACE LAYER: Threads (the in-app agent), Tasks, Skills,
-//   reports and the Slack connector. Runs on OUR Sonnet bill, which is the entire reason the
-//   block exists, and it is a different product for a different buyer. Sales-led, on Workspace.
+//   What stays cloud-only is the WORKSPACE LAYER: Tasks, Skills, reports, the forecast,
+//   RevBoxes and the Slack connector. They run on OUR model bill, which is the entire reason the
+//   block exists.
 //
 // `icpScoring` (the learned 0-100 model) is not on this list, but it is no longer open source:
 // since GET-754 slice 8 the learned scorer lives in the cloud folders, so an open-source build
@@ -116,16 +111,17 @@ export async function resolveTeamAndPlan(req) {
 // POST /v2/scores (GET-586); the routes that need the learned scorer answer 403
 // cloud_only_feature (lib/icpScorer.mjs). The ICP file and its sync stay open.
 //
-// SELF-HOST = SELF-SERVE (GET-576, 2026-10-01). A self-hosted instance gets exactly what the
-// Self-serve plan gets — CRM sync (HubSpot, Salesforce), lead lists, webhooks, automations — and
-// nothing from the Workspace layer below. This list is that layer.
+// A self-hosted instance (GET-576, 2026-10-01) gets the whole product that runs on its own box and
+// keys (CRM sync, lead lists, webhooks, automations) and nothing from the Workspace layer below.
+// Cloud has one plan at levels (GET-1445). This list is that layer.
 const CLOUD_ONLY_FEATURES = new Set([
   'reports',
   'inAppAgent',
   'playground',   // legacy label for the same thing
   'tasks',
   'skills',
-  'slack',        // the Slack connector and agent
+  'slack',        // the Slack connector
+  'slackReading', // Slack messages and channel ingestion (GET-1087)
   'forecasting',  // the revenue forecast and its weekly snapshots (GET-843)
   'revboxes',     // RevBoxes and the Job Builder are a Cloud Workspace surface (GET-908)
 ]);
@@ -140,7 +136,7 @@ export function requireFeature(feature) {
         return res.status(403).json({
           error: 'cloud_only_feature',
           feature,
-          message: `${feature} is available on Nous Cloud only.`,
+          message: `${feature} is available on Root Cloud only.`,
         });
       }
       return next();
@@ -179,7 +175,7 @@ export function blockOnSelfHost(feature) {
       return res.status(403).json({
         error: 'cloud_only_feature',
         feature,
-        message: `${feature} is available on Nous Cloud only.`,
+        message: `${feature} is available on Root Cloud only.`,
       });
     }
     return next();
@@ -187,125 +183,34 @@ export function blockOnSelfHost(feature) {
 }
 
 /**
- * Express middleware. Blocks the request when the month's included ops are
- * exhausted. Pass-through on self-host.
- */
-export async function requireOpsBalance(req, res, next) {
-  if (isSelfHosted()) return next();
-  try {
-    const { team, subscription, plan, supabase } = await resolveTeamAndPlan(req);
-    const ops = await getTeamOpsState(supabase, team.id, subscription);
-    req.opsState = ops.state; // 'ok' | 'warn' | 'grace' | 'restricted'
-
-    // Only the restricted state blocks. 'grace' still passes — the team has
-    // OPS_GRACE_DAYS over the limit before anything stops. Ingest (worker webhooks/pollers) never
-    // hits this guard, so captured GTM signal is never lost.
-    if (ops.state === 'restricted') {
-      return res.status(402).json({
-        error: 'upgrade_required',
-        reason: 'ops_limit_reached',
-        current_plan: plan.id,
-        included_per_month: ops.included,
-        used: ops.used,
-        grace_expired_at: ops.graceUntil,
-        upgrade_url: '/settings?section=billing',
-        message: `You've hit the monthly operations limit on the ${plan.name} plan and the ${OPS_GRACE_DAYS}-day grace window has ended. Upgrade to resume agent and outbound operations — your data and incoming signal are untouched.`,
-      });
-    }
-    return next();
-  } catch (err) {
-    // Fail OPEN: never block a live agent op because metering hiccuped. A bug
-    // here must not be able to take down customer automation.
-    console.error('[requireOpsBalance] fail-open:', err?.message);
-    return next();
-  }
-}
-
-/**
- * The live meter: active accounts (companies we have actually had a conversation
- * with). Everything else — retrievals, records, lead imports, seats — is
- * unlimited, because everything else is free for us to serve.
- *
- * Put this ONLY on routes that PROACTIVELY create accounts: bulk adds, scraper
- * enqueues, manual creation. Never on ingest, and never on retrieval:
- *
- *   - Ingest must never be blocked. A reply from someone you already know still
- *     lands, in every state. Captured GTM signal is never lost, and a customer
- *     over their cap still sees their pipeline move.
- *   - Retrieval must never be blocked. It has no model in the path and costs us
- *     nothing, so there is nothing to protect. Blocking it would be charging for
- *     a resource we do not spend.
- *
- * Only 'restricted' blocks — a team gets OPS_GRACE_DAYS over the cap first, and can drop
- * back under any time by archiving (which loses nothing; an archived account
- * stays readable, it just stops counting).
- */
-export async function requireAccountsBalance(req, res, next) {
-  if (isSelfHosted()) return next();
-  try {
-    const { team, subscription, plan, supabase } = await resolveTeamAndPlan(req);
-    const accounts = await getTeamAccountsState(supabase, team.id, subscription);
-    req.accountsState = accounts.state; // 'ok' | 'warn' | 'grace' | 'restricted'
-
-    if (accounts.state === 'restricted') {
-      return res.status(402).json({
-        error: 'upgrade_required',
-        reason: 'active_accounts_limit_reached',
-        current_plan: plan.id,
-        included: accounts.included,
-        used: accounts.used,
-        grace_expired_at: accounts.graceUntil,
-        upgrade_url: '/settings?section=billing',
-        message: `You're at the ${accounts.included} active-account limit on the ${plan.name} plan and the ${OPS_GRACE_DAYS}-day grace window has ended. Upgrade, or archive accounts you're no longer working — archived accounts keep all their history and stop counting. Your existing data and incoming signal are untouched.`,
-      });
-    }
-    return next();
-  } catch (err) {
-    // Fail OPEN, same reasoning as above: a metering bug must never be able to
-    // stop a customer from working.
-    console.error('[requireAccountsBalance] fail-open:', err?.message);
-    return next();
-  }
-}
-
-/**
- * Express middleware. Blocks the request when the month's enrichment
- * allowance is exhausted. Pass-through on self-host.
+ * Express middleware: the DATA CREDIT gate in front of an enrichment (GET-1446). Lets the request
+ * through while there is room for at least one work email (10 credits); 402 credits_paused when
+ * the credits are spent. Only data lookups pause: MCP, the app and usage keep working.
+ * `req.enrichRemaining` is how many person lookups the credits left still cover, for bulk caps.
+ * Fails open; pass-through on self-host and where billing is off.
  */
 export async function requireEnrichmentQuota(req, res, next) {
   if (isSelfHosted()) return next();
   try {
-    const { team, subscription, plan, supabase } = await resolveTeamAndPlan(req);
-    // Bring-your-own-keys model: a plan with no managed enrichment allowance
-    // (enrichmentsPerMonth === 0) runs enrichment on the workspace's own provider
-    // keys, so it is unmetered — pass through, uncapped. Metering only kicks in if
-    // a future plan re-introduces a managed allowance (> 0).
-    if (!plan.enrichmentsPerMonth) {
-      req.enrichRemaining = Infinity;
-      return next();
-    }
-    const enrich = await getTeamEnrichmentUsage(supabase, team.id, subscription);
-    if (enrich.remaining <= 0) {
-      return res.status(402).json({
-        error: 'enrichment_quota_exhausted',
-        current_plan: plan.id,
-        included_per_month: enrich.included,
-        upgrade_url: '/settings?section=billing',
-      });
-    }
-    req.enrichRemaining = enrich.remaining; // so bulk enrich can cap to the allowance
+    const supabase = getSupabaseClient();
+    const { team } = await resolveRequestTeam(req);
+    const gate = await requireDataCredits(supabase, null, CREDIT_COSTS.work_email, { meters: () => teamMeters(supabase, team.id) });
+    if (!gate.ok) return res.status(gate.status).json({ ...gate.body, upgrade_url: '/settings?section=billing' });
+    const left = gate.credits?.remaining;
+    req.enrichRemaining = left == null ? Infinity : Math.floor(left / CREDIT_COSTS.work_email);
+    req.creditTeamId = team.id;
     return next();
   } catch (err) {
-    console.error('[requireEnrichmentQuota]', err);
-    return res.status(500).json({ error: 'internal_error' });
+    console.error('[requireEnrichmentQuota] fail-open:', err?.message || err);
+    req.enrichRemaining = Infinity;
+    return next();
   }
 }
 
 /**
  * LinkedIn connect gate. Given a workspace, resolve its team's plan and report
- * whether another LinkedIn account may be connected (used < plan.linkedinProfiles).
- * This is the ONE count-gated resource — LinkedIn accounts cost real money/risk,
- * so the number per workspace is the plan lever. Self-host bypasses (unlimited).
+ * whether another LinkedIn account may be connected: unlimited on every plan, none without one
+ * (GET-1445). Self-host bypasses (unlimited).
  *
  * Returns { allowed, limit, used, plan, planName } — callers 402 on !allowed.
  */
@@ -324,7 +229,8 @@ export async function checkLinkedinSlot(supabase, workspaceId) {
     .eq('team_id', ws.team_id)
     .maybeSingle();
   const plan = getPlanFromSubscription(subscription);
-  const limit = plan.linkedinProfiles ?? 0;
+  // Every plan connects as many LinkedIn accounts as it needs (GET-1445); a workspace with no plan, none.
+  const limit = plan.kind === 'none' ? 0 : Infinity;
   const { count } = await supabase
     .from('workspace_linkedin_connections')
     .select('id', { count: 'exact', head: true })

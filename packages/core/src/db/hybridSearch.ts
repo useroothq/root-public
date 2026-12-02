@@ -1,7 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { searchClaims } from './search.js';
 import { isOurSideClaim } from './claimCategories.js';
-import { rawVisible, type ReadContext } from './readContext.js';
+import { factVisible, type ReadContext } from './readContext.js';
 import { derivedViewerForContext, filterDerivedForViewer } from '../privacy/messagePrivacy.mjs';
 import { parseTemporalWindow, stripTemporal, claimInWindow, type TemporalWindow } from './temporalWindow.js';
 
@@ -30,8 +30,8 @@ import { parseTemporalWindow, stripTemporal, claimInWindow, type TemporalWindow 
 // that matched something never answers with nothing.
 //
 // Privacy: the same filter searchClaims applies (filterDerivedForViewer: a fact derived from a
-// message the viewer can't read keeps its fact, loses its quote, GET-253/GET-985), plus rawVisible
-// on a document's owner, applied once to the fused list before packing. Every RPC is service-role
+// message the viewer can't read keeps its fact, loses its quote, GET-253/GET-985), plus factVisible
+// on each fact (a personal fact is its owner's), applied once to the fused list before packing. Every RPC is service-role
 // only; RLS on claims stays on.
 
 export type HybridArm = 'semantic' | 'keyword' | 'names' | 'dates' | 'expansion';
@@ -371,7 +371,10 @@ export async function hybridSearchClaims(
 
   // Privacy, the same rules as searchClaims (+ a document's owner, as /v2/notes/search).
   const ctx = opts.readContext;
-  if (ctx) fused = fused.filter(h => rawVisible((h.value as any)?.metadata?.owner_user_id ?? null, ctx));
+  // Every hit is a fact (isFact drops documents), so a fact's rule applies (G12): a shared fact is the
+  // team's whoever owns the call it came from, a personal one is its owner's. rawVisible on the owner
+  // hid every teammate's fact, since every v2 fact has one. The record check is the caller's (query.ts, the book).
+  if (ctx) fused = fused.filter(h => factVisible((h.value as any)?.metadata, ctx));
   const viewer = await derivedViewerForContext(supabase, ctx);
   if (viewer && fused.length) fused = (await filterDerivedForViewer(supabase, workspaceId, fused, viewer)) as HybridHit[];
 

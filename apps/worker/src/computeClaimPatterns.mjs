@@ -19,7 +19,7 @@
 //
 // Run:  docker compose exec -T worker node apps/worker/src/computeClaimPatterns.mjs [workspaceId]
 
-import { getSupabaseClient } from '@nous/core';
+import { getSupabaseClient } from '@useroothq/core';
 
 // Categories worth turning into lenses. These are the real claim categories (same set
 // shown on the account/company Intel tab). `general`/`meeting_notes` are noise buckets,

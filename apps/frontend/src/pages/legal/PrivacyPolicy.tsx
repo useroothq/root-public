@@ -1,4 +1,4 @@
-import { NousPageLayout, Theme } from "@/components/NousPageLayout";
+import { RootPageLayout, Theme } from "@/components/RootPageLayout";
 import { legalEntity, legalAddress } from "@/config/legal";
 
 const S = {
@@ -53,9 +53,9 @@ function Li({ t, children }: { t: Theme; children: React.ReactNode }) {
 
 export default function PrivacyPolicy() {
   return (
-    <NousPageLayout
-      seoTitle="Privacy Policy | Nous"
-      seoDescription="Learn how Nous collects, uses, and protects your personal information."
+    <RootPageLayout
+      seoTitle="Privacy Policy | Root"
+      seoDescription="Learn how Root collects, uses, and protects your personal information."
     >
       {(t) => (
         <>
@@ -66,7 +66,7 @@ export default function PrivacyPolicy() {
           </div>
 
           <Section t={t} title="1. Introduction">
-            <p style={S.body(t)}>Nous ("we," "our," or "us") is committed to protecting your privacy. This Privacy Policy explains how we collect, use, and safeguard your information when you use Nous — the GTM Context API for agents — and related services at opennous.cloud.</p>
+            <p style={S.body(t)}>Root ("we," "our," or "us") is committed to protecting your privacy. This Privacy Policy explains how we collect, use, and safeguard your information when you use Root — the GTM Context API for agents — and related services at useroothq.com.</p>
             <p style={S.body(t)}>By using the Service, you agree to the collection and use of information in accordance with this policy.</p>
           </Section>
 
@@ -88,9 +88,9 @@ export default function PrivacyPolicy() {
           </Section>
 
           <Section t={t} title="4. Agent Memory Processing">
-            <p style={S.body(t)}>Nous processes contact and company data on your behalf to build and serve persistent memory for your AI agents:</p>
+            <p style={S.body(t)}>Root processes contact and company data on your behalf to build and serve persistent memory for your AI agents:</p>
             <ul style={{ listStyle: "none", padding: 0, display: "flex", flexDirection: "column", gap: "6px" }}>
-              {["Your contact and account data is processed by AI providers (Anthropic, OpenAI) to synthesize memory facts","We do not use your data to train AI models","You retain ownership of all data you import or create in Nous","Memory data is processed securely and not shared with third parties outside of operating the Service"].map(i => <Li key={i} t={t}>{i}</Li>)}
+              {["Your contact and account data is processed by AI providers (Anthropic, OpenAI) to synthesize memory facts","We do not use your data to train AI models","You retain ownership of all data you import or create in Root","Memory data is processed securely and not shared with third parties outside of operating the Service"].map(i => <Li key={i} t={t}>{i}</Li>)}
             </ul>
           </Section>
 
@@ -105,7 +105,7 @@ export default function PrivacyPolicy() {
           </Section>
 
           <Section t={t} title="6. Subprocessors">
-            <p style={S.body(t)}>We use the following third-party services to operate Nous:</p>
+            <p style={S.body(t)}>We use the following third-party services to operate Root:</p>
             <div style={{ border: `1px solid ${t.border}`, borderRadius: "10px", overflow: "hidden", marginBottom: "12px" }}>
               <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "13px" }}>
                 <thead>
@@ -158,14 +158,14 @@ export default function PrivacyPolicy() {
 
           <Section t={t} title="12. Contact / Data Controller">
             <div style={{ fontFamily: "Inter, sans-serif", fontSize: "14px", color: t.muted, lineHeight: 1.9 }}>
-              <p><span style={{ color: t.text, fontFamily: "JetBrains Mono, monospace" }}>Nous</span> — {legalEntity.operatorName}</p>
+              <p><span style={{ color: t.text, fontFamily: "JetBrains Mono, monospace" }}>Root</span> — {legalEntity.operatorName}</p>
               <p>{legalAddress}</p>
               <p>Email: <a href={`mailto:${legalEntity.email}`} style={S.link(t)}>{legalEntity.email}</a></p>
-              <p>Web: <a href="https://opennous.cloud" style={S.link(t)}>opennous.cloud</a></p>
+              <p>Web: <a href="https://useroothq.com" style={S.link(t)}>useroothq.com</a></p>
             </div>
           </Section>
         </>
       )}
-    </NousPageLayout>
+    </RootPageLayout>
   );
 }

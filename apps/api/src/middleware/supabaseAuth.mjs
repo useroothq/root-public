@@ -1,4 +1,5 @@
-import { getSupabaseClient } from '@nous/core';
+import { getSupabaseClient } from '@useroothq/core';
+import { attachBook, refuseWholeWorkspace } from '../lib/visibility.mjs';
 import { setUser } from 'useleak';
 import { isSelfHosted } from '../lib/plans.mjs';
 import { getAuthProvider, identityColumn, canBindEmailIdentity, findUserByAuthId } from '../lib/authProvider/index.mjs';
@@ -19,9 +20,9 @@ function identify(u) {
 // Short-TTL in-memory cache for the full middleware result. Every authed
 // request used to do up to 3 round-trips: the token verification (a network
 // call under Supabase; local JWKS-cached under Clerk), the public.users lookup,
-// and the workspace_members membership check. Caching the resolved
-// (user, internalUserId, hasMembership) tuple for 60s drops most requests to
-// zero DB calls.
+// and the workspace_members membership check. Caching the resolved identity
+// (user, internalUserId) for 60s drops the first two. Membership, role and the
+// visibility dial are read live: see attachAccess.
 //
 // Memory ceiling: bounded by (active tokens × active workspaces) over 60s,
 // which is small even at hundreds of users. A periodic sweep clears
@@ -42,6 +43,71 @@ setInterval(() => {
 // many routers import) and `verifyClerkAuth` (the name used while Cloud was the
 // only path). The contract (req.user, req.internalUserId, req.workspaceId,
 // req.viewerScope) is the same for every provider.
+// The caller's place in the named workspace, read live on every request: only the identity is
+// cached, so a role change, a removal or the visibility dial takes effect on the next call (GET-1060).
+// With no workspace named, a write from someone who is only ever a viewer is refused here as well.
+// Postgres on an id that isn't a uuid: that id has no seat, which isn't a failed read.
+const BAD_ID = '22P02';
+
+async function attachAccess(req, res, supabase, workspaceId, internalUserId, known = true) {
+  if (!workspaceId) {
+    if (known && !viewerMayCall(req)) {
+      const { data: seats, error } = await supabase.from('workspace_members').select('role').eq('user_id', internalUserId);
+      if (error && error.code !== BAD_ID) { accessUnavailable(res); return false; }
+      if (seats?.length && seats.every((m) => m.role === 'viewer')) { refuseViewer(res); return false; }
+    }
+    return true;
+  }
+  const { data: member, error } = await supabase
+    .from('workspace_members')
+    .select('workspace_id, role')
+    .eq('workspace_id', workspaceId)
+    .eq('user_id', internalUserId)
+    .maybeSingle();
+  if (error && error.code !== BAD_ID) { accessUnavailable(res); return false; }
+  if (!member) { res.status(403).json({ error: 'not_a_member' }); return false; }
+  if (member.role === 'viewer' && !viewerMayCall(req)) { refuseViewer(res); return false; }
+  req.workspaceId = workspaceId;
+  // Per-member privacy (PRIVACY_MODEL.md): the logged-in user is the viewer.
+  // owner/admin see all raw; member/viewer are scoped to their own content.
+  req.memberUserId = internalUserId;
+  req.workspaceRole = member.role;
+  req.viewerScope = (member.role === 'owner' || member.role === 'admin') ? 'admin' : 'member';
+  // The dial, for every reader built from this request. An admin reads past it.
+  // A failed read is neither a closed workspace nor an empty book: the caller retries.
+  try {
+    await attachBook(supabase, req);
+  } catch {
+    accessUnavailable(res);
+    return false;
+  }
+  return !refuseWholeWorkspace(req, res);
+}
+
+// A viewer only views (GET-1060). What's left of the writes is their own: their profile and
+// settings and private notes, their keys (read-only whatever they ask for), their invitations and
+// seats, their first run, asking the agent, and the reads that go over POST. Billing stays reachable
+// so a stopped trial can subscribe, and its routes check who may pay. Routers under /api/workspaces and /api/teams check their
+// own roles.
+const VIEWER_WRITES = [
+  '/me', '/api/me', '/api/users', '/api/auth', '/api/cli/auth', '/api/mcp-oauth', '/oauth', '/api/invitations',
+  '/api/workspaces', '/api/teams', '/api/feedback', '/api/roadmap',
+  '/api/keys', '/api/workspace/api-keys', '/api/evidence', '/api/notifications',
+  '/api/account-overview', '/api/notes', '/api/onboarding', '/api/billing',
+];
+const VIEWER_WRITE_PATTERNS = [/^\/api\/routines\/runs\/[^/]+\/seen$/];
+function viewerMayCall(req) {
+  if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return true;
+  const path = (req.originalUrl || req.url || '').split('?')[0];
+  return VIEWER_WRITES.some((p) => path === p || path.startsWith(`${p}/`)) || VIEWER_WRITE_PATTERNS.some((p) => p.test(path));
+}
+function accessUnavailable(res) {
+  res.set('Retry-After', '2').status(503).json({ error: 'access_unavailable', detail: 'We could not check your access just now. Try again.' });
+}
+function refuseViewer(res) {
+  res.status(403).json({ error: 'viewer_read_only', detail: 'Viewers can read this workspace but not change it. Ask an admin for a member seat.' });
+}
+
 export async function verifyAuth(req, res, next) {
   const token = req.headers.authorization?.startsWith('Bearer ')
     ? req.headers.authorization.slice(7)
@@ -78,20 +144,12 @@ export async function verifyAuth(req, res, next) {
   const subject = verified?.authUserId;
   if (!subject) return res.status(401).json({ error: 'invalid_token' });
 
-  const cacheKey = `${subject}:${workspaceId || ''}`;
+  const cacheKey = subject;
   const cached = authCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) {
-    if (cached.notMember) return res.status(403).json({ error: 'not_a_member' });
     req.user = cached.user;
     req.internalUserId = cached.internalUserId;
-    if (workspaceId) {
-      req.workspaceId = workspaceId;
-      // Per-member privacy (PRIVACY_MODEL.md): the logged-in user is the viewer.
-      // owner/admin see all raw; member/viewer are scoped to their own content.
-      req.memberUserId = cached.internalUserId;
-      req.workspaceRole = cached.workspaceRole;
-      req.viewerScope = (cached.workspaceRole === 'owner' || cached.workspaceRole === 'admin') ? 'admin' : 'member';
-    }
+    if (!(await attachAccess(req, res, getSupabaseClient(), workspaceId, cached.internalUserId))) return;
     identify(cached.user);
     noteActive(cached.internalUserId, cached.user?.email, workspaceId);
     return next();
@@ -157,39 +215,22 @@ export async function verifyAuth(req, res, next) {
     }
   }
 
+  // No users row yet: this is a first sign-in, and ensureUserAndTeam is about to write the real id.
+  // The stand-in is good for this request only, so it is never cached.
+  const known = !!internalUserId;
   if (!internalUserId) internalUserId = authUserId;
   req.internalUserId = internalUserId;
 
-  // Resolve workspace membership when a workspace is specified
-  let workspaceRole;
-  if (workspaceId) {
-    const { data: member } = await supabase
-      .from('workspace_members')
-      .select('workspace_id, role')
-      .eq('workspace_id', workspaceId)
-      .eq('user_id', internalUserId)
-      .maybeSingle();
-
-    if (!member) {
-      authCache.set(cacheKey, { expiresAt: Date.now() + AUTH_CACHE_TTL_MS, notMember: true });
-      return res.status(403).json({ error: 'not_a_member' });
-    }
-    req.workspaceId = workspaceId;
-    workspaceRole = member.role;
-    // Per-member privacy (PRIVACY_MODEL.md): the logged-in user is the viewer.
-    // owner/admin see all raw; member/viewer are scoped to their own content.
-    req.memberUserId = internalUserId;
-    req.workspaceRole = workspaceRole;
-    req.viewerScope = (workspaceRole === 'owner' || workspaceRole === 'admin') ? 'admin' : 'member';
-  }
+  if (!(await attachAccess(req, res, supabase, workspaceId, internalUserId, known))) return;
 
   // Cache the success path
-  authCache.set(cacheKey, {
-    expiresAt: Date.now() + AUTH_CACHE_TTL_MS,
-    user,
-    internalUserId,
-    workspaceRole,
-  });
+  if (known) {
+    authCache.set(cacheKey, {
+      expiresAt: Date.now() + AUTH_CACHE_TTL_MS,
+      user,
+      internalUserId,
+    });
+  }
 
   noteActive(req.internalUserId, req.user?.email, workspaceId);
   next();

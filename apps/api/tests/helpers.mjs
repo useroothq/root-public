@@ -29,6 +29,16 @@ let _baseUrl = null;
 export async function startServer() {
   if (_server) return _baseUrl;
 
+  // Without a database the app still has to load: the no-Supabase tests (401s, /health, 404s)
+  // never reach the DB, but importing the app builds a client and throws when its env is unset.
+  // So stand in an unreachable one, as check-public-build.mjs does. hasSupabase was read above
+  // and stays false, so every test that needs a real database still skips.
+  if (!hasSupabase) {
+    process.env.SUPABASE_URL = 'http://127.0.0.1:9';
+    process.env.SUPABASE_SERVICE_ROLE_KEY = 'no-database-in-this-run';
+    process.env.SUPABASE_ANON_KEY ||= 'no-database-in-this-run';
+    process.env.SUPABASE_JWT_SECRET ||= 'no-database-in-this-run-at-least-32-characters';
+  }
   // Dynamic import so env vars are loaded first
   const { app } = await import('../src/index.mjs');
 

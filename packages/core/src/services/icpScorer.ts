@@ -6,19 +6,18 @@ import type { StakeResult } from '../db/predictions.js';
 
 // The learned ICP scorer's seam in core — GET-754 slice 8.
 //
-// A workspace's accounts are scored one of two ways (GET-586): by Nous's learned scorecard, or by
+// A workspace's accounts are scored one of two ways (GET-586): by Root's learned scorecard, or by
 // the workspace's own model, posted in through POST /v2/scores. The learned scorecard's code is open
 // source since 2026-10-29 (src/icp/: the scorer, staking, re-scoring, the backtest, the win-model
-// fit); Nous Cloud turns it on from src/cloud/ (with signal discovery), which the open-source export
+// fit); Root Cloud turns it on from src/cloud/ (with signal discovery), which the open-source export
 // drops. Everything public that used to call it
 // directly — ingest, enrichment, the claim engine, CRM hygiene — calls the functions below
 // instead. With the cloud folder present they are the learned scorer, unchanged. Without it there
-// is no Nous score to stake or refresh, so they do nothing, and the workspace is scored only by
+// is no Root score to stake or refresh, so they do nothing, and the workspace is scored only by
 // what it posts (db/externalScores.ts treats every workspace as 'external').
 //
-// This file and services/cloudRequestedFeatures.ts are the only places in core that reach into
-// src/cloud/, and they check the folder exists first (scripts/check-cloud-imports.mjs keeps every
-// other public file out of it). It loads lazily, on first use, so nothing here runs at import time.
+// This file is the only place in core that reaches into src/cloud/, and it checks the folder exists
+// first (scripts/check-cloud-imports.mjs keeps every other public file out of it). It loads lazily, on first use, so nothing here runs at import time.
 
 export interface RescoreResult {
   rescored: number;       // open predictions whose score actually moved
@@ -39,7 +38,7 @@ export interface LeadScore {
   excluded: { key: string }[];                    // disqualifying rules that fired
 }
 
-/** What a learned scorer provides. src/cloud/index.ts exports Nous's as `learnedIcpScorer`. */
+/** What a learned scorer provides. src/cloud/index.ts exports Root's as `learnedIcpScorer`. */
 export interface LearnedIcpScorer {
   scoreAndStake(supabase: SupabaseClient, workspaceId: string, entityId: string, signals: ScorecardSignal[]): Promise<StakeResult | null>;
   rescoreEntityFromClaims(supabase: SupabaseClient, workspaceId: string, entityId: string, opts?: { signals?: ScorecardSignal[]; now?: number }): Promise<EntityRescoreResult>;

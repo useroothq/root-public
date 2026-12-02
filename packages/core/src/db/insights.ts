@@ -60,8 +60,8 @@ export function insightItemDedupKey(source: string, category: string, statement:
 // One row per (workspace, category). Each row is a running markdown doc that the
 // insight extractor APPENDS to, and the Vault renders/edits like any other doc.
 // This is the OPPOSITE direction from a foundation: a foundation is authored by
-// the user and mirrored into Nous; an insight is authored by Nous (from calls)
-// and can be mirrored out to the user's repo. Nous is always the home.
+// the user and mirrored into Root; an insight is authored by Root (from calls)
+// and can be mirrored out to the user's repo. Root is always the home.
 
 export interface InsightDoc {
   id: string;
@@ -189,9 +189,9 @@ export async function loadWorkspaceContext(
   let used = 0;
   for (const kind of CONTEXT_KINDS) {
     const r = byKind.get(kind);
-    // Strip the Nous-managed learned block from the ICP — the human-authored half is
+    // Strip the Root-managed learned block from the ICP — the human-authored half is
     // the identity signal; the learned coefficients are noise for this purpose.
-    let body = (r?.body_md || '').replace(/<!--\s*nous:icp start[\s\S]*?nous:icp end\s*-->/gi, '').trim();
+    let body = (r?.body_md || '').replace(/<!--\s*root:icp start[\s\S]*?root:icp end\s*-->/gi, '').trim();
     if (!body || body.length < 40) continue;
     const remaining = CONTEXT_BUDGET - used;
     if (remaining <= 0) break;

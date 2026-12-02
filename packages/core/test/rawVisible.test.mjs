@@ -14,10 +14,18 @@ const B = 'user-B';
 const admin = { workspaceId: 'w', viewerUserId: 'owner', viewerScope: 'admin' };
 const memberA = { workspaceId: 'w', viewerUserId: A, viewerScope: 'member' };
 
-test('admin sees all raw (own, others, shared)', () => {
-  assert.equal(rawVisible(A, admin), true);
-  assert.equal(rawVisible(B, admin), true);
+// Personal is private (GET-1143): an admin reads their own and the shared rows, never a teammate's.
+test('an admin sees their own and shared raw, not a teammate\'s', () => {
+  assert.equal(rawVisible('owner', admin), true);
+  assert.equal(rawVisible(A, admin), false);
+  assert.equal(rawVisible(B, admin), false);
   assert.equal(rawVisible(null, admin), true);
+});
+
+test('the system (no reader named, admin scope) sees all raw', () => {
+  const system = { workspaceId: 'w', viewerUserId: null, viewerScope: 'admin' };
+  assert.equal(rawVisible(A, system), true);
+  assert.equal(rawVisible(null, system), true);
 });
 
 test('member sees their own raw', () => {
@@ -33,9 +41,9 @@ test('member CANNOT see another rep\'s raw — the core leak guard', () => {
   assert.equal(rawVisible(B, memberA), false);
 });
 
-test('no ctx (unmigrated caller) sees all — no member to leak to', () => {
-  assert.equal(rawVisible(A, undefined), true);
-  assert.equal(rawVisible(B, undefined), true);
+test('no ctx sees nothing: a system caller says so with systemReadContext (GET-1060)', () => {
+  assert.equal(rawVisible(A, undefined), false);
+  assert.equal(rawVisible(B, undefined), false);
 });
 
 test('DB predicate matches rawVisible for member scope', () => {
@@ -59,8 +67,9 @@ test('the visible_observations() backstop predicate matches rawVisible (Phase 4.
   // invariant the live prod check confirmed (admin sees all; a member sees shared + own only).
   const backstop = (owner, viewerUserId, isAdmin) =>
     isAdmin || owner == null || owner === viewerUserId;
+  // A named reader passes p_viewer_is_admin = false, whatever their role (GET-1143).
   const cases = [
-    { ctx: admin, isAdmin: true, viewer: admin.viewerUserId },
+    { ctx: admin, isAdmin: false, viewer: admin.viewerUserId },
     { ctx: memberA, isAdmin: false, viewer: A },
   ];
   for (const { ctx, isAdmin, viewer } of cases) {

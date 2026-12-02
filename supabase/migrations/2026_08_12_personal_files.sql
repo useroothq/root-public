@@ -1,7 +1,7 @@
 -- The personal workspace — each member's private vault of markdown files, the
 -- counterpart to the shared company graph. A closed set of foundation folders (inbox,
 -- thoughts, decisions, projects, briefs, content); the member cannot add or delete
--- folders. Phase 1 is Nous-native (source = human/agent); Phase 2/3 add Git + local
+-- folders. Phase 1 is Northstar-native (source = human/agent); Phase 2/3 add Git + local
 -- sync, where the connected source becomes canonical and these rows are the mirror.
 -- Private to (workspace_id, user_id) — other members and their agents cannot read it.
 create table if not exists public.personal_files (
@@ -16,7 +16,7 @@ create table if not exists public.personal_files (
   content      text not null default '',
   -- Who wrote it. 'agent' rows land in inbox and wait for human approval.
   source       text not null default 'human' check (source in ('human','agent','git','local')),
-  -- Sync lifecycle. local_only = exists in Nous, not yet pushed to a connected source.
+  -- Sync lifecycle. local_only = exists in Northstar, not yet pushed to a connected source.
   status       text not null default 'local_only' check (status in ('synced','inbox_pending','conflict','local_only')),
   git_sha      text,
   created_by   uuid,
@@ -52,6 +52,6 @@ create table if not exists public.personal_workspaces (
 );
 
 comment on table public.personal_workspaces is
-  'Per-member personal-workspace source config: none (Nous-native), github (repo+branch+path), or local (paired via the CLI daemon). The connected source is canonical.';
+  'Per-member personal-workspace source config: none (Northstar-native), github (repo+branch+path), or local (paired via the CLI daemon). The connected source is canonical.';
 
 alter table public.personal_workspaces enable row level security;

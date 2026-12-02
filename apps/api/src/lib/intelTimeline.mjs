@@ -1,6 +1,6 @@
 // The account page's intel timeline (GET-794): the request side. The shaping lives in core
 // (accountIntelTimeline); this reads the account's people and the window from the query.
-import { accountIntelTimeline } from '@nous/core';
+import { accountIntelTimeline } from '@useroothq/core';
 
 /** `?days=` → a window in days, or null for all time. Unknown values fall back to 90. */
 export function timelineDays(raw) {

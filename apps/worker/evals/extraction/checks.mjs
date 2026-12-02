@@ -10,7 +10,7 @@
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { CLAIM_CATEGORY_KEYS, OUR_SIDE_CATEGORY_KEYS } from '@nous/core';
+import { CLAIM_CATEGORY_KEYS, OUR_SIDE_CATEGORY_KEYS } from '@useroothq/core';
 
 export const CASE_CATEGORIES = ['selectivity', 'attribution', 'category', 'temporal', 'no_invention', 'competitor_naming'];
 const CASE_KEYS = new Set(['id', 'category', 'origin', 'minimum', 'input', 'must', 'traps', 'expect']);

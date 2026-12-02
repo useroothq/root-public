@@ -5,6 +5,7 @@ import { icpSignals, listSignals, scoreTier, DEFAULT_TIER_THRESHOLDS, TIER_META 
 import { getTierThresholds } from '../db/externalScores.js';
 import { scoreLead, modelVersion } from './scorecard.js';
 import { hasScoreableFeature } from './predictions.js';
+import { winRateDecided } from '../metrics/rates.mjs';
 
 // Backtest the ICP score on closed deals (GET-1074). Forward grading only sees deals
 // that close after a prediction, so a workspace with years of closed deals would wait
@@ -100,7 +101,8 @@ const MIN_DEALS = 20, MIN_WON = 5, MIN_FIRES = 10;
 export const RATIO_CAP = 10;
 const ratio = (a: number, b: number) => (b > 0 ? Math.min(RATIO_CAP, round1(a / b)) : a > 0 ? RATIO_CAP : null);
 const round1 = (x: number) => Math.round(x * 10) / 10;
-const rate = (w: number, l: number) => (w + l ? Math.round((w / (w + l)) * 1000) / 1000 : null);
+// The registry's decided-deals win rate (GET-1660) as a fraction: the backtest compares tiers, where a no-decision is neither side.
+const rate = (w: number, l: number) => { const s = winRateDecided({ won: w, lost: l }).share; return s == null ? null : Math.round(s * 1000) / 1000; };
 const isFit = (t: IcpTier) => t === 'tier_1' || t === 'tier_2';
 const present = (v: unknown) => v !== undefined && v !== null && v !== '' && !(Array.isArray(v) && v.length === 0);
 

@@ -15,6 +15,8 @@ import { useQueryClient, useInfiniteQuery } from "@tanstack/react-query";
 import { useApiTopBar } from "@/components/shell/apiTopBarContext";
 import { preloadable } from "@/lib/preloadable";
 import { faviconUrl } from "@/lib/externalImages";
+import { appLocale } from "@/i18n/languages";
+import { useT } from "@/i18n";
 
 // The account record: every plan on Cloud renders it, the API plan included (GET-784), and so does
 // self-host (GET-947). Lazy, so the accounts list doesn't carry it.
@@ -97,6 +99,7 @@ const claimValue = (v: unknown): string => {
 };
 
 export default function Companies({ embedded = false, leadingTab = null }: { embedded?: boolean; leadingTab?: React.ReactNode } = {}) {
+  const tr = useT();
   const { session, userData } = useAuth();
   const token = session?.access_token ?? "";
   const workspaceId = userData?.workspace?.id ?? "";
@@ -173,7 +176,7 @@ export default function Companies({ embedded = false, leadingTab = null }: { emb
     () => id ? companies.find(c => c.id === id) ?? null : null,
     [id, companies]
   );
-  const setDetail = (c: Company | null) => navigate(c ? `/accounts/${c.id}` : "/accounts");
+  const setDetail = (c: Company | null) => navigate(c ? `/companies/${c.id}` : "/companies");
   const [coTab, setCoTab] = useState<CoTab>("overview");
   const [cd, setCd] = useState<CompanyDetail | null>(null);
   const [coLoading, setCoLoading] = useState(false);
@@ -185,7 +188,7 @@ export default function Companies({ embedded = false, leadingTab = null }: { emb
   const queryClient = useQueryClient();
   const [coSort, setCoSort] = useState<CoSort>({ col:"lastActivity", dir:"desc" });
   const [page, setPage] = useState(0);
-  const { widths, startResize } = useColumnWidths("nous.companies.colWidths.v2", CO_COL_DEFAULTS);
+  const { widths, startResize } = useColumnWidths("root.companies.colWidths.v2", CO_COL_DEFAULTS);
   const colW = (c: string) => widths[c] ?? CO_COL_DEFAULTS[c];
   // Total content width (columns + 28px delete col + px-4 row padding) so the
   // table scrolls horizontally instead of squeezing columns to a fixed width.
@@ -219,9 +222,9 @@ export default function Companies({ embedded = false, leadingTab = null }: { emb
       const res = await fetch(`${apiUrl}/api/companies/${cid}/mark-client`, {
         method: 'POST', headers: { Authorization: `Bearer ${token}` },
       });
-      if (res.ok) toast.success(`${name || "Company"} marked as client — everyone at it converted`);
-      else toast.error("Could not mark as client");
-    } catch { toast.error("Could not mark as client"); }
+      if (res.ok) toast.success(tr("records.company.markedClient", { name: name || tr("records.company.company") }));
+      else toast.error(tr("records.company.couldNotMarkClient"));
+    } catch { toast.error(tr("records.company.couldNotMarkClient")); }
   };
 
   // Keyed on token PRESENCE, not value: the JWT rotates every ~60s and this effect
@@ -241,11 +244,11 @@ export default function Companies({ embedded = false, leadingTab = null }: { emb
       headers: { Authorization: `Bearer ${token}` },
     })
       .then(async r => {
-        if (!r.ok) throw new Error(r.status === 504 || r.status === 408 ? 'This account took too long to load.' : `The server returned ${r.status}.`);
+        if (!r.ok) throw new Error(r.status === 504 || r.status === 408 ? tr("records.company.tooSlow") : tr("records.company.serverReturned", { status: r.status }));
         return r.json();
       })
       .then(d => setCd(d))
-      .catch(e => { setCd(null); setCdError(e?.message || 'Could not load this account.'); })
+      .catch(e => { setCd(null); setCdError(e?.message || tr("records.company.couldNotLoad")); })
       .finally(() => setCoLoading(false));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id, workspaceId, hasToken]);
@@ -260,8 +263,8 @@ export default function Companies({ embedded = false, leadingTab = null }: { emb
         headers: { Authorization: `Bearer ${token}` },
       });
       if (r.ok) setCd(await r.json());
-      else setCdError(`The server returned ${r.status}.`);
-    } catch { setCdError('Could not load this account.'); }
+      else setCdError(tr("records.company.serverReturned", { status: r.status }));
+    } catch { setCdError(tr("records.company.couldNotLoad")); }
   };
 
   // The API plan's top bar (GET-621): Accounts / <this account>, refreshed in place.
@@ -281,7 +284,7 @@ export default function Companies({ embedded = false, leadingTab = null }: { emb
       // A failed save used to show the new value anyway, then lose it on reload.
       if (!r.ok) {
         const body = await r.json().catch(() => null);
-        toast.error(body?.message || "Couldn't save that change");
+        toast.error(body?.message || tr("records.company.couldNotSaveChange"));
         return;
       }
       setCoLocalOverrides(prev => ({ ...prev, [key]: value || null }));
@@ -406,7 +409,7 @@ export default function Companies({ embedded = false, leadingTab = null }: { emb
   // never the list, so the table doesn't flash before the detail appears.
   if (id) {
     if (!cd) {
-      const instantName = (location.state as any)?.accountName ?? detail?.name ?? "Account";
+      const instantName = (location.state as any)?.accountName ?? detail?.name ?? tr("records.company.account");
       const instantDomain = detail?.domain ?? null;
       return (
         <div className="flex h-full flex-col bg-background lg:flex-row">
@@ -422,20 +425,20 @@ export default function Companies({ embedded = false, leadingTab = null }: { emb
             {cdError ? (
               <>
                 <p className="text-[13px] text-foreground/80">{cdError}</p>
-                <p className="text-[12px] text-muted-foreground/70">The account is still here — this was the page failing to load it.</p>
+                <p className="text-[12px] text-muted-foreground/70">{tr("records.company.stillHere")}</p>
                 <div className="flex items-center gap-2">
                   <button onClick={refreshDetail}
                     className="h-9 px-3.5 rounded-lg border border-border bg-background text-[13px] font-semibold text-foreground/80 hover:bg-muted/50 transition-colors">
-                    Try again
+                    {tr("records.company.tryAgain")}
                   </button>
-                  <button onClick={() => navigate('/accounts')}
+                  <button onClick={() => navigate('/companies')}
                     className="h-9 px-3.5 rounded-lg text-[13px] font-semibold text-muted-foreground/80 hover:text-foreground transition-colors">
-                    Back to accounts
+                    {tr("records.company.backToAccounts")}
                   </button>
                 </div>
               </>
             ) : (
-              <span className="text-[13px] text-muted-foreground/50">Loading…</span>
+              <span className="text-[13px] text-muted-foreground/50">{tr("records.company.loading")}</span>
             )}
           </div>
         </div>
@@ -490,12 +493,12 @@ export default function Companies({ embedded = false, leadingTab = null }: { emb
             >
               <option value="all">All countries</option>
               {countryOptions.map(c => (
-                <option key={c.country} value={c.country}>{c.country} ({c.accounts.toLocaleString()})</option>
+                <option key={c.country} value={c.country}>{c.country} ({c.accounts.toLocaleString(appLocale())})</option>
               ))}
             </select>
           )}
           <span className="text-[12px] text-muted-foreground/70 flex-shrink-0 tabular-nums">
-            {filtered.length} of {(totalAccounts ?? companies.length).toLocaleString()}{appliedCountry ? ` in ${appliedCountry}` : ""}
+            {filtered.length} of {(totalAccounts ?? companies.length).toLocaleString(appLocale())}{appliedCountry ? ` in ${appliedCountry}` : ""}
           </span>
         </div>
       </div>
@@ -612,13 +615,13 @@ export default function Companies({ embedded = false, leadingTab = null }: { emb
         <div className="flex items-center justify-between px-8 py-2.5 border-t border-border flex-shrink-0">
           <span className="text-[12px] text-muted-foreground/70 tabular-nums">
             {totalAccounts != null
-              ? <>Showing <span className="font-semibold text-foreground/80">{companies.length.toLocaleString()}</span> of {totalAccounts.toLocaleString()} accounts{appliedCountry ? ` in ${appliedCountry}` : ""}</>
-              : <>{companies.length.toLocaleString()} accounts</>}
+              ? <>Showing <span className="font-semibold text-foreground/80">{companies.length.toLocaleString(appLocale())}</span> of {totalAccounts.toLocaleString(appLocale())} accounts{appliedCountry ? ` in ${appliedCountry}` : ""}</>
+              : <>{companies.length.toLocaleString(appLocale())} accounts</>}
           </span>
           {accountsQuery.hasNextPage && (
             <button onClick={() => accountsQuery.fetchNextPage()} disabled={accountsQuery.isFetchingNextPage}
               className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg bg-background border border-border text-foreground/80 text-[13px] font-semibold hover:bg-muted/50 transition-colors disabled:opacity-50">
-              {accountsQuery.isFetchingNextPage ? "Loading…" : `Load ${Math.min(ACCOUNT_LOAD_SIZE, Math.max(0, (totalAccounts ?? Infinity) - companies.length)).toLocaleString()} more`}
+              {accountsQuery.isFetchingNextPage ? "Loading…" : `Load ${Math.min(ACCOUNT_LOAD_SIZE, Math.max(0, (totalAccounts ?? Infinity) - companies.length)).toLocaleString(appLocale())} more`}
             </button>
           )}
         </div>

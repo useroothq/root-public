@@ -1,8 +1,8 @@
-// Settings → Instance setup, a self-hosted install only (GET-837). What the operator's nous.env
+// Settings → Instance setup, a self-hosted install only (GET-837). What the operator's root.env
 // has configured, read live from GET /api/instance/setup: the AI providers and which model runs
 // each job, the integrations, email, the agent. Self-host has no setup pop-up; this page is where
-// an operator sees what works and what to set. Everything here is changed in nous.env, then
-// `docker compose --env-file nous.env up -d`, so the page explains and gives the lines to paste.
+// an operator sees what works and what to set. Everything here is changed in root.env, then
+// `docker compose --env-file root.env up -d`, so the page explains and gives the lines to paste.
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { Check, ExternalLink, Loader2 } from "lucide-react";
@@ -11,9 +11,11 @@ import { SettingsGroup, SettingsRow } from "@/components/settings/SettingsKit";
 import { CodeSnippet } from "@/components/connect/shared";
 import { GetDataIn } from "@/components/settings/GetDataIn";
 import { cn } from "@/lib/utils";
+import { useT, type TKey } from "@/i18n";
+import { Trans } from "react-i18next";
 
 const apiUrl = import.meta.env.VITE_API_URL ?? "";
-const APPLY = "docker compose --env-file nous.env up -d";
+const APPLY = "docker compose --env-file root.env up -d";
 
 type Job = { tier: string; label: string; model: string; route: "anthropic" | "openai_compatible"; ready: boolean; fallback: string | null; fallbackReady: boolean | null };
 type Integration = { id: string; name: string; kind: string; ready: boolean; needs: string[]; guide?: string };
@@ -28,40 +30,34 @@ type Setup = {
 
 // Recommended setups. Relative cost only: prices move every month and we do not print numbers we
 // cannot stand behind, so each card says where to compare live prices instead.
-const PRESETS: { name: string; when: string; cost: string; lines: string }[] = [
+const PRESETS: { id: string; cost: string; lines: string }[] = [
   {
-    name: "What OpenNous Cloud runs",
-    when: "One OpenRouter key: DeepSeek v4.1 Flash reads calls and email (GLM 5.2 as its fallback), GLM 5.2 writes, Claude Haiku runs the Insights board. Hosts pinned for steady quality.",
+    id: "cloud",
     cost: "$",
     lines: "OPENROUTER_API_KEY=sk-or-…\nEXTRACTION_MODEL=deepseek/deepseek-v4.1-flash\nEXTRACTION_PROVIDER=Novita,DeepInfra,BaseTen\nEXTRACTION_FALLBACK_MODEL=z-ai/glm-5.2\nEXTRACTION_FALLBACK_PROVIDER=Z.AI,Novita,Mistral\nWRITING_MODEL=z-ai/glm-5.2\nINSIGHT_BOARD_MODEL=anthropic/claude-haiku-4.5",
   },
   {
-    name: "Anthropic only",
-    when: "One key, one vendor. Haiku reads, Sonnet writes.",
+    id: "anthropic",
     cost: "$$",
     lines: "ANTHROPIC_API_KEY=sk-ant-…\nEXTRACTION_MODEL=claude-haiku-5-5\nWRITING_MODEL=claude-sonnet-5-5\nINSIGHT_BOARD_MODEL=claude-haiku-5-5",
   },
   {
-    name: "Best quality",
-    when: "Opus writes your summaries and reports, Sonnet reads. For when the writing matters most.",
+    id: "best",
     cost: "$$$",
     lines: "ANTHROPIC_API_KEY=sk-ant-…\nEXTRACTION_MODEL=claude-sonnet-5-5\nWRITING_MODEL=claude-opus-5-5\nINSIGHT_BOARD_MODEL=claude-sonnet-5-5",
   },
   {
-    name: "OpenRouter only",
-    when: "One key for every vendor. Swap any model by its OpenRouter id.",
+    id: "openrouter",
     cost: "$",
     lines: "OPENROUTER_API_KEY=sk-or-…\nEXTRACTION_MODEL=anthropic/claude-haiku-4.5\nWRITING_MODEL=z-ai/glm-5.2\nINSIGHT_BOARD_MODEL=anthropic/claude-haiku-4.5",
   },
   {
-    name: "Any OpenAI-compatible provider",
-    when: "OpenAI, Groq, Together, Fireworks, LiteLLM: point at its endpoint and use its model ids.",
+    id: "compatible",
     cost: "varies",
     lines: "LLM_BASE_URL=https://api.your-provider.com/v1\nLLM_API_KEY=…\nEXTRACTION_MODEL=<model id>\nWRITING_MODEL=<model id>\nINSIGHT_BOARD_MODEL=<model id>",
   },
   {
-    name: "Fully local",
-    when: "Ollama on your own hardware: nothing leaves the machine. Quality drops on smaller models.",
+    id: "local",
     cost: "free",
     lines: "LLM_BASE_URL=http://host.docker.internal:11434/v1\nEXTRACTION_MODEL=qwen2.5:32b\nWRITING_MODEL=qwen2.5:32b\nINSIGHT_BOARD_MODEL=qwen2.5:32b",
   },
@@ -82,11 +78,14 @@ const Env = ({ names }: { names: string[] }) => (
   <span className="font-mono text-[11px] text-muted-foreground">{names.join(", ")}</span>
 );
 
-const GuideLink = ({ href, children = "Guide" }: { href: string; children?: React.ReactNode }) => (
+const GuideLink = ({ href, children }: { href: string; children?: React.ReactNode }) => {
+  const t = useT();
+  return (
   <a href={href} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-[12px] text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">
-    {children}<ExternalLink className="h-3 w-3" />
+    {children ?? t("settings.instanceSetup.guide")}<ExternalLink className="h-3 w-3" />
   </a>
-);
+  );
+};
 
 // The model's maker, from its id ("z-ai/glm-5.2" → Z.ai), for the Models rows (GET-867).
 const MODEL_VENDOR: [RegExp, string][] = [
@@ -108,6 +107,7 @@ function providerOf(job: Job, setup: Setup) {
 }
 
 export function InstanceSetup() {
+  const t = useT();
   const { session, userData } = useAuth();
   const token = session?.access_token ?? "";
   const workspaceId = (userData as { workspace?: { id?: string } } | null)?.workspace?.id ?? "";
@@ -117,8 +117,8 @@ export function InstanceSetup() {
   useEffect(() => {
     if (!token || !workspaceId) return;
     fetch(`${apiUrl}/api/instance/setup?workspaceId=${encodeURIComponent(workspaceId)}`, { headers: { Authorization: `Bearer ${token}` } })
-      .then(async (r) => (r.ok ? setSetup(await r.json()) : setError(r.status === 403 ? "Only owners and admins can see this." : "Could not load the instance setup.")))
-      .catch(() => setError("Could not load the instance setup."));
+      .then(async (r) => (r.ok ? setSetup(await r.json()) : setError(r.status === 403 ? t("settings.instanceSetup.adminsOnly") : t("settings.instanceSetup.loadFailed"))))
+      .catch(() => setError(t("settings.instanceSetup.loadFailed")));
   }, [token, workspaceId]);
 
   if (error) return <p className="px-2 text-[13px] text-muted-foreground">{error}</p>;
@@ -128,100 +128,100 @@ export function InstanceSetup() {
   return (
     <>
       <p className="mb-5 px-1 text-[13px] leading-relaxed text-muted-foreground">
-        Everything here is set in <span className="font-mono text-[12px]">nous.env</span> on your server. Change it, then run{" "}
-        <span className="font-mono text-[12px]">{APPLY}</span>.
+        <Trans i18nKey="settings.instanceSetup.intro" values={{ apply: APPLY }} components={{ m: <span className="font-mono text-[12px]" /> }} />
       </p>
 
-      <SettingsGroup title="Public address">
-        <SettingsRow label={setup.address.domain ?? "No API domain set"}
+      <SettingsGroup title={t("settings.instanceSetup.publicAddress")}>
+        <SettingsRow label={setup.address.domain ?? t("settings.instanceSetup.noDomain")}
           hint={setup.address.public
-            ? "Granola, HubSpot and Fireflies can send new calls and changes here as they happen."
-            : "Only this machine or network can reach it, so tools cannot send live updates (connecting still works, and data arrives through the import and the backfill). Point your own domain at the server to receive them."}>
-          {setup.address.public ? <Status ok>Reachable</Status> : <><Status ok={false}>Local only</Status><GuideLink href={setup.address.guide}>How</GuideLink></>}
+            ? t("settings.instanceSetup.publicHint")
+            : t("settings.instanceSetup.localHint")}>
+          {setup.address.public ? <Status ok>{t("settings.instanceSetup.reachable")}</Status> : <><Status ok={false}>{t("settings.instanceSetup.localOnly")}</Status><GuideLink href={setup.address.guide}>{t("settings.instanceSetup.how")}</GuideLink></>}
         </SettingsRow>
       </SettingsGroup>
 
       <GetDataIn jobs={ai.jobs} providerLabel={ai.providers.openRouter ? "OpenRouter" : ai.providers.endpoint} />
 
-      <SettingsGroup title="AI providers">
-        <SettingsRow label="Anthropic" hint={ai.providers.claudeVia === "openrouter" ? "Claude models (claude-…) run through OpenRouter. An Anthropic key is used only without an OpenRouter key." : "Claude models, by their Anthropic id (claude-…)."}
+      <SettingsGroup title={t("settings.instanceSetup.aiProviders")}>
+        <SettingsRow label="Anthropic" hint={ai.providers.claudeVia === "openrouter" ? t("settings.instanceSetup.anthropicViaHint") : t("settings.instanceSetup.anthropicHint")}
           leading={<img src="/model-logos/anthropic.png" alt="" className="h-5 w-5 rounded" />}>
-          {ai.providers.claudeVia === "openrouter" ? <Status ok>Via OpenRouter</Status>
-            : ai.providers.anthropic ? <Status ok>Key set</Status>
-            : ai.jobs.some((j) => j.route === "anthropic") ? <><Status ok={false}>No key</Status><Env names={["ANTHROPIC_API_KEY"]} /></>
-            : <span className="text-[12px] text-muted-foreground">Not used</span>}
+          {ai.providers.claudeVia === "openrouter" ? <Status ok>{t("settings.instanceSetup.viaOpenRouter")}</Status>
+            : ai.providers.anthropic ? <Status ok>{t("settings.instanceSetup.keySet")}</Status>
+            : ai.jobs.some((j) => j.route === "anthropic") ? <><Status ok={false}>{t("settings.instanceSetup.noKey")}</Status><Env names={["ANTHROPIC_API_KEY"]} /></>
+            : <span className="text-[12px] text-muted-foreground">{t("settings.instanceSetup.notUsed")}</span>}
         </SettingsRow>
         <SettingsRow
-          label={ai.providers.openRouter ? "OpenRouter" : "OpenAI-compatible endpoint"}
-          hint={ai.providers.openRouter ? "Every other vendor (GLM, DeepSeek, Kimi, GPT…) by its OpenRouter id." : `Every model that is not claude-…, served by ${ai.providers.endpoint}${ai.providers.local ? " on your network" : ""}.`}
+          label={ai.providers.openRouter ? "OpenRouter" : t("settings.instanceSetup.compatibleEndpoint")}
+          hint={ai.providers.openRouter ? t("settings.instanceSetup.openRouterHint") : t(ai.providers.local ? "settings.instanceSetup.endpointHintLocal" : "settings.instanceSetup.endpointHint", { endpoint: ai.providers.endpoint })}
           leading={ai.providers.openRouter
             ? <img src="/model-logos/openrouter.png" alt="" className="h-5 w-5 rounded" />
             : <span className="inline-flex h-5 w-5 items-center justify-center rounded bg-muted text-[10px] font-semibold text-muted-foreground">AI</span>}>
-          {ai.providers.openaiCompatible ? <Status ok>Ready</Status> : <><Status ok={false}>No key</Status><Env names={ai.providers.openRouter ? ["OPENROUTER_API_KEY"] : ["LLM_API_KEY"]} /></>}
+          {ai.providers.openaiCompatible ? <Status ok>{t("settings.instanceSetup.ready")}</Status> : <><Status ok={false}>{t("settings.instanceSetup.noKey")}</Status><Env names={ai.providers.openRouter ? ["OPENROUTER_API_KEY"] : ["LLM_API_KEY"]} /></>}
         </SettingsRow>
       </SettingsGroup>
 
-      <SettingsGroup title="Models">
+      <SettingsGroup title={t("settings.instanceSetup.models")}>
         {ai.jobs.map((j) => (
           <SettingsRow key={j.tier} label={j.label} leading={<ModelLogo model={j.model} />}
             hint={<><span className="font-mono">{j.model}</span> · {providerOf(j, setup)}</>}>
             {j.ready
-              ? <Status ok>Ready</Status>
+              ? <Status ok>{t("settings.instanceSetup.ready")}</Status>
               : j.fallback && j.fallbackReady
-                ? <span className="text-right text-[12px] text-amber-700 dark:text-amber-400">No key for this model: runs on <span className="font-mono">{j.fallback}</span></span>
-                : <Status ok={false}>Not working</Status>}
+                ? <span className="text-right text-[12px] text-amber-700 dark:text-amber-400"><Trans i18nKey="settings.instanceSetup.runsOnFallback" values={{ model: j.fallback }} components={{ m: <span className="font-mono" /> }} /></span>
+                : <Status ok={false}>{t("settings.instanceSetup.notWorking")}</Status>}
           </SettingsRow>
         ))}
         <p className="px-2 pb-2 pt-1 text-[12px] leading-relaxed text-muted-foreground">
-          Change a job's model with <span className="font-mono">EXTRACTION_MODEL</span>, <span className="font-mono">WRITING_MODEL</span> or{" "}
-          <span className="font-mono">INSIGHT_BOARD_MODEL</span>. An id that starts with <span className="font-mono">claude-</span> runs on {ai.providers.claudeVia === "openrouter" ? "OpenRouter" : "your Anthropic key"}; any other id runs on {ai.providers.openRouter ? "OpenRouter" : ai.providers.endpoint}.
+          <Trans i18nKey="settings.instanceSetup.modelsNote"
+            values={{ claude: ai.providers.claudeVia === "openrouter" ? "OpenRouter" : t("settings.instanceSetup.yourAnthropicKey"), other: ai.providers.openRouter ? "OpenRouter" : ai.providers.endpoint }}
+            components={{ m: <span className="font-mono" /> }} />
         </p>
       </SettingsGroup>
 
-      <SettingsGroup title="Recommended setups">
+      <SettingsGroup title={t("settings.instanceSetup.recommended")}>
         <div className="grid gap-2 p-1">
           {PRESETS.map((p) => (
-            <div key={p.name} className="flex flex-col gap-2 rounded-xl border border-border/70 bg-background p-3">
+            <div key={p.id} className="flex flex-col gap-2 rounded-xl border border-border/70 bg-background p-3">
               <div className="flex items-baseline justify-between gap-2">
-                <span className="text-[13px] font-medium text-foreground">{p.name}</span>
-                <span className="font-mono text-[11.5px] text-muted-foreground">{p.cost}</span>
+                <span className="text-[13px] font-medium text-foreground">{t(`settings.instanceSetup.preset.${p.id}.name` as TKey)}</span>
+                <span className="font-mono text-[11.5px] text-muted-foreground">{p.cost === "varies" ? t("settings.instanceSetup.costVaries") : p.cost === "free" ? t("settings.instanceSetup.costFree") : p.cost}</span>
               </div>
-              <p className="text-[12px] leading-relaxed text-muted-foreground">{p.when}</p>
+              <p className="text-[12px] leading-relaxed text-muted-foreground">{t(`settings.instanceSetup.preset.${p.id}.when` as TKey)}</p>
               <CodeSnippet code={p.lines} className="mt-auto" />
             </div>
           ))}
         </div>
         <p className="px-2 pb-2 pt-1 text-[12px] leading-relaxed text-muted-foreground">
-          Cost is relative. Compare live prices per model on <a className="underline underline-offset-4 hover:text-foreground" href="https://openrouter.ai/models" target="_blank" rel="noreferrer">openrouter.ai/models</a>.
-          A Claude Pro or Max subscription cannot run these jobs (Anthropic only allows it inside its own apps), but your agent in Claude Code already uses it when it talks to OpenNous.
+          <Trans i18nKey="settings.instanceSetup.costNote"
+            components={{ a: <a className="underline underline-offset-4 hover:text-foreground" href="https://openrouter.ai/models" target="_blank" rel="noreferrer" /> }} />
         </p>
       </SettingsGroup>
 
-      <SettingsGroup title="Integrations" action={<GuideLink href={`${setup.guide}#integrations`} />}>
+      <SettingsGroup title={t("settings.instanceSetup.integrations")} action={<GuideLink href={`${setup.guide}#integrations`} />}>
         {setup.integrations.map((i) => (
           <SettingsRow key={i.id} label={i.name} hint={i.kind}
             leading={<img src={`/provider-logos/${i.id === "gmail_oauth" ? "gmail" : i.id}.svg`} alt="" className="h-5 w-5 object-contain" />}>
             {i.ready
-              ? <Status ok>Ready</Status>
-              : <><Env names={i.needs} />{i.guide && <GuideLink href={i.guide}>How</GuideLink>}</>}
+              ? <Status ok>{t("settings.instanceSetup.ready")}</Status>
+              : <><Env names={i.needs} />{i.guide && <GuideLink href={i.guide}>{t("settings.instanceSetup.how")}</GuideLink>}</>}
           </SettingsRow>
         ))}
         <p className="px-2 pb-2 pt-1 text-[12px] leading-relaxed text-muted-foreground">
-          Ready ones connect from <Link to="/integrations" className="underline underline-offset-4 hover:text-foreground">Integrations</Link>: each person pastes a key from that tool.
+          <Trans i18nKey="settings.instanceSetup.integrationsNote" components={{ l: <Link to="/integrations" className="underline underline-offset-4 hover:text-foreground" /> }} />
         </p>
       </SettingsGroup>
 
-      <SettingsGroup title="Email" action={<GuideLink href={setup.email.guide} />}>
-        <SettingsRow label="Sign-in emails" hint="Password reset and email confirmation need SMTP.">
-          {setup.email.ready ? <Status ok>SMTP set</Status> : <><Status ok={false}>Off</Status><Env names={["SMTP_HOST", "SMTP_ADMIN_EMAIL"]} /></>}
+      <SettingsGroup title={t("settings.instanceSetup.email")} action={<GuideLink href={setup.email.guide} />}>
+        <SettingsRow label={t("settings.instanceSetup.signInEmails")} hint={t("settings.instanceSetup.signInEmailsHint")}>
+          {setup.email.ready ? <Status ok>{t("settings.instanceSetup.smtpSet")}</Status> : <><Status ok={false}>{t("settings.instanceSetup.off")}</Status><Env names={["SMTP_HOST", "SMTP_ADMIN_EMAIL"]} /></>}
         </SettingsRow>
       </SettingsGroup>
 
-      <SettingsGroup title="Your agent">
-        <SettingsRow label="Connect your agent" hint="Claude Code, Codex or any MCP client, with an API key.">
+      <SettingsGroup title={t("settings.instanceSetup.yourAgent")}>
+        <SettingsRow label={t("settings.instanceSetup.connectAgent")} hint={t("settings.instanceSetup.connectAgentHint")}>
           {setup.agent.connected
-            ? <Status ok>Connected</Status>
-            : <Link to="/keys" className="inline-flex h-7 items-center rounded-lg border border-border bg-card px-2.5 text-[12.5px] font-medium text-foreground hover:bg-hover">Create a key</Link>}
+            ? <Status ok>{t("settings.instanceSetup.connected")}</Status>
+            : <Link to="/keys" className="inline-flex h-7 items-center rounded-lg border border-border bg-card px-2.5 text-[12.5px] font-medium text-foreground hover:bg-hover">{t("settings.instanceSetup.createKey")}</Link>}
         </SettingsRow>
       </SettingsGroup>
     </>

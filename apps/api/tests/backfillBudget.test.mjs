@@ -11,7 +11,7 @@ import {
 // whose last 30 days holds more than its plan sells in a month is on the wrong plan.
 //
 // Pure functions — the DB half is a thin count around these. Expected numbers come from
-// docs/unit-economics.md, so a failure means the model moved and the doc needs re-deriving.
+// the unit-cost derivation (docs/unit-economics.md in git history), so a failure means the model moved.
 
 test('a meeting bills at one credit per 10 minutes, and never zero', () => {
   assert.equal(creditsForMeeting(30), 6, 'the measured median, at CREDIT_SCALE = 2');
@@ -30,13 +30,13 @@ test('a note is read-free and therefore credit-free', () => {
   assert.equal(e.usd, 0);
 });
 
-test('ceilings are dollars, and Custom has none', () => {
+test('ceilings are dollars, and Enterprise has none (GET-1445: custom is level 5 now)', () => {
   assert.equal(ceilingUsdForPlan('api'), 25);
-  assert.equal(ceilingUsdForPlan('custom'), null);
-  assert.equal(ceilingUsdForPlan('custom'), null, 'the volume is what we quoted on');
+  assert.equal(ceilingUsdForPlan('enterprise'), null);
+  assert.equal(ceilingUsdForPlan('enterprise'), null, 'the volume is what we quoted on');
   // Retired ids resolve before they reach the table.
   assert.equal(ceilingUsdForPlan('pro'), 25);
-  assert.equal(ceilingUsdForPlan('headless'), null, 'the operated family is quoted');
+  assert.equal(ceilingUsdForPlan('headless'), 25, 'the operated family is level 5 now');
   // An unknown plan gets the strictest ceiling, not the loosest.
   assert.equal(ceilingUsdForPlan('something-we-have-not-shipped'), BACKFILL_CEILING_USD.api);
   assert.equal(ceilingUsdForPlan(undefined), BACKFILL_CEILING_USD.api);
@@ -71,7 +71,7 @@ test('the backfill allowance, in credits, is the line between two questions (GET
   // (GET-545: matches the $25 ceiling).
   // Custom has no line, because the volume is what we quoted on.
   assert.equal(backfillAllowanceForPlan('api'), 6_000);
-  assert.equal(backfillAllowanceForPlan('custom'), null);
+  assert.equal(backfillAllowanceForPlan('enterprise'), null);
   const under = checkBackfillBudget({ planId: 'api', counts: { email_thread: 3_000 } });
   assert.equal(under.needsSupport, false, 'the customer can start this themselves');
   assert.equal(under.allowance, 6_000);
@@ -82,7 +82,7 @@ test('the backfill allowance, in credits, is the line between two questions (GET
   assert.equal(checkBackfillBudget({ planId: 'api', counts: { email_thread: 7_000, meeting: 400 } }).needsSupport, true); // 16,400 credits
 });
 
-test('a very large workspace goes to a conversation on every plan but Custom', () => {
+test('a very large workspace goes to a conversation on every plan but Enterprise', () => {
   // A month of a large workspace.
   const counts = { email_thread: 10000, call: 4000, meeting: 600, note: 1000 };
   for (const planId of ['api', 'pro', 'starter', 'free']) {
@@ -90,7 +90,7 @@ test('a very large workspace goes to a conversation on every plan but Custom', (
     assert.equal(r.needsSupport, true, `${planId} should not start a workspace this size on its own`);
     assert.ok(r.estimateUsd > 100, `got $${r.estimateUsd}`);
   }
-  const custom = checkBackfillBudget({ planId: 'custom', counts });
+  const custom = checkBackfillBudget({ planId: 'enterprise', counts });
   assert.equal(custom.needsSupport, false, 'Custom is quoted against its own volume');
   assert.equal(custom.ceilingUsd, null);
   assert.ok(custom.estimateUsd > 100, 'but it is still priced — the preview shows it either way');
@@ -135,8 +135,8 @@ test('the estimate carries a per-type breakdown, because the preview names what 
   assert.ok(r.byType.meeting.usd > 0 && r.byType.email_thread.usd > 0);
 });
 
-test('self-host prices a backfill as Custom (no allowance, no ceiling) whatever the subscription (GET-850)', async () => {
+test('self-host prices a backfill as Enterprise (no allowance, no ceiling) whatever the subscription (GET-850)', async () => {
   const { backfillPlanId } = await import('../src/lib/historyBackfill.mjs');
-  assert.equal(backfillPlanId({ plan_id: 'free', status: 'active' }, { selfHosted: true }), 'custom');
-  assert.notEqual(backfillPlanId({ plan_id: 'api', status: 'active' }, { selfHosted: false }), 'custom');
+  assert.equal(backfillPlanId({ plan_id: 'free', status: 'active' }, { selfHosted: true }), 'enterprise');
+  assert.notEqual(backfillPlanId({ plan_id: 'api', status: 'active' }, { selfHosted: false }), 'enterprise');
 });

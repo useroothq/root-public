@@ -3,6 +3,9 @@ export * from './replySignals.js';
 export * from './intentBand.js';
 export * from './dateResolve.js';
 export * from './db/client.js';
+export * from './db/dashboards.mjs';
+export * from './db/sqlAccess.js';
+export * from './sql/validate.js';
 export * from './db/entities.js';
 export * from './db/entityOverlay.js';
 export * from './db/pipelineStage.js';
@@ -19,16 +22,15 @@ export * from './db/workspaceDomains.js';
 export * from './db/relationship.js';
 export * from './db/personalFacts.js';
 export * from './db/personalReread.js';
-export * from './db/graph.js';
 export * from './db/relationshipOwner.js';
-export * from './db/readContext.js';
+export * from './policy/index.js';
 export * from './db/predictions.js';
 export * from './db/externalScores.js';
 export * from './db/notes.js';
 export * from './db/marketEntities.js';
 export * from './db/claimLinks.js';
 export * from './db/intelTimeline.js';
-export * from './db/conversationCredits.js';
+export * from './db/readLedger.js';
 export * from './db/intelTopics.js';
 export * from './db/documents.js';
 export * from './db/brains.js';
@@ -43,15 +45,10 @@ export * from './db/insightCategories.js';
 export * from './db/insights.js';
 export * from './db/insightBoard.js';
 export * from './db/aboutUsClaims.js';
-export * from './db/insightEngine.js';
-export {
-  INTERPRET_MIN_ACCOUNTS, INTERPRET_STEP, interpretStep, registerCompanyContextSource, ourCompanyContext, buildInterpretationPrompt,
-  parseInterpretation, needsInterpretation, patternSources, interpretPattern, patternsToInterpret, INTERPRET_RETRY_DAYS,
-} from './db/insightInterpretation.mjs';
 // What the workspace has learned, for the next action (GET-1042); the Cloud layer registers the source.
 export { registerIntelligenceSource, intelligenceFor, intelligenceRefs } from './intelligenceContext.mjs';
 // The Intelligence files (GET-1042), open source since 2026-10-29. Importing this registers the source.
-export { oneLine, audienceOf, assignedTo, rolesOf, logChange, listAssignments, assignmentsFor, saveAssignment, removeAssignment, listChanges, rollbackChange, deskFor } from './context/assignments.mjs';
+export { recordSkillOpen, openStats, skillOverview, oneLine, isOwnSkill, saveOwnSkill, skillCounts, audienceOf, assignedTo, rolesOf, logChange, listAssignments, assignmentsFor, saveAssignment, removeAssignment, listChanges, rollbackChange, deskFor, deskLibrary, skillHistory, reachOf, workspacePeople } from './context/assignments.mjs';
 export { readIntelligence, sectionsOf, pickSections, wordsOf, renderSection } from './context/intelligence.mjs';
 export { intelligenceRule, withoutIntelligenceRefs } from './intelligencePrompt.mjs';
 // Settings > Knowledge, the workspace context library (GET-875); open source since 2026-10-29.
@@ -61,10 +58,14 @@ export {
   registerContextBoxes, contextFileOut, listContextLibrary, loadContextFile, createContextFile, updateContextFile, deleteContextFile,
   recordContextVersion, listContextVersions, restoreContextVersion, workspaceIcpContext, workspaceAboutContext,
   ICP_LEARNED_START, ICP_LEARNED_END, withoutLearnedBlock, learnedBlockOf, withLearnedBlock, scorecardSeedText,
-  readableContextFiles, pushDocument,
+  readableContextFiles, pushDocument, pushOwnPage, sharedWith, accessLabel, contextFileReaders, addToDocument, withUpdate, withUpdatesKept, UPDATES_HEADING,
 } from './context/library.mjs';
+// Kept-current documents (GET-1176): a pushed document a workflow rewrites on every event it listens to.
+export {
+  KEEP_CURRENT_EVENTS, normalizeBrief, sectionsOfBody, rankSections, totalCount, keepCurrentPrompt, parseRewrite, rewriteRefusal,
+  rewriteDocument, keptCurrentStep, eventWriteUp, writeUpPrompt,
+} from './context/keptCurrent.mjs';
 export * from './db/flags.js';
-export * from './db/features.js';
 export * from './db/canonicalAxes.js';
 export * from './db/conflicts.js';
 export * from './db/identityProposals.js';
@@ -87,7 +88,7 @@ export * from './db/campaignMessages.js';
 export * from './db/campaignStats.js';
 export * from './db/scorecard.js';
 export * from './db/workerRuns.js';
-export * from './db/companies.js';
+export * from './db/syncedTables.js';
 export * from './db/activities.js';
 export * from './db/observationDeals.js';
 export * from './db/pipelineStageStats.js';
@@ -95,7 +96,6 @@ export * from './db/pipelineWeek.js';
 export * from './services/crmAgent.js';
 export * from './services/followUps.js';
 export * from './db/linearIssueLinks.js';
-export * from './services/linearIssues.js';
 export * from './db/triggers.js';
 export * from './db/webhookDeliveries.js';
 export * from './db/managedWebhooks.js';
@@ -107,7 +107,6 @@ export * from './services/callPage.js';
 export * from './services/settleClaimQueue.js';
 export * from './services/accountHealth.js';
 export * from './services/accountHealthState.js';
-export * from './services/expansionProduct.js';
 export * from './services/dealCloseRecord.js';
 export * from './services/backfillLock.js';
 export * from './services/callReviewStore.js';
@@ -116,6 +115,13 @@ export * from './db/workspaces.js';
 export * from './utils/identity.js';
 export * from './utils/photoUrl.js';
 export * from './utils/email.js';
+// Passages of a conversation and search over them (GET-1272).
+export { passagesOf, fusePassages, writeConversationPassages, searchConversationPassages, PASSAGE_TARGET, PASSAGE_MAX, recencyWeight, querySpellings, RECENCY_HALF_LIFE_DAYS } from './services/passageSearch.mjs';
+// What an agent reads of conversations (GET-1271): cards, then one source's words, behind the Permissions settings.
+export { listConversations, readConversationSource, trackedCompetitors, passagesAround, cardInBook, shapeCard, cardClass, matchesRelationship, hiddenFromViewer, conversationMeta, RELATIONSHIP_VALUES, CONVERSATIONS_MAX, SOURCE_PAGE } from './services/conversations.mjs';
+// The conversation card (GET-1270): one record per conversation, with our summary and tags.
+export { PROMOTE_AT, normalizeTag, facetsOf, topicsOf, mentionsOf, cardSummary, resolveTopic, cardFromRun, writeConversationCard, markConversationFailed } from './services/conversationCard.mjs';
+export { markMeetingUnread, READABLE_MEETING_SOURCES, filedMeetingId, filedMeetingRef, readRefsFrom, unreadFiledMeetings, loadFiledMeetingRows, loadReadMeetingRefs, stampMeetingRead, READ_DONE, readDoneId, cutShortMeetings, CUT_SHORT_SINCE } from './services/filedMeetings.mjs';
 export { machineSenderReason, isRoleInbox, MIN_THREAD_CHARS, normalizeSubject, threadKeyOf, sideOf, groupIntoThreads, selectEmailThreads, lastAt } from './services/emailThreadRules.mjs';
 export * from './utils/linkedin.js';
 export * from './utils/encryption.js';
@@ -124,6 +130,8 @@ export * from './services/crmPush.js';
 export * from './services/crmWriteback.js';
 export * from './services/hubspotAutomation.js';
 export { AI_FIELD_DEFAULTS, buildFieldsPrompt, parseFieldsAnswer } from './services/crmFieldsFromConversation.mjs';
+export { buildAiFieldsPrompt, parseAiFieldsAnswer, checkAiValue, buildFieldFillPrompt, parseFieldFillAnswer } from './services/aiFields.mjs';
+export { checkEmail, checkPhone } from './services/contactFields.mjs';
 export { EMAIL_DRAFT_SYSTEM, DEFAULT_SUBJECT, parseEmailDraft } from './services/emailDraftBrief.mjs';
 export * from './services/outcomes.js';
 export * from './services/icpScorer.js';
@@ -159,7 +167,7 @@ export * from './integrations/crm/portal.js';
 export * from './integrations/ringcentral.js';
 export * from './integrations/posthog.js';
 export { accountUsageSignals, seatDroppedSignal } from './services/usageSignals.mjs';
-// The data audit, shared by the API route (`nous audit`) and the nightly worker sweep.
+// The data audit, shared by the API route (`root audit`) and the nightly worker sweep.
 export { runAudit } from './audit.mjs';
 // Who owes whom a reply, from the order of touches (GET-255).
 export { replyOwedFromTouches, loadReplyOwed, touchDirection, REPLY_TOUCH_PROPERTIES } from './services/replyOwed.mjs';
@@ -177,11 +185,37 @@ export {
   PRIVATE_MESSAGE_TYPES, isPrivateMessageType, messageParticipants, canReadMessage, messageDirection,
   redactedMessageLabel, redactObservationForViewer, redactActivityForViewer,
   applyMessagePrivacyToObservations, applyMessagePrivacyToActivities, loadMessageViewer, messageViewerForContext,
-  redactObservationRowsForViewer, canReadMeetingRaw,
+  redactObservationRowsForViewer, canReadMeetingRaw, contentOpenOn, forgetMessageViewers, MESSAGE_CONTENT_VALUES,
   // What was derived from a message follows the message (GET-253).
-  TEAM_VIEWER, derivedSources, loadDerivedSources, canReadDerived, isDerivedProperty,
+  TEAM_VIEWER, derivedSources, loadDerivedSources, loadConversationCards, canReadDerived, isDerivedProperty,
   filterDerivedForViewer, derivedViewerForContext, filterByCitedClaimsForViewer, derivedAudienceKey, redactDerivedText,
+  // Words cited by ref, from a call or a message, follow it (GET-1269).
+  MEETING_TOOLS, isMeetingRef, meetingRowRef, readableSourceRefs, redactQuotesByRef, redactMeetingRowsForViewer,
+  // Share meetings (GET-1390).
+  sharedBusinessMeeting, loadSharedMeetingOwners,
 } from './privacy/messagePrivacy.mjs';
+// Who memory belongs to, and the quote rule (2026-11-17).
+export * as memoryVisibility from './privacy/memoryVisibility.mjs';
+export { meetingPlace } from './utils/meetingPlace.mjs';
+// Who a call is with decides what is read from it (GET-1147).
+export {
+  DEFAULT_EXTRACTION_GROUPS, FALLBACK_GROUP, CONFIDENCE_FLOOR, mergeGroups, loadExtractionGroups, normalizeCustomGroup,
+  normalizeItems, normalizeCategories, buildRelationshipPrompt, parseRelationship, sampleCall, allowedCategories, readsFacts,
+  groupCriteria, factsForGroup, TEAM_GROUP, roomPlan, roomCriteria, factsForPeople, isSalesGroup, relationshipFromVerdicts, loadRelationship, relationshipNotes, sellsTo, isSellingCall, teamSideFacts, renderContextPack, quoteIn, speaksForCheck,
+  // A person's relationship, set by hand (GET-1157).
+  callGroupOf, loadSetRelationships, applySetRelationships, isThinReason, isNotRead, canRereadCall, claimsOffGroup, retireOffGroupClaims,
+} from './extraction/relationshipGroups.mjs';
+// Setting a person's relationship, and claiming a record as ours (GET-1157, GET-1159, GET-1166).
+export { applyPersonRelationship, confirmOwnRecord } from './extraction/personRelationshipSet.mjs';
+// Who a person is to us, judged once per person before extraction (GET-1159).
+export {
+  FREEMAIL, PHRASES, domainClass, buildPersonEvidence, priorFromEvidence, condenseEvidence, buildPersonJudgmentPrompt,
+  parsePersonJudgment, judgePerson, askPriority, worthAsking, domainRulesFrom, examplesFrom,
+} from './extraction/personJudgment.mjs';
+export {
+  intelItems, intelSectionsKey, buildIntelSectionsPrompt, parseIntelSections, loadIntelSections, saveIntelSections, LEFTOVER_TITLE,
+} from './extraction/intelSections.mjs';
+export { locateQuote, speakerOf } from './extraction/quoteContext.mjs';
 // The one model door (GET-242): every single-turn model call in the API and the worker goes
 // through createMessage. Plain JS, carried into dist by allowJs.
 // The automation engine. Both apps run it — the worker on a cron, the API for a test run —
@@ -192,8 +226,45 @@ export {
   processAccountSignals, detectNextStepSignalsPoll, listAccountSignals, SIGNAL_LABEL, SIGNAL_KINDS, runCallEndedAutomations, CALL_TRANSCRIPT_CHARS, registerStepHandler, rulesPass, rulePasses, decideAutomationRun, listAutomationApprovals, getAutomationRun, documentOutput, describeDone, reasonWords, startTestRun, latestTestTrigger, sendRunEmail, runScheduledFlow, flowRunsSteps, scheduledRead, ownerMaySee, agentColumnsOf, JOB_PROMPTS, processHubspotFieldChanges, runFieldChangeAutomation, processPostHogEvents, runPostHogEventAutomation, saveApprovalChoices, testTriggers,
   // What an extension's steps reach (GET-910).
   stepHandler,
+  keepDocumentCurrent,
+  buildContextPack,
 } from './services/automationRun.mjs';
-// RevPlay templates (GET-1087): the one list, for the app and for agents.
+// A workflow's AI steps on the customer's own Claude or Codex (GET-1374).
+export {
+  workflowAiSource, runnerAgents, aiSourceOf, AI_SOURCES, OWN_CALL_TIMEOUT_MS, ownCallStatus, dropWorkflowCall, runnerRequest, CONTEXT_PACK_CHARS, CONTEXT_PACK_KEYS, contextPackSpec, fitContextPack, RUNNER_HOW,
+} from './services/workflowOwnPlan.mjs';
+// The models a Play's AI step runs on, per who pays (GET-1517).
+export {
+  PLAY_MODEL_SOURCES, PLAY_MODELS, PLAY_EFFORTS, modelsFor, defaultModelFor, playSourceOf, isPlayModel, resolvePlayModel, runnerModelsFor, playModelLabel, playModelMenu, MODEL_DATA_STEPS, callsModel, dataStepModel,
+} from './services/playModels.mjs';
+// Workflows on the workspace's own records (GET-1212, GET-1213, GET-1214): record triggers, the
+// webhook intake's runner, and the Wait pick-up.
+export {
+  RECORD_TRIGGERS, MAX_RECORD_CHAIN, recordEventMatches, recordTriggerAllowed, loadRecord, recordTriggerLabel, runRecordWorkflow,
+  fireRecordEvent, recordTestTrigger, startRecordTestRun, resumeWaitingRuns, recordVars, payloadVars, valueAtPath, waitMs, waitWords, recordContextText, fmtValue, MAX_WAIT_MS,
+} from './services/recordWorkflows.mjs';
+// Monitor workflows (GET-1261): a trigger that watches a source (Reddit first) and files what it finds.
+export {
+  MONITOR_SOURCES, MONITOR_CADENCES, MONITOR_SCOPES, MONITOR_FINDINGS_PER_RUN, monitorConfig, monitorConfigProblem, nextMonitorRunAt,
+  describeMonitor, keywordHit, matchAccount, inMonitorScope, findingSignal, findingText, findingsVars, runMonitor, tickMonitors,
+  startMonitorTestRun, SOURCE_PROBLEM, MONITOR_EVERY,
+} from './services/monitors.mjs';
+export { MONITOR_TABLE, ensureMonitorTable, pickPrompt, parsePicks, pickValues, pickedList, runPickStep } from './services/monitorPick.mjs';
+export { saveRowsTable, parseRows, rowFields, rowName, rowValues, rowIdentity, dedupeRows, ensureRowsTable, runSaveRowsStep, upsertPlan, upsertKeyOf, tableIndex } from './services/saveRows.mjs';
+// Data steps in Plays (GET-1480): Apify, Exa and Blitz on Root's keys, as data credits.
+export { DATA_STEP_TYPES, DATA_STEP_NAME, DATA_CREDITS, DATA_LIMITS, OUTSIDE_SOURCES, TEST_MAX, capOf, dataCreditsMax, dataStepsProblem, runDataStep, engagerRows, postRow, companyRow, peopleRows, icpPrompt, parseIcpAnswer, inputRows, nounOf } from './services/dataSteps.mjs';
+// The team's CRM setup (GET-1381): pipelines that count, won/lost stages, reason and competitor properties.
+export { getCrmProfile, confirmCrmProfile, profileText, detectCrmProfile, cleanProfileEdit, PROFILE_PROPERTY_KINDS } from './services/crmProfile.mjs';
+export { refreshCrmProfile } from './services/crmProfileRead.mjs';
+// The learned ICP model (GET-1414): signals with lift from resolved ICP-fit predictions; the API renders it, the brain loop reads it.
+export { computeIcpModel, summarizeScoreQuality } from './services/icpModel.mjs';
+// The GTM Brain (GET-1400): market, personas, pillars, objections, competitors, signals, keywords, voice.
+export * as gtmBrain from './brain/index.mjs';
+// Objections from memory (GET-1383): the live dashboard, the brief's likely objections, the playbook page.
+export { objectionsBoard, groupObjections, boardTotals, boardText, objectionPeriod, objectionFact, likelyObjections, likelyObjectionsFrom,
+  likelyObjectionsText, answerFromPage, objectionPlaybookPage, objectionPlaybookOrLegacy, objectionAnswers, ensureObjectionPlaybookPage, legacyPlaybookSections, retiredContextFileIds, LEGACY_OBJECTIONS_KEY, OBJECTION_PAGE_KEY, OBJECTION_PAGE_TITLE, LIKELY_OBJECTIONS_RULE,
+  loadBuyerObjections, buyerObjectionPointIds, buyerVerdict, isBuyerObjection, BUYER_RELATIONSHIPS } from './services/objections.mjs';
+// Workflow templates (GET-1087): the one list, for the app and for agents.
 export { listRevPlayTemplates, revPlayTemplateById, TEMPLATE_GROUPS } from './services/revPlayTemplates.mjs';
 // Interpreted events (GET-950): the rules behind account.champion_left, account.expansion_requested
 // and deal.stalled. The stale-deal rule is shared with the API's stale-deal automation.
@@ -207,19 +278,24 @@ export { listEvents, getLoggedEvent, pruneEventLog, EVENT_LOG_RETENTION_DAYS, EV
 // HubSpot fields as automation variables (GET-567): listed from the stored schema, read live.
 export { hubspotFieldList, hubspotTemplateVars, hubspotPropsIn } from './services/hubspotVars.mjs';
 export {
-  createMessage, withOwnModel, ownModelActive, OWN_BACKFILL_OPEN, messageText, parseJsonArray, ModelUnavailableError, registerAnthropicClient, registerUsageSink,
-  pipelineModel, pipelineFallbackModel, writingModel, writingFallbackModel, tierModels, insightBoardModel,
+  createMessage, withOwnModel, ownModelActive, ownModelOwner, OWN_BACKFILL_OPEN, messageText, parseJsonArray, ModelUnavailableError, registerAnthropicClient, registerUsageSink,
+  pipelineModel, pipelineFallbackModel, writingModel, writingFallbackModel, brainModel, brainFallbackModel, tierModels, insightBoardModel,
   modelEndpoint, modelRoute, modelSetupStatus,
 } from './llm/modelDoor.mjs';
 // A run that files history with no model calls, and when a trial's pulls stop (GET-1087).
-export { isNoCardTrial, trialHasLapsed } from './services/trialGate.mjs';
+export {
+  isNoCardTrial, trialHasLapsed, CANCELED_GRACE_DAYS, DELETE_AFTER_BLOCK_DAYS, cancelGraceEnds, inCancelGrace,
+  accessBlocked, blockedReason, blockedSince, dataDeletionAt, dataDeletionDue,
+} from './services/trialGate.mjs';
 export { dropStoppedRoutines } from './services/routineGate.mjs';
 export { withSyncOnly, syncOnlyStore, isSyncOnly, SyncOnlyModelCall } from './llm/syncOnly.mjs';
+// Who pays for reading: our credits, or each person's own plan through their runner (GET-1289).
+export { READING_MODES, RUNNER_ONLINE_MS, readingOf, hostedReadAllowed, runnerOnline, loadReading } from './llm/readingMode.mjs';
 // What a model call cost, from one price table for both apps and the door (GET-957).
 export { PRICING as MODEL_PRICING, priceFor, computeCost, usageRow, usageRowsFor } from './llm/usageCost.mjs';
 // Model provider failures sorted for people and ops, and where Claude calls go (GET-885).
 export { classifyProviderError, providerErrorSummary } from './llm/providerError.mjs';
-// Slack trouble named and alerted once (GET-901) is Cloud's, with Slack: '@nous/core/cloud' (GET-910).
+// Slack trouble named and alerted once (GET-901) is Cloud's, with Slack: '@useroothq/core/cloud' (GET-910).
 export { OPENROUTER_MESSAGES_BASE, openRouterClaudeId, claudeIdFromOpenRouter, claudeProvider, claudeClientOptions, routeClaudeClient } from './llm/claudeRoute.mjs';
 // Deal health — the contextual account score + its signals, shared by the API (account page,
 // /v2/deals) and the worker (nightly refresh). Plain JS, carried into dist by allowJs.
@@ -227,6 +303,12 @@ export { computeDealHealth, loadHealthInputs, loadHealthHistory, loadAccountHeal
 // One deal's health from its slice of the account: the deal page and the job that stores a score
 // on every open deal row read the same slice, so the board and the page never disagree.
 export { sliceDealHealth, claimFiledToDeal, loadDealHealthAccount, loadHealthActivity, lastBuyerResponseAt, dealHealthReason, dealHealthForAccount } from './services/dealHealthSlice.mjs';
+// The semantic layer (GET-1660): one definition per number. Reports count through these, never their own copy.
+export { useStageVocabulary, METRICS, METRIC_SETTINGS_DEFAULTS, METRICS_BRAIN_PATH, metricSettings, metricSettingsFromText, loadMetricSettings, metricsBrainTemplate,
+  describeMetric, definitionsFor, metricCatalog, winRate, winRateDecided, createdToWon, winRateOf, outcomeCounts, avgDealSize, pipelineValue, daysToClose, dealDaysOpen, pct1 } from './metrics/index.mjs';
+import { useStageVocabulary as registerStages } from './metrics/index.mjs';
+import { PIPELINE_LADDER as STAGE_LADDER, TERMINAL_STAGES as STAGE_TERMINALS } from './pipeline.js';
+registerStages(STAGE_LADDER, STAGE_TERMINALS);
 export { isEngagementEvent, engagementTrend, medianBuyerResponseDays, multiThread, windowedCounts, ENGAGEMENT_DEFS,
   EVIDENCE_SNAPSHOT_TYPES, isEvidenceSnapshot, activityOutbound, isInboundActivity, isOutboundActivity, isDirectParticipation, isBuyerResponse } from './services/engagement.mjs';
 export { DECISION_ROLES, isTwoWay, decisionMakers, committeeRating, computeAccountHealth, selectNextStep, loadAccountHealthScore,
@@ -241,6 +323,12 @@ export {
   mirrorDraftAsDecision,
   editMetrics, hashBody, VERDICTS, STATUSES,
 } from './db/decisions.mjs';
+// A thumb on a lead a Play found (GET-1514): a ruling on our own proposal, not a fact about the
+// buyer, so it is a decision rather than an observation.
+export {
+  recordLeadVerdict, leadFeedbackStats, leadDecisionId, LEAD_FEEDBACK,
+  leadVerdictsFor, clearLeadVerdict, playLeadStats, learnNow,
+} from './db/leadFeedback.mjs';
 // Learned instructions — the read that turns what the loop knows into guidance the agent
 // receives as context rather than as a report it has to interpret.
 export {
@@ -265,7 +353,7 @@ export {
 } from './db/rules.mjs';
 export * from './services/ruleChecks.js';
 // Deal scoring — P(win), timing and the deal outlook. The revenue forecast that rolls it up
-// for a period is Nous Cloud's, in '@nous/core/cloud' (GET-843).
+// for a period is Root Cloud's, in '@useroothq/core/cloud' (GET-843).
 export * from './services/funnelTimeline.js';
 export * from './services/winModel.js';
 export * from './services/forecast.js';
@@ -288,7 +376,7 @@ export { closeTasksBySentEmail, emailCandidatesFor, settleVerdict, parseEmailVer
 export { hubspotObjects, hubspotObjectFields, readHubspotRecords, summarizeRecords, periodsFor } from './services/hubspotRead.mjs';
 export { hubspotFieldChanges, changesFromHistory, changeText } from './services/hubspotFieldTrigger.mjs';
 
-// Cloud-only surfaces built on the automation engine are in '@nous/core/cloud' (GET-910); the
+// Cloud-only surfaces built on the automation engine are in '@useroothq/core/cloud' (GET-910); the
 // engine reaches them through services/automationExtension.mjs.
 // The built-in drafters' email voice block (GET-902); the voice files themselves are Cloud's.
 export { emailVoiceBlock } from './services/emailVoiceBlock.mjs';
@@ -303,4 +391,47 @@ export * from './services/routineTriggers.mjs';
 // A signal's tag (GET-894): each account-signal kind's tone, label and the line the table shows.
 export * from './services/signalTone.mjs';
 export { TASK_SIGNAL_KINDS, DETECTED_SIGNAL_KINDS, shownAsSignal } from './services/signalLabels.mjs';
+// The built-in signal catalogue: what can start a job, and the trigger each one becomes.
+// Public because the base vocabulary is not a Cloud feature; only workspace-defined custom
+// signals are, and those load through the cloud seam (GET-1575).
+export { signalCatalog, triggerForSignal, signalLabel, SIGNAL_GROUPS, MEETING_PROVIDERS } from './services/signalCatalog.mjs';
 export * from './services/nextStepSignals.mjs';
+
+// The memory layer (GET-1152): mentions with context, aliases, and who-is-meant resolution.
+export * from './memory/index.js';
+// Conversation engine v2 (GET-1171, GET-1174): the four passes and the filing, shared by the CLI
+// backfill and the worker's live reads; the network's pure parts, shared by the API and the worker.
+export { readConversation, sortPass as engineV2SortPass, peopleFor, accountKeyOf, newAccountState, GROUP_LINE, ENGINE_V2_MODELS, ENGINE_V2_FRAMEWORK } from './engineV2/run.mjs';
+export { fileConversation, linkCertainMentions, SALE_FRAMES as ENGINE_V2_SALE_FRAMES, uuidOf as engineV2UuidOf } from './engineV2/file.mjs';
+export { parseAnswer as engineV2ParseAnswer } from './engineV2/check.mjs';
+export { isNameLike } from './engineV2/names.mjs';
+export { RELATIONSHIP_TYPES, relType, relLabel, nameIndex, namesIn, buildNetwork, around, relationshipCue, cueNear, suggestRelationships } from './network/graph.mjs';
+// Who we are (GET-1174): the pages about our own company and people, and what each read gets from them.
+// A first look at a new person from their mail headers and calendar (GET-1322).
+export { parseAddresses, cadenceOf, firstLookDigest, buildFirstLookPrompt } from './context/firstLook.mjs';
+// One Google consent for Gmail and Calendar through Composio's Google Super toolkit (GET-1321).
+export { GOOGLE_SUPER, superSlug, composioToolkitOf, rememberComposioToolkit, withGoogleSuper } from './services/googleSuper.mjs';
+export { DRAFT_MARK, PROFILE_FOLDER, isDraft, withoutDraft, asDraft, pageText, pageTitle, pageSections, buildCompanyPagePrompt, buildPersonPagePrompt, whoWeAreDigest, whoWeAreFor, aboutCompany, COMPETITOR_FOLDER, nameKey, competitorEvidence, buildCompetitorPagePrompt, companyEvidence, isBrandName, notCompetitor, asNotCompetitor, isNotCompetitor, NOT_COMPETITOR_MARK } from './context/selfPages.mjs';
+// Topics and consolidated memory (GET-1275, GET-1276): shared by the API (Profile, Memory page) and
+// the worker (new calls, the sweep, the backfill command).
+export * as memoryTopics from './memory/topics.mjs';
+// Who works where, as memory heard it: left, joined, moved, changed role (GET-1359).
+export * as affiliations from './memory/affiliations.mjs';
+export * as intelligenceReport from './reports/intelligenceReport.mjs';
+export * as backfillReport from './reports/backfillReport.mjs';
+// One plan at levels (GET-1445): the catalogue the api, the worker and the app all read.
+export {
+  LEVELS, ENTERPRISE, TRIAL, LEVEL_IDS, PLAN_IDS, NO_PLAN, TOP_LEVEL_ID, LEGACY_PLAN_IDS,
+  normalizePlanId as normalizeLevelPlanId, levelById, planDisplayName, nextLevel, isTrialRow, resolvePlan,
+  allowanceOf, stripePriceIdFor, levelIdFromPriceId,
+} from './planLevels.mjs';
+// The two meters (GET-1446): usage in dollars at list price and data credits, with their ledger.
+export {
+  USAGE_MARKUP, USAGE_TOPUP_STEP_USD, USAGE_TOPUP_MAX_USD, CREDIT_TOPUP_STEP, CREDIT_TOPUP_MAX, CREDIT_TOPUP_USD,
+  ROLLOVER_MONTHS, BACKFILL_USAGE_USD_PER_UNIT, CREDIT_COSTS, USAGE_CATEGORIES, CREDIT_CATEGORIES, TELEMETRY_FEATURES, ON_US_PREFIX, OWN_MODEL_ID,
+  usageUsdFromCost, isBillableUsageRow, usageCategory, withUsageTag, usageTag, enterUsageTag, periodWindows, planGrants,
+  topupExpiresAt, runLedger, meterState, parseTopup, topupPriceCents, AI_STEP_ESTIMATE_USD, MIN_RUN_CAP_USD,
+  estimateRunUsageUsd, runCapUsd, usageFromDailyRows, creditsFromRows, enrichmentCredits,
+} from './meters.mjs';
+export { chargeAccountSignals } from './db/dataCredits.mjs';
+export { aiStepCount, runCostUsd, runSpentUsd, workflowEstimate, ESTIMATE_RUNS } from './services/workflowCost.mjs';

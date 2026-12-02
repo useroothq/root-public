@@ -1,6 +1,6 @@
 // Company enrichment (GET-669): on the workspace's own Apollo or Prospeo only, never a platform key;
 // the 90-day reuse; Apollo first, Prospeo when Apollo has nothing; facts land as observations with
-// the provider that said them; a workspace scoring with its own model is not re-scored by Nous.
+// the provider that said them; a workspace scoring with its own model is not re-scored by Root.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

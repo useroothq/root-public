@@ -1,5 +1,5 @@
 {
-  "name": "nous",
+  "name": "root",
   "private": true,
   "version": "0.1.0",
   "license": "AGPL-3.0-only",
@@ -9,6 +9,7 @@
     "pnpm": ">=9.0.0"
   },
   "scripts": {
+    "check:brand": "node scripts/check-root-brand.mjs",
     "dev": "pnpm --parallel --filter './apps/*' run dev",
     "dev:api": "pnpm --filter ./apps/api run dev",
     "dev:frontend": "pnpm --filter ./apps/frontend run dev",

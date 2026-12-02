@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { getSupabaseClient, getWorkspaceMemberProfiles, getWorkspaceStages, saveWorkspaceStages } from '@nous/core';
+import { getSupabaseClient, getWorkspaceMemberProfiles, getWorkspaceStages, saveWorkspaceStages, adoptWebsiteDomain, suggestStages, forgetMessageViewers, MESSAGE_CONTENT_VALUES } from '@useroothq/core';
 import { captureProductEvent } from '../../lib/productEvents.mjs';
 import { verifySupabaseAuth } from '../../middleware/supabaseAuth.mjs';
 import { ensureUserAndTeam } from '../../lib/auth.mjs';
@@ -9,8 +9,11 @@ import { billingEnabled, setSubscriptionQuantity } from '../../lib/billingHooks.
 import { getCountryFromRequest } from '../../lib/geo.mjs';
 import { sanitizeModelPolicy } from '../../lib/model.mjs';
 import { accountCountries } from '../../lib/listRows.mjs';
-import { recordConnectionRemovals, connectionsOfWorkspaces } from '../../lib/audit.mjs';
+import { recordConnectionRemovals, connectionsOfWorkspaces, auditFromReq } from '../../lib/audit.mjs';
 import { revokeMemberKeys } from '../../lib/apiKeyScope.mjs';
+import { disconnectMemberSources } from '../../lib/memberSources.mjs';
+import { brandingHandler } from '../../lib/branding.mjs';
+import { PERSONAL_ADDRESSES, personalAddressesOf } from '../../lib/personalAddresses.mjs';
 
 export const workspacesRouter = Router();
 
@@ -24,7 +27,15 @@ workspacesRouter.get('/', verifySupabaseAuth, async (req, res) => {
       .select('workspaces:workspace_id(*)')
       .eq('user_id', user.id);
     if (error) throw error;
-    return res.json({ workspaces: memberships.map(m => m.workspaces).filter(Boolean) });
+    const workspaces = memberships.map(m => m.workspaces).filter(Boolean);
+    // The switcher names each workspace the way the rail does: by its team's name (GET-1235).
+    const teamIds = [...new Set(workspaces.map(w => w.team_id).filter(Boolean))];
+    if (teamIds.length) {
+      const { data: teams } = await supabase.from('teams').select('id, name').in('id', teamIds);
+      const names = new Map((teams ?? []).map(t => [t.id, t.name]));
+      for (const w of workspaces) w.team_name = names.get(w.team_id) ?? null;
+    }
+    return res.json({ workspaces });
   } catch (err) {
     return res.status(500).json({ error: 'internal_error', ...(process.env.NODE_ENV !== 'production' && { detail: String(err.message) }) });
   }
@@ -105,8 +116,18 @@ workspacesRouter.post('/', verifySupabaseAuth, async (req, res) => {
 });
 
 // PATCH /api/workspaces/:workspaceId
+/**
+ * The ladder to show: the workspace's own, or, with none saved and no CRM pipeline asked for, the
+ * suggested one for its business type (GET-1087). Every workspace gets the same deals board, so one
+ * without a CRM or an onboarding answer still has columns. Nothing is saved. Pure.
+ */
+export function stagesToShow(stages, { pipelineRef = null, businessType = null } = {}) {
+  if (stages.length || pipelineRef) return stages;
+  return suggestStages(businessType);
+}
+
 // GET /api/workspaces/:workspaceId/stages — the workspace's pipeline-stage vocabulary (the
-// labels the board renders). Empty until onboarding captures them. Any member reads.
+// labels the board renders). With none saved, the suggested ladder. Any member reads.
 workspacesRouter.get('/:workspaceId/stages', verifySupabaseAuth, async (req, res) => {
   try {
     const supabase = getSupabaseClient();
@@ -119,7 +140,10 @@ workspacesRouter.get('/:workspaceId/stages', verifySupabaseAuth, async (req, res
     // which is what every caller meant before pipelines were a concept. A pipeline we have not
     // adopted falls back to the workspace's rather than to nothing.
     const pipelineRef = String(req.query.pipelineId ?? '').trim() || null;
-    const stages = await getWorkspaceStages(supabase, workspaceId, { pipelineRef });
+    const saved = await getWorkspaceStages(supabase, workspaceId, { pipelineRef });
+    const { data: ws } = saved.length || pipelineRef ? { data: null }
+      : await supabase.from('workspaces').select('business_type').eq('id', workspaceId).maybeSingle();
+    const stages = stagesToShow(saved, { pipelineRef, businessType: ws?.business_type ?? null });
     return res.json({ stages, pipeline_ref: pipelineRef });
   } catch (err) {
     console.error('[GET /api/workspaces/:id/stages]', err);
@@ -188,13 +212,23 @@ workspacesRouter.patch('/:workspaceId', verifySupabaseAuth, async (req, res) => 
       updates.brand_theme = { ...(cw?.brand_theme || {}), logo_url: company_logo };
     }
 
+    const { data: before } = website !== undefined
+      ? await supabase.from('workspaces').select('website').eq('id', workspaceId).maybeSingle() : { data: null };
     const { data: workspace, error } = await supabase.from('workspaces').update(updates).eq('id', workspaceId).select().single();
     if (error) throw error;
+    // The website says which domain is ours, for every source (GET-1087).
+    if (website !== undefined) await adoptWebsiteDomain(supabase, workspaceId, updates.website, before?.website).catch(() => {});
     return res.json({ workspace });
   } catch (err) {
     return res.status(500).json({ error: 'internal_error', ...(process.env.NODE_ENV !== 'production' && { detail: String(err.message) }) });
   }
 });
+
+// PUT /api/workspaces/:workspaceId/branding (GET-1231): the workspace's look. Owner/admin only;
+// validation and the gate live in lib/branding.mjs. Members read it off /me's workspace row.
+workspacesRouter.put('/:workspaceId/branding', verifySupabaseAuth, brandingHandler({
+  resolveUserId: async (req) => (await ensureUserAndTeam(req.user)).user.id,
+}));
 
 // DELETE /api/workspaces/:workspaceId
 workspacesRouter.delete('/:workspaceId', verifySupabaseAuth, async (req, res) => {
@@ -281,7 +315,7 @@ workspacesRouter.get('/:workspaceId/settings', verifySupabaseAuth, async (req, r
       default_language: ws.default_language || 'en',
       industry: ws.industry || 'agency',
       notification_settings: ws.notification_settings || {},
-      open_account_visibility: ws.open_account_visibility === true, // default CLOSED when unset
+      open_account_visibility: ws.open_account_visibility !== false, // open unless explicitly closed
       model_policy: ws.model_policy ?? null, // null = every model allowed (no policy)
       // The market this workspace works (GET-318). null = everywhere. Sent with the countries the
       // workspace actually has, so the setting offers real choices rather than a list of the world.
@@ -328,6 +362,101 @@ workspacesRouter.patch('/:workspaceId/settings', verifySupabaseAuth, async (req,
     const { data: updated, error } = await supabase.from('workspaces').update(updateData).eq('id', workspaceId).select('industry, default_language, design_style, focus_country').single();
     if (error) throw error;
     return res.json(updated);
+  } catch (err) {
+    return res.status(500).json({ error: 'internal_error', ...(process.env.NODE_ENV !== 'production' && { detail: String(err.message) }) });
+  }
+});
+
+// Settings › General › Permissions (GET-1254). Two workspace settings, read by every member (so the
+// page can show them) and changed by owners and admins:
+//   account_access   'everyone' | 'owners'      → workspaces.open_account_visibility
+//   message_content  'participants' | 'account' → workspaces.message_content_visibility
+// Personal records are private whatever these say; that is not a setting.
+async function permissionsMember(supabase, req, workspaceId) {
+  const { user } = await ensureUserAndTeam(req.user);
+  const { data: membership } = await supabase
+    .from('workspace_members').select('role').eq('workspace_id', workspaceId).eq('user_id', user.id).maybeSingle();
+  return membership ? { user, role: membership.role, admin: ['owner', 'admin'].includes(membership.role) } : null;
+}
+
+async function readPermissions(supabase, workspaceId) {
+  const { data: ws, error } = await supabase.from('workspaces').select('open_account_visibility').eq('id', workspaceId).maybeSingle();
+  if (error) throw error;
+  if (!ws) return null;
+  // Read on its own: before the GET-1254 migration the column is missing, and the page still shows
+  // the account setting with content at its default.
+  const { data: mc } = await supabase.from('workspaces').select('message_content_visibility').eq('id', workspaceId).maybeSingle();
+  // How mail is read (GET-1328); before its migration, the defaults.
+  const { data: mail } = await supabase.from('workspaces').select('personal_addresses, history_days').eq('id', workspaceId).maybeSingle();
+  // Memory (2026-11-17); before its migration, the defaults.
+  const { data: mem } = await supabase.from('workspaces').select('share_business_memory, partner_calls_business').eq('id', workspaceId).maybeSingle();
+  return {
+    share_memory: mem?.share_business_memory !== false,
+    partner_calls_business: mem?.partner_calls_business === true,
+    account_access: ws.open_account_visibility === false ? 'owners' : 'everyone',
+    message_content: mc?.message_content_visibility === 'account' ? 'account' : 'participants',
+    personal_addresses: personalAddressesOf(mail?.personal_addresses),
+    history_days: HISTORY_DAYS.includes(mail?.history_days) ? mail.history_days : 90,
+  };
+}
+
+/** How far back a first history read may go from onboarding (GET-1328). Longer is "Talk to us". */
+const HISTORY_DAYS = [90, 180, 365];
+
+workspacesRouter.get('/:workspaceId/permissions', verifySupabaseAuth, async (req, res) => {
+  try {
+    const supabase = getSupabaseClient();
+    const { workspaceId } = req.params;
+    const member = await permissionsMember(supabase, req, workspaceId);
+    if (!member) return res.status(403).json({ error: 'workspace_not_found_or_unauthorized' });
+    const perms = await readPermissions(supabase, workspaceId);
+    if (!perms) return res.status(404).json({ error: 'workspace_not_found' });
+    return res.json({ ...perms, can_edit: member.admin });
+  } catch (err) {
+    return res.status(500).json({ error: 'internal_error', ...(process.env.NODE_ENV !== 'production' && { detail: String(err.message) }) });
+  }
+});
+
+workspacesRouter.patch('/:workspaceId/permissions', verifySupabaseAuth, async (req, res) => {
+  try {
+    const supabase = getSupabaseClient();
+    const { workspaceId } = req.params;
+    const { account_access, message_content, personal_addresses, history_days, share_memory, partner_calls_business } = req.body ?? {};
+    if (share_memory !== undefined && typeof share_memory !== 'boolean') return res.status(400).json({ error: 'invalid_share_memory' });
+    if (partner_calls_business !== undefined && typeof partner_calls_business !== 'boolean') return res.status(400).json({ error: 'invalid_partner_calls_business' });
+    if (account_access !== undefined && !['everyone', 'owners'].includes(account_access)) return res.status(400).json({ error: 'invalid_account_access' });
+    if (message_content !== undefined && !MESSAGE_CONTENT_VALUES.includes(message_content)) return res.status(400).json({ error: 'invalid_message_content' });
+    if (personal_addresses !== undefined && !PERSONAL_ADDRESSES.includes(personal_addresses)) return res.status(400).json({ error: 'invalid_personal_addresses' });
+    if (history_days !== undefined && !HISTORY_DAYS.includes(history_days)) return res.status(400).json({ error: 'invalid_history_days' });
+    if ([account_access, message_content, personal_addresses, history_days, share_memory, partner_calls_business].every((v) => v === undefined)) return res.status(400).json({ error: 'nothing_to_change' });
+    const member = await permissionsMember(supabase, req, workspaceId);
+    if (!member) return res.status(403).json({ error: 'workspace_not_found_or_unauthorized' });
+    if (!member.admin) return res.status(403).json({ error: 'insufficient_permissions' });
+
+    const before = await readPermissions(supabase, workspaceId);
+    if (!before) return res.status(404).json({ error: 'workspace_not_found' });
+    const update = {};
+    if (account_access !== undefined) update.open_account_visibility = account_access === 'everyone';
+    if (message_content !== undefined) update.message_content_visibility = message_content;
+    if (personal_addresses !== undefined) update.personal_addresses = personal_addresses;
+    if (history_days !== undefined) update.history_days = history_days;
+    if (share_memory !== undefined) update.share_business_memory = share_memory;
+    if (partner_calls_business !== undefined) update.partner_calls_business = partner_calls_business;
+    const { error } = await supabase.from('workspaces').update(update).eq('id', workspaceId);
+    if (error) throw error;
+    // Memory already on file follows the new setting (remark_memory_visibility, idempotent).
+    if (share_memory !== undefined || partner_calls_business !== undefined) {
+      const { error: remarkError } = await supabase.rpc('remark_memory_visibility', { p_workspace: workspaceId, p_apply: true });
+      if (remarkError) console.warn('[permissions] memory re-mark failed:', remarkError.message);
+    }
+    forgetMessageViewers(workspaceId);
+    const after = await readPermissions(supabase, workspaceId);
+    for (const key of ['account_access', 'message_content', 'personal_addresses', 'history_days', 'share_memory', 'partner_calls_business']) {
+      if (after[key] !== before[key]) {
+        auditFromReq(req, { action: 'permissions.changed', target_type: 'workspace', target_id: workspaceId, target_workspace_id: workspaceId, metadata: { setting: key, from: before[key], to: after[key] } });
+      }
+    }
+    return res.json({ ...after, can_edit: true });
   } catch (err) {
     return res.status(500).json({ error: 'internal_error', ...(process.env.NODE_ENV !== 'production' && { detail: String(err.message) }) });
   }
@@ -500,7 +629,7 @@ workspacesRouter.get('/:workspaceId/access-log', verifySupabaseAuth, async (req,
         action: e.action,
         at: e.created_at,
         via: e.metadata?.via ?? null,   // 'manual' | 'co-attendance'
-        actor_name: actorProf?.name ?? (e.actor_user_id ? 'A teammate' : 'Nous'),
+        actor_name: actorProf?.name ?? (e.actor_user_id ? 'A teammate' : 'Root'),
         member_name: memberProf?.name ?? null,
         member_avatar: memberProf?.avatar ?? null,
         account_id: e.target_id,
@@ -711,7 +840,10 @@ workspacesRouter.delete('/:workspaceId/members/:userId', verifySupabaseAuth, asy
     await supabase.from('workspace_members').delete().eq('workspace_id', workspaceId).eq('user_id', userId);
     // Their keys and OAuth grants in this workspace stop too (GET-1058).
     await revokeMemberKeys(supabase, userId, { workspaceIds: [workspaceId] });
-    return res.json({ success: true });
+    // Their own mail, calendar and note-taker here stop being read, and their runners go (GET-1359).
+    const sources = await disconnectMemberSources(supabase, userId, { workspaceIds: [workspaceId],
+      actor: { user_id: user.id, email: req.user?.email ?? null, ip: req.ip ?? null } });
+    return res.json({ success: true, disconnected: sources.disconnected, runners_removed: sources.runners });
   } catch (err) {
     return res.status(500).json({ error: 'internal_error', ...(process.env.NODE_ENV !== 'production' && { detail: String(err.message) }) });
   }

@@ -1,10 +1,11 @@
 import { isSyncOnly } from '../llm/syncOnly.mjs';
-import { ownModelActive } from '../llm/modelDoor.mjs';
+import { ownModelActive, ownModelOwner } from '../llm/modelDoor.mjs';
 import { randomUUID, createHash } from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { embed } from '../embed.js';
-import { ownerScoped, rawVisible, type ReadContext } from './readContext.js';
+import { factVisible, ownerScoped, rawVisible, type ReadContext } from './readContext.js';
 import { derivedViewerForContext, filterDerivedForViewer } from '../privacy/messagePrivacy.mjs';
+import { crmPersonalContacts, crmFriendFactVisible } from '../policy/crmPersonal.js';
 import { noteFreshness, noteDecaysAt, resolveSaidAt, pairReplacements, DEAL_POSITION_CATEGORIES, type Replacement } from './claimTime.js';
 import type { Freshness } from './claims.js';
 import { normalizeClaimCategory, ACCOUNT_ROLLUP_CATEGORIES, isIntelClaim, isOurSideClaim, claimLabel } from './claimCategories.js';
@@ -213,6 +214,13 @@ export async function listNotes(
     notes = notes.filter(n =>
       !n.metadata?.doc_type || rawVisible(n.metadata.owner_user_id as string | null | undefined, ctx),
     );
+  }
+  // A fact from a call that was not about a sale is its owner's alone (GET-1174).
+  if (ctx) notes = notes.filter(n => factVisible(n.metadata, ctx));
+  // A CRM friend shares only their CRM fields (G13): what was heard off a sale stays its owner's.
+  if (ctx && (ctx.viewerUserId || ctx.teamOnly) && notes.length) {
+    const crmPersonal = await crmPersonalContacts(supabase, workspaceId);
+    if (crmPersonal.size) notes = notes.filter(n => crmFriendFactVisible(n.entity_id, n.metadata as any, ctx, crmPersonal));
   }
   // A fact pulled out of an email follows the email (GET-253).
   const viewer = await derivedViewerForContext(supabase, ctx);
@@ -462,6 +470,9 @@ export async function saveNote(
   if (params.subject) metadata.subject = params.subject;
   // Read on a person's own plan (GET-1085): the read ledger must not bill the conversation this cites.
   if (ownModelActive()) metadata.own_model = true;
+  // Whose read it was (GET-1211): the top bar counts what THIS person's backfill has filed.
+  const ownOwner = ownModelOwner();
+  if (ownOwner) metadata.own_owner_user_id = ownOwner;
   // The controlled vocabulary, enforced where claims are actually written rather than wherever a
   // caller remembers (GET-346). The old default was 'General' — capitalised, outside the
   // vocabulary, and therefore invisible to every rollup that filters by key.
@@ -724,20 +735,6 @@ export async function getNote(
     .maybeSingle();
   if (error) throw error;
   return data ? noteFromClaim(data as unknown as Record<string, unknown>) : null;
-}
-
-/** Active notes count across the workspace. */
-export async function countActiveNotes(
-  supabase: SupabaseClient,
-  workspaceId: string,
-): Promise<number> {
-  const { count } = await supabase
-    .from('claims')
-    .select('id', { count: 'exact', head: true })
-    .eq('workspace_id', workspaceId)
-    .like('property', 'note.%')
-    .is('invalid_at', null);
-  return count ?? 0;
 }
 
 // ── Contact documents ─────────────────────────────────────────────────────────

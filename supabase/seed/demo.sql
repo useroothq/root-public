@@ -12,12 +12,12 @@ SET client_min_messages = warning;
 
 -- Never on a real install: it adds every user as admin of an invented workspace. Refuse when the
 -- database has more than 5 users or 3 workspaces, unless the operator says so in the same session:
---   PGOPTIONS='-c nous.demo_seed_ok=on' psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -1 -f supabase/seed/demo.sql
+--   PGOPTIONS='-c root.demo_seed_ok=on' psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -1 -f supabase/seed/demo.sql
 DO $$
 BEGIN
-  IF coalesce(current_setting('nous.demo_seed_ok', true), '') <> 'on'
+  IF coalesce(current_setting('root.demo_seed_ok', true), '') <> 'on'
      AND ((SELECT count(*) FROM public.users) > 5 OR (SELECT count(*) FROM public.workspaces) > 3) THEN
-    RAISE EXCEPTION 'demo.sql refused on database %: % users, % workspaces. This looks like a real install; set nous.demo_seed_ok=on to override.',
+    RAISE EXCEPTION 'demo.sql refused on database %: % users, % workspaces. This looks like a real install; set root.demo_seed_ok=on to override.',
       current_database(), (SELECT count(*) FROM public.users), (SELECT count(*) FROM public.workspaces);
   END IF;
 END $$;

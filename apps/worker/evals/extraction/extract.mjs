@@ -23,7 +23,7 @@
 // the environment, so nothing here can reach a real database or the credit API.
 
 import { randomUUID, createHash } from 'node:crypto';
-import { claimAboutFor, normalizeClaimCategory, claimSubtagsFor, claimFreeTextFor, insightBoardModel } from '@nous/core';
+import { claimAboutFor, normalizeClaimCategory, claimSubtagsFor, claimFreeTextFor, insightBoardModel, DEFAULT_EXTRACTION_GROUPS } from '@useroothq/core';
 import { fakeDb } from '../../tests/fakeDb.mjs';
 import {
   extractActivitySignals, extractMeetingSignals, buildActivitySignalsPrompt, buildMeetingSignalsPrompt,
@@ -154,6 +154,8 @@ export async function extractCase(c) {
   } else {
     facts = await extractMeetingSignals({
       supabase: db, workspaceId, source: 'eval', summary: text, dryRun: true, occurredAt, ourNames, insights: false, onOurs,
+      // The cases are sales calls: read as a prospect call, with no read of who it is with (GET-1147).
+      group: DEFAULT_EXTRACTION_GROUPS.find(g => g.key === (c.input.group ?? 'prospect')),
       participants: people.map(p => ({ contactId: p.id, activityId: null, name: p.name, company: account.name, companyId })),
     });
   }

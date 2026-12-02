@@ -1,10 +1,10 @@
 import { Router } from 'express';
-import { getSupabaseClient, assembleContext, resolveFocus, CONTEXT_INTENTS, readContextFromReq, getLatestScorecard } from '@nous/core';
+import { getSupabaseClient, assembleContext, CONTEXT_INTENTS, readContextFromReq, getLatestScorecard } from '@useroothq/core';
 import { icpFit, fetchIcpLayers } from '../../lib/icpFit.mjs';
 import { accountMeetings } from '../../lib/calendar.mjs';
 import { resolveDealRef, loadPublicDeal, contextDealBlock } from '../../lib/publicApi.mjs';
 import { accountIntelligence } from '../../lib/accountIntelligence.mjs';
-import { entityVisibleToMember } from '../../lib/visibility.mjs';
+import { resolveFocusFor, entityVisibleToMember } from '../../lib/visibility.mjs';
 
 export const contextV2Router = Router();
 
@@ -46,7 +46,7 @@ contextV2Router.post('/', async (req, res) => {
       resolution = { status: 'resolved', entity_id: dealRef.company.id };
     } else {
       // focus may be a UUID, email, domain, LinkedIn URL, or a name.
-      resolution = await resolveFocus(supabase, workspaceId, String(focus));
+      resolution = await resolveFocusFor(req, supabase, workspaceId, String(focus));
     }
     if (resolution.status === 'not_found') {
       return res.status(404).json({ error: 'entity_not_found' });
@@ -71,7 +71,7 @@ contextV2Router.post('/', async (req, res) => {
     // layers (Fit·Pain·Intent·Ability) and knows what's unresolved, not just one number.
     const layered = await fetchIcpLayers(supabase, workspaceId, resolution.entity_id);
     // Coaching v2 (GET-84): the latest call scorecard rides along so the after-call skill reads it.
-    const scorecard = await getLatestScorecard(supabase, workspaceId, resolution.entity_id).catch(() => null);
+    const scorecard = await getLatestScorecard(supabase, workspaceId, resolution.entity_id, readContextFromReq(req)).catch(() => null);
     // GET-231: a meeting prep starts from the meeting — the next and last on this account, with
     // every attendee. Same reader as the in-app get_context.
     const meetings = intent === 'meeting_prep' || intent === 'call_prep'

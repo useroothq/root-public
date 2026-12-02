@@ -9,6 +9,8 @@ import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "@/contexts/AuthContext";
 import { cn } from "@/lib/utils";
 import { ListCard } from "@/components/ui/list";
+import { appLocale } from "@/i18n/languages";
+import { useT, type TKey } from "@/i18n";
 
 const apiUrl = import.meta.env.VITE_API_URL ?? "";
 
@@ -38,19 +40,19 @@ export function useIntelStory(companyId: string | null | undefined, range: strin
   });
 }
 
-const RANGES: [string, string][] = [["30", "30 days"], ["90", "90 days"], ["all", "All"]];
+const RANGES: [string, TKey][] = [["30", "recordPage.story.days30"], ["90", "recordPage.story.days90"], ["all", "common.all"]];
 
-const CATEGORY_LABEL: Record<string, string> = {
-  buying_signal: "Buying signal", expansion_signal: "Expansion", blocker: "Blocker", objection: "Objection",
-  timeline: "Timeline", budget: "Budget", requirement: "Requirement", authority: "Stakeholder",
-  staff_change: "Staff change", relationship: "Relationship", tech_stack: "Tech stack", risk_signal: "Risk",
+const CATEGORY_LABEL: Record<string, TKey> = {
+  buying_signal: "recordPage.storyCat.buying_signal", expansion_signal: "recordPage.storyCat.expansion_signal", blocker: "recordPage.storyCat.blocker", objection: "recordPage.storyCat.objection",
+  timeline: "recordPage.storyCat.timeline", budget: "recordPage.storyCat.budget", requirement: "recordPage.storyCat.requirement", authority: "recordPage.storyCat.authority",
+  staff_change: "recordPage.storyCat.staff_change", relationship: "recordPage.storyCat.relationship", tech_stack: "recordPage.storyCat.tech_stack", risk_signal: "recordPage.storyCat.risk_signal",
 };
 
 const DAY = 86_400_000;
 const LANE_H = 30;
 const AXIS_H = 22;
 const PAD_R = 14;
-const fmtDay = (t: number | string) => new Date(t).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+const fmtDay = (t: number | string) => new Date(t).toLocaleDateString(appLocale("en-US"), { month: "short", day: "numeric" });
 const isResolved = (f: Fact) => f.status === "resolved" || f.status === "addressed";
 const clip = (s: string, n = 90) => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s);
 
@@ -81,6 +83,7 @@ export function IntelStory({ companyId, nameOf, groups, laneOf, only }: {
   only?: string | null;
 }) {
   const [range, setRange] = useState("90");
+  const tr = useT();
   const [hover, setHover] = useState<string | null>(null);
   const [pinned, setPinned] = useState<string | null>(null);
   const [wrapRef, width] = useWidth<HTMLDivElement>();
@@ -148,14 +151,14 @@ export function IntelStory({ companyId, nameOf, groups, laneOf, only }: {
     <ListCard className="min-w-0">
       {/* The palette's header row: the name and its count on the left, the range on the right. */}
       <div className="flex min-h-8 min-w-0 items-center gap-2 px-2 pb-1.5 pt-0.5">
-        <span className="text-[13px] font-medium text-foreground">Timeline</span>
+        <span className="text-[13px] font-medium text-foreground">{tr("recordPage.activity.timeline")}</span>
         <span className="flex-1" />
         <span className="flex flex-shrink-0 items-center gap-0.5">
           {RANGES.map(([v, l]) => (
             <button key={v} type="button" onClick={() => { setRange(v); setPinned(null); }}
               className={cn("rounded-md px-1.5 py-0.5 text-[12px] transition-colors duration-fast",
                 range === v ? "bg-hover text-foreground" : "text-muted-foreground/60 hover:text-foreground")}>
-              {l}
+              {tr(l)}
             </button>
           ))}
         </span>
@@ -166,8 +169,8 @@ export function IntelStory({ companyId, nameOf, groups, laneOf, only }: {
         ) : !facts.length ? (
           <p className="py-3 text-[12.5px] text-muted-foreground">
             {range === "all"
-              ? "No intel yet. It's learned from calls and email on this account."
-              : <>Nothing said in the last {range} days. <button className="text-foreground/80 underline-offset-2 hover:underline" onClick={() => setRange("all")}>Show all</button></>}
+              ? tr("recordPage.story.noIntel")
+              : <>{tr("recordPage.story.nothingInDays", { days: range })} <button className="text-foreground/80 underline-offset-2 hover:underline" onClick={() => setRange("all")}>{tr("recordPage.story.showAll")}</button></>}
           </p>
         ) : width > 0 && (
           <>
@@ -188,7 +191,7 @@ export function IntelStory({ companyId, nameOf, groups, laneOf, only }: {
                   <g key={i}>
                     <line x1={tx} x2={tx} y1={0} y2={lanes.length * LANE_H} className="stroke-foreground/[0.04]" />
                     <text x={tx} y={lanes.length * LANE_H + 14} textAnchor={i === 0 ? "start" : i === ticks.length - 1 ? "end" : "middle"}
-                      className="fill-muted-foreground/60 text-[10.5px] tabular-nums">{i === ticks.length - 1 ? "Today" : fmtDay(t)}</text>
+                      className="fill-muted-foreground/60 text-[10.5px] tabular-nums">{i === ticks.length - 1 ? tr("recordPage.tasks.today") : fmtDay(t)}</text>
                   </g>
                 );
               })}
@@ -241,12 +244,13 @@ function FactCard({ fact, at, width, byId, nameOf }: {
   const who = fact.speaker ?? (fact.voiced_by_contact_id ? nameOf?.(fact.voiced_by_contact_id) ?? null : null);
   const before = fact.supersedes ? byId.get(fact.supersedes) : undefined;
   const after = fact.superseded_by ? byId.get(fact.superseded_by) : undefined;
-  const state = !fact.live ? "Replaced" : isResolved(fact) ? "Resolved" : null;
+  const t = useT();
+  const state = !fact.live ? t("recordPage.story.replaced") : isResolved(fact) ? t("recordPage.story.resolved") : null;
   return (
     <div className="pointer-events-none absolute z-10 rounded-[10px] bg-popover px-3 py-2.5 text-popover-foreground shadow-[0_4px_20px_rgba(0,0,0,0.08),0_0_0_1px_rgba(0,0,0,0.04)]"
       style={{ left: left + 8, top: at.cy + 14, width: W }}>
       <p className="flex items-baseline gap-2 text-[11.5px] text-muted-foreground">
-        <span>{CATEGORY_LABEL[fact.category] ?? fact.category}</span>
+        <span>{CATEGORY_LABEL[fact.category] ? t(CATEGORY_LABEL[fact.category]) : fact.category}</span>
         <span className="text-muted-foreground/60">{fmtDay(fact.said_at)}</span>
         {state && <span className="ml-auto text-muted-foreground/70">{state}</span>}
       </p>
@@ -259,12 +263,12 @@ function FactCard({ fact, at, width, byId, nameOf }: {
       {!fact.quote && who && <p className="mt-1 text-[11.5px] text-muted-foreground/70">{who}</p>}
       {before && (
         <p className="mt-1.5 text-[11.5px] leading-snug text-muted-foreground/70">
-          Replaced {fmtDay(before.said_at)}: {clip(before.content)}
+          {t("recordPage.story.replacedOn", { date: fmtDay(before.said_at) })} {clip(before.content)}
         </p>
       )}
       {after && (
         <p className="mt-1.5 text-[11.5px] leading-snug text-muted-foreground/70">
-          Became {fmtDay(after.said_at)}: {clip(after.content)}
+          {t("recordPage.story.becameOn", { date: fmtDay(after.said_at) })} {clip(after.content)}
         </p>
       )}
     </div>

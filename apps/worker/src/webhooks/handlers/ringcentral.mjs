@@ -22,9 +22,10 @@
 import {
   saveDocument, resolveCallHost, attributeRelationship, isEntityInternal, assertClaims,
   ringCentralAuth, ringCentralGet, callFromCallLog, transcriptFromInsights, phoneKey,
-} from '@nous/core';
+} from '@useroothq/core';
 import { logActivity } from '../../utils/activity.mjs';
 import { extractMeetingSignals } from '../../signals/index.mjs';
+import { routeCall } from '../../signals/relationship.mjs';
 import { summarizeInternalMeeting } from '../../signals/meetingSummary.mjs';
 import { scoreCall } from '../../signals/callScore.mjs';
 import { writeEvidenceFile, normalizeMeeting } from '../../lib/evidence/index.mjs';
@@ -322,9 +323,12 @@ export async function reprocessRingCentral(supabase, workspaceId, body) {
   // Extraction and the call review need words. A call RingSense did not transcribe stops here,
   // filed and counted, by decision.
   const pending = [];
+  // Who the call is with, read once before extraction and scoring run beside each other (GET-1147):
+  // the extraction reads this verdict, and scoreCall skips a call with no one we sell to.
   if (externals.length && extractionText) {
+    await routeCall({ supabase, workspaceId, participants: externals, transcript: extractionText, title, occurredAt, sourceRef });
     pending.push(extractMeetingSignals({ supabase, workspaceId, participants: externals, summary: extractionText,
-      source: SOURCE, occurredAt, sourceRef })
+      source: SOURCE, occurredAt, sourceRef, title })
       .catch(err => console.warn('[ringcentral] call extraction failed', err.message)));
   } else if (internals.length && extractionText) {
     // The team-insight extractor no longer runs here (GET-467): the meeting summary below is the
@@ -364,6 +368,7 @@ export async function reprocessRingCentral(supabase, workspaceId, body) {
     await markUnresolvedResolved(supabase, { workspaceId, source: SOURCE, externalId: call.id, entityId: resolveToEntityId });
   } else if (contacts.length === 0 && !resolveToEntityId) {
     await recordUnresolved(supabase, {
+      ownerUserId: meetingOwnerUserId ?? null,
       workspaceId, source: SOURCE, kind: 'meeting', externalId: call.id,
       title, occurredAt,
       detectedNames: [call.otherName, call.otherPhone].filter(Boolean),

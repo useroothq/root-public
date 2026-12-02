@@ -1,7 +1,7 @@
 // PostHog errors and friction as Product insights (GET-751): how a row is read and cleaned, what
 // counts as one issue, what is worth an insight, and the sentence the board shows.
 //
-// Run: pnpm --filter @nous/core build && node --test packages/core/test/posthogIssues.test.mjs
+// Run: pnpm --filter @useroothq/core build && node --test packages/core/test/posthogIssues.test.mjs
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

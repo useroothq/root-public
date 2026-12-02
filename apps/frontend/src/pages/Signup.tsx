@@ -7,7 +7,7 @@ import { useAuthConfig, signupAllowed } from "@/lib/authConfig";
 
 // Signup is just the account-creation step, in the website v2 design (GET-958): the form on the
 // left, the brand panel on the right. The form is the auth provider's sign-up (Clerk's <SignUp>
-// on Cloud, email + password on self-host Supabase Auth). The "operate Nous with your coding agent"
+// on Cloud, email + password on self-host Supabase Auth). The "operate Root with your coding agent"
 // pitch lives on the marketing home page and in the first conversation with the agent, so
 // we don't repeat it here.
 const Signup = () => {
@@ -35,7 +35,7 @@ const Signup = () => {
   // Capture affiliate referral code from URL and persist in localStorage.
   useEffect(() => {
     const ref = searchParams.get("ref") || searchParams.get("affiliate");
-    if (ref) localStorage.setItem("nous_affiliate_ref", ref.toUpperCase());
+    if (ref) localStorage.setItem("root_affiliate_ref", ref.toUpperCase());
   }, [searchParams]);
 
   return (

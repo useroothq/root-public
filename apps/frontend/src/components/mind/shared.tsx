@@ -4,6 +4,8 @@
 
 import { useState, type ReactNode } from "react";
 import { X, Copy, Check } from "lucide-react";
+import { appLocale } from "@/i18n/languages";
+import { t as tr } from "@/i18n/i18n";
 
 // ─── PopupModal ───────────────────────────────────────────────────────────────
 // The chrome every Mind popup sits inside. Used by Companies, People,
@@ -75,22 +77,23 @@ export function tierFromScore(score: number | null | undefined): IcpTier | null 
 }
 
 // Label, color, and the recommended play per tier — one source for every tier UI.
-export const TIER_UI: Record<IcpTier, { label: string; color: string; bg: string; play: string }> = {
-  tier_1:  { label: "Tier 1",  color: "#15803d", bg: "bg-green-100 text-green-700 dark:bg-green-950/50 dark:text-green-400",   play: "Work by hand — deep personalization, 1:1 outreach." },
-  tier_2:  { label: "Tier 2",  color: "#ca8a04", bg: "bg-amber-100 text-amber-700 dark:bg-amber-950/50 dark:text-amber-400",   play: "Queue to automation — base sequence with variables." },
-  tier_3:  { label: "Tier 3",  color: "#ea580c", bg: "bg-orange-100 text-orange-700 dark:bg-orange-950/50 dark:text-orange-400", play: "Nurture — low-cost touch; watch for a signal to promote." },
-  not_icp: { label: "Not ICP", color: "#6b7280", bg: "bg-gray-100 text-gray-600 dark:bg-gray-800/50 dark:text-gray-400",        play: "Suppress — outside the profile, do not spend." },
+// Label and play are getters, so they read in the reader's language when used (GET-1216).
+export const TIER_UI: Record<IcpTier, { readonly label: string; color: string; bg: string; readonly play: string }> = {
+  tier_1:  { get label() { return tr("shell.tiers.tier1"); },  color: "#15803d", bg: "bg-green-100 text-green-700 dark:bg-green-950/50 dark:text-green-400",   get play() { return tr("shell.tiers.tier1Play"); } },
+  tier_2:  { get label() { return tr("shell.tiers.tier2"); },  color: "#ca8a04", bg: "bg-amber-100 text-amber-700 dark:bg-amber-950/50 dark:text-amber-400",   get play() { return tr("shell.tiers.tier2Play"); } },
+  tier_3:  { get label() { return tr("shell.tiers.tier3"); },  color: "#ea580c", bg: "bg-orange-100 text-orange-700 dark:bg-orange-950/50 dark:text-orange-400", get play() { return tr("shell.tiers.tier3Play"); } },
+  not_icp: { get label() { return tr("shell.tiers.notIcp"); }, color: "#6b7280", bg: "bg-gray-100 text-gray-600 dark:bg-gray-800/50 dark:text-gray-400",        get play() { return tr("shell.tiers.notIcpPlay"); } },
 };
 
 // Compact relative-time string ("Today", "3d ago", "Jan 15").
 export function relTime(iso: string | null): string {
   if (!iso) return "—";
   const d = Math.floor((Date.now() - new Date(iso).getTime()) / 86400000);
-  if (d < 0) return new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric" });
-  if (d === 0) return "Today";
-  if (d === 1) return "Yesterday";
-  if (d < 7) return `${d}d ago`;
-  return new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  if (d < 0) return new Date(iso).toLocaleDateString(appLocale("en-US"), { month: "short", day: "numeric" });
+  if (d === 0) return tr("shell.time.today");
+  if (d === 1) return tr("shell.time.yesterday");
+  if (d < 7) return tr("shell.time.daysAgo", { count: d });
+  return new Date(iso).toLocaleDateString(appLocale("en-US"), { month: "short", day: "numeric" });
 }
 
 // Timeline timestamp that keeps the clock time for meetings/calls (and any
@@ -102,7 +105,7 @@ export function eventTime(iso: string | null, type?: string): string {
   const isMeeting = t.includes("meeting") || t.includes("call");
   const isFuture = new Date(iso).getTime() > Date.now();
   if (!isMeeting && !isFuture) return relTime(iso);
-  return new Date(iso).toLocaleString("en-US", {
+  return new Date(iso).toLocaleString(appLocale("en-US"), {
     month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
   });
 }
@@ -112,9 +115,9 @@ export function eventTime(iso: string | null, type?: string): string {
 // The sections of the Attio-style Settings surface (see pages/Settings.tsx).
 // Driven by the `?section=` query param. "team"/"usage" are kept as accepted
 // aliases so old deep-links (e.g. /settings?section=usage) still resolve.
-export type SettingsTab = "context" | "signals"
-  | "profile" | "agent" | "skills" | "appearance" | "preferences" | "sequences" | "memory" | "notifications" | "security" | "privacy"
-  | "general" | "members" | "activity-log" | "instance" | "governance" | "data" | "vault-sync" | "categories" | "icp" | "insights" | "adoption" | "reporting" | "agents" | "runs" | "integrations" | "company-sources" | "webhooks" | "repo" | "config" | "api-keys" | "billing"
+export type SettingsTab = "team-skills" | "context" | "signals"
+  | "profile" | "about-you" | "my-permissions" | "company" | "competitors" | "agent" | "skills" | "appearance" | "preferences" | "sequences" | "memory" | "notifications" | "security" | "privacy"
+  | "general" | "data-model" | "permissions" | "branding" | "members" | "activity-log" | "instance" | "governance" | "data" | "vault-sync" | "categories" | "icp" | "insights" | "adoption" | "reporting" | "agents" | "runs" | "integrations" | "ai" | "ai-subscription" | "inference" | "company-sources" | "webhooks" | "repo" | "repository" | "config" | "api-keys" | "billing"
   | "agora" | "admin" | "market" | "models" | "changes" | "spend" | "brains"
   // legacy aliases
   | "team" | "usage" | "access-log";

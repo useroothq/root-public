@@ -6,7 +6,7 @@ import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 
 process.env.ENCRYPTION_KEY = 'a'.repeat(64);
-const { inboundToken, inboundTokenValid } = await import('@nous/core');
+const { inboundToken, inboundTokenValid } = await import('@useroothq/core');
 const { inboundTrusted, inboundAllowed, untrustedFirefliesBody } = await import('../src/webhooks/inboundGate.mjs');
 
 const WS = '11111111-1111-4111-8111-111111111111';

@@ -44,7 +44,8 @@ export default {
       fontFamily: {
         // Default app typeface — matches the base rule in index.css so `font-sans`
         // and inherited text resolve to the same self-hosted Geist stack (GET-593).
-        sans: ['Geist Variable', '-apple-system', 'BlinkMacSystemFont', 'Segoe UI', 'sans-serif'],
+        // --font-app is a workspace's chosen font (GET-1231); unset, the stack below as before.
+        sans: ['var(--font-app, "Geist Variable")', '-apple-system', 'BlinkMacSystemFont', 'Segoe UI', 'sans-serif'],
         // A document's title, and only that (GET-426). Declared rather than left to
         // Tailwind's default stack so the one place we change register is a decision
         // somebody made, and so it is the same face on every machine that has Charter.
@@ -69,11 +70,15 @@ export default {
         // hover, and status colours for dots, small text and numbers.
         "ink-2": "hsl(var(--ink-2))",
         hairline: "hsl(var(--hairline))",
+        link: "hsl(var(--link))",
         hover: "hsl(var(--hover))",
         positive: "hsl(var(--positive))",
         warning: { DEFAULT: "hsl(var(--warning))", dot: "hsl(var(--warning-dot))" },
         risk: "hsl(var(--risk))",
-        brand: "hsl(var(--brand))",
+        // The brand (GET-1231): a workspace's accent when it sets one, Root's orange otherwise.
+        brand: { DEFAULT: "hsl(var(--brand))", foreground: "hsl(var(--brand-foreground))", ink: "hsl(var(--brand-ink))" },
+        selected: "hsl(var(--selected))",
+        rail: "hsl(var(--rail-bg))",
         // Landing page color palette
         'landing-orange': '#f8f1e1',
         'landing-green': '#1e3429',
@@ -147,6 +152,11 @@ export default {
           '0%': { transform: 'translateX(0)' },
           '100%': { transform: 'translateX(-50%)' },
         },
+        // A bar that has no share to show yet (the sync popover, GET-1193)
+        indeterminate: {
+          '0%': { transform: 'translateX(-100%)' },
+          '100%': { transform: 'translateX(250%)' },
+        },
         // Onboarding modal transitions - minimal, clean slide
         "onboarding-slide-in": {
           from: { opacity: "0", transform: "translate(calc(-50% + 16px), -50%)" },
@@ -162,6 +172,7 @@ export default {
         "accordion-up": "accordion-up 0.2s ease-out",
         float: "float 3s ease-in-out infinite",
         marquee: "marquee 30s linear infinite",
+        indeterminate: "indeterminate 1.6s cubic-bezier(0.65, 0, 0.35, 1) infinite",
         // Onboarding modal transitions - fast and minimal
         "onboarding-in": "onboarding-slide-in 0.15s cubic-bezier(0.16, 1, 0.3, 1)",
         "onboarding-out": "onboarding-slide-out 0.12s cubic-bezier(0.16, 1, 0.3, 1)",

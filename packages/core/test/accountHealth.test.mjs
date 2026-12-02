@@ -1,7 +1,7 @@
 // A customer call is read, not graded (GET-288). The output a CS team acts on is "the sponsor went
 // quiet, adoption stalled in finance, they asked about a second location" — not 3.6/10.
 //
-// Run: pnpm --filter @nous/core build && node --test packages/core/test/accountHealth.test.mjs
+// Run: pnpm --filter @useroothq/core build && node --test packages/core/test/accountHealth.test.mjs
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

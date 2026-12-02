@@ -1,4 +1,4 @@
-# The Nous sandbox image — where a runtime:sandbox skill executes.
+# The Root sandbox image — where a runtime:sandbox skill executes.
 #
 # Deliberately minimal for v1: Node + a shell, nothing else, so it stays small
 # enough to live on the app box (an alpine base is ~130MB) and starts fast. A

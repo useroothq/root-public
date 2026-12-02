@@ -23,9 +23,10 @@
 // normalised call built from the REST API.
 
 import { createHmac, timingSafeEqual } from 'crypto';
-import { getSupabaseClient, saveDocument, resolveCallHost, attributeRelationship, isEntityInternal, isFreeEmailDomain, loadCompanyParents, mostSpecificInFamily, loadOwnDomains, writesCallArtifacts, writesCallSummary, retireMeetingNotes } from '@nous/core';
+import { getSupabaseClient, saveDocument, resolveCallHost, attributeRelationship, isEntityInternal, isFreeEmailDomain, loadCompanyParents, mostSpecificInFamily, loadOwnDomains, writesCallArtifacts, writesCallSummary, retireMeetingNotes } from '@useroothq/core';
 import { logActivity } from '../../utils/activity.mjs';
 import { extractMeetingSignals } from '../../signals/index.mjs';
+import { routeCall } from '../../signals/relationship.mjs';
 import { summarizeInternalMeeting } from '../../signals/meetingSummary.mjs';
 import { scoreCall, recordSecondRecording, readAndFileMeetingCommitments } from '../../signals/callScore.mjs';
 import { resolveMeetingContacts, sameMeetingAlreadyLogged } from '../../utils/resolveMeeting.mjs';
@@ -445,7 +446,7 @@ export function callFromWebhook(p) {
 /**
  * Runs one Fellow call through the meeting pipeline. Accepts:
  *   - a raw `ai_note.generated` payload (webhook, or its webhook_inbox retry), optionally
- *     carrying `_nous_owner_user_id` — the rep whose webhook signed it, stamped by
+ *     carrying `_root_owner_user_id` — the rep whose webhook signed it, stamped by
  *     handleFellow so a retry still knows;
  *   - `{ type: 'poll', call, ownerUserId }` from the poller, `call` already normalised.
  */
@@ -512,7 +513,7 @@ export async function reprocessFellow(supabase, workspaceId, body) {
   } else {
     if (body.event_type && body.event_type !== 'ai_note.generated') return { logged: 0, skipped: body.event_type };
     call = callFromWebhook(body);
-    connectionOwnerUserId = body._nous_owner_user_id || null;
+    connectionOwnerUserId = body._root_owner_user_id || null;
   }
   const { noteId, title, occurredAt, aiNotes, transcriptText, speakerNames, url } = call;
   if (!noteId) throw new Error('note_id_required');
@@ -657,7 +658,7 @@ export async function reprocessFellow(supabase, workspaceId, body) {
     recorderUserId,
   });
   // The host EMAIL is kept whether or not it maps to a seat. A rep hosting on her own company
-  // address with no Nous seat is exactly the case that used to land unowned and unattributable:
+  // address with no Root seat is exactly the case that used to land unowned and unattributable:
   // stored here, the call still says who ran it, and it attaches by itself the day that seat exists.
   // The host's NAME comes with the invite. It was left null here, so every task a host with no seat
   // promised read "unassigned" under a title that said her name (GET-400).
@@ -792,8 +793,12 @@ export async function reprocessFellow(supabase, workspaceId, body) {
     // Only the commitments (GET-420): no facts, no insights, no team read. The account is decided
     // below exactly as it is for the health read, then one read and the filing.
   } else if (externals.length && extractionText) {
+    // Who the call is with, read once before extraction and scoring run beside each other (GET-1147):
+    // the extraction reads this verdict, and scoreCall skips a call with no one we sell to.
+    await routeCall({ supabase, workspaceId, participants: externals, transcript: extractionText, title, occurredAt, sourceRef,
+      ourNames: [hostName, ...contacts.filter(c => isOurs(c)).map(c => [c.first_name, c.last_name].filter(Boolean).join(' '))].filter(Boolean) });
     pending.push(extractMeetingSignals({ supabase, workspaceId, participants: externals, summary: extractionText,
-      source: 'fellow', occurredAt, sourceRef,
+      source: 'fellow', occurredAt, sourceRef, title,
       // Our side, by name, so a fact quoting the rep is dropped rather than filed on the customer.
       ourNames: [hostName, ...contacts.filter(c => isOurs(c)).map(c => [c.first_name, c.last_name].filter(Boolean).join(' '))].filter(Boolean) })
       .catch(err => console.warn('[fellow] meeting extraction failed', err.message)));
@@ -843,6 +848,7 @@ export async function reprocessFellow(supabase, workspaceId, body) {
       : 'the only answer was one of our own people';
     console.warn(`[FELLOW_WEBHOOK] note ${noteId}: not filing this call on an account — ${why}`);
     await recordUnresolved(supabase, {
+      ownerUserId: meetingOwnerUserId ?? null,
       workspaceId, source: 'fellow', kind: 'meeting', externalId: noteId,
       title, occurredAt,
       detectedEmails: externals.map(e => e?.email).filter(Boolean),
@@ -963,6 +969,7 @@ export async function reprocessFellow(supabase, workspaceId, body) {
     await markUnresolvedResolved(supabase, { workspaceId, source: 'fellow', externalId: noteId, entityId: resolveToEntityId });
   } else if (contacts.length === 0 && !resolveToEntityId && (nonHostEmails.length > 0 || nonHostNames.length > 0)) {
     await recordUnresolved(supabase, {
+      ownerUserId: meetingOwnerUserId ?? null,
       workspaceId, source: 'fellow', kind: 'meeting', externalId: noteId,
       title, occurredAt, detectedNames: nonHostNames, detectedEmails: nonHostEmails,
       summary: aiNotes || null, raw: { note_id: noteId },
@@ -1017,7 +1024,7 @@ export async function handleFellow(req, res, workspaceId) {
   // the host even when Fellow names no organizer. Stamped on the body so a webhook_inbox retry
   // (which stores req.body) resolves the host the same way.
   const accountEmail = signer.conn ? await fellowAccountEmail(supabase, signer.conn) : null;
-  req.body = { ...body, _nous_owner_user_id: signer.ownerUserId, accountEmail };
+  req.body = { ...body, _root_owner_user_id: signer.ownerUserId, accountEmail };
   res.status(200).json({ ok: true, accepted: true });
 
   try {

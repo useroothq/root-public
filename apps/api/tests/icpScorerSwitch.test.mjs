@@ -1,8 +1,8 @@
-// GET-878: a workspace with an ICP file marked in Settings > Context is scored by Nous from it.
+// GET-878: a workspace with an ICP file marked in Settings > Context is scored by Root from it.
 // Marking a file ICP (or rebuilding from it) on a workspace whose scorer is 'external' needs an
 // explicit confirmation; without it the API answers 409 and writes nothing. With it the file is
-// marked, the workspace switches to 'nous', and the scorecard is built from the file (force).
-// A workspace already on 'nous' behaves as before; an open-source build never switches.
+// marked, the workspace switches to 'root', and the scorecard is built from the file (force).
+// A workspace already on 'root' behaves as before; an open-source build never switches.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { markIcpFile, ICP_SCORER_SWITCH_CODE, ICP_SCORER_SWITCH_MESSAGE } from '../src/lib/icpContextFile.mjs';
@@ -31,7 +31,7 @@ test('marking an ICP file on an external workspace without confirmation is a 409
     assert.equal(e.status, 409);
     assert.equal(e.reply.code, ICP_SCORER_SWITCH_CODE);
     assert.equal(e.message, ICP_SCORER_SWITCH_MESSAGE);
-    assert.match(e.message, /Nous will score this workspace's accounts from this file from now on/);
+    assert.match(e.message, /Root will score this workspace's accounts from this file from now on/);
     return true;
   });
   assert.equal(state.writes, 0);
@@ -41,12 +41,12 @@ test('marking an ICP file on an external workspace without confirmation is a 409
   assert.equal(state.scorer, 'external');
 });
 
-test('with confirmation: the file is marked, the scorer becomes nous, and the scorecard is rebuilt from it (force)', async () => {
+test('with confirmation: the file is marked, the scorer becomes root, and the scorecard is rebuilt from it (force)', async () => {
   const { state, deps, write } = harness('external');
   const out = await markIcpFile({}, WS, { confirm: true }, write, deps);
   assert.equal(state.writes, 1);
-  assert.deepEqual(state.sets, ['nous']);
-  assert.equal(state.scorer, 'nous');
+  assert.deepEqual(state.sets, ['root']);
+  assert.equal(state.scorer, 'root');
   assert.deepEqual(state.seeds, [{ force: true }]);
   assert.equal(out.result.id, 'file-1');
   assert.equal(out.icp.status, 'created');
@@ -63,12 +63,12 @@ test('rebuild on an external workspace never silently answers external_scorer: c
   const out = await markIcpFile({}, WS, { rebuild: true, confirm: true }, noWrite, deps);
   assert.notEqual(out.icp.status, 'external_scorer');
   assert.equal(out.icp.status, 'created');
-  assert.deepEqual(state.sets, ['nous']);
+  assert.deepEqual(state.sets, ['root']);
   assert.deepEqual(state.seeds, [{ force: true }]);
 });
 
-test('a workspace already on nous: no confirmation, no switch, first scorecard only (force false); rebuild forces', async () => {
-  const { state, deps, write } = harness('nous');
+test('a workspace already on root: no confirmation, no switch, first scorecard only (force false); rebuild forces', async () => {
+  const { state, deps, write } = harness('root');
   const out = await markIcpFile({}, WS, {}, write, deps);
   assert.equal(state.writes, 1);
   assert.deepEqual(state.sets, []);
@@ -86,7 +86,7 @@ test('an open-source build (no learned scorer) never switches and answers not_av
   assert.deepEqual(state.sets, []);
   assert.equal(state.scorer, 'external');
   assert.equal(out.icp.status, 'not_available');
-  assert.match(out.icp.message, /Nous Cloud/);
+  assert.match(out.icp.message, /Root Cloud/);
   const confirmed = await markIcpFile({}, WS, { confirm: true, rebuild: true }, async () => null, { ...deps, model: null });
   assert.equal(confirmed.icp.status, 'not_available');
   assert.deepEqual(state.sets, []);
@@ -102,11 +102,11 @@ test('a non-admin is not asked to confirm: the write refuses them (403) and noth
 test('unmarking does not switch the scorer back', async () => {
   const { state, deps, write } = harness('external');
   await markIcpFile({}, WS, { confirm: true }, write, deps);
-  assert.equal(state.scorer, 'nous');
+  assert.equal(state.scorer, 'root');
   // The route's unmark path (PATCH kind 'reference') does not call markIcpFile; the scorer stays.
   const { icpMarking } = await import('../src/routes/api/context.mjs');
   assert.equal(icpMarking({ kind: 'reference' }, { kind: 'icp' }), false);
   assert.equal(icpMarking({ kind: 'icp' }, { kind: 'reference' }), true);
   assert.equal(icpMarking({ title: 'x' }, { kind: 'icp' }), false);
-  assert.equal(state.scorer, 'nous');
+  assert.equal(state.scorer, 'root');
 });

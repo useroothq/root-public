@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { derivedViewerForContext, filterDerivedForViewer } from './privacy/messagePrivacy.mjs';
 import type { ReadContext } from './db/readContext.js';
+import { inBook, readContextBook } from './policy/visibility.js';
 import { getInternalEntityIds } from './db/teamMembers.js';
 import { getPersonalEntityIds, getProductUserEntityIds } from './db/relationship.js';
 import { intentBandOr } from './intentBand.js';
@@ -315,7 +316,7 @@ export async function getAttention(
   }
 
   // ── origins — one batched observations query for every claim-derived item ────
-  // A commitment isn't something Nous knows; it's something someone SAID, in a
+  // A commitment isn't something Root knows; it's something someone SAID, in a
   // call we have the transcript of. Naming that call is the difference between
   // an assertion and a citation.
   if (chain.length) {
@@ -378,24 +379,28 @@ export async function getAttention(
   // Upcoming calls are the most time-critical, then "reach out now" hot intent,
   // then your open commitments — all three lead. Hot intent is capped so a big
   // batch of warm accounts can't crowd out meetings/commitments.
-  const leadShown = [...flagItems.slice(0, 15), ...upcoming, ...hotIntent.slice(0, 12), ...commitments].slice(0, limit);
+  // A member of a closed workspace hears only about their own book, counts included (GET-1060).
+  const book = await readContextBook(supabase, ctx);
+  const keep = (i: AttentionItem) => inBook(book, i.entity_id);
+  const [dark, stale, soon, owed, hot, flags] = [goingDark, decayed, upcoming, commitments, hotIntent, flagItems].map(l => l.filter(keep));
+  const leadShown = [...flags.slice(0, 15), ...soon, ...hot.slice(0, 12), ...owed].slice(0, limit);
   const rest = limit - leadShown.length;
   const half = Math.ceil(rest / 2);
   const items = [
     ...leadShown,
-    ...goingDark.slice(0, half),
-    ...decayed.slice(0, rest - Math.min(goingDark.length, half)),
+    ...dark.slice(0, half),
+    ...stale.slice(0, rest - Math.min(dark.length, half)),
   ].slice(0, limit);
 
   return {
     items,
     meta: {
-      going_dark: goingDark.length,
-      decayed_facts: decayed.length,
-      upcoming_meetings: upcoming.length,
-      open_commitments: commitments.length,
-      hot_intent: hotIntent.length,
-      flags: flagItems.length,
+      going_dark: dark.length,
+      decayed_facts: stale.length,
+      upcoming_meetings: soon.length,
+      open_commitments: owed.length,
+      hot_intent: hot.length,
+      flags: flags.length,
     },
   };
 }

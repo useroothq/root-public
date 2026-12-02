@@ -1,4 +1,4 @@
--- Remove the company vault / company shared-knowledge subsystem. Nous is a revenue
+-- Remove the company vault / company shared-knowledge subsystem. Northstar is a revenue
 -- product; the shared company knowledge base (declared policies/playbooks/decisions,
 -- its folder+dept+person ACL, its git mirror and PR bridge) was a different product
 -- bolted on, and is being pulled out entirely. The MCP tools (search_company_knowledge,

@@ -13,3 +13,15 @@ export function activeTeam(userData: any): ActiveTeam | null {
   const t = userData?.workspace_team ?? userData?.team ?? null;
   return t?.id ? { id: t.id, name: t.name ?? "" } : null;
 }
+
+/**
+ * The name the workspace switcher shows for one workspace (GET-1235): the same name as the rail.
+ * The workspace in view takes the live team name off /me, so a rename shows at once; the others
+ * take their team's name from /api/workspaces, and fall back to the company name.
+ */
+export function workspaceLabel(workspace: { id?: string; name?: string | null; team_name?: string | null } | null | undefined, userData: any): string {
+  if (!workspace) return "";
+  const isCurrent = !!workspace.id && workspace.id === userData?.workspace?.id;
+  const live = isCurrent ? activeTeam(userData)?.name : null;
+  return (live || workspace.team_name || workspace.name || "").trim();
+}

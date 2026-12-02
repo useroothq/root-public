@@ -4,9 +4,9 @@
 // act does — the plan gate, the seat limit, the token, the email, which rows go — lives here.
 
 import crypto from 'crypto';
-import { getSupabaseClient } from '@nous/core';
-import { getPlanFromSubscription, effectiveMemberLimit, hasFeature, isSelfHosted, isApiTier } from './plans.mjs';
+import { getSupabaseClient } from '@useroothq/core';
 import { revokeMemberKeys } from './apiKeyScope.mjs';
+import { disconnectMemberSources } from './memberSources.mjs';
 
 export const ADMIN_TEAM_ROLES = ['founder', 'owner', 'admin'];
 
@@ -14,12 +14,12 @@ export const ADMIN_TEAM_ROLES = ['founder', 'owner', 'admin'];
 // so the caller can surface it even when email can't be sent (self-host with no
 // Resend, or a cloud send Resend rejects). Never throws.
 export async function sendInviteEmail({ to, inviterName, teamName, token }) {
-  const appDomain = process.env.APP_DOMAIN || 'app.opennous.cloud';
+  const appDomain = process.env.APP_DOMAIN || 'app.useroothq.com';
   const link = `https://${appDomain}/accept-invitation?token=${token}`;
   const key = process.env.RESEND_API_KEY;
   // No email provider configured (typical self-host) — caller shares the link.
   if (!key) return { sent: false, reason: 'not_configured', link };
-  const from = process.env.RESEND_FROM_EMAIL || 'Nous <noreply@opennous.cloud>';
+  const from = process.env.RESEND_FROM_EMAIL || 'Root <noreply@useroothq.com>';
   try {
     const resp = await fetch('https://api.resend.com/emails', {
       method: 'POST',
@@ -27,11 +27,11 @@ export async function sendInviteEmail({ to, inviterName, teamName, token }) {
       body: JSON.stringify({
         from,
         to: [to],
-        subject: `You've been invited to join ${teamName} on Nous`,
+        subject: `You've been invited to join ${teamName} on Root`,
         html: `
           <div style="font-family:sans-serif;max-width:480px;margin:0 auto;padding:32px 24px;color:#111">
             <p style="margin:0 0 16px">Hi,</p>
-            <p style="margin:0 0 24px"><strong>${inviterName}</strong> has invited you to join <strong>${teamName}</strong> on Nous — the AI-powered CRM.</p>
+            <p style="margin:0 0 24px"><strong>${inviterName}</strong> has invited you to join <strong>${teamName}</strong> on Root — the AI-powered CRM.</p>
             <a href="${link}" style="display:inline-block;background:#0d9488;color:#fff;padding:12px 24px;border-radius:8px;text-decoration:none;font-size:14px;font-weight:600">Accept Invitation</a>
             <p style="margin:24px 0 0;color:#666;font-size:13px">This link expires in 7 days. If you weren't expecting this email, you can safely ignore it.</p>
           </div>
@@ -101,45 +101,8 @@ export async function createTeamInvitation(supabase, {
 
   if (!(await authorize())) return { ok: false, status: 403, code: 'insufficient_permissions' };
 
-  const { data: sub } = await supabase.from('subscriptions').select('*').eq('team_id', teamId).maybeSingle();
-  const teamPlan = getPlanFromSubscription(sub);
-
-  // Email invite is an IN-APP path — it lands the member in the web app (accept in the
-  // browser, then MemberSetup). On plans with the TEAM layer off (API/Free) members are
-  // headless: they join over the CLI (`nous join`) and work through their own agent, so
-  // there is no in-app seat to accept into. Block the email path there — the CLI join-token
-  // path (POST /join-tokens) stays open. Self-host is single-operator, same rule. This is the
-  // server enforcement behind the plan-gated invite UI in Settings.
-  // SELF-SERVE INVITES INTO THE APP (GET-571). A self-serve member now has their own onboarding
-  // in the app (their mail, their notes, their backfill on the workspace's pool), so the email
-  // path is open there too. Seats stay unmetered; credits meter what they read.
-  if (isSelfHosted() || (!hasFeature(teamPlan.id, 'inAppAgent') && !isApiTier(teamPlan))) {
-    return {
-      ok: false, status: 402, code: 'invite_requires_team_plan',
-      current_plan: teamPlan.id,
-      message: 'On this plan teammates join over the CLI. Share the "Invite by link" command, or talk to us to invite members into the app.',
-      upgrade_url: '/settings?section=billing',
-    };
-  }
-
-  // Seat limit — count existing members PLUS pending invites so you can't queue past the
-  // cap. null = unlimited (other plans).
-  const seatLimit = effectiveMemberLimit(teamPlan);
-  if (seatLimit != null) {
-    const [{ count: memberCount }, { count: pendingCount }] = await Promise.all([
-      supabase.from('team_members').select('id', { count: 'exact', head: true }).eq('team_id', teamId),
-      supabase.from('team_invitations').select('id', { count: 'exact', head: true }).eq('team_id', teamId).eq('status', 'pending'),
-    ]);
-    if ((memberCount ?? 0) + (pendingCount ?? 0) >= seatLimit) {
-      return {
-        ok: false, status: 402, code: 'seat_limit_reached',
-        seatLimit,
-        message: seatLimit === 1
-          ? 'This plan is for one operator. Talk to us to invite teammates.'
-          : `Your plan includes ${seatLimit} members. Upgrade to invite more.`,
-      };
-    }
-  }
+  // One plan at levels (GET-1445): unlimited teammates on every level, every one invited into the
+  // app. No seat limit, no plan gate, and no licence on self-host.
 
   const { data: existing } = await supabase.from('team_invitations').select('id').eq('team_id', teamId).eq('email', normalizedEmail).eq('status', 'pending').maybeSingle();
   if (existing) return { ok: false, status: 400, code: 'invitation_already_exists' };
@@ -167,14 +130,16 @@ export async function createTeamInvitation(supabase, {
 
 /**
  * Take a user off a team and out of every workspace the team owns, and revoke their API keys and
- * OAuth grants there (GET-1058). No checks — callers guard.
+ * OAuth grants there (GET-1058), and disconnect their own mail, calendar and note-taker there (GET-1359).
+ * No checks — callers guard.
  */
-export async function removeTeamMember(supabase, teamId, userId) {
+export async function removeTeamMember(supabase, teamId, userId, { actor = null } = {}) {
   await supabase.from('team_members').delete().eq('team_id', teamId).eq('user_id', userId);
   const { data: workspaces } = await supabase.from('workspaces').select('id').eq('team_id', teamId);
   if (workspaces?.length) {
     const workspaceIds = workspaces.map(w => w.id);
     await supabase.from('workspace_members').delete().in('workspace_id', workspaceIds).eq('user_id', userId);
     await revokeMemberKeys(supabase, userId, { workspaceIds });
+    await disconnectMemberSources(supabase, userId, { workspaceIds, actor });
   }
 }

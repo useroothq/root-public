@@ -6,14 +6,17 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spaceOf } from "../src/components/shell/spaces.ts";
 
-test("Inbox and Tasks are the Inbox space, with their detail pages", () => {
-  for (const p of ["/inbox", "/tasks", "/tasks/t1"]) assert.equal(spaceOf(p), "inbox", p);
+test("the graph, Insights, Documents and the deal views are Company Brain", () => {
+  for (const p of ["/graph", "/wiki", "/knowledge", "/pipeline", "/customers", "/objects/product", "/objects/product/1", "/deals/d1"]) assert.equal(spaceOf(p), "graph", p);
 });
 
-test("the graph, both Insights and Knowledge are the Context Graph space", () => {
-  for (const p of ["/graph", "/insights", "/insights/pricing", "/gtm-insights", "/gtm-insights/k", "/knowledge"]) assert.equal(spaceOf(p), "graph", p);
+test("Accounts and Contacts are Home's, and Company Brain's with the param", () => {
+  for (const p of ["/companies", "/contacts"]) {
+    assert.equal(spaceOf(p), "home", p);
+    assert.equal(spaceOf(p, "?space=company"), "graph", p);
+  }
 });
 
 test("everything else is Home, and a path that only starts the same is not a match", () => {
-  for (const p of ["/", "/accounts", "/contacts/c1", "/rev-plays", "/events", "/pipeline", "/inboxes", "/graphs"]) assert.equal(spaceOf(p), "home", p);
+  for (const p of ["/", "/inbox", "/tasks", "/tasks/t1", "/meetings", "/contacts/c1", "/workflows", "/events", "/inboxes", "/graphs"]) assert.equal(spaceOf(p), "home", p);
 });

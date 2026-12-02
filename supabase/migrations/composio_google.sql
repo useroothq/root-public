@@ -27,7 +27,7 @@ create index if not exists workflow_provider_connections_composio_idx
 
 -- Per-workspace Composio configuration (self-serve "paste your key" model).
 --
--- A founder pastes their own Composio project API key into Nous, and the box auto-provisions
+-- A founder pastes their own Composio project API key into Northstar, and the box auto-provisions
 -- the Gmail + Calendar auth configs + webhook against it. The key lives HERE (data-plane, on
 -- the customer's own Supabase), encrypted — never in the control plane. loadComposioConfig()
 -- reads this row for the workspace, falling back to the COMPOSIO_* env vars when absent

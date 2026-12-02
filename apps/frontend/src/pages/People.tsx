@@ -1,18 +1,30 @@
+import { toast } from "sonner";
 import { useState, useEffect, useMemo, useCallback } from "react";
 import { useQuery, useInfiniteQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import { useParams, useNavigate, useLocation } from "react-router-dom";
-import { ArrowLeft, Check, Linkedin, Trash2, RefreshCw, Search, Download, Upload, FileText, Filter, X, Users, MapPin, Tag } from "lucide-react";
-import { FilterMenu } from "@/components/ui/filter-menu";
+import { ArrowLeft, Check, Linkedin, Trash2, RefreshCw, Search, Download, Upload, FileText, Filter, X, Users } from "lucide-react";
 import { RowMenu } from "@/components/RowMenu";
+import { DataTable, type Column } from "@/components/ui/data-table";
+import { useFields, useFieldValues } from "@/hooks/useFields";
+import { AddFieldDialog, ColumnPicker, useCustomFieldColumns, useHiddenColumns } from "@/components/table/RecordColumns";
+import { EditableCell } from "@/components/table/EditableCell";
+import { HeaderLabel } from "@/components/table/fieldIcons";
+import { FilterButton, FilterChips, SelectedBar, selectionOutcome, useRecordFilters, type FilterField } from "@/components/table/RecordFilter";
+import { canActOn } from "@/lib/selectionActions";
+import { ViewPicker } from "@/components/table/SavedViews";
+import { useListViews } from "@/hooks/useSavedViews";
+import { applyFilters, type FieldType } from "@/lib/fieldsModel";
+import { Building2, Calendar, Briefcase, Gauge, Mail, Radio, User as UserIcon } from "lucide-react";
+import { ShareSelectionBar } from "@/components/ShareSelectionBar";
 import { useAuth } from "@/contexts/AuthContext";
 import { relTime, eventTime, tierFromScore, TIER_UI, type IcpTier } from "@/components/mind/shared";
 import { PeopleImportModal } from "@/components/contacts/PeopleImportModal";
 import { ContactInfo, stageColor, ActivityIcon, DocIcon, mapContact } from "@/components/mind/entities";
 import PersonDetailView from "@/components/PersonDetailView";
+import { AccountPicker } from "@/components/table/AccountPicker";
 import { EntityAvatar } from "@/components/EntityAvatar";
-import { LocationFilter } from "@/components/LocationFilter";
 import { useInApiShell } from "@/components/shell/ApiTopBar";
-import { ToolbarFilter } from "@/components/ui/toolbar-filter";
+import { signalTag, type LatestSignal } from "@/lib/signalTags";
 import { IcpScore, TierBars } from "@/components/account/TierBits";
 import type { TierTab } from "@/components/account/apiAccountModel";
 import { ViewTabs } from "@/components/ui/view-tabs";
@@ -22,6 +34,8 @@ import { PageHeader } from "@/components/ui/page-header";
 import { RecordOverview } from "@/components/RecordOverview";
 import { useTabs } from "@/contexts/TabsContext";
 import { ALL_PIPELINE_STAGES, normalizeStage, stageLabel } from "@/config/pipeline";
+import { appLocale } from "@/i18n/languages";
+import { useT } from "@/i18n";
 
 const apiUrl = import.meta.env.VITE_API_URL ?? "";
 // How many people one "Load more" brings in. The list API caps a read at 200, and the page used to
@@ -72,7 +86,7 @@ const EMAIL_TYPE_LABELS: Record<string, string> = {
   email_received: "Replied", email_sent: "Sent", email_opened: "Opened", email_bounced: "Bounced",
 };
 // Instantly/HeyReach dispositions → the 3-way intent we surface. Mirrors
-// replySignalToSentiment in @nous/core; kept here so the row can colour itself
+// replySignalToSentiment in @useroothq/core; kept here so the row can colour itself
 // even before Phase 2 writes sentiment onto every reply.
 const SIGNAL_SENTIMENT: Record<string, string> = {
   positive: "positive", negative: "negative", unsubscribe: "negative",
@@ -111,6 +125,7 @@ type DetailTab = "overview" | "activity" | "emails" | "linkedin" | "slack" | "ca
 // ─── PeopleDetail — tabbed contact record ────────────────────────────────────
 
 function PeopleDetail({ contact, token, onBack }: { contact: ContactInfo; token: string; onBack: () => void }) {
+  const tr = useT();
   const navigate = useNavigate();
   const [tab, setTab] = useState<DetailTab>("overview");
   // The record is a cached React Query (below): reopening an account you've already
@@ -128,7 +143,7 @@ function PeopleDetail({ contact, token, onBack }: { contact: ContactInfo; token:
   // unlike a contact that simply goes quiet.
   const markLost = async () => {
     if (lostMarking || lostMarked) return;
-    if (!window.confirm("Mark this account as closed-lost? It teaches the scoring model from a real loss.")) return;
+    if (!window.confirm(tr("records.people.confirmLost"))) return;
     setLostMarking(true);
     try {
       await fetch(`${apiUrl}/api/contacts/${contact.id}/mark-lost`, {
@@ -260,17 +275,36 @@ function PeopleDetail({ contact, token, onBack }: { contact: ContactInfo; token:
         <div className="h-12 w-12 rounded-full bg-muted flex items-center justify-center text-[16px] font-semibold text-muted-foreground/70 mb-2.5">
           {(contact.name || "?").split(/\s+/).map(w => w[0]).filter(Boolean).slice(0, 2).join("").toUpperCase()}
         </div>
-        <h1 className="text-[19px] font-semibold tracking-tight text-foreground">{contact.name || "Contact"}</h1>
+        <h1 className="text-[19px] font-semibold tracking-tight text-foreground">{contact.name || tr("records.people.contact")}</h1>
       </div>
-      <div className="flex-1 flex items-center justify-center text-[13px] text-muted-foreground/50">Loading…</div>
+      <div className="flex-1 flex items-center justify-center text-[13px] text-muted-foreground/50">{tr("records.people.loading")}</div>
     </div>
   );
-  return <PersonDetailView data={data} onOpenCompany={(cid) => navigate(`/accounts/${cid}`)} />;
+  return <PersonDetailView data={data} onOpenCompany={(cid) => navigate(`/companies/${cid}`)} />;
 }
 
 // ─── People — standalone page ────────────────────────────────────────────────
 
-export default function People({ embedded = false, leadingTab = null, focusId = null, onOpen = null }: {
+function SignalCell({ signal }: { signal?: LatestSignal | null }) {
+  if (!signal) return <span className="text-muted-foreground">—</span>;
+  const tag = signalTag(signal);
+  return (
+    <span className="flex min-w-0 items-center gap-1.5 text-[12px]" title={tag.tooltip}>
+      <span className={`shrink-0 whitespace-nowrap rounded-full px-1.5 py-px text-[11px] font-medium ${tag.className}`}>{tag.label}</span>
+      {tag.text && <span className="min-w-0 truncate text-ink-2">{tag.text}</span>}
+    </span>
+  );
+}
+
+const PERSON_ICON: Record<string, typeof Mail> = {
+  name: UserIcon, email: Mail, title: Briefcase, company: Building2, signal: Radio, icp: Gauge, tier: Gauge, activity: Calendar, linkedin: Linkedin,
+};
+
+export default function People({ embedded = false, personal = false, company = false, leadingTab = null, focusId = null, onOpen = null }: {
+  /** Home's list (GET-1137): name, account, signal and activity, without ICP or tiers. */
+  personal?: boolean;
+  /** Company Brain's list: in the CRM, or shared (GET-1139). */
+  company?: boolean;
   embedded?: boolean; leadingTab?: React.ReactNode;
   // `focusId` renders ONE account's record without touching the route. It is what lets
   // the Accounts page open a person as a TAB beside the graph: several records open at
@@ -280,6 +314,7 @@ export default function People({ embedded = false, leadingTab = null, focusId = 
   // Navigating away is what made comparing two accounts impossible.
   onOpen?: ((c: { id: string; name: string }) => void) | null;
 } = {}) {
+  const tr = useT();
   const { session, userData } = useAuth();
   const { openTab } = useTabs();
   const token = session?.access_token ?? "";
@@ -304,7 +339,7 @@ export default function People({ embedded = false, leadingTab = null, focusId = 
   const [serverQ, setServerQ] = useState("");
   // The market this list is showing, remembered per workspace. Same control and same rule as the
   // Accounts list: a person is in the market their employer is in (GET-312).
-  const countryKey = `nous.people.country.${workspaceId}`;
+  const countryKey = `root.people.country.${workspaceId}`;
   const [country, setCountry] = useState<string | undefined>(() => {
     try { return localStorage.getItem(countryKey) ?? undefined; } catch { return undefined; }
   });
@@ -322,11 +357,12 @@ export default function People({ embedded = false, leadingTab = null, focusId = 
   // Newest activity first, LOAD_SIZE at a time. The server orders the whole list (not just what is
   // loaded), so "Load more" always continues the same order instead of reshuffling.
   const peopleQuery = useInfiniteQuery({
-    queryKey: [...contactsKey, serverQ, country ?? "__ws_default__", ptype],
+    queryKey: [...contactsKey, company ? "company" : "", serverQ, country ?? "__ws_default__", ptype],
     initialPageParam: 0,
     queryFn: async ({ pageParam }): Promise<PeoplePage> => {
       const params = new URLSearchParams({ workspaceId, limit: String(LOAD_SIZE), offset: String(pageParam), include_team: "1" });
       if (serverQ) params.set("search", serverQ);
+      if (company) params.set("space", "company");
       if (country) params.set("country", country);
       if (ptype !== "all") params.set("type", ptype);
       const res = await fetch(`${apiUrl}/api/contacts?${params}`, { headers: { Authorization: `Bearer ${token}` } });
@@ -378,7 +414,7 @@ export default function People({ embedded = false, leadingTab = null, focusId = 
   // One filter builder (same pattern as the lead list) — every filter is a
   // "Where <field> is <value>" row; multiple stack. Persisted per workspace.
   const [pplFilters, setPplFilters] = useState<{ field: string; value: string }[]>(() => {
-    try { const v = localStorage.getItem("nous.people.filters"); return v ? JSON.parse(v) : []; }
+    try { const v = localStorage.getItem("root.people.filters"); return v ? JSON.parse(v) : []; }
     catch { return []; }
   });
   const [filterOpen, setFilterOpen] = useState(false);
@@ -388,7 +424,7 @@ export default function People({ embedded = false, leadingTab = null, focusId = 
   const [tab, setTab] = useState<TierTab>("all");
   const inApiShell = useInApiShell();
   const [sortDir, setSortDir] = useState<"asc"|"desc">("asc");
-  useEffect(() => { try { localStorage.setItem("nous.people.filters", JSON.stringify(pplFilters)); } catch { /* ignore */ } }, [pplFilters]);
+  useEffect(() => { try { localStorage.setItem("root.people.filters", JSON.stringify(pplFilters)); } catch { /* ignore */ } }, [pplFilters]);
   const [showImport, setShowImport] = useState(false);
   // Header controls (Granola-style): a search icon that expands to an input, and an
   // Everyone / People-I-met toggle. "Met" narrows to contacts with real interaction.
@@ -416,15 +452,15 @@ export default function People({ embedded = false, leadingTab = null, focusId = 
     setDetailError(null);
     fetch(`${apiUrl}/api/contacts/${id}`, { headers: { Authorization: `Bearer ${token}` } })
       .then(async r => {
-        if (!r.ok) throw new Error(r.status === 404 ? "This account no longer exists." : `Couldn't load this account (${r.status}).`);
+        if (!r.ok) throw new Error(r.status === 404 ? tr("records.people.accountGone") : tr("records.people.couldNotLoadStatus", { status: r.status }));
         return r.json();
       })
       .then(d => {
         if (!alive) return;
         if (d?.contact) setFetchedDetail(mapContact(d.contact));
-        else throw new Error("This account no longer exists.");
+        else throw new Error(tr("records.people.accountGone"));
       })
-      .catch(e => { if (alive) setDetailError(e.message || "Couldn't load this account."); });
+      .catch(e => { if (alive) setDetailError(e.message || tr("records.people.couldNotLoad")); });
     return () => { alive = false; };
   }, [id, inList, token]);
   const detail = inList ?? fetchedDetail;
@@ -437,7 +473,7 @@ export default function People({ embedded = false, leadingTab = null, focusId = 
   }, [embedded, id, detail?.name, location.pathname, openTab]);
   // Back goes to wherever you came from (e.g. the lead list), not always Accounts.
   const setDetail = (c: ContactInfo | null) => {
-    if (c && onOpen) { onOpen({ id: c.id, name: c.name || "Account" }); return; }
+    if (c && onOpen) { onOpen({ id: c.id, name: c.name || tr("records.people.account") }); return; }
     navigate(c ? `/contacts/${c.id}` : ((location.state as { from?: string } | null)?.from || "/contacts"));
   };
 
@@ -458,6 +494,17 @@ export default function People({ embedded = false, leadingTab = null, focusId = 
     await fetch(`${apiUrl}/api/contacts/${cid}/mark-client`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: '{}' }).catch(() => {});
     queryClient.invalidateQueries({ queryKey: contactsKey });
   };
+  const shareContactRow = async (cid: string, on: boolean) => {
+    updateLoaded(rows => rows.map(c => c.id === cid ? { ...c, isShared: on } : c));
+    await fetch(`${apiUrl}/api/contacts/${cid}/share`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ shared: on }) });
+    queryClient.invalidateQueries({ queryKey: contactsKey });
+  };
+  // Mark as team, or take them back off it (GET-1087). They stay on Home's list either way.
+  const markContactTeamRow = async (cid: string, on: boolean) => {
+    updateLoaded(rows => rows.map(c => c.id === cid ? { ...c, isInternal: on, isShared: on ? false : c.isShared } : c));
+    await fetch(`${apiUrl}/api/contacts/bulk-internal`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ workspaceId, ids: [cid], internal: on }) }).catch(() => {});
+    queryClient.invalidateQueries({ queryKey: contactsKey });
+  };
   // Mark as network, or take them back out of it (GET-1018). Optimistic, then reconcile.
   const markContactPersonalRow = async (cid: string, on = true) => {
     updateLoaded(rows => rows.map(c => c.id === cid ? { ...c, isPersonal: on } : c));
@@ -470,29 +517,58 @@ export default function People({ embedded = false, leadingTab = null, focusId = 
   // score and identifier for the account goes with it — so a re-import starts clean.
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [bulkDeleting, setBulkDeleting] = useState(false);
-  const [confirmDelete, setConfirmDelete] = useState(false);
   const [bulkPersonaling, setBulkPersonaling] = useState(false);
   const [bulkTeaming, setBulkTeaming] = useState(false);
   const [bulkClienting, setBulkClienting] = useState(false);
-  const toggleSel = (cid: string) => setSelected(prev => {
-    const s = new Set(prev); s.has(cid) ? s.delete(cid) : s.add(cid); return s;
-  });
-  const doBulkDelete = async () => {
+  // Share a selection with the company, or take it back (GET-1143). One call for all of them.
+  const [bulkSharing, setBulkSharing] = useState(false);
+  const doBulkShare = async (on: boolean) => {
     const ids = [...selected];
     if (!ids.length) return;
-    setBulkDeleting(true);
-    updateLoaded(rows => rows.filter(c => !selected.has(c.id)));
+    setBulkSharing(true);
+    updateLoaded(rows => rows.map(c => selected.has(c.id) && !c.inCrm ? { ...c, isShared: on } : c));
     try {
-      await fetch(`${apiUrl}/api/contacts/bulk-delete`, {
+      await fetch(`${apiUrl}/api/contacts/share`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ workspaceId, ids }),
+        body: JSON.stringify({ workspaceId, ids, shared: on }),
       });
     } catch { /* optimistic; refetch reconciles */ }
     setSelected(new Set());
-    setBulkDeleting(false);
-    setConfirmDelete(false);
-    refetch();
+    setBulkSharing(false);
+    queryClient.invalidateQueries({ queryKey: contactsKey });
+  };
+  // Company Brain's selection (GET-1233): take back what is yours, or delete it (owner or admin). The
+  // server answers per person; the buttons are greyed out ahead of it when the selection isn't yours.
+  const myUserId = userData?.user?.id ?? null;
+  const myRole = String(userData?.workspace_role ?? "").toLowerCase();
+  const isWsAdmin = !!userData?.is_founder || ["founder", "owner", "admin"].includes(myRole);
+  const ownersOfPerson = (id: string) => {
+    const c = contacts.find((x) => x.id === id);
+    return c ? [c.ownerUserId, ...(c.ownerMembers ?? []).map((m) => m.user_id)].filter(Boolean) as string[] : [];
+  };
+  const selectedIds = [...selected];
+  const canTakeBack = canActOn(selectedIds, ownersOfPerson, myUserId, isWsAdmin, "takeBack");
+  const canDelete = canActOn(selectedIds, ownersOfPerson, myUserId, isWsAdmin, "delete");
+  const runOnSelection = async (path: string, body: Record<string, unknown>, verb: "takenBack" | "deleted") => {
+    if (!selectedIds.length) return;
+    setBulkDeleting(true);
+    try {
+      const res = await fetch(`${apiUrl}${path}`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ workspaceId, ids: selectedIds, ...body }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !Array.isArray(data.results)) { toast.error(tr("records.selection.failed")); return; }
+      const line = selectionOutcome(tr, verb, data.results);
+      if (data.results.every((r: { ok?: boolean }) => r.ok)) toast.success(line); else toast.warning(line);
+      setSelected(new Set());
+      refetch();
+      queryClient.invalidateQueries({ queryKey: contactsKey });
+    } catch {
+      toast.error(tr("records.selection.failed"));
+    } finally { setBulkDeleting(false); }
   };
 
   // Multi-select mark-personal. A personal contact is a friend/connection, not a deal:
@@ -676,6 +752,34 @@ export default function People({ embedded = false, leadingTab = null, focusId = 
     URL.revokeObjectURL(url);
   };
 
+  // ── Fields (GET-1113): the workspace's own person fields as columns, edited in place; the job
+  // title and LinkedIn edit through the contact's PATCH; the columns a person hid stay hidden.
+  const fieldsState = useFields();
+  const personFields = fieldsState.data?.objects.person ?? [];
+  const personIds = useMemo(() => sorted.map((c) => c.id), [sorted]);
+  const personValues = useFieldValues(personIds, personFields.some((f) => !f.standard));
+  const personIdOf = useCallback((c: ContactInfo) => c.id, []);
+  const customPersonColumns = useCustomFieldColumns<ContactInfo>({ fields: personFields, values: personValues.data, idOf: personIdOf });
+  const tableId = `contacts.${personal ? "home" : company ? "company" : "all"}`;
+  const [hiddenPersonCols, togglePersonCol, replacePersonCols] = useHiddenColumns(tableId, ["linkedin"]);
+  const [addingPersonField, setAddingPersonField] = useState(false);
+  const [personFilters, setPersonFilters] = useRecordFilters(`contacts.${personal ? "home" : company ? "company" : "all"}`);
+  // Saved views (GET-1167): the filters and the columns under a name, for the team or just you.
+  const personViews = useListViews(tableId, {
+    filters: personFilters, setFilters: setPersonFilters, hidden: hiddenPersonCols, replaceHidden: replacePersonCols, defaultHidden: ["linkedin"],
+  });
+  const [contactEdits, setContactEdits] = useState<Record<string, Record<string, string | null>>>({});
+  const patchContactField = useCallback(async (cid: string, patchKey: string, value: unknown) => {
+    const res = await fetch(`${apiUrl}/api/contacts/${cid}?workspaceId=${encodeURIComponent(workspaceId)}`, {
+      method: "PATCH", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ workspaceId, [patchKey]: value ?? null }),
+    });
+    if (!res.ok) throw new Error(res.status === 403 ? tr("records.people.viewOnly") : tr("records.people.couldNotSave"));
+    setContactEdits((prev) => ({ ...prev, [cid]: { ...(prev[cid] ?? {}), [patchKey]: (value as string | null) ?? null } }));
+  }, [token, workspaceId, tr]);
+  const edited = (c: ContactInfo, patchKey: string, fallback: string | null | undefined) =>
+    contactEdits[c.id] && patchKey in contactEdits[c.id] ? contactEdits[c.id][patchKey] : (fallback ?? null);
+
   // When the route carries an id we're in detail mode — render the record (or a
   // brief loader while the contact resolves), never the list. Avoids flashing the
   // table for a moment before the detail appears.
@@ -689,10 +793,10 @@ export default function People({ embedded = false, leadingTab = null, focusId = 
                 <p className="text-[13px] text-muted-foreground">{detailError}</p>
                 <button onClick={() => setDetail(null)}
                   className="h-9 px-3.5 rounded-lg border border-border bg-background text-[13px] font-semibold text-foreground/80 hover:bg-muted/50 transition-colors">
-                  Back to Accounts
+                  {tr("records.people.backToAccounts")}
                 </button>
               </div>
-            : <div className="h-full flex items-center justify-center text-[13px] text-muted-foreground/70">Loading…</div>}
+            : <div className="h-full flex items-center justify-center text-[13px] text-muted-foreground/70">{tr("records.people.loading")}</div>}
       </div>
     );
   }
@@ -704,157 +808,202 @@ export default function People({ embedded = false, leadingTab = null, focusId = 
   };
   const counts = { all: sorted.length, t1: 0, t2: 0, t3: 0 } as Record<TierTab, number>;
   for (const c of sorted) { const t = tierTab(c); if (t !== "all") counts[t]++; }
-  const tiers = counts.t1 + counts.t2 + counts.t3 > 0;
+  const tiers = !personal && counts.t1 + counts.t2 + counts.t3 > 0;
+  // A contact's signal is their account's latest. Only Home's list asks for it.
+  const accountIds = useMemo(() => [...new Set(sorted.map(c => c.companyId).filter((id): id is string => !!id))], [sorted]);
+  const signals = useQuery<Map<string, LatestSignal | null>>({
+    queryKey: ["contact-signals", workspaceId, accountIds],
+    enabled: personal && !!token && accountIds.length > 0,
+    queryFn: async () => {
+      const found = new Map<string, LatestSignal | null>();
+      for (let i = 0; i < accountIds.length; i += 200) {
+        const res = await fetch(`${apiUrl}/api/account-overview?workspaceId=${encodeURIComponent(workspaceId)}`, {
+          method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ ids: accountIds.slice(i, i + 200) }),
+        });
+        if (!res.ok) throw new Error(tr("records.people.couldNotLoadSignals"));
+        for (const a of (await res.json()).accounts) found.set(a.id, a.is_personal ? null : a.latest_signal);
+      }
+      return found;
+    },
+  });
   const activeTab: TierTab = tiers ? tab : "all";
   const shown = activeTab === "all" ? sorted : sorted.filter(c => tierTab(c) === activeTab);
   const more = hasNextPage ? "+" : "";
-  const tabLabel = (t: string, n: number) => <>{t}<span className="font-normal tabular-nums text-muted-foreground">{n.toLocaleString()}{more}</span></>;
+  const tabLabel = (t: string, n: number) => <>{t}<span className="font-normal tabular-nums text-muted-foreground">{n.toLocaleString(appLocale())}{more}</span></>;
   const arrow = (col: "lastActivity" | "icp" | "tier") =>
     sortCol === col ? <span className="ml-0.5 text-[10px]">{sortDir === "asc" ? "↑" : "↓"}</span> : null;
-  const sortTh = (col: "lastActivity" | "icp" | "tier", label: string, firstDir: "asc" | "desc", className?: string) => (
-    <th className={className} aria-sort={sortCol === col ? (sortDir === "asc" ? "ascending" : "descending") : undefined}>
-      <button onClick={() => cycleSort(col, firstDir)} className={cn("inline-flex items-center transition-colors hover:text-foreground", sortCol === col && "text-foreground")}>
-        {label}{arrow(col)}
-      </button>
-    </th>
-  );
   const tag = (c: ContactInfo) =>
-    c.isInternal ? "Team" : c.isPersonal ? "Network" : c.productUser || isProductUserStage(c.pipelineStage) ? "User"
-      : normalizeStage(c.pipelineStage) === "closed_won" ? "Client" : c.notInCrm ? "Not in CRM" : null;
-  const locationRows = [{ country: "all", label: "All locations", accounts: null as number | null }, ...countryOptions.map(o => ({ ...o, label: o.country }))];
+    c.isInternal ? null : c.isPersonal ? tr("records.people.tagNetwork") : c.productUser || isProductUserStage(c.pipelineStage) ? tr("records.people.tagUser")
+      : normalizeStage(c.pipelineStage) === "closed_won" ? tr("records.people.tagClient") : c.notInCrm ? tr("records.people.tagNotInCrm") : null;
+  const dashP = <span className="text-muted-foreground/50">—</span>;
+  const sortHeader = (col: "lastActivity" | "icp" | "tier", label: string, firstDir: "asc" | "desc", icon: typeof Gauge) => (
+    <button onClick={(e) => { e.stopPropagation(); cycleSort(col, firstDir); }} aria-sort={sortCol === col ? (sortDir === "asc" ? "ascending" : "descending") : undefined}
+      className={cn("inline-flex items-center transition-colors hover:text-foreground", sortCol === col && "text-foreground")}>
+      <HeaderLabel icon={icon}>{label}</HeaderLabel>{arrow(col)}
+    </button>
+  );
+  const personColumns: (Column<ContactInfo> & { label: string })[] = [
+    {
+      key: "name", label: personal ? tr("records.people.name") : tr("records.people.contact"), header: <HeaderLabel icon={UserIcon}>{personal ? tr("records.people.name") : tr("records.people.contact")}</HeaderLabel>,
+      width: personal ? "26%" : "26%", className: "max-w-0", value: (c) => c.name, aggregate: "count",
+      cell: (c) => {
+        const label = tag(c);
+        const title = edited(c, "jobTitle", c.title);
+        return (
+          <span className="flex min-w-0 items-center gap-2.5">
+            {/* Their face when one exists: photo from the CRM, else Gravatar (the email is
+                SHA-256 hashed, never sent in clear), else initials. */}
+            <EntityAvatar kind="person" name={c.name} email={c.email} photoUrl={c.photo}
+              className="h-[22px] w-[22px] flex-shrink-0 rounded-full" textClassName="text-[9px] font-semibold text-ink-2" />
+            <span className="flex min-w-0 flex-col leading-tight">
+              <span className="flex min-w-0 items-center gap-1.5">
+                <span className="truncate font-medium text-foreground">{c.name}</span>
+                {label && <span className="flex-shrink-0 text-[11.5px] text-muted-foreground">{label}</span>}
+              </span>
+              {title && hiddenPersonCols.has("title") && <span className="truncate text-[11.5px] text-muted-foreground">{title}</span>}
+            </span>
+          </span>
+        );
+      },
+    },
+    // No Email column (GET-1258): the address is on the person's page.
+    ...([{
+      key: "title", label: tr("records.people.jobTitle"), header: <HeaderLabel icon={Briefcase}>{tr("records.people.jobTitle")}</HeaderLabel>, width: "180px", className: "max-w-[180px]",
+      value: (c: ContactInfo) => edited(c, "jobTitle", c.title),
+      cell: (c: ContactInfo) => <EditableCell field={{ type: "text", label: tr("records.people.jobTitle") }} value={edited(c, "jobTitle", c.title)} onSave={(v) => patchContactField(c.id, "jobTitle", v)} />,
+    }]),
+    {
+      key: "company", label: personal ? tr("records.people.account") : tr("records.people.company"), header: <HeaderLabel icon={Building2}>{personal ? tr("records.people.account") : tr("records.people.company")}</HeaderLabel>,
+      width: personal ? "20%" : "18%", className: "max-w-0", value: (c) => c.companyName,
+      // Click to put them at an account, or move them (GET-1174).
+      cell: (c) => (
+        <AccountPicker current={c.companyId ? { id: c.companyId, name: c.companyName || tr("records.people.account"), domain: c.domain ?? null } : null}
+          onOpen={(aid) => navigate(`/companies/${aid}`)}
+          onPick={async (a) => {
+            await patchContactField(c.id, "companyId", a?.id ?? null);
+            updateLoaded(rows => rows.map(r => r.id === c.id ? { ...r, companyId: a?.id ?? null, companyName: a?.name ?? null, domain: a?.domain ?? r.domain } as typeof r : r));
+            queryClient.invalidateQueries({ queryKey: contactsKey });
+          }}>
+          {c.companyName ? (
+            <span className="inline-flex h-6 min-w-0 max-w-full items-center gap-1.5 rounded-md border border-border bg-card pl-1 pr-2 shadow-[0_1px_0_rgba(20,20,18,0.03)] hover:bg-hover">
+              <EntityAvatar kind="company" name={c.companyName} domain={c.domain}
+                className="h-4 w-4 flex-shrink-0 rounded" textClassName="text-[8px] font-semibold" />
+              <span className="truncate text-[12.5px] text-foreground">{c.companyName}</span>
+            </span>
+          ) : dashP}
+        </AccountPicker>
+      ),
+    },
+    // No ICP score or tier column (GET-1258).
+    ...(personal ? [{ key: "signal", label: tr("records.people.signal"), header: <HeaderLabel icon={Radio}>{tr("records.people.signal")}</HeaderLabel>, width: "38%", className: "max-w-0",
+          value: (c: ContactInfo) => (c.companyId ? signals.data?.get(c.companyId)?.kind ?? null : null),
+          cell: (c: ContactInfo) => <SignalCell signal={c.companyId ? signals.data?.get(c.companyId) : null} /> }] : []),
+    {
+      key: "activity", label: tr("records.people.lastActivity"), header: sortHeader("lastActivity", tr("records.people.lastActivity"), "asc", Calendar),
+      value: (c) => c.lastActivityAt,
+      cell: (c) => <span className="text-muted-foreground">{c.lastActivityAt ? when(c.lastActivityAt) : "—"}</span>,
+    },
+    ...([{
+      key: "linkedin", label: "LinkedIn", header: <HeaderLabel icon={Linkedin}>LinkedIn</HeaderLabel>, width: "180px", className: "max-w-[180px]",
+      value: (c: ContactInfo) => edited(c, "linkedinUrl", c.linkedinUrl),
+      cell: (c: ContactInfo) => <EditableCell field={{ type: "url", label: "LinkedIn" }} value={edited(c, "linkedinUrl", c.linkedinUrl)} onSave={(v) => patchContactField(c.id, "linkedinUrl", v)} />,
+    }]),
+    // The workspace's own fields show only on the Relationships list (GET-1259), not on People at the top.
+    ...(personal ? [] : customPersonColumns).map((col) => ({ ...col, label: personFields.find((f) => `field.${f.key}` === col.key)?.label ?? col.key })),
+    {
+      key: "menu", label: tr("records.people.actions"), header: <span className="sr-only">{tr("records.people.actions")}</span>, width: "44px", className: "!pr-4 text-right",
+      cell: (c) => (
+        <span onClick={e => e.stopPropagation()}>
+          {!company && <RowMenu share={personal ? { shared: c.isShared, inCrm: c.inCrm, onChange: (on) => shareContactRow(c.id, on) } : undefined} team={personal ? { isTeam: c.isInternal, onChange: (on) => markContactTeamRow(c.id, on) } : undefined} isPersonal={c.isPersonal} onMarkClient={() => markContactClientRow(c.id)} onMarkPersonal={(on) => markContactPersonalRow(c.id, on)} onDelete={() => deleteContactRow(c.id)} />}
+        </span>
+      ),
+    },
+  ];
+  const LOCKED_PERSON_COLS = new Set(["pick", "name", "menu"]);
+  const shownPersonColumns = personColumns.filter((c) => LOCKED_PERSON_COLS.has(c.key) || !hiddenPersonCols.has(c.key));
+  // Columns are not added from the list (GET-1258): fields are added in Settings › Data model.
+  const canAddPersonField = false;
+  void fieldsState;
+  // Filter (GET-1113): any column, shown or hidden.
+  const PERSON_FILTER_TYPE: Record<string, FieldType> = { icp: "number", activity: "date", linkedin: "url" };
+  const personFilterFields: FilterField[] = personColumns.filter((c) => c.value && c.key !== "pick" && c.key !== "menu").map((c) => {
+    const custom = personFields.find((f) => `field.${f.key}` === c.key);
+    return { key: c.key, label: c.label, icon: PERSON_ICON[c.key], type: custom?.type ?? PERSON_FILTER_TYPE[c.key] ?? "text", options: custom?.options, hidden: hiddenPersonCols.has(c.key) };
+  });
+  const filteredPeople = applyFilters(shown, personFilters, (key, row) => personColumns.find((c) => c.key === key)?.value?.(row));
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-card">
       {showImport && <PeopleImportModal workspaceId={workspaceId} token={token} onClose={()=>setShowImport(false)} onDone={()=>{ setShowImport(false); refetch(); }}/>}
 
       <div className="flex flex-shrink-0 flex-wrap items-center gap-2 border-b border-hairline px-4 py-2.5">
+        <ViewPicker icon={UserIcon} allLabel={tr("records.people.allContacts")} count={totalPeople ?? filteredPeople.length} canShare {...personViews} />
         {leadingTab}
         {tiers && (
           <ViewTabs<TierTab>
-            aria-label="Contact views"
+            aria-label={tr("records.people.contactViews")}
             value={activeTab}
             onChange={setTab}
             options={[
-              { value: "all", label: <>All <span className="font-normal tabular-nums text-muted-foreground">{(totalPeople ?? counts.all).toLocaleString()}</span></> },
-              { value: "t1", icon: <TierBars tier={1} />, label: tabLabel("Tier 1", counts.t1) },
-              { value: "t2", icon: <TierBars tier={2} />, label: tabLabel("Tier 2", counts.t2) },
-              { value: "t3", icon: <TierBars tier={3} />, label: tabLabel("Tier 3", counts.t3) },
+              { value: "all", label: <>{tr("records.people.all")} <span className="font-normal tabular-nums text-muted-foreground">{(totalPeople ?? counts.all).toLocaleString(appLocale())}</span></> },
+              { value: "t1", icon: <TierBars tier={1} />, label: tabLabel(tr("records.people.tierN", { n: 1 }), counts.t1) },
+              { value: "t2", icon: <TierBars tier={2} />, label: tabLabel(tr("records.people.tierN", { n: 2 }), counts.t2) },
+              { value: "t3", icon: <TierBars tier={3} />, label: tabLabel(tr("records.people.tierN", { n: 3 }), counts.t3) },
             ]}
           />
         )}
         <span className="flex-1" />
-        {!inApiShell && (
-          <select value={ptype} onChange={e => setPtype(e.target.value as PeopleType)} aria-label="Filter contacts by type"
-            className="h-7 rounded-lg border border-border bg-card px-2 text-[12.5px] font-medium text-foreground">
-            {PEOPLE_TYPES.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
-          </select>
-        )}
-        {!inApiShell && <LocationFilter applied={appliedCountry} options={countryOptions} onChange={chooseCountry} />}
         <label className="relative flex h-7 w-full items-center sm:w-[200px]">
           <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-muted-foreground" />
           <input
             type="search" value={q} onChange={e => handleSearch(e.target.value)}
-            placeholder="Search contacts" aria-label="Search contacts"
+            placeholder={tr("records.people.searchContacts")} aria-label={tr("records.people.searchContacts")}
             className="h-7 w-full rounded-lg border border-border bg-card pl-8 pr-7 text-[12.5px] text-foreground outline-none placeholder:text-muted-foreground focus-visible:border-foreground/30 [&::-webkit-search-cancel-button]:hidden"
           />
           {q && (
-            <button onClick={() => handleSearch("")} aria-label="Clear search" className="absolute right-2 text-muted-foreground hover:text-foreground">
+            <button onClick={() => handleSearch("")} aria-label={tr("records.people.clearSearch")} className="absolute right-2 text-muted-foreground hover:text-foreground">
               <X className="h-3.5 w-3.5" />
             </button>
           )}
         </label>
-        {inApiShell && (
-          <ToolbarFilter active={(appliedCountry ? 1 : 0) + (ptype !== "all" ? 1 : 0)} className="w-[290px]">
-            <FilterMenu groups={[
-              {
-                key: "type", label: "Type", icon: Tag, defaultValue: "all",
-                options: PEOPLE_TYPES.map((o) => ({ value: o.value, label: o.label })),
-                selected: [ptype], onChange: ([v]) => setPtype(v as PeopleType),
-              },
-              {
-                key: "location", label: "Location", icon: MapPin, defaultValue: "all",
-                options: countryOptions.length ? locationRows.map((o) => ({ value: o.country, label: o.label, count: o.accounts })) : [],
-                selected: [appliedCountry ?? "all"], onChange: ([v]) => chooseCountry(v),
-              },
-            ]} />
-          </ToolbarFilter>
+        <FilterButton fields={personFilterFields} filters={personFilters} onChange={setPersonFilters} />
+        {(
+          <ColumnPicker columns={personColumns.filter((c) => !LOCKED_PERSON_COLS.has(c.key)).map((c) => ({ key: c.key, label: c.label }))}
+            hidden={hiddenPersonCols} onToggle={togglePersonCol} onAddField={canAddPersonField ? () => setAddingPersonField(true) : undefined} />
         )}
+        {canAddPersonField && <AddFieldDialog object="person" open={addingPersonField} onOpenChange={setAddingPersonField} />}
       </div>
 
+      <FilterChips fields={personFilterFields} filters={personFilters} onChange={setPersonFilters} />
+      {!personal && selected.size > 0 && (
+        <SelectedBar count={selected.size} onClear={() => setSelected(new Set())} busy={bulkDeleting}
+          takeBack={{ onRun: () => runOnSelection("/api/contacts/share", { shared: false }, "takenBack"), disabledReason: canTakeBack ? null : tr("records.selection.onlyYours") }}
+          onDelete={{ onRun: () => runOnSelection("/api/contacts/bulk-delete", {}, "deleted"), disabledReason: canDelete ? null : tr("records.selection.onlyYoursOrAdmin") }} />
+      )}
+      {personal && <ShareSelectionBar count={selected.size} busy={bulkSharing} onShare={doBulkShare} onClear={() => setSelected(new Set())} />}
       <div className="min-h-0 flex-1 overflow-auto">
-        <table className="w-full min-w-[860px] border-collapse text-[13px]">
-          <thead className="sticky top-0 z-10 bg-card">
-            <tr className="[&>th]:h-[34px] [&>th]:whitespace-nowrap [&>th]:border-b [&>th]:border-border [&>th]:px-3 [&>th]:text-left [&>th]:text-[12px] [&>th]:font-medium [&>th]:text-muted-foreground">
-              <th className="w-[32%] !pl-5">Contact</th>
-              <th className="w-[24%]">Company</th>
-              {sortTh("icp", "ICP", "desc")}
-              {tiers && sortTh("tier", "Tier", "desc")}
-              {sortTh("lastActivity", "Last activity", "asc")}
-              <th className="w-10 !pr-4" aria-label="Actions" />
-            </tr>
-          </thead>
-          <tbody>
-            {shown.map(c => {
-              const t = contactTier(c);
-              const tier = t === "tier_1" ? 1 : t === "tier_2" ? 2 : t === "tier_3" ? 3 : null;
-              const label = tag(c);
-              return (
-                <tr key={c.id} tabIndex={0} onClick={() => setDetail(c)} onMouseEnter={() => prefetchContact(c.id)}
-                  onKeyDown={e => { if (e.key === "Enter" && e.target === e.currentTarget) setDetail(c); }}
-                  className="group cursor-pointer outline-none transition-colors hover:bg-hover focus-visible:bg-hover [&>td]:h-12 [&>td]:whitespace-nowrap [&>td]:border-b [&>td]:border-hairline [&>td]:px-3">
-                  <td className="max-w-0 !pl-5">
-                    <span className="flex min-w-0 items-center gap-2.5">
-                      {/* Their face when one exists: photo from the CRM, else Gravatar (the email is
-                          SHA-256 hashed, never sent in clear), else initials. */}
-                      <EntityAvatar kind="person" name={c.name} email={c.email} photoUrl={c.photo}
-                        className="h-[22px] w-[22px] flex-shrink-0 rounded-full" textClassName="text-[9px] font-semibold text-ink-2" />
-                      <span className="flex min-w-0 flex-col leading-tight">
-                        <span className="flex min-w-0 items-center gap-1.5">
-                          <span className="truncate font-medium text-foreground">{c.name}</span>
-                          {label && <span className="flex-shrink-0 text-[11.5px] text-muted-foreground">{label}</span>}
-                        </span>
-                        {c.title && <span className="truncate text-[11.5px] text-muted-foreground">{c.title}</span>}
-                      </span>
-                    </span>
-                  </td>
-                  <td className="max-w-0">
-                    {c.companyName ? (
-                      <span className="flex min-w-0 items-center gap-2">
-                        <EntityAvatar kind="company" name={c.companyName} domain={c.domain}
-                          className="h-4 w-4 flex-shrink-0 rounded" textClassName="text-[8px] font-semibold" />
-                        {c.companyId ? (
-                          <button onClick={e => { e.stopPropagation(); navigate(`/accounts/${c.companyId}`); }}
-                            title={`Open ${c.companyName}`}
-                            className="truncate text-left text-foreground/85 underline-offset-2 hover:text-foreground hover:underline">
-                            {c.companyName}
-                          </button>
-                        ) : <span className="truncate text-foreground/85">{c.companyName}</span>}
-                      </span>
-                    ) : <span className="text-muted-foreground">—</span>}
-                  </td>
-                  <td><IcpScore score={c.icpScore} /></td>
-                  {tiers && (
-                    <td>
-                      {tier
-                        ? <span className="inline-flex items-center gap-[7px] text-[12.5px]"><TierBars tier={tier} />Tier {tier}</span>
-                        : <span className="text-muted-foreground">—</span>}
-                    </td>
-                  )}
-                  <td className="text-muted-foreground">{c.lastActivityAt ? when(c.lastActivityAt) : "—"}</td>
-                  <td className="!pr-4 text-right" onClick={e => e.stopPropagation()}>
-                    <RowMenu isPersonal={c.isPersonal} onMarkClient={() => markContactClientRow(c.id)} onMarkPersonal={(on) => markContactPersonalRow(c.id, on)} onDelete={() => deleteContactRow(c.id)} />
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-        {loading && contacts.length === 0 && <div className="py-12 text-center text-[13px] text-muted-foreground">Loading…</div>}
+        <DataTable<ContactInfo>
+          aria-label={tr("records.people.contacts")}
+          selection={{ selected, onChange: setSelected, label: (c) => tr("records.people.selectNamed", { name: c.name }) }}
+          columns={shownPersonColumns}
+          rows={filteredPeople}
+          rowKey={(c) => c.id}
+          onRowClick={(c) => setDetail(c)}
+          onRowHover={(c) => prefetchContact(c.id)}
+          keyboard
+          grid
+          summaryId={tableId}
+          onAddColumn={canAddPersonField ? () => setAddingPersonField(true) : undefined}
+          minWidth={860 + 180 * (shownPersonColumns.length - 5)}
+          className="overflow-visible"
+        />
+        {loading && contacts.length === 0 && <div className="py-12 text-center text-[13px] text-muted-foreground">{tr("records.people.loading")}</div>}
         {!loading && shown.length === 0 && (
           <div className="py-12 text-center text-[13px] text-muted-foreground">
-            {serverQ ? "No people match" : activeTab !== "all" ? "No people in this tier" : "No active contacts yet"}
+            {serverQ ? tr("records.people.noPeopleMatch") : activeTab !== "all" ? tr("records.people.noPeopleInTier") : tr("records.people.noActiveContacts")}
             {!serverQ && activeTab === "all" && (
-              <div className="mt-1">A contact shows here once they are in a conversation with you or in a deal. Search finds everyone.</div>
+              <div className="mt-1">{tr("records.people.showsOnceInConversation")}</div>
             )}
           </div>
         )}
@@ -863,13 +1012,13 @@ export default function People({ embedded = false, leadingTab = null, focusId = 
       {contacts.length > 0 && (
         <div className="flex h-11 flex-shrink-0 items-center gap-2 border-t border-hairline px-5 text-[12px] text-muted-foreground">
           <span className="tabular-nums">
-            {shown.length.toLocaleString()} of {activeTab === "all" ? (totalPeople ?? contacts.length).toLocaleString() : `${counts[activeTab].toLocaleString()}${more}`}
+            {tr("records.people.shownOf", { shown: shown.length.toLocaleString(appLocale()), total: activeTab === "all" ? (totalPeople ?? contacts.length).toLocaleString(appLocale()) : `${counts[activeTab].toLocaleString(appLocale())}${more}` })}
           </span>
           <span className="flex-1" />
           {hasNextPage && (
             <button onClick={() => fetchNextPage()} disabled={isFetchingNextPage}
               className="inline-flex h-7 items-center rounded-lg border border-border bg-card px-2.5 text-[12.5px] font-medium text-foreground shadow-[0_1px_0_rgba(20,20,18,0.04)] transition-colors hover:bg-hover disabled:opacity-50">
-              {isFetchingNextPage ? "Loading…" : "Load more"}
+              {isFetchingNextPage ? tr("records.people.loading") : tr("records.people.loadMore")}
             </button>
           )}
         </div>

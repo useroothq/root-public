@@ -16,7 +16,7 @@
 //   WS_ID=<uuid> ONLY=emails SINCE=2026-04-01 UNTIL=2026-07-01 node … --apply          # one slice
 
 import { readFile } from 'node:fs/promises';
-import { getSupabaseClient } from '@nous/core';
+import { getSupabaseClient } from '@useroothq/core';
 import { importFromCrm, crmState } from '../src/lib/connectIngest.mjs';
 
 const WS = process.env.WS_ID;
@@ -51,6 +51,6 @@ const { result, ...rest } = out ?? {};
 console.log(JSON.stringify({
   minutes: Math.round((Date.now() - started) / 60000),
   ...rest,
-  ...(result ? { contacts: result.contacts, companies: result.companies, deals: result.deals, engagements: result.engagements, commerce: result.commerce, callIntelligence: result.callIntelligence, errors: result.errors, warnings: result.warnings, truncated: result.truncated } : {}),
+  ...(result ? { contacts: result.contacts, companies: result.companies, deals: result.deals, engagements: result.engagements, commerce: result.commerce, errors: result.errors, warnings: result.warnings, truncated: result.truncated } : {}),
 }, null, 2));
 process.exit(out?.error ? 2 : 0);

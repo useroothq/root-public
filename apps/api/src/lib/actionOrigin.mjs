@@ -15,7 +15,7 @@
 //               null; matching on the thread alone would miss every routine draft.)
 //   rec       — a draft made from a recommendation (Focus / Home) carries rec_id:
 //               ri_recommendations.rec_key says which detector raised it, evidence.why says why.
-//   chat      — a draft with a thread_id that no routine owns was proposed in Ask Nous.
+//   chat      — a draft with a thread_id that no routine owns was proposed in Ask Root.
 //   agent     — /v2/drafts (the plugin, incl. the headless after-call GitHub Action) mirrors
 //               every draft into ri_decisions with surface 'agent'.
 //
@@ -92,7 +92,7 @@ export function originOf(action, { plays = new Map(), routines = new Map(), recs
     };
   }
   if (action.thread_id && !routineThreads.has(action.thread_id)) {
-    return { source: 'chat', name: 'Ask Nous', why: null, at, thread_id: action.thread_id };
+    return { source: 'chat', name: 'Ask Root', why: null, at, thread_id: action.thread_id };
   }
   const d = decisions.get(action.id);
   // A canvas automation's own step (GET-543): the step runner marks the draft with its name.
@@ -100,7 +100,7 @@ export function originOf(action, { plays = new Map(), routines = new Map(), recs
     return { source: 'routine', name: d.payload.automation_name, why: d.payload.why ?? null, at, routine_id: d.payload.routine_id ?? null };
   }
   if (d && d.surface === 'agent') return { source: 'agent', name: 'Your agent', why: null, at };
-  return { source: 'app', name: 'OpenNous', why: null, at };
+  return { source: 'app', name: 'Root', why: null, at };
 }
 
 /**

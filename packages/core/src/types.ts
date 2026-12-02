@@ -181,7 +181,9 @@ export interface ScorecardSignalRule {
   // array of strings like the company's enriched `keywords`) contains ANY of
   // `value`'s terms (case-insensitive). It's how an exclusion fires on descriptive
   // enrichment text at score time — no website read — e.g. keywords ⊇ "cold calling".
-  op: '==' | '!=' | '>=' | '<=' | '>' | '<' | 'in' | 'exists' | 'scaled' | 'contains_any';
+  // 'not_in' fires only when the feature is KNOWN and none of `value` (GET-1549): "based outside
+  // the US or Canada" must not fire on a lead whose country nobody knows, the way '!=' does.
+  op: '==' | '!=' | '>=' | '<=' | '>' | '<' | 'in' | 'not_in' | 'exists' | 'scaled' | 'contains_any';
   value?: unknown;
   // A disqualifier — "who we are NOT". When a disqualifying rule fires the
   // account is hard-capped into Not-ICP no matter how many positive signals it
@@ -189,6 +191,10 @@ export interface ScorecardSignalRule {
   // Authored from the ICP's exclusions, not learned. Carries a negative weight
   // too, but the cap — not the weight — is what makes it decisive.
   disqualify?: boolean;
+  // The ICP segment this rule belongs to (its slug, and its name to show), when the ICP has
+  // several (GET-1551). An untagged rule applies to every segment; see bestSegment in icp/scorecard.ts.
+  segment?: string;
+  segment_label?: string;
 }
 
 // The ICP layer a signal scores. Fit (who they are, static) · Pain (do they have

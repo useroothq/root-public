@@ -1,21 +1,17 @@
-// The Automations content, shared by the standalone page and the Settings section.
+// The Workflows content, shared by the standalone page and the Settings section.
 //
-// "Built-in | Sequences" is gone (GET-426). It split the list by WHERE A THING CAME FROM —
-// ours or yours — which is a fact about us, not about the work. You do not care which shelf
-// an automation was taken off; you care what runs and what it did. So the one list holds
-// both, and the switch on the right is Automations | History: what runs, and what ran.
-import { useState } from "react";
+// Read-only since GET-1371: workflows are created and changed by the user's own agent over MCP, so
+// this is the list of what runs (WorkflowsList), with no New button and no editor. The old list with
+// templates and Run history (BuiltInAutomations) is kept in the tree but no longer routed here.
 import { Navigate } from "react-router-dom";
-import { BuiltInAutomations } from "@/components/BuiltInAutomations";
+import { WorkflowsPage } from "@/components/WorkflowsList";
 
 export function AutomationsPanel() {
   const query = new URLSearchParams(typeof window !== "undefined" ? window.location.search : "");
-  const initial = query.get("view");
-  const [view, setView] = useState<"automations" | "history">(initial === "history" ? initial : "automations");
   // Approvals are the Inbox's now (GET-1084): an old link lands there.
-  if (initial === "approvals") {
+  if (query.get("view") === "approvals") {
     const run = query.get("run");
-    return <Navigate to={run ? `/inbox?item=${encodeURIComponent(`run:${run}`)}` : "/inbox?tab=workflows"} replace />;
+    return <Navigate to={run ? `/priorities?item=${encodeURIComponent(`run:${run}`)}` : "/priorities?tab=workflows"} replace />;
   }
-  return <BuiltInAutomations view={view} onView={setView} />;
+  return <WorkflowsPage />;
 }

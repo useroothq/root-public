@@ -1,6 +1,6 @@
 /**
  * The auth shell (login, signup, CLI login, invitations) is the first thing a
- * person sees after clicking "Get started" on opennous.cloud. It uses the same
+ * person sees after clicking "Get started" on useroothq.com. It uses the same
  * tokens as the marketing site so the seam is invisible.
  *
  * Source of truth: prototypes/index.html on the marketing site.

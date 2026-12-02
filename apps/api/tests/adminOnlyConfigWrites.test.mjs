@@ -80,6 +80,7 @@ function tables(members) {
     api_keys: [{ id: 'k1', workspace_id: WS, owner_user_id: REP, scope: 'member', capability: 'read_write',
       expires_at: null, revoked_at: null, key_hash: crypto.createHash('sha256').update(raw).digest('hex') }],
     workspace_members: members,
+    workspaces: [{ id: WS, open_account_visibility: true }],
   };
   return {
     from(table) {

@@ -6,6 +6,7 @@ import { ListCard } from "@/components/ui/list";
 import { CardHead, Tile } from "@/components/record/OverviewParts";
 import { Trend } from "@/components/customers/CrmHealth";
 import { day, when } from "@/lib/format";
+import { appLocale } from "@/i18n/languages";
 
 export type ProductUsage = {
   active_users_30d: number | null;
@@ -19,7 +20,7 @@ export type ProductUsage = {
   updated_at: string | null;
 };
 
-const fmt = (n: number | null) => (n == null ? "—" : n.toLocaleString("en-US"));
+const fmt = (n: number | null) => (n == null ? "—" : n.toLocaleString(appLocale("en-US")));
 
 /** Days since a moment, or null. */
 const daysSince = (iso: string | null) => {

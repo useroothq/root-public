@@ -1,13 +1,14 @@
 import { useEffect, useState } from "react";
 import { useSearchParams, useLocation, Link } from "react-router-dom";
-import { ArrowRight, Eye, PenLine } from "lucide-react";
+import { Eye, PenLine } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
-import { PAGE_STYLE, BOX_SHADOW } from "@/lib/authTheme";
+import { AuthHeading, SignInLayout } from "@/components/auth/AuthLayout";
+import { submitCls, SubmitArrow } from "@/contexts/auth/supabase/AuthCard";
 import { authPathWithRedirect } from "@/lib/authRedirect";
 
 const API_URL = import.meta.env.VITE_API_URL ?? "";
 
-// Consent screen for MCP OAuth (GET-762). Grok, Claude.ai, ChatGPT and other MCP
+// Consent screen for MCP OAuth (GET-762), in the sign-in pages' dark frame (GET-1437). Grok, Claude.ai, ChatGPT and other MCP
 // clients send the user here from /oauth/authorize?...; approving mints a grant for
 // the current workspace and sends the browser back to the client with a code.
 //
@@ -44,7 +45,7 @@ export default function OAuthConsent() {
           : "This request isn't valid. Start the connection again from the app.");
         setState("error");
       })
-      .catch(() => { setError("Couldn't reach OpenNous. Reload and try again."); setState("error"); });
+      .catch(() => { setError("Couldn't reach Root. Reload and try again."); setState("error"); });
   }, [signedIn, requestId, session]);
 
   const decide = async (decision: "approve" | "deny") => {
@@ -66,82 +67,73 @@ export default function OAuthConsent() {
     }
   };
 
-  const primaryBtn =
-    "w-full h-10 rounded-xl flex items-center justify-center gap-2 font-medium text-[13px] bg-[#E0912B] text-[#1a1000] transition-[filter,opacity] hover:brightness-105 disabled:opacity-60";
+  const primaryBtn = `${submitCls} !mt-5`;
   const secondaryBtn =
-    "w-full h-10 rounded-xl flex items-center justify-center text-[13px] text-[#6B655B] hover:text-[#1A1712] disabled:opacity-60";
+    "flex h-10 w-full items-center justify-center rounded-lg text-[14px] text-[#6E6D68] transition-colors hover:text-[#1D1D1B] disabled:opacity-60";
+  const note = "auth-v4-sub mt-1.5";
 
   return (
-    <div className="relative min-h-screen flex items-center justify-center px-4 text-[#1A1712]" style={PAGE_STYLE}>
-      <div className="relative z-10 w-full max-w-[380px] rounded-2xl border border-[#ECEAE4] bg-white p-7 text-center" style={BOX_SHADOW}>
-        <img src="/nous-logo.svg" alt="" className="mx-auto h-8 w-8 object-contain" />
+    <SignInLayout>
+      {!requestId ? (
+        <AuthHeading title="Nothing to approve" sub="Start the connection from the app you're adding Root to." />
+      ) : loading ? (
+        <p className={note}>Checking your session…</p>
+      ) : !signedIn ? (
+        <>
+          <AuthHeading title="Sign in to connect" sub="We'll bring you right back here." />
+          <Link to={authPathWithRedirect("/login", returnTo)} className={primaryBtn}>
+            Sign in <SubmitArrow />
+          </Link>
+          <Link to={authPathWithRedirect("/signup", returnTo)} className={`mt-1 ${secondaryBtn}`}>
+            Create an account
+          </Link>
+        </>
+      ) : state === "error" ? (
+        <AuthHeading title="Couldn't connect" sub={error ?? undefined} />
+      ) : state === "leaving" ? (
+        <p className={note}>Taking you back to {appName}…</p>
+      ) : !client ? (
+        <p className={note}>One moment…</p>
+      ) : (
+        <>
+          {/* One line: a touch smaller than the other headings so "Claude wants to use Root" fits;
+              a long app name still wraps rather than overflow. */}
+          <div className="mb-5 flex flex-col gap-1.5">
+            <h1 className="auth-v4-title !text-[16px]">{appName} wants to use Root</h1>
+            <p className="auth-v4-sub">As {userEmail || "you"} in {workspaceName || "your workspace"}</p>
+          </div>
 
-        {!requestId ? (
-          <>
-            <h1 className="mt-5 text-[17px] font-semibold">Nothing to approve</h1>
-            <p className="mt-1.5 text-[13px] text-[#6B655B]">Start the connection from the app you're adding OpenNous to.</p>
-          </>
-        ) : loading ? (
-          <p className="mt-5 text-[13px] text-[#6B655B]">Checking your session…</p>
-        ) : !signedIn ? (
-          <>
-            <h1 className="mt-5 text-[17px] font-semibold">Sign in to connect</h1>
-            <p className="mt-1.5 text-[13px] text-[#6B655B]">We'll bring you right back here.</p>
-            <Link to={authPathWithRedirect("/login", returnTo)} className={`mt-6 ${primaryBtn}`}>
-              Sign in <ArrowRight className="h-4 w-4" />
-            </Link>
-            <Link to={authPathWithRedirect("/signup", returnTo)} className={`mt-1 ${secondaryBtn}`}>
-              Create an account
-            </Link>
-          </>
-        ) : state === "error" ? (
-          <>
-            <h1 className="mt-5 text-[17px] font-semibold">Couldn't connect</h1>
-            <p className="mt-1.5 text-[13px] text-[#6B655B]">{error}</p>
-          </>
-        ) : state === "leaving" ? (
-          <p className="mt-5 text-[13px] text-[#6B655B]">Taking you back to {appName}…</p>
-        ) : !client ? (
-          <p className="mt-5 text-[13px] text-[#6B655B]">One moment…</p>
-        ) : (
-          <>
-            <h1 className="mt-5 text-[17px] font-semibold">{appName} wants to use OpenNous</h1>
-            <p className="mt-1.5 text-[13px] text-[#6B655B]">
-              As {userEmail || "you"} in {workspaceName || "your workspace"}
-            </p>
-
-            <ul className="mt-5 space-y-2 rounded-xl bg-[#FAF8F4] px-4 py-3 text-left">
-              <li className="flex items-start gap-2.5 text-[12.5px] text-[#3A352D]">
-                <Eye className="mt-[1px] h-4 w-4 flex-shrink-0 text-[#96601f]" strokeWidth={1.75} />
-                <span>Read your accounts, people, deals and calls</span>
+          <ul className="space-y-2.5 rounded-lg bg-[#FBFAF7] px-3.5 py-3 text-left shadow-[inset_0_0_0_1px_#E3E1DB]">
+            <li className="flex items-start gap-2.5 text-[13.5px] text-[#33322F]">
+              <Eye className="mt-[2px] h-4 w-4 flex-shrink-0 text-[#6E6D68]" strokeWidth={1.75} />
+              <span>Read your accounts, people, deals and calls</span>
+            </li>
+            {!readOnly && (
+              <li className="flex items-start gap-2.5 text-[13.5px] text-[#33322F]">
+                <PenLine className="mt-[2px] h-4 w-4 flex-shrink-0 text-[#6E6D68]" strokeWidth={1.75} />
+                <span>Record what it learns</span>
               </li>
-              {!readOnly && (
-                <li className="flex items-start gap-2.5 text-[12.5px] text-[#3A352D]">
-                  <PenLine className="mt-[1px] h-4 w-4 flex-shrink-0 text-[#96601f]" strokeWidth={1.75} />
-                  <span>Record what it learns</span>
-                </li>
-              )}
-            </ul>
-            <label className="mt-3 flex items-center justify-center gap-2 text-[12.5px] text-[#3A352D]">
-              <input type="checkbox" checked={readOnly} onChange={(e) => setReadOnly(e.target.checked)} className="accent-[#E0912B]" />
-              Read only
-            </label>
-            <p className="mt-3 text-[11.5px] text-[#6B655B]/80">
-              It sees only what you can see. Revoke it any time in Settings.
-            </p>
+            )}
+          </ul>
+          <label className="mt-3.5 flex cursor-pointer items-center gap-2 text-[13.5px] text-[#33322F]">
+            <input type="checkbox" checked={readOnly} onChange={(e) => setReadOnly(e.target.checked)} className="h-3.5 w-3.5 accent-[#5E7F2E]" />
+            Read only
+          </label>
+          <p className="mt-2 text-[12.5px] text-[#9A968D]">
+            It sees only what you can see. Revoke it any time in Settings.
+          </p>
 
-            <button onClick={() => decide("approve")} disabled={state === "busy" || !workspaceId} className={`mt-5 ${primaryBtn}`}>
-              {!workspaceId ? "Preparing your workspace…" : "Allow"}
-            </button>
-            <button onClick={() => decide("deny")} disabled={state === "busy"} className={`mt-1 ${secondaryBtn}`}>
-              Cancel
-            </button>
-            <p className="mt-2 text-[11px] text-[#6B655B]/70">
-              {client.verified ? `You'll return to ${client.redirect_host}` : "Only allow this if you just added OpenNous to this app yourself."}
-            </p>
-          </>
-        )}
-      </div>
-    </div>
+          <button onClick={() => decide("approve")} disabled={state === "busy" || !workspaceId} className={primaryBtn}>
+            {!workspaceId ? "Preparing your workspace…" : "Allow"}
+          </button>
+          <button onClick={() => decide("deny")} disabled={state === "busy"} className={`mt-1 ${secondaryBtn}`}>
+            Cancel
+          </button>
+          <p className="mt-2 text-center text-[12px] text-[#9A968D]">
+            {client.verified ? `You'll return to ${client.redirect_host}` : "Only allow this if you just added Root to this app yourself."}
+          </p>
+        </>
+      )}
+    </SignInLayout>
   );
 }

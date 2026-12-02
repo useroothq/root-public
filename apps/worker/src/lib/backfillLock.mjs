@@ -6,7 +6,7 @@
 // release too, so a Ctrl-C or a container stop does not leave a lease that the next run has to
 // take over with a warning.
 
-import { acquireBackfillLock, lockHolder, LockHeldError, WORKSPACE_WIDE_JOB } from '@nous/core';
+import { acquireBackfillLock, lockHolder, LockHeldError, WORKSPACE_WIDE_JOB } from '@useroothq/core';
 
 export { WORKSPACE_WIDE_JOB };
 

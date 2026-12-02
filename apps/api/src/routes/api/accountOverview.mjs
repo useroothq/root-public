@@ -3,7 +3,7 @@
 // may not see left out. Each latest signal carries its kind's label, tone and the line that says what
 // was said. Its own router since GET-910.
 import { Router } from 'express';
-import { getSupabaseClient, accountOverview, requireWorkspaceMember, latestSignalView } from '@nous/core';
+import { getSupabaseClient, accountOverview, requireWorkspaceMember, latestSignalView } from '@useroothq/core';
 import { viewerVisibleAccountSet } from '../../lib/visibility.mjs';
 
 export const accountOverviewRouter = Router();

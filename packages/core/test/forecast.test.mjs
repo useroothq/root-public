@@ -5,7 +5,7 @@
 // present — thin evidence stays near the prior, unknown stays unknown instead of becoming
 // zero, and a deal that has already sat for months is not treated like a fresh one.
 //
-// Run: pnpm --filter @nous/core build && node --test packages/core/test/forecast.test.mjs
+// Run: pnpm --filter @useroothq/core build && node --test packages/core/test/forecast.test.mjs
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

@@ -1,6 +1,6 @@
 # The Context Graph
 
-Nous is the Revenue Context Layer for GTM: it turns raw sales activity into pre-computed context every agent can act on. The context graph is the engine underneath that layer. Most GTM tools store the current state of a record for a human to read; the context graph is instead a living, identity-resolved model of your market that an agent reads in one call and acts on. This document is the comprehensive picture, what the context graph is, why GTM agents need one, and how Nous actually builds it. It is precise rather than illustrative, and it points at the code. For the identity layer specifically, it refers out to [Identity Resolution](./identity-resolution.md); for scoring, to [ICP Scoring](./icp-scoring.md) and [Intent Score](./intent-score.md).
+Root is the open-source go-to-market brain: it turns raw sales activity into context every agent can act on. The context graph is the engine underneath it. Most GTM tools store the current state of a record for a human to read; the context graph is instead a living, identity-resolved model of your market that an agent reads in one call and acts on. This document is the comprehensive picture, what the context graph is, why GTM agents need one, and how Root actually builds it. It is precise rather than illustrative, and it points at the code. For the identity layer specifically, it refers out to [Identity Resolution](./identity-resolution.md); for scoring, to [ICP Scoring](./icp-scoring.md) and [Intent Score](./intent-score.md).
 
 ---
 
@@ -32,7 +32,7 @@ The obvious fixes are to bolt memory onto the agent or to point RAG at every too
 
 The gap underneath all three is the same. They treat GTM knowledge as documents to embed or chats to remember. GTM knowledge is a graph: people connected to accounts, accounts to signals, signals to decisions, decisions to outcomes, all moving through time. The hard, unglamorous prerequisite, resolving who is who, modeling how they relate, and tracking what was true when, is what none of them do. We call that the operational context problem, and solving it is the point of the graph.
 
-This is also our honest answer to "why can't I build this in Claude Code." You can build the agent in a weekend. You cannot build the operational context layer underneath it in a weekend. Resolving thousands of accounts times contacts times signals into canonical entities, kept current as tools change, is not a prompt. It is infrastructure, and it is what Nous is.
+This is also our honest answer to "why can't I build this in Claude Code." You can build the agent in a weekend. You cannot build the operational context layer underneath it in a weekend. Resolving thousands of accounts times contacts times signals into canonical entities, kept current as tools change, is not a prompt. It is infrastructure, and it is what Root is.
 
 ---
 
@@ -40,7 +40,7 @@ This is also our honest answer to "why can't I build this in Claude Code." You c
 
 A context graph represents your market the way a good rep reasons about it: as entities (this account, this buyer), relationships (champion, blocker, owner), claims (what is true, with how sure we are), and signals (what is happening right now). Not as tables and joins.
 
-Nous's graph is built for GTM specifically. The entities are accounts, people, and deals. The relationships are buying groups and employment. The claims run from structured properties like title, seniority, and deal stage to the durable intel extracted from conversations: a goal, a pain, an objection, who the champion is, the competitor they run today. The signals are hiring, funding, tech-stack moves, and intent. It is wired to the one job GTM teams actually run, which is why it ships the GTM model pre-built instead of handing you a blank graph to define.
+Root's graph is built for GTM specifically. The entities are accounts, people, and deals. The relationships are buying groups and employment. The claims run from structured properties like title, seniority, and deal stage to the durable intel extracted from conversations: a goal, a pain, an objection, who the champion is, the competitor they run today. The signals are hiring, funding, tech-stack moves, and intent. It is wired to the one job GTM teams actually run, which is why it ships the GTM model pre-built instead of handing you a blank graph to define.
 
 One design stance matters and we hold it deliberately: the graph is **graph-first, not RAG-first.** The retrieval that serves an agent is a structured query over resolved entities and derived claims, not a vector similarity search over text chunks. Embeddings exist in the system as an optional convenience, but the load-bearing path is the graph. We say more on this in section 8.
 
@@ -137,7 +137,7 @@ flowchart TD
   DC --> D4[Next best action: who to focus on]
 ```
 
-**Operational context (the foundation).** Who exists, who owns what, how entities relate, and what was true when. It is built directly from the substrate: identity resolution collapses the fragments into one entity, relationships map the buying group and employment, claims carry temporal state, and cross-system synthesis pulls one account out of every tool. You cannot reason about a decision until you know who the actors are and what the world looked like at the time. This layer is what raw RAG and memory platforms never build, and it is where most of Nous's hard engineering lives.
+**Operational context (the foundation).** Who exists, who owns what, how entities relate, and what was true when. It is built directly from the substrate: identity resolution collapses the fragments into one entity, relationships map the buying group and employment, claims carry temporal state, and cross-system synthesis pulls one account out of every tool. You cannot reason about a decision until you know who the actors are and what the world looked like at the time. This layer is what raw RAG and memory platforms never build, and it is where most of Root's hard engineering lives.
 
 **Decision context (built on top).** Once operational context exists, the GTM decision layer becomes possible: the signals and intent telling you what is happening now, the ICP fit telling you how much this account looks like a win, the precedent telling you how similar accounts were handled and what worked, and the next best action telling you who to focus on. For GTM this is the useful half: not a generic audit log of every approval and exception, but the precedent and meaning a rep would carry in their head.
 
@@ -164,7 +164,7 @@ An agent does not get raw access to the graph. It gets a small, constrained set 
 - **`get_account`** returns the full record, every claim plus the timeline.
 - **`query`** is a constrained corpus surface, not raw SQL: scope filters, set difference, entity grouping, and value rollups across many accounts.
 - **`verify`** re-derives a single claim from current evidence before the agent acts on it.
-- **`record`** is the single write verb. The agent observes, Nous derives. There is no update verb on the substrate, so an agent can never overwrite the truth, only add evidence to it.
+- **`record`** is the single write verb. The agent observes, Root derives. There is no update verb on the substrate, so an agent can never overwrite the truth, only add evidence to it.
 
 Two properties of this serve path are deliberate. First, it is **assembled from the resolved graph, not reconstructed from raw tools**: the account is already joined and scored, so the agent reads it instead of rebuilding it. Second, it is **structured, not RAG**: `assembleContext` does zero vector search. It pulls claims and observations by entity, ranks them by theme, confidence, and recency, and reads stakeholders off the relationship graph. Semantic search exists in the codebase, but only as an optional pre-filter on `query` and for notes search, and it degrades to structured retrieval when it is off. The context graph stands on the graph, not on embeddings.
 

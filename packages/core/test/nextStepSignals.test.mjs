@@ -2,7 +2,7 @@
 // date passed with nothing on the account, or one the buyer keeps pushing, changes what someone
 // should do. The rules, against fixtures from the invented world (Harborline, Fernpoint).
 //
-// Run: pnpm --filter @nous/core build && node --test packages/core/test/nextStepSignals.test.mjs
+// Run: pnpm --filter @useroothq/core build && node --test packages/core/test/nextStepSignals.test.mjs
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

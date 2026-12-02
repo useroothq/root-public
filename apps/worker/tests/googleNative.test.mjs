@@ -14,9 +14,9 @@ import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fakeDb } from './fakeDb.mjs';
 
-// Before anything loads @nous/core: its encryption reads the key at import.
+// Before anything loads @useroothq/core: its encryption reads the key at import.
 process.env.ENCRYPTION_KEY = 'a'.repeat(64);
-const { encrypt, decrypt } = await import('@nous/core');
+const { encrypt, decrypt } = await import('@useroothq/core');
 const {
   gmailApiMessageToComposio, calendarQuery, nativeGoogleClient, NATIVE_GOOGLE, nativeGoogleEnabled,
   googleRedirectUri, setCloudBuildForTests, isRetryable, backoffMs, MAX_ATTEMPTS,
@@ -31,7 +31,7 @@ const { emailExternalId, parseEmailHeaders } = await import('../src/utils/emailI
 const b64 = (s) => Buffer.from(s, 'utf8').toString('base64url');
 const WS = 'ws-1';
 const THEO = 'u-theo';
-const MAILBOX = 'theo@opennous.example';
+const MAILBOX = 'theo@root.example';
 
 // ── Fixtures ──────────────────────────────────────────────────────────────────
 
@@ -39,9 +39,9 @@ const HTML = '<div dir="ltr">Thanks Theo, Tuesday works.<br>Corwin</div><div cla
 const PLAIN = 'Thanks Theo, Tuesday works.\nCorwin\n\nOn Mon, Theo wrote:\n> Does Tuesday work?';
 const HEADERS = [
   { name: 'From', value: 'Corwin Ashdale <corwin@harborline.example>' },
-  { name: 'To', value: 'Theo Bramwell <theo@opennous.example>' },
+  { name: 'To', value: 'Theo Bramwell <theo@root.example>' },
   { name: 'Cc', value: 'ops@harborline.example' },
-  { name: 'Subject', value: 'Re: OpenNous pilot' },
+  { name: 'Subject', value: 'Re: Root pilot' },
   { name: 'Date', value: 'Sat, 12 Sep 2026 15:04:00 +0000' },
   { name: 'Message-ID', value: '<CAF=abc123@mail.gmail.com>' },
   { name: 'In-Reply-To', value: '<CAF=prev999@mail.gmail.com>' },
@@ -71,9 +71,9 @@ const GMAIL_META = { id: GMAIL_FULL.id, threadId: GMAIL_FULL.threadId, labelIds:
 const COMPOSIO_MSG = {
   messageId: '19a2b3c4d5e6f708',
   threadId: '19a2b3c4d5e6f700',
-  subject: 'Re: OpenNous pilot',
+  subject: 'Re: Root pilot',
   sender: 'Corwin Ashdale <corwin@harborline.example>',
-  to: 'Theo Bramwell <theo@opennous.example>',
+  to: 'Theo Bramwell <theo@root.example>',
   cc: 'ops@harborline.example',
   labelIds: ['INBOX', 'UNREAD'],
   messageText: HTML,
@@ -87,7 +87,7 @@ const CAL_LIST = {
   items: [{
     id: 'evt_42',
     status: 'confirmed',
-    summary: 'OpenNous x Harborline',
+    summary: 'Root x Harborline',
     start: { dateTime: START },
     end: { dateTime: new Date(Date.parse(START) + 1800_000).toISOString() },
     organizer: { email: MAILBOX, self: true },
@@ -188,7 +188,7 @@ test('ingestGmail files the same observation from the Composio message and the n
   // Headers unavailable on both sides (no Composio key, native app switched off for this test),
   // so the comparison isolates the normalizer: same input shape → same row.
   delete process.env.GOOGLE_CLIENT_ID;
-  const composioConn = { id: 'conn-c', workspace_id: WS, owner_user_id: THEO, account_email: MAILBOX, composio_connection_id: 'ca_1', workflow_providers: { name: 'gmail_oauth' } };
+  const composioConn = { id: 'conn-gmail_oauth', workspace_id: WS, owner_user_id: THEO, account_email: MAILBOX, composio_connection_id: 'ca_1', workflow_providers: { name: 'gmail_oauth' } };
   const a = fakeDb(seed());
   const b = fakeDb(seed());
   const nA = await ingestGmail(a, composioConn, gmailMessageToData(COMPOSIO_MSG), { triggerSlug: 'GMAIL_SCAN' });
@@ -211,10 +211,12 @@ test('the native mailbox scan files one row per email, keyed on the RFC Message-
   const conn = nativeConn('gmail_oauth');
   db.tables.workflow_provider_connections.push({ ...conn });
 
-  const r = await syncGmailConnection(db, conn, { days: 1 });
+  const steps = [];
+  const r = await syncGmailConnection(db, conn, { days: 1, onProgress: (p) => steps.push(p) });
   assert.equal(r.ok, true, r.error);
   assert.equal(r.fetched, 1);
   assert.equal(r.logged, 1);
+  assert.deepEqual(steps, [{ done: 0, total: 1 }, { done: 1, total: 1 }], 'filing says how far it is, of the messages listed (GET-1196)');
 
   // Every call carried the member's own token, decrypted from the row.
   assert.ok(google.calls.every((c) => c.auth === 'Bearer ya29.live'));
@@ -230,7 +232,7 @@ test('the native mailbox scan files one row per email, keyed on the RFC Message-
   assert.match(row.external_id, /^gmail_rfc_/);
   assert.equal(row.raw.rfc_message_id, rfc);
   assert.deepEqual(row.raw.mailbox_owner_ids, [THEO], 'the mailbox owner holds it');
-  assert.deepEqual(row.raw.gmail_copies, [{ owner_user_id: THEO, message_id: GMAIL_FULL.id }]);
+  assert.deepEqual(row.raw.gmail_copies, [{ owner_user_id: THEO, message_id: GMAIL_FULL.id, connection_id: 'conn-gmail_oauth' }]);
   assert.ok(row.raw.participants.cc.includes('ops@harborline.example'), 'cc came from the headers fetch');
   assert.equal(row.raw.is_outbound, false);
   assert.equal(row.raw.reply_eligible, false, 'no prior outbound, so not a reply to us');

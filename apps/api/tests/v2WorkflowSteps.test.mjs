@@ -1,5 +1,5 @@
 // What an agent builds over /v2/workflows opens ready in the editor (GET-748): "Account summary"
-// is the OpenNous action, an email is a Gmail draft, and an empty body is what the AI step wrote.
+// is the Root action, an email is a Gmail draft, and an empty body is what the AI step wrote.
 //
 // Run: node --test apps/api/tests/v2WorkflowSteps.test.mjs
 
@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { normalizeSteps, jobOf } from '../src/routes/v2/workflows.mjs';
 import { flowColumns } from '../src/routes/api/automations.mjs';
 
-test('action names in any form are the OpenNous action', () => {
+test('action names in any form are the Root action', () => {
   for (const v of ['Account summary', 'account-summary', 'ACCOUNT_SUMMARY', 'account_summary']) assert.equal(jobOf(v), 'account_summary');
   assert.equal(jobOf('Draft follow-up'), 'follow_up');
   assert.equal(jobOf('pre-meeting brief'), 'premeeting_brief');
@@ -16,12 +16,12 @@ test('action names in any form are the OpenNous action', () => {
   assert.equal(jobOf('write me a poem'), null);
 });
 
-test('the closed-won flow an agent sent becomes the editor\'s: OpenNous action, then a Gmail draft with the summary', () => {
+test('the closed-won flow an agent sent becomes the editor\'s: Root action, then a Gmail draft with the summary', () => {
   const steps = normalizeSteps([
     { id: 'step_1', type: 'agent', config: { artifact: 'account_summary' } },
     { id: 'step_2', type: 'email', config: { to: 'theo@x.co', subject: 'Closed-won account summary' } },
   ]);
-  assert.deepEqual(steps[0].config, { mode: 'pick', job: 'account_summary', extra: '', model: 'opennous', artifact: 'account_summary' });
+  assert.deepEqual(steps[0].config, { mode: 'pick', job: 'account_summary', extra: '', model: 'root', artifact: 'account_summary' });
   assert.equal(steps[1].type, 'gmail');
   assert.deepEqual(steps[1].config, { mode: 'draft', to: 'theo@x.co', cc: '', subject: 'Closed-won account summary', body: '{{steps.step_1.output}}' });
 });

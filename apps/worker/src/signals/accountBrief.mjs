@@ -6,7 +6,7 @@
 // objection. A rep reading the same line knows the account. This is that knowledge, built from what
 // is already on file (no model call): who they are, the people, their stack and their own tools,
 // and what they are doing with us. It is context for reading, never a source of facts.
-import { listNotes, teamReadContext, isOurSideClaim } from '@nous/core';
+import { listNotes, teamReadContext, isOurSideClaim } from '@useroothq/core';
 
 const BRIEF_CHARS = 2500;
 const PEOPLE = 10;

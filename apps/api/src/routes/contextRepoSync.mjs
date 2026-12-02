@@ -3,10 +3,11 @@
 // quiet. Both read the repo into the workspace with pullContextRepo. Also the Intelligence files'
 // hourly pass. Open source since 2026-10-29.
 import { Router } from 'express';
-import { getSupabaseClient } from '@nous/core';
+import { getSupabaseClient } from '@useroothq/core';
 import { pullContextRepo, signatureOk, syncDueContextRepos } from '../lib/contextRepo.mjs';
 import { afterRepoChange } from './api/context.mjs';
 import { runLivingFiles } from '../lib/livingFiles.mjs';
+import { pushPendingBrainRepos } from '../lib/brainRepo.mjs';
 
 /** POST /api/context-repo/webhook/:token, mounted raw: the signature is checked over GitHub's bytes. */
 export async function contextRepoWebhookHandler(req, res) {
@@ -49,6 +50,12 @@ contextRepoInternalRouter.post('/tick', async (_req, res) => {
   }
 });
 
+// The Brain's pending pushes (GET-1661): every 5 minutes from the worker. Commits every brain file
+// changed since its last sync, so the worker's writes and failed pushes reach the repo within minutes.
+contextRepoInternalRouter.post('/push-tick', async (_req, res) => {
+  try { res.json(await pushPendingBrainRepos(getSupabaseClient())); }
+  catch (err) { console.error('[POST /internal/context-repo/push-tick]', err); res.status(500).json({ error: 'internal_error' }); }
+});
 
 // The living files' pass (GET-1039): hourly from the worker.
 contextRepoInternalRouter.post('/living-tick', async (_req, res) => {

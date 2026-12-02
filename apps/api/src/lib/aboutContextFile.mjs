@@ -6,7 +6,7 @@
 // when a file is marked About us and when the About us file is edited. With no About file (unmarked)
 // it does nothing: the last text stays, as the ICP's does. Unchanged text writes nothing.
 // -> { status: 'mirrored' | 'unchanged' | 'no_about_file' | 'failed' }
-import { workspaceAboutContext } from '@nous/core';
+import { workspaceAboutContext } from '@useroothq/core';
 
 export async function mirrorAboutFile(sb, ws, { about = workspaceAboutContext } = {}) {
   try {
@@ -16,7 +16,7 @@ export async function mirrorAboutFile(sb, ws, { about = workspaceAboutContext } 
     const { data: current } = await sb.from('foundations').select('body_md').eq('workspace_id', ws).eq('kind', 'positioning').maybeSingle();
     if (String(current?.body_md ?? '').trim() === text) return { status: 'unchanged' };
     const { error } = await sb.from('foundations').upsert({
-      workspace_id: ws, kind: 'positioning', title: file.title || 'About us', body_md: text, source: 'nous', updated_at: new Date().toISOString(),
+      workspace_id: ws, kind: 'positioning', title: file.title || 'About us', body_md: text, source: 'root', updated_at: new Date().toISOString(),
     }, { onConflict: 'workspace_id,kind' });
     if (error) throw error;
     return { status: 'mirrored' };

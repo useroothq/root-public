@@ -40,7 +40,7 @@ export async function applyProposal(
   if (!token)                return { applied: false, status: 'failed', reason: 'no CRM token' };
   if (!crm_record_id)        return { applied: false, status: 'failed', reason: 'missing record id' };
 
-  // ICP write-back is to Nous-owned fields (provisioned on demand) — no
+  // ICP write-back is to Root-owned fields (provisioned on demand) — no
   // optimistic-concurrency re-read; we always own those fields.
   if (kind === 'icp_rescore') {
     const icp = (proposed_value && typeof proposed_value === 'object') ? proposed_value as Record<string, unknown> : {};

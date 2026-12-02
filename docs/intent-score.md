@@ -149,7 +149,7 @@ node src/intentScore.mjs --write         # stake claims, workspace-wide
 
 One read overlay, `fetchIntentByEntity` (`apps/api/src/lib/icpFit.mjs`), the sibling of `fetchIcpByEntity`, batch-reads the `intent_score`/`intent_band` claims so every surface shows the same number. Entities with no claim default to **Dormant / 0**.
 
-- **Lead lists** and the **People** page overlay it at read time (`leadLists.mjs`, `contacts.mjs`) and render a coloured band pill. People has an **Intent filter** (Hot / Warm / …).
+- The **People** page and the v2 lead reads overlay it at read time (`contacts.mjs`, `routes/v2/leads.mjs`) and render a coloured band pill. People has an **Intent filter** (Hot / Warm / …).
 - **Companies / Accounts** roll it up **max-of-people** (`buildCompanies`, `entities.tsx`), so an account is as hot as its hottest person, the one you would actually reach.
 
 The same column on every surface means a number that never disagrees across the product.
@@ -158,7 +158,7 @@ The same column on every surface means a number that never disagrees across the 
 
 ## 7. Where the signals come from, skills not platform polling
 
-The engine scores evidence. **Skills produce the evidence**, and Nous is where it is saved and scored. Skills are free and run on the user's own keys (BYOK Apify / verifiers). Nous is the system of record and the scorer. Each signal is owned by a skill that calls `record` (an `interaction.*` event) or `record_signal` (a company `signal.*`), and it lights up in the score on the next cycle, with **no scoring-code change** to add one.
+The engine scores evidence. **Skills produce the evidence**, and Root is where it is saved and scored. Skills are free and run on the user's own keys (BYOK Apify / verifiers). Root is the system of record and the scorer. Each signal is owned by a skill that calls `record` (an `interaction.*` event) or `record_signal` (a company `signal.*`), and it lights up in the score on the next cycle, with **no scoring-code change** to add one.
 
 | Skill | Produces | Status |
 | --- | --- | --- |
@@ -170,7 +170,7 @@ The engine scores evidence. **Skills produce the evidence**, and Nous is where i
 
 ### The monitor layer (planned): delta on snapshot, not blind re-scrape
 
-Most signals are not one-off enrichment, they are *changes over time*. Because Nous already stores prior state (the person's title, company, `employee_count`, last post), monitoring is **diff the new read against what Nous already knows, and record a signal only on change**. That is the line between "scraping" and "monitoring." Four parts:
+Most signals are not one-off enrichment, they are *changes over time*. Because Root already stores prior state (the person's title, company, `employee_count`, last post), monitoring is **diff the new read against what Root already knows, and record a signal only on change**. That is the line between "scraping" and "monitoring." Four parts:
 
 **1 · The watchlist (scope the world down first).** You never "monitor LinkedIn," you monitor *these* entities. The watchlist is assembled from what the workspace already has:
 - saved/ICP-qualified **people** (the lead lists, the Tier-1/2 set),
@@ -216,11 +216,11 @@ The score is not the product. **The action is.** Fit (the [ICP score](./icp-scor
 3. **Time it.** Because intent decays, the highest-scoring people are the ones who moved *recently*. Reach them while the signal is fresh.
 4. **Re-rank, not re-blast.** As monitors record new signals, the work-list re-sorts itself. The operator (and the `abm-operator` agent) always works the top of a live, decaying queue instead of a static list.
 
-So the loop is: **skills detect signals → Nous scores + decays them → the in-fit, currently-hot people rise → outreach names the trigger → the queue re-ranks.** That is the whole point of the intent axis.
+So the loop is: **skills detect signals → Root scores + decays them → the in-fit, currently-hot people rise → outreach names the trigger → the queue re-ranks.** That is the whole point of the intent axis.
 
 ```mermaid
 flowchart TD
-  SK[Skills detect signals] -->|record| N[Nous scores and decays]
+  SK[Skills detect signals] -->|record| N[Root scores and decays]
   N -->|rank| Q[In fit currently hot people rise]
   Q -->|name the trigger| O[Outreach opens with the fact]
   O -->|record outcome| SK

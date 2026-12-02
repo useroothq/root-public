@@ -7,7 +7,7 @@
 // This is a signal-builder method run by us, weighted later by real
 // won/lost lift (docs/icp-from-closed-deals.md, Step 3). One LLM call per company.
 
-import { recordObservation, recomputeClaim } from '@nous/core';
+import { recordObservation, recomputeClaim } from '@useroothq/core';
 import { createMessage, messageText } from '../lib/llm.mjs';
 import { assertPublicUrl, safeFetch } from '../lib/ssrf.mjs';
 

@@ -8,9 +8,9 @@
 // (POST /v2/scores, GET-586) is graded against these deals too.
 //
 // Learning from them — discovering the signals that predict a win, re-scoring, staking the
-// imported accounts — is the learned ICP scorer's, Nous Cloud's (cloud/lib/closedDealsLearn.mjs,
+// imported accounts — is the learned ICP scorer's, Root Cloud's (cloud/lib/closedDealsLearn.mjs,
 // GET-754 slice 8). It runs after the deals are recorded, when the build has it.
-import { getOrCreateEntity, logActivity, pipelineFeatures } from '@nous/core';
+import { getOrCreateEntity, logActivity, pipelineFeatures } from '@useroothq/core';
 import { normalizeClosedDeals } from './closedDeals.mjs';
 import { extractAndRecordWebsiteSignals } from '../services/websiteSignals.mjs';
 import { learnedIcpModel } from './icpScorer.mjs';

@@ -57,7 +57,7 @@ test('one send path: a Slack subscription goes to Slack, unsigned', async () => 
     { eventType: 'deal.won', eventId: 'e1', payload: { account: { name: 'Atlas' } },
       fetchImpl: async (_u, init) => { headers = init.headers; return new Response('ok', { status: 200 }); } });
   assert.equal(r.ok, true);
-  assert.equal(headers['X-Nous-Signature'], undefined);
+  assert.equal(headers['X-Root-Signature'], undefined);
 });
 
 test('only a Slack incoming webhook is a Slack destination', () => {

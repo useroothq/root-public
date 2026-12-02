@@ -3,7 +3,7 @@
 // event runs a job once. The signal catalog and the checks on a proposed job are Cloud's (GET-910):
 // test/cloud/multiSignalBuilder.test.mjs.
 //
-// Run: pnpm --filter @nous/core build && node --test packages/core/test/multiSignalTriggers.test.mjs
+// Run: pnpm --filter @useroothq/core build && node --test packages/core/test/multiSignalTriggers.test.mjs
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -106,4 +106,13 @@ test('HubSpot runner: each watched field of a job (primary or also) is read with
   const read = [];
   await processHubspotFieldChanges({ supabase: db, readChanges: async (_sb, ws, cfg) => { read.push(cfg); return { ok: false, reason: 'test' }; } });
   assert.deepEqual(read, [{ object: 'deals', property: 'amount' }, { object: 'companies', property: 'tier' }]);
+});
+
+test('a workflow ticked on three signals in the picker (GET-1177) starts on any of them, a workspace signal included', () => {
+  // The trigger the picker writes: one account_signal trigger listing every ticked kind.
+  const ticked = { trigger_kind: 'account_signal', trigger_config: { signals: ['objection_raised', 'churn_risk', 'custom_0f9c2a10-0000-4000-8000-000000000000'] } };
+  assert.equal(routineListensTo(ticked, 'account_signal'), true);
+  assert.deepEqual(accountSignalKinds(ticked), ['objection_raised', 'churn_risk', 'custom_0f9c2a10-0000-4000-8000-000000000000']);
+  // None ticked but "Any signal": any of them, as before.
+  assert.equal(accountSignalKinds({ trigger_kind: 'account_signal', trigger_config: { signals: [] } }), null);
 });

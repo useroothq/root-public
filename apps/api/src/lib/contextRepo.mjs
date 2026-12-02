@@ -2,10 +2,10 @@
 // Open source since 2026-10-29 (was cloud/lib/contextRepo.mjs).
 //
 // A workspace connects one GitHub repo. Every context file shared with the workspace (the ICP, About
-// us, playbooks, and the living files OpenNous keeps current) syncs both ways as
+// us, playbooks, and the living files Root keeps current) syncs both ways as
 // <base_path>/<file>.md, one folder whoever wrote it:
 //   - app → repo: each saved change is one commit. Its message is the version's change note and its
-//     author is who wrote it: the person, or OpenNous. Git history is the version history.
+//     author is who wrote it: the person, or Root. Git history is the version history.
 //   - repo → app: a push (webhook, or the 10-minute poll when the token cannot add one) is read as a
 //     tree diff by blob sha. A changed file becomes a new version, authored by the commit's author,
 //     with the commit message as its change note; a new .md file becomes a new context file.
@@ -13,21 +13,24 @@
 //     (Bennet, 2026-10-26), so nothing is lost.
 // A file deleted in the repo stays in the app (nothing is deleted here); a file tagged only to
 // private boxes never goes to the repo; a linked document is read from its document, not synced.
+// The GTM Brain's files sync as files under brain/, folders and all: lib/brainRepo.mjs (GET-1415).
 import crypto from 'node:crypto';
-import { recordContextVersion } from '@nous/core';
+import { recordContextVersion } from '@useroothq/core';
 import { encryptValue, decrypt } from '../providers/crypto.mjs';
 import { validateRepo, registerWebhook, deleteWebhook, fetchTree, fetchBlob } from './personalGithub.mjs';
 import { publicApiBase } from './publicApiBase.mjs';
+import { syncBrainRepo } from './brainRepo.mjs';
 
 const GH = 'https://api.github.com';
-const OPENNOUS = { name: 'OpenNous', email: 'agent@opennous.cloud' };
+// Who Root commits as: the author of its own edits and the committer of every commit (GET-1415).
+export const ROOT = { name: 'Root', email: 'agent@useroothq.com' };
 const REPO_COLS = 'workspace_id, github_repo, github_branch, base_path, github_token_enc, webhook_id, webhook_secret, sync_token, auto_sync, sync_status, last_error, last_synced_at, last_synced_via, last_polled_at, connected_by, created_at, updated_at';
-const SYNC_COLS = 'id, workspace_id, title, kind, body, document_id, visibility, created_by, updated_by, updated_at, repo_path, git_sha, repo_synced_at, folder';
+const SYNC_COLS = 'id, workspace_id, title, kind, body, document_id, visibility, created_by, updated_by, updated_at, repo_path, git_sha, repo_synced_at, folder, path';
 const MAX_PULL = 200;
 
 const headers = (token) => ({
   Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json',
-  'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'opennous-context-sync',
+  'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'root-context-sync',
 });
 const b64 = (s) => Buffer.from(String(s ?? ''), 'utf8').toString('base64');
 const clean = (p) => String(p ?? '').replace(/^\/+|\/+$/g, '');
@@ -74,14 +77,14 @@ export function repoOut(r) {
   };
 }
 
-const tokenOf = (r) => { try { const t = decrypt(r.github_token_enc); return t && t !== r.github_token_enc ? t : null; } catch { return null; } };
+export const tokenOf = (r) => { try { const t = decrypt(r.github_token_enc); return t && t !== r.github_token_enc ? t : null; } catch { return null; } };
 
 async function gh(token, path, init = {}) {
   return fetch(`${GH}${path}`, { ...init, headers: { ...headers(token), ...(init.body ? { 'Content-Type': 'application/json' } : {}), ...(init.headers ?? {}) } });
 }
 
 /** The newest commit that touched `path`: { sha, message, author: { name, email }, at }, or null. */
-async function lastCommit(token, cfg, path) {
+export async function lastCommit(token, cfg, path) {
   const r = await gh(token, `/repos/${cfg.github_repo}/commits?path=${encodeURIComponent(path)}&sha=${encodeURIComponent(cfg.github_branch)}&per_page=1`);
   if (!r.ok) return null;
   const c = (await r.json())?.[0];
@@ -90,7 +93,7 @@ async function lastCommit(token, cfg, path) {
 }
 
 /** The blob sha and text of `path` on the branch, or null when it is not there. */
-async function readPath(token, cfg, path) {
+export async function readPath(token, cfg, path) {
   const r = await gh(token, `/repos/${cfg.github_repo}/contents/${path.split('/').map(encodeURIComponent).join('/')}?ref=${encodeURIComponent(cfg.github_branch)}`);
   if (r.status === 404) return null;
   if (!r.ok) throw new Error(`GitHub read failed (${r.status})`);
@@ -98,15 +101,38 @@ async function readPath(token, cfg, path) {
   return { sha: d.sha, text: Buffer.from(d.content ?? '', 'base64').toString('utf8') };
 }
 
-/** Commit one file's text. -> the new blob sha. 409/422 (the repo moved under us) throws 'stale'. */
-async function putPath(token, cfg, path, text, { message, author, sha }) {
+/** Commit one file's text. -> the new blob sha. 409/422 (the repo moved under us) throws 'stale'. Root is the committer. */
+export async function putPath(token, cfg, path, text, { message, author, sha, committer = ROOT }) {
   const r = await gh(token, `/repos/${cfg.github_repo}/contents/${path.split('/').map(encodeURIComponent).join('/')}`, {
     method: 'PUT',
-    body: JSON.stringify({ message, content: b64(text), branch: cfg.github_branch, ...(sha ? { sha } : {}), ...(author?.name && author?.email ? { author } : {}) }),
+    body: JSON.stringify({ message, content: b64(text), branch: cfg.github_branch, ...(sha ? { sha } : {}), ...(author?.name && author?.email ? { author } : {}), ...(committer?.name && committer?.email ? { committer } : {}) }),
   });
   if (r.status === 409 || r.status === 422) throw Object.assign(new Error('stale'), { code: 'stale' });
   if (!r.ok) throw new Error(`GitHub commit failed (${r.status})`);
   return (await r.json())?.content?.sha ?? null;
+}
+
+/**
+ * Take one file out of the branch (a brain file moved or archived, GET-1416): git keeps its history.
+ * `sha`: the blob as we last saw it, else read first. A file already gone is fine. Root commits.
+ */
+export async function deletePath(token, cfg, path, { message, author, sha = null, committer = ROOT }) {
+  let blob = sha;
+  if (!blob) { const cur = await readPath(token, cfg, path); if (!cur) return false; blob = cur.sha; }
+  const r = await gh(token, `/repos/${cfg.github_repo}/contents/${path.split('/').map(encodeURIComponent).join('/')}`, {
+    method: 'DELETE',
+    body: JSON.stringify({ message, sha: blob, branch: cfg.github_branch, ...(author?.name && author?.email ? { author } : {}), ...(committer?.name && committer?.email ? { committer } : {}) }),
+  });
+  if (r.status === 404) return false;
+  if (r.status === 409 || r.status === 422) {
+    // The blob moved under us: delete what is there now.
+    const cur = await readPath(token, cfg, path);
+    if (!cur) return false;
+    if (cur.sha !== blob) return deletePath(token, cfg, path, { message, author, sha: cur.sha, committer });
+    throw Object.assign(new Error('stale'), { code: 'stale' });
+  }
+  if (!r.ok) throw new Error(`GitHub delete failed (${r.status})`);
+  return true;
 }
 
 /** Where `file` lives in the repo: its path once it has one, else <base>/<slug>.md, made unique. */
@@ -121,9 +147,9 @@ async function pathFor(sb, cfg, file) {
   return path;
 }
 
-/** The commit author for a version written by `who`: { kind: 'person', userId } or { kind: 'opennous' }. */
-async function authorFor(sb, who) {
-  if (who?.kind === 'opennous') return OPENNOUS;
+/** The commit author for a version written by `who`: { kind: 'person', userId } or { kind: 'root' }. */
+export async function authorFor(sb, who) {
+  if (who?.kind === 'root') return ROOT;
   if (!who?.userId) return null;
   const { data: u } = await sb.from('users').select('name, email').eq('id', who.userId).maybeSingle();
   return u?.email ? { name: u.name || u.email, email: u.email } : null;
@@ -184,7 +210,8 @@ export async function pullContextRepo(sb, cfg, { via = 'poll', afterChange = nul
   if (!token) throw new Error('The repo token cannot be read. Connect the repo again.');
   const base = clean(cfg.base_path);
   const prefix = base ? `${base}/` : '';
-  const tree = (await fetchTree(token, cfg.github_repo, cfg.github_branch))
+  const whole = await fetchTree(token, cfg.github_repo, cfg.github_branch);
+  const tree = whole
     .filter(t => t.type === 'blob' && t.path.startsWith(prefix) && /\.md$/i.test(t.path) && !t.path.slice(prefix.length).includes('/'))
     .slice(0, MAX_PULL);
   const { data: files, error } = await sb.from('workspace_context_files').select(SYNC_COLS).eq('workspace_id', ws).not('repo_path', 'is', null);
@@ -219,7 +246,7 @@ export async function pullContextRepo(sb, cfg, { via = 'poll', afterChange = nul
     if (appChanged && latestWins({ appEditedAt: file.updated_at, repoCommittedAt: c?.at }) === 'app') {
       // Both changed; the app's edit is later. The repo's text is kept as a version, then ours goes back.
       await recordContextVersion(sb, ws, { ...file, body: text }, { kind: 'repo', name: c?.author?.name ?? null, changelog: `From the repo: ${note}`.slice(0, 200), gitSha: c?.sha ?? null });
-      const sha = await putPath(token, cfg, t.path, file.body ?? '', { message: `${slugOf(file.title)}: kept the later edit from OpenNous`, author: OPENNOUS, sha: t.sha });
+      const sha = await putPath(token, cfg, t.path, file.body ?? '', { message: `${slugOf(file.title)}: kept the later edit from Root`, author: ROOT, sha: t.sha });
       await sb.from('workspace_context_files').update({ git_sha: sha, repo_synced_at: now() }).eq('workspace_id', ws).eq('id', file.id);
       out.pushed_back++;
       continue;
@@ -235,6 +262,9 @@ export async function pullContextRepo(sb, cfg, { via = 'poll', afterChange = nul
     await afterChange?.(next);
     out.pulled++;
   }
+  // The GTM Brain's files (GET-1415): brain/ both ways, as files under the repo's brain/ folder.
+  // The first sync after connecting (GET-1543) files nothing of the repo's straight in: it suggests.
+  out.brain = await syncBrainRepo(sb, cfg, { token, tree: whole, first: via === 'connect' });
   await sb.from('workspace_context_repos').update({ sync_status: 'ok', last_error: null, last_synced_at: now(), last_synced_via: via, last_polled_at: now(), updated_at: now() }).eq('workspace_id', ws);
   return out;
 }
@@ -245,7 +275,7 @@ export async function pushAllContextFiles(sb, ws, who) {
   if (error) throw error;
   let n = 0;
   for (const f of (data ?? []).filter(syncable)) {
-    if ((await pushContextFile(sb, ws, f.id, { who, changelog: 'Added from OpenNous' })).status === 'pushed') n++;
+    if ((await pushContextFile(sb, ws, f.id, { who, changelog: 'Added from Root' })).status === 'pushed') n++;
   }
   return n;
 }
@@ -272,7 +302,9 @@ export async function connectContextRepo(sb, ws, uid, { repo, token, branch = nu
     workspace_id: ws, github_repo: finalRepo, github_branch: String(branch ?? '').trim() || meta.default_branch || 'main',
     base_path: clean(base_path) || 'Playbooks', github_token_enc: encryptValue(String(token).trim()),
     webhook_id: webhookId, webhook_secret: secret, sync_token: syncToken, auto_sync: true, sync_status: 'idle', last_error: null,
-    connected_by: uid, updated_at: new Date().toISOString(),
+    // When it was connected (repoOut's connected_at): a brain file older than this was there before and
+    // is suggested, not filed (GET-1543). A reconnect is a new baseline.
+    connected_by: uid, created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
   };
   const { data: saved, error } = await sb.from('workspace_context_repos').upsert(row, { onConflict: 'workspace_id' }).select(REPO_COLS).single();
   if (error) throw error;

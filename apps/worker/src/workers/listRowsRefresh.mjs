@@ -23,7 +23,7 @@
 // are deliberately conservative: this database has windows where a chunk that normally takes two
 // seconds takes sixty, and it is better to take more small bites than to lose a big one.
 
-import { getSupabaseClient } from '@nous/core';
+import { getSupabaseClient } from '@useroothq/core';
 
 const KINDS = ['deal', 'person', 'account'];
 
@@ -260,14 +260,6 @@ export async function runListRowsRefresh() {
     if (Object.keys(totals).length) {
       console.log('[LIST_ROWS] ws=%s %s in %ds%s', ws, JSON.stringify(totals), secs, complete ? '' : ' (resumes next tick)');
     }
-  }
-
-  // The billing meter reads a remembered number rather than counting live (GET-300); this is when
-  // it is remembered, right after the rows it counts were rebuilt.
-  const { data: teams } = await supabase.from('teams').select('id').limit(2000);
-  for (const t of teams ?? []) {
-    const { error } = await supabase.rpc('refresh_team_account_usage', { t: t.id });
-    if (error) console.warn('[LIST_ROWS] usage team=%s %s', t.id, error.message);
   }
 
   if (swept) console.log(`[LIST_ROWS] swept ${swept} workspaces`);

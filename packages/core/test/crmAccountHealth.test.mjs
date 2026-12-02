@@ -1,6 +1,6 @@
 // Reading a customer's own account-health fields out of their CRM.
 //
-// Run: pnpm --filter @nous/core build && node --test packages/core/test/crmAccountHealth.test.mjs
+// Run: pnpm --filter @useroothq/core build && node --test packages/core/test/crmAccountHealth.test.mjs
 //
 // The risk this guards is not "does the map have the right keys" — it is that a portal WITHOUT
 // these custom properties starts writing junk against every one of its companies, or that

@@ -22,7 +22,7 @@
 
 import { withoutLapsedTrials } from '../lib/trialGate.mjs';
 import crypto from 'crypto';
-import { getSupabaseClient, usageAccountOf, rollUpByAccount, companyGroupIndex, posthogGroupsQuery, parseGroupRows, accountUsageSignals, seatDroppedSignal, posthogIssuesQuery, parseIssueRows, issuesFor, issueStatement, upsertInsightItems, posthogSettings, posthogRequest, posthogUsageQuery, parseUsageRows, rollUpByDomain, companyUsageFacts, personUsageFacts, recordObservations, logWorkerRun, loadOwnDomains, PostHogError, POSTHOG_CS_FACTS, QUIET_COMPANY_FACTS } from '@nous/core';
+import { getSupabaseClient, usageAccountOf, rollUpByAccount, companyGroupIndex, posthogGroupsQuery, parseGroupRows, accountUsageSignals, seatDroppedSignal, posthogIssuesQuery, parseIssueRows, issuesFor, issueStatement, upsertInsightItems, posthogSettings, posthogRequest, posthogUsageQuery, parseUsageRows, rollUpByDomain, companyUsageFacts, personUsageFacts, recordObservations, logWorkerRun, loadOwnDomains, PostHogError, POSTHOG_CS_FACTS, QUIET_COMPANY_FACTS } from '@useroothq/core';
 import { assertPublicUrl } from '../lib/engineStepHandlers.mjs';
 import { resolveContact, upsertCompany } from '../utils/resolveContact.mjs';
 import { logActivity } from '../utils/activity.mjs';
@@ -117,7 +117,7 @@ export async function companyGroups(request, apiKey, apiBase, projectId) {
     if (index == null) return { index: null, byKey: new Map() };
     const res = await request(apiKey, apiBase, `/api/projects/${projectId}/query/`, {
       method: 'POST', timeoutMs: 60_000,
-      body: { query: { kind: 'HogQLQuery', query: posthogGroupsQuery(index) }, name: 'opennous_groups_daily' },
+      body: { query: { kind: 'HogQLQuery', query: posthogGroupsQuery(index) }, name: 'root_groups_daily' },
     });
     return { index, byKey: parseGroupRows(res?.results) };
   } catch (err) {
@@ -137,7 +137,7 @@ const MAX_ISSUES_PER_RUN = 40;
 export async function pullIssues(supabase, ws, { apiKey, apiBase, projectId, request, skip, companyOf, personOf, now, writeInsights = upsertInsightItems }) {
   const res = await request(apiKey, apiBase, `/api/projects/${projectId}/query/`, {
     method: 'POST', timeoutMs: 60_000,
-    body: { query: { kind: 'HogQLQuery', query: posthogIssuesQuery() }, name: 'opennous_issues_daily' },
+    body: { query: { kind: 'HogQLQuery', query: posthogIssuesQuery() }, name: 'root_issues_daily' },
   });
   const byAccount = new Map();
   for (const r of parseIssueRows(res?.results)) {
@@ -218,7 +218,7 @@ export async function pullConnection(supabase, conn, {
   const groups = await companyGroups(request, apiKey, apiBase, projectId);
   const res = await request(apiKey, apiBase, `/api/projects/${projectId}/query/`, {
     method: 'POST', timeoutMs: 60_000,
-    body: { query: { kind: 'HogQLQuery', query: posthogUsageQuery(keyEvents, { groupIndex: groups.index }) }, name: 'opennous_usage_daily' },
+    body: { query: { kind: 'HogQLQuery', query: posthogUsageQuery(keyEvents, { groupIndex: groups.index }) }, name: 'root_usage_daily' },
   });
   const own = await ownDomains(supabase, ws).catch(() => new Set());
   const team = await members(supabase, ws).catch(() => new Set());

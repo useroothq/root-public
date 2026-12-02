@@ -47,6 +47,9 @@ export const FREE_EMAIL_DOMAINS = new Set([
   'live.com', 'msn.com', 'yahoo.com', 'yahoo.co.uk', 'ymail.com', 'icloud.com',
   'me.com', 'mac.com', 'aol.com', 'proton.me', 'protonmail.com', 'gmx.com',
   'gmx.de', 'gmx.net', 'web.de', 'mail.com', 'zoho.com', 'pm.me', 'fastmail.com',
+  // More personal mail (GET-1228): a member's own address on these is not a company.
+  'gmx.at', 'gmx.ch', 't-online.de', 'yahoo.de', 'hotmail.de', 'outlook.de', 'live.de', 'aol.de',
+  'freenet.de', 'posteo.de', 'mailbox.org', 'hey.com', 'yandex.com', 'protonmail.ch',
 ]);
 
 export function isFreeEmailDomain(domain: string | null | undefined): boolean {
@@ -89,6 +92,14 @@ export function companyNameFromDomain(domain: string | null | undefined): string
     .split(/[-_]+/).filter(Boolean)
     .map(w => w.charAt(0).toUpperCase() + w.slice(1))
     .join(' ') || null;
+}
+
+// The same label as one lowercase compare word ("saltmerecap" from saltmerecap.co.uk, "fernway"
+// from fern-way.io): what a spoken company name is matched against when the record has a domain and
+// no name (GET-1152). Built on companyNameFromDomain so the two never disagree.
+export function domainLabel(domain: string | null | undefined): string | null {
+  const w = (companyNameFromDomain(domain) ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+  return w || null;
 }
 
 // Normalise an email's local part to a stable identity key: lowercase, drop the

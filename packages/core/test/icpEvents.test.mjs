@@ -1,7 +1,7 @@
 // ICP events (GET-588) and connected repos (GET-674): what counts as an ICP change, from any
 // scorer; what a GitHub workflow receives for people.added; which repos a webhook can pick.
 //
-// Run: pnpm --filter @nous/core build && node --test packages/core/test/icpEvents.test.mjs
+// Run: pnpm --filter @useroothq/core build && node --test packages/core/test/icpEvents.test.mjs
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -41,7 +41,7 @@ function fakeSupabase(tables = {}) {
 const SINCE = '2026-10-04T10:00:00Z';
 const pred = (id, entity_id, predicted_value, over = {}) => ({
   id, workspace_id: 'ws', kind: 'icp_fit', resolved_at: null, entity_id,
-  predicted_at: '2026-10-01T00:00:00Z', model_version: 'ext:opennous-icp-v1', predicted_value, ...over,
+  predicted_at: '2026-10-01T00:00:00Z', model_version: 'ext:root-icp-v1', predicted_value, ...over,
 });
 
 test('the catalog has the ICP and people events', () => {
@@ -70,7 +70,7 @@ test('a moved score is a change: from history[0] to the head, with the employer 
   assert.equal(c.first, false);
   assert.equal(c.accountId, 'acme');
   assert.equal(c.personId, 'person1');
-  assert.equal(c.scorer, 'ext:opennous-icp-v1');
+  assert.equal(c.scorer, 'ext:root-icp-v1');
   assert.equal(c.reason, 'pain stated in call');
 });
 
@@ -108,11 +108,11 @@ test('people.added reaches a GitHub workflow with the ids and the count, inside 
 test('connected repos: the person\'s own and the workspace\'s, never a token', async () => {
   const sb = fakeSupabase({
     personal_workspaces: [{ workspace_id: 'ws', user_id: 'u1', source_type: 'github', github_repo: 'theo/notes', github_token_enc: 'ENC_P' }],
-    company_workspaces: [{ workspace_id: 'ws', source_type: 'github', github_repo: 'opennous/company', github_token_enc: 'ENC_C' }],
+    company_workspaces: [{ workspace_id: 'ws', source_type: 'github', github_repo: 'root/company', github_token_enc: 'ENC_C' }],
   });
   const repos = await connectedRepos(sb, 'ws', 'u1');
-  assert.deepEqual(repos, [{ source: 'personal', repo: 'theo/notes' }, { source: 'company', repo: 'opennous/company' }]);
+  assert.deepEqual(repos, [{ source: 'personal', repo: 'theo/notes' }, { source: 'company', repo: 'root/company' }]);
   assert.ok(!JSON.stringify(repos).includes('ENC'));
-  assert.deepEqual(await connectedRepoDestination(sb, 'ws', 'u1', 'company'), { type: 'github', repo: 'opennous/company', tokenEnc: 'ENC_C' });
-  assert.deepEqual(await connectedRepos(sb, 'ws', 'u2'), [{ source: 'company', repo: 'opennous/company' }]);
+  assert.deepEqual(await connectedRepoDestination(sb, 'ws', 'u1', 'company'), { type: 'github', repo: 'root/company', tokenEnc: 'ENC_C' });
+  assert.deepEqual(await connectedRepos(sb, 'ws', 'u2'), [{ source: 'company', repo: 'root/company' }]);
 });

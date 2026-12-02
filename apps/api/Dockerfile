@@ -20,8 +20,8 @@ COPY apps/api ./apps/api
 COPY packages/core ./packages/core
 COPY tsconfig.base.json ./
 
-# Build @nous/core
-RUN pnpm --filter @nous/core run build
+# Build @useroothq/core
+RUN pnpm --filter @useroothq/core run build
 
 EXPOSE 3000
 CMD ["node", "apps/api/src/index.mjs"]

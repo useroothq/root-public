@@ -1,7 +1,7 @@
 -- Insights — the workspace's self-knowledge, learned from calls.
 --
 -- Mirror image of foundations (formerly playbooks): a foundation is authored by
--- the user and mirrored INTO Nous; an insight is authored by Nous (extracted from
+-- the user and mirrored INTO Northstar; an insight is authored by Northstar (extracted from
 -- call transcripts) and can be mirrored OUT to the user's repo. One doc per
 -- (workspace, category). The four categories map to the four Insights docs in the
 -- Vault: product, positioning, market, buyer.

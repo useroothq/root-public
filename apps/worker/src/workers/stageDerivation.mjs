@@ -33,7 +33,7 @@
 //   (else)         ← no change
 
 import { getSupabaseClient, normalizeStage, stageRank, transitionAt, claimDomainOf,
-         terminalStageForType, TERMINAL_DRIVING_PROPERTIES, STAGE_RANK } from '@nous/core';
+         terminalStageForType, TERMINAL_DRIVING_PROPERTIES, STAGE_RANK } from '@useroothq/core';
 
 // The rung past which 'disqualified' is no longer a valid conclusion (see deriveStage).
 const STAGE_RANK_MEETING_BOOKED = STAGE_RANK.meeting_booked;

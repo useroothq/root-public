@@ -125,10 +125,12 @@ export function ConnectFoot({ docsHref, docsLabel }: { docsHref: string; docsLab
   );
 }
 
-/** The real logo of a client or platform you connect Nous to (GET-661): Claude Code, Cursor, Codex,
+/** The real logo of a client or platform you connect Root to (GET-661): Claude Code, Cursor, Codex,
  *  n8n, Zapier. "api" and "other" have no brand, so they get one quiet icon. */
 const CLIENT_LOGO: Record<string, string> = {
   claude: "/provider-logos/claude.svg",
+  grokbot: "/provider-logos/grok.png",
+  chatgpt: "/provider-logos/openai.svg",
   cursor: "/provider-logos/cursor.svg",
   codex: "/provider-logos/codex.png",
   n8n: "/provider-logos/n8n.svg",

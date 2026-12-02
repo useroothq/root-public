@@ -6,16 +6,17 @@
 // and the evidence; see services/events.mjs for the envelope.
 //
 // The signing secret is shown ONCE — on create and on rotate — and never in a list or a read.
-// Every POST we send carries X-Nous-Signature: sha256=<HMAC of the raw body with that secret>.
+// Every POST we send carries X-Root-Signature: sha256=<HMAC of the raw body with that secret>.
 import { Router } from 'express';
 import { destinationFromBody, webhookOut, managedRefusal, githubReposFor } from '../../lib/webhookDestination.mjs';
 import {
   getSupabaseClient, createTrigger, listTriggers, getTrigger, updateTrigger, deleteTrigger,
   listDeliveries, TRIGGER_EVENTS, EVENT_CATALOG, EVENT_API_VERSION,
-} from '@nous/core';
+} from '@useroothq/core';
 import { mountWebhookDeliveryRoutes } from '../../lib/webhookDeliveryRoutes.mjs';
 import { buildTestPayload, testSendLimiter } from '../../lib/webhookTestSend.mjs';
 import { refuseTeamFeedToMember } from '../../lib/visibility.mjs';
+import { requireAction } from '../../lib/v2Query.mjs';
 
 export const webhooksV2Router = Router();
 
@@ -27,15 +28,15 @@ const isAdmin = (req) => req.viewerScope === 'admin' || req.viewerScope == null;
 const shape = webhookOut;
 
 const SIGNATURE = {
-  header: 'X-Nous-Signature',
+  header: 'X-Root-Signature',
   scheme: 'sha256=<hex HMAC-SHA256 of the raw request body, keyed with your webhook secret>',
-  also: ['X-Nous-Event-Id', 'X-Nous-Event-Type'],
+  also: ['X-Root-Event-Id', 'X-Root-Event-Type'],
 };
 
 // A GitHub destination (GET-670): what the repo's workflow receives instead of a signed POST.
 const GITHUB_DELIVERY = {
   sends: 'repository_dispatch to the repo, authenticated by your token (needs Contents: read and write)',
-  event_type: 'nous.<event>, e.g. nous.conversation.call_ended',
+  event_type: 'root.<event>, e.g. root.conversation.call_ended',
   client_payload: ['event_id', 'event_type', 'occurred_at', 'workspace_id', 'entity_id', 'account_id', 'meeting_id', 'source'],
   note: 'A small flat payload: read the full record from the API by entity_id.',
 };
@@ -67,9 +68,9 @@ webhooksV2Router.get('/', async (req, res) => {
 
 // Body: { name?, events, url } or { name?, events, destination: { type: 'url', url } |
 // { type: 'github', repo: 'owner/name', token } | { type: 'claude', url: <Fire URL>, token } }. A GitHub
-// destination sends each event as a repository_dispatch (event_type nous.<event>) to that repo, so its
+// destination sends each event as a repository_dispatch (event_type root.<event>) to that repo, so its
 // Actions run on it (GET-670); a Claude one fires that scheduled task with the event (GET-1035).
-webhooksV2Router.post('/', async (req, res) => {
+webhooksV2Router.post('/', requireAction('webhooks.write'), async (req, res) => {
   if (await refuseTeamFeedToMember(getSupabaseClient(), req.workspaceId, req, res)) return;
   const { name, events } = req.body || {};
   let destination;
@@ -104,7 +105,7 @@ webhooksV2Router.get('/:id', async (req, res) => {
 
 const PATCH_FIELDS = ['name', 'url', 'destination', 'events', 'active', 'rotate_secret'];
 
-webhooksV2Router.patch('/:id', async (req, res) => {
+webhooksV2Router.patch('/:id', requireAction('webhooks.write'), async (req, res) => {
   if (!isAdmin(req)) return res.status(403).json({ error: 'admin_key_required' });
   const body = req.body || {};
   const unknown = Object.keys(body).filter(k => !PATCH_FIELDS.includes(k));
@@ -129,7 +130,7 @@ webhooksV2Router.patch('/:id', async (req, res) => {
   }
 });
 
-webhooksV2Router.delete('/:id', async (req, res) => {
+webhooksV2Router.delete('/:id', requireAction('webhooks.write'), async (req, res) => {
   if (!isAdmin(req)) return res.status(403).json({ error: 'admin_key_required' });
   try {
     const refusal = managedRefusal(await getTrigger(getSupabaseClient(), req.workspaceId, req.params.id));
@@ -149,7 +150,7 @@ webhooksV2Router.delete('/:id', async (req, res) => {
  * goes through the same signed, retried delivery as a real event and shows in the delivery log.
  * Shares the dashboard's rate limit: 10 test sends per webhook per minute.
  */
-webhooksV2Router.post('/:id/test', async (req, res) => {
+webhooksV2Router.post('/:id/test', requireAction('webhooks.write'), async (req, res) => {
   try {
     const supabase = getSupabaseClient();
     // A test send carries a real account's record, any account the caller names (GET-1066).

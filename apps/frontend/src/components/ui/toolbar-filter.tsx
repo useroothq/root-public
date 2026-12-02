@@ -3,6 +3,7 @@ import { Filter } from "lucide-react";
 
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
+import { useT } from "@/i18n";
 
 /**
  * A page's Filter button, in the page's own toolbar next to its search (2026-10-28). It used to
@@ -10,12 +11,13 @@ import { cn } from "@/lib/utils";
  * `children` is the popover's content; `active` is how many filters are on (shown on the button).
  */
 export function ToolbarFilter({ active = 0, children, className }: { active?: number; children: React.ReactNode; className?: string }) {
+  const t = useT();
   return (
     <Popover>
       <PopoverTrigger asChild>
         <button
-          title="Filter"
-          aria-label={active ? `Filter, ${active} on` : "Filter"}
+          title={t("logs.components.filter")}
+          aria-label={active ? t("logs.components.filterOn", { count: active }) : t("logs.components.filter")}
           className={cn(
             "inline-flex h-7 min-w-7 shrink-0 items-center justify-center gap-1 rounded-lg border border-border bg-card px-1.5 shadow-[0_1px_0_rgba(20,20,18,0.04)] transition-colors duration-fast hover:bg-hover hover:text-foreground",
             active ? "text-foreground" : "text-ink-2",

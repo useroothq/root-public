@@ -7,8 +7,8 @@ test.beforeEach(async ({ page }, info) => {
   test.skip(info.project.name !== "desktop-light", "one view is enough");
   await page.clock.setFixedTime(new Date(NOW));
   await page.addInitScript(() => {
-    localStorage.setItem("nous_cookie_consent", JSON.stringify({ consent: "essential", timestamp: "2026-10-01T00:00:00Z" }));
-    localStorage.setItem("nous.sidebar.collapsed", "false");
+    localStorage.setItem("root_cookie_consent", JSON.stringify({ consent: "essential", timestamp: "2026-10-01T00:00:00Z" }));
+    localStorage.setItem("root.sidebar.collapsed", "false");
   });
 });
 

@@ -5,7 +5,7 @@
 // conclude we invented it, and they will be reasoning correctly. So the tests are about
 // refusing.
 //
-// Run: pnpm --filter @nous/core build && node --test packages/core/test/evidenceDetail.test.mjs
+// Run: pnpm --filter @useroothq/core build && node --test packages/core/test/evidenceDetail.test.mjs
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -125,7 +125,7 @@ test('the ff_ prefix does not split one call into two sources', () => {
 test('a git pointer from the plugin plan resolves to the same call', () => {
   // The plugin plan keeps raw in the operator's own repo. Same meeting, different home.
   assert.equal(
-    meetingRefFrom('git://nous-raw/raw/fernpoint-ai/2026-04-02-fireflies-01HX6RS8TV2WX4YZ6AB8CD0EFG.md'),
+    meetingRefFrom('git://root-raw/raw/fernpoint-ai/2026-04-02-fireflies-01HX6RS8TV2WX4YZ6AB8CD0EFG.md'),
     'source://fireflies/01HX6RS8TV2WX4YZ6AB8CD0EFG',
   );
 });

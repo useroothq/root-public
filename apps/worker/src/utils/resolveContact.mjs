@@ -13,9 +13,9 @@ import {
   companyNameFromDomain,
   companyNameKey,
   isFreeEmailDomain,
-} from '@nous/core';
+} from '@useroothq/core';
 import { enrichContact } from './enrichContact.mjs';
-import { corroboratesIdentity, emailDomain } from './identityMatch.mjs';
+import { sameFreeMailPerson, corroboratesIdentity, emailDomain } from './identityMatch.mjs';
 
 // ── Company upsert ────────────────────────────────────────────────────────────
 
@@ -232,7 +232,8 @@ export async function resolveContact(supabase, workspaceId, data, { createIfMiss
   // unsafe (two people can share a name), so we require domain/company
   // corroboration. With it → attach the new email to the existing entity instead
   // of spawning a duplicate. Without it → fall through to create + flag (Step 3)
-  // for human review. Never an automatic merge on name alone.
+  // for human review. The one name-only case: one person of that full name, and only personal
+  // mailboxes on both sides, where no domain could ever corroborate (GET-1087).
   if (email && createIfMissing) {
     const nm = full_name || [first_name, last_name].filter(Boolean).join(' ') || null;
     const p = nm?.trim().split(/\s+/) || [];
@@ -251,7 +252,8 @@ export async function resolveContact(supabase, workspaceId, data, { createIfMiss
             .select('value').eq('workspace_id', workspaceId)
             .eq('entity_id', c.id).eq('kind', 'email').eq('status', 'active');
           const emailDomains = (ids || []).map(r => emailDomain(r.value)).filter(Boolean);
-          if (corroboratesIdentity({ domain: c.domain, company: c.company, emailDomains }, incomingDomain)) {
+          if (corroboratesIdentity({ domain: c.domain, company: c.company, emailDomains }, incomingDomain)
+            || (nameMatches.length === 1 && sameFreeMailPerson(emailDomains, incomingDomain))) {
             corroborated.push(c);
           }
         }
@@ -359,4 +361,27 @@ export async function resolveContact(supabase, workspaceId, data, { createIfMiss
   if (enrich) enrichContact(supabase, { ...created, workspace_id: workspaceId }).catch(() => {});
 
   return { contact: created, created: true };
+}
+
+/**
+ * A person someone named on purpose, with no address yet (GET-1087): a full name set in a notetaker.
+ * An address arriving later lands on them through the name heal above. Two people of that name means
+ * we can't tell which: null. Returns the existing contact when there is exactly one.
+ */
+export async function createNamedPerson(supabase, workspaceId, name, source) {
+  const [first_name, ...rest] = String(name ?? '').trim().split(/\s+/);
+  const last_name = rest.join(' ');
+  if (!first_name || !last_name) return null;
+  const SELECT = 'id, company_id, email, first_name, last_name, channels';
+  const { data: same } = await supabase.from('contacts').select(SELECT)
+    .eq('workspace_id', workspaceId).ilike('first_name', first_name).ilike('last_name', last_name).limit(2);
+  if (same?.length) return same.length === 1 ? same[0] : null;
+  const id = await getOrCreateEntity(supabase, workspaceId, 'person', [], { source });
+  const { data: created, error } = await supabase.from('contacts').insert({
+    id, workspace_id: workspaceId, first_name, last_name, source,
+    pipeline_stage: 'identified', first_seen_at: new Date().toISOString(),
+  }).select(SELECT).single();
+  if (error) { console.error('[IDENTITY] named person failed:', error.message); return null; }
+  console.log(`[IDENTITY] created "${name}" from ${source}, no address yet`);
+  return created;
 }

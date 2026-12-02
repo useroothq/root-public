@@ -1,8 +1,8 @@
-// The API's handle on message privacy (GET-244). The rule itself lives in @nous/core
+// The API's handle on message privacy (GET-244). The rule itself lives in @useroothq/core
 // (privacy/messagePrivacy.mjs) and in visible_observations_v2; this only builds the viewer from
 // a request so no route can forget to name who is reading.
 
-import { readContextFromReq, loadMessageViewer, NO_CONTENT_VIEWER } from '@nous/core';
+import { readContextFromReq, loadMessageViewer, NO_CONTENT_VIEWER } from '@useroothq/core';
 
 /**
  * A ReadContext that always names the signed-in person when there is one. `memberUserId` is set

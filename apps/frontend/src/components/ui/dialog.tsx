@@ -1,8 +1,14 @@
 import * as React from "react";
+import { useT } from "@/i18n";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
 
 import { cn } from "@/lib/utils";
+
+/** The close button's screen-reader name, in the reader's language. */
+function CloseLabel() {
+  return <>{useT()("common.close")}</>;
+}
 
 const Dialog = DialogPrimitive.Root;
 
@@ -54,7 +60,7 @@ const DialogContent = React.forwardRef<
       {!hideCloseButton && (
         <DialogPrimitive.Close className="absolute right-3 top-3 flex h-7 w-7 items-center justify-center rounded-lg text-muted-foreground transition-colors duration-fast hover:bg-hover hover:text-foreground disabled:pointer-events-none">
           <X className="h-4 w-4" />
-          <span className="sr-only">Close</span>
+          <span className="sr-only"><CloseLabel /></span>
         </DialogPrimitive.Close>
       )}
     </DialogPrimitive.Content>

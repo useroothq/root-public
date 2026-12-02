@@ -2,9 +2,9 @@ import { crmName } from "@/lib/crm";
 import { cn } from "@/lib/utils";
 // The CRM's own customer health score, worn as the CRM's.
 //
-// Nous computes no customer health of its own (docs/customer-success.md). This number is the
+// Root computes no customer health of its own (docs/customer-success.md). This number is the
 // customer's ops team's score, read through the sync, so its tooltip names the CRM it came from.
-// It must never be confused with Nous deal health on Pipeline.
+// It must never be confused with Root deal health on Pipeline.
 
 // One scale for the number and its bar, so a 72 is never painted amber.
 const band = (h: number) => (h >= 70 ? "positive" : h >= 40 ? "warning" : "risk");
@@ -16,7 +16,7 @@ export function CrmHealth({ h }: { h: number | null | undefined }) {
   const b = band(v);
   return (
     <span
-      title={`${crmName()}'s health score. Nous reads it and never computes one.`}
+      title={`${crmName()}'s health score. Root reads it and never computes one.`}
       className="inline-flex cursor-help items-center gap-2"
     >
       <span className={cn("w-5 tabular-nums", b === "risk" ? "text-risk" : "text-foreground")}>{v}</span>

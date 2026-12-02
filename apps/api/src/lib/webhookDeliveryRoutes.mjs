@@ -1,12 +1,12 @@
 // The webhook delivery log, stats and Resend (GET-624), mounted on both outbound-webhook
 // surfaces: /api/triggers (the dashboard's Webhooks page, session or key auth) and /v2/webhooks
 // (the public API, key auth). One set of handlers so the two never disagree. All logic is in
-// @nous/core (db/webhookDeliveries.ts); these are the HTTP shells.
+// @useroothq/core (db/webhookDeliveries.ts); these are the HTTP shells.
 import { decryptToken } from './webhookDestination.mjs';
 import {
   getSupabaseClient, getTrigger, listDeliveryAttempts, deliveryStats, resendDelivery, createResendLimiter,
   deliveryPageLimit,
-} from '@nous/core';
+} from '@useroothq/core';
 import { parseCursor, nextCursor, UUID_ID } from './keysetCursor.mjs';
 
 // Shared by both mounts: 50 resends per subscription per minute, per API process.

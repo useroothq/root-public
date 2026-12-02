@@ -5,7 +5,7 @@ import {
   oddsBasis, ordinal, splitDrivers,
 } from '../src/lib/dealOutlook.mjs';
 
-// The deal outlook's words. Pure: the numbers come from @nous/core; this is how they are said
+// The deal outlook's words. Pure: the numbers come from @useroothq/core; this is how they are said
 // to an agent, which then says them to a rep. No DB.
 
 const deal = {

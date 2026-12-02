@@ -10,30 +10,91 @@
 // Unmatched /api|/v2 paths 404 with a console line, so gaps are visible instead
 // of silently blanking a page.
 import http from "node:http";
+import { loadPlaybooks, playbookCard } from '../../api/src/lib/workflowPlaybooks.mjs';
+import { systemSkills, skillText, fullText, teamSkillsOnly } from '../../api/src/lib/systemSkills.mjs';
+import { handleDashboardsPreview, addPreviewObjects, addPreviewLinks } from "./dashboards.mjs";
+import { brainRoutes } from "./fixtures/brain.mjs";
+import { playRoutes } from "./fixtures/plays.mjs";
+import { builtInLinks, builtInObjects, dataModelRoutes } from "./fixtures/dataModel.mjs";
+import { contextRepoRoutes } from "./fixtures/contextRepo.mjs";
+import { billingRoutes } from "./fixtures/billing.mjs";
 import { existsSync } from "node:fs";
-import { listRevPlayTemplates } from "../../../packages/core/src/services/revPlayTemplates.mjs";
+import { setShared, isShared, accountInCrm, seesRecord } from "./shareState.mjs";
+import { listRevPlayTemplates } from "../../../packages/core/dist/services/revPlayTemplates.mjs";
 import {
   WS, USERS, COMPANIES, CONTACTS, FLAGS, TASKS, PORTFOLIO, GRAPH, CAMPAIGNS,
   companyDetail, personRecord, icpRecord,
-  THREADS, THREAD_MESSAGES, SKILLS, NOTIFICATIONS, ACTIVITY_STATS,
+  SKILLS, NOTIFICATIONS, ACTIVITY_STATS,
   SYSTEM_LOG, SYSTEM_LOG_STATS, ADOPTION, INSIGHT_THEMES, INSIGHT_BOARD, HOME,
   SUBSTRATE, SCORECARD, SCORECARD_RUNS, CONTEXT_CHANGES, WORKSPACE_MEMORIES,
-  ME, USAGE, BILLING_STATE, ONBOARDING_STATUS, OPS_BREAKDOWN,
+  ME, USAGE, BILLING_STATE, ONBOARDING_STATUS,
   readScope, homeFor, companiesList, accountHealthFor, dealsPayload, crmPipelines, stagesFor, csPayload, HANDOFFS, DEALS,
   FOLLOW_UPS, followUpCrm, followUpInScope, PREVIEW_VIEWER,
   reportsOverview, TH1_PENDING_ACTIONS, TH1_AGENT_ACTIONS, PENDING_DRAFTS, NOT_IN_CRM,
 } from "./world.mjs";
 
+
+// ── Memory, permissions and mail (2026-11-17) ──
+const previewPermissions = { account_access: "everyone", message_content: "participants", personal_addresses: "private", history_days: 90, share_memory: true, partner_calls_business: false, can_edit: true };
+const previewMail = { personal_addresses: "private", chosen: true, share_meetings: false, mailboxes: [
+  { email: "jordan@root.example", personal: false }, { email: "jordan.reyes@mail.example", personal: true },
+] };
+const PREVIEW_TOPICS = [
+  { id: "t1", name: "Pricing", description: "What buyers say about how we price.", group: "Sales", beliefs: 4, shared: 3, only_you: 1, complete: true, records: 3, last_said_at: "2026-11-14T10:00:00Z", tags: { objection: 2 } },
+  { id: "t2", name: "Security review", description: "SOC 2, data residency, procurement.", group: "Sales", beliefs: 2, shared: 2, only_you: 0, complete: true, records: 2, last_said_at: "2026-11-12T10:00:00Z", tags: {} },
+];
+const pt = (id, text, from, extra = {}) => ({ id, text, proof_count: 2, first_said_at: "2026-10-20T10:00:00Z", last_said_at: "2026-11-1" + id.slice(-1) + "T10:00:00Z", tags: [], history: [], from, ...extra });
+const PREVIEW_TOPIC_PAGES = {
+  t1: {
+    id: "t1", name: "Pricing", description: "What buyers say about how we price.", group: "Sales",
+    summary: { about: "Buyers push back on per seat pricing; a flat team plan is landing better.", headline: "Per seat is the sticking point, a team plan lands",
+      now: "Two buyers said per seat pricing does not fit a growing team. Northwind asked for a flat team plan and moved forward once it was offered.",
+      changes: ["Oct: Meridian asked for annual billing", "Nov: Northwind moved forward on a flat team plan"], open: ["Whether the team plan has a seat cap"], outdated: [] },
+    summary_at: "2026-11-15T10:00:00Z", stale: false, writing: false,
+    points: [
+      pt("p4", "Northwind says per seat pricing does not fit a team their size; a flat team plan moved them forward.", [{ id: "c1", name: "Northwind Logistics", kind: "company", domain: "northwind.example" }], { tags: ["objection"], from_call_of: "Imogen", from_channel: "call" }),
+      pt("p3", "Meridian wants annual billing before procurement signs.", [{ id: "c2", name: "Meridian Analytics", kind: "company", domain: "meridian.example" }]),
+      pt("p2", "Cobalt compared us with a per user tool and asked for the price per seat in writing.", [{ id: "c3", name: "Cobalt Labs", kind: "company", domain: "cobalt.example" }], { tags: ["objection"], from_call_of: "Theo", from_channel: "email" }),
+    ],
+    only_you: [
+      pt("p1", "A partner agency wants a reseller margin before they pitch us to their clients.", [{ id: "p9", name: "Rowan Hale", kind: "person", email: "rowan@fernpoint.example" }], { private: true }),
+    ],
+  },
+};
 const PORT = Number(process.env.PORT) || 3000;
 const PREVIEW_ASSIGNED = [];
 const PREVIEW_CHANGES = [];
+const msAgo = (ms) => new Date(Date.now() - ms).toISOString();
+const PREVIEW_SKILLS = [
+  { id: "s1", kind: "skill", title: "Call prep", body: "Read the account first, then list the open questions.", audience: "Role: sdr", target_role: "sdr", own: false, created_by: "Avery Castellan", updated_at: msAgo(3 * 3600e3), opens_30d: 41, used_by: ["Jordan Reyes", "Imogen Farrow"], status: "active" },
+  { id: "s2", kind: "skill", title: "Follow-up", body: "One ask, under 100 words.", audience: "Everyone", own: false, created_by: "Avery Castellan", updated_at: msAgo(4 * 86400e3), opens_30d: 18, used_by: ["Jordan Reyes"], status: "active" },
+  { id: "s3", kind: "skill", title: "My pipeline check", body: "Check every stalled deal on Friday.", audience: "Jordan Reyes", own: true, created_by: "Jordan Reyes", updated_at: msAgo(86400e3), opens_30d: 0, used_by: [], status: "active" },
+  { id: "p1", kind: "pin", title: "Email voice", body: "Short sentences. No dashes. One ask per email. Sign off with the first name only.", audience: "Everyone", own: false, created_by: "Avery Castellan", updated_at: msAgo(2 * 86400e3), status: "active" },
+  { id: "p2", kind: "pin", title: "Never discount without RevOps", body: "Any discount over 10% goes to RevOps first.", audience: "Role: account_executive", target_role: "account_executive", own: false, created_by: "Avery Castellan", updated_at: msAgo(6 * 86400e3), status: "active" },
+];
+const PREVIEW_PEOPLE = { u1: { id: "u1", name: "Avery Castellan", avatar: null }, u2: { id: "u2", name: "Jordan Reyes", avatar: null }, u3: { id: "u3", name: "Imogen Farrow", avatar: null }, u4: { id: "u4", name: "Theo Lindqvist", avatar: null } };
+const sharedOf = (s) => s.own ? [PREVIEW_PEOPLE.u2] : s.target_role === "sdr" ? [PREVIEW_PEOPLE.u2, PREVIEW_PEOPLE.u3] : s.target_role ? [PREVIEW_PEOPLE.u4] : Object.values(PREVIEW_PEOPLE);
+const PREVIEW_SKILL_HISTORY = Object.fromEntries(PREVIEW_SKILLS.map(s => [s.id, [{ id: `h-${s.id}-0`, action: "created", at: s.updated_at, by: s.created_by, title: s.title, body: s.body, undone: false, can_undo: false }]]));
+/** Add or change a skill or guideline in the preview. `own`: the writer's own skill (the desk route). */
+function saveSkill(b, own) {
+  const hit = b.id && PREVIEW_SKILLS.find(s => s.id === b.id);
+  if (hit) {
+    Object.assign(hit, b.title !== undefined ? { title: b.title } : {}, b.body !== undefined ? { body: b.body } : {}, { updated_at: new Date().toISOString() });
+    const h = (PREVIEW_SKILL_HISTORY[hit.id] ??= []);
+    h.forEach(v => { v.can_undo = false; });
+    h.unshift({ id: `h-${hit.id}-${h.length}`, action: "updated", at: hit.updated_at, by: "Avery Castellan", title: hit.title, body: hit.body, undone: false, can_undo: true });
+    return hit;
+  }
+  const s = { id: `s${PREVIEW_SKILLS.length + 1}`, kind: own ? "skill" : b.kind, title: b.title, body: b.body, own, audience: own ? "Jordan Reyes" : b.target_role ? `Role: ${b.target_role}` : "Everyone", target_role: b.target_role ?? null, created_by: "Avery Castellan", updated_at: new Date().toISOString(), opens_30d: 0, used_by: [], status: "active" };
+  PREVIEW_SKILLS.unshift(s);
+  PREVIEW_SKILL_HISTORY[s.id] = [{ id: `h-${s.id}-0`, action: "created", at: s.updated_at, by: "Avery Castellan", title: s.title, body: s.body, undone: false, can_undo: false }];
+  return s;
+}
 
 // Mutable copies so PATCHes stick for the session (resolve a flag, close a task).
 // Contacts are mutated IN PLACE on the world's array so companyDetail()/
 // personRecord() see org-chart additions too.
 const flags = structuredClone(FLAGS);
-const threads = structuredClone(THREADS);
-const threadMessages = structuredClone(THREAD_MESSAGES);
 const taskState = structuredClone(TASKS);
 const handoffs = structuredClone(HANDOFFS);
 // Follow-up cards: approve, skip and the deal answer stick, and an approval files its tasks onto
@@ -96,80 +157,6 @@ const readBody = (req) => new Promise((resolve) => {
   req.on("end", () => { try { resolve(raw ? JSON.parse(raw) : {}); } catch { resolve({}); } });
 });
 
-// ── Chat stream: SSE-shaped frames over a plain fetch body ───────────────────
-async function chatStream(req, res) {
-  const body = await readBody(req);
-  res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" });
-  const send = (ev) => res.write(`data: ${JSON.stringify(ev)}\n\n`);
-  const now = new Date().toISOString();
-  const msg = String(body.message ?? "");
-  // Mirror the live API: the first message names the thread.
-  const th = threads.find(t => t.id === body.threadId);
-  if (th && th.title === "New chat" && msg) th.title = msg.slice(0, 80);
-  send({ type: "user_message", message: { id: `mu_${Date.now()}`, role: "user", content: msg, created_at: now, tool_calls: null } });
-
-  const reply = [
-    "**Preview mode** — the live agent isn't connected on this machine, so this is a canned reply from the fixture world.\n\n",
-    "What I can tell you from the record: **Meridian Analytics** is the account most at risk (health 38, security review gating the pilot, questionnaire 2 days overdue), ",
-    "**Redwood Insurance** has been quiet 26 days mid-review, and **Nina Rossi at Vantage Legal** fired a buying signal this week.\n\n",
-    "With real credentials this thread runs the actual agent against your live graph.",
-  ];
-  send({ type: "tool_start", name: "get_context" });
-  await new Promise(r => setTimeout(r, 350));
-  send({ type: "tool_end", name: "get_context", status: "ok", duration_ms: 350, rows: 12, sources: [{ system: "Nous", detail: "preview fixtures", when: now, derived: true }] });
-  let acc = "";
-  for (const chunk of reply) {
-    acc += chunk;
-    send({ type: "text", text: chunk });
-    await new Promise(r => setTimeout(r, 120));
-  }
-  // Follow-ups ride on the finished row, as the live API sends them (GET-649).
-  const suggestions = body.followUps === true ? ["Brief me on Meridian Analytics", "Draft a check-in to Redwood Insurance"] : null;
-  send({ type: "done", assistantMessage: { id: `ma_${Date.now()}`, role: "assistant", content: acc, suggestions, created_at: new Date().toISOString(), tool_calls: [{ name: "get_context", status: "ok", duration_ms: 350, rows: 12, sources: [{ system: "Nous", detail: "preview fixtures", when: now, derived: true }] }] } });
-  res.end();
-}
-
-// ── API plan (PREVIEW_PLAN=api) ──────────────────────────────────────────────
-// The fixture world is a Workspace-plan team. `PREVIEW_PLAN=api node preview/server.mjs` serves
-// the same world as an API-plan team instead, with the few payloads only that plan's pages read
-// (the plan, the onboarding checklist; credits live in api-plan-p4.mjs, API keys in
-// api-plan-p2.mjs), so the API-plan pages can be looked at. Off by default, so the visual
-// baselines never see it. Earlier entries win, so each path is mocked in exactly one place.
-const API_PLAN = process.env.PREVIEW_PLAN === "api";
-const apiPlanRoutes = !API_PLAN ? [] : [
-  ...(await import("./fixtures/api-plan-p3.mjs")).apiPlanP3Routes, // Integrations pages (GET-631, GET-638)
-  ...(await import("./fixtures/api-plan-p5.mjs")).routes,
-  ["GET", /^\/api\/usage$/, () => ({ ...USAGE, plan: "api", planName: "API" })],
-  ["GET", /^\/api\/onboarding\/checklist$/, () => ({
-    crm: { done: true, provider: "hubspot", imported: true, accounts: 12 },
-    mail: { done: true, providers: ["gmail"] }, notes: { done: true, providers: ["fireflies"] },
-    backfill: { state: "done", started: true }, plan: { live: true }, seat: "founder",
-    api_key: { created: true, used: true },
-  })],
-];
-
-// The API plan's page data on the Workspace plan (GET-660): `PREVIEW_DATA=api` serves the keys,
-// integrations, webhooks, usage and activity payloads above without switching the plan, so the
-// pages both plans now share can be looked at with data on the Workspace plan too. Billing state
-// stays the Workspace one (the Custom contract). Off by default, so the baselines never see it.
-const API_DATA = !API_PLAN && process.env.PREVIEW_DATA === "api";
-const apiDataRoutes = !API_DATA ? [] : [
-  // The Custom contract as GET /api/billing/state sends it for a quoted account: the quote's
-  // basics and its custom block (customPlans.mjs), no allowance, and credits used this period.
-  ["GET", /^\/api\/billing\/state$/, () => ({
-    ...BILLING_STATE, plan: "custom", planName: "Headless",
-    customPlan: { priceUsd: null, credits: null, customLabel: "Custom integrations",
-      basics: ["Unified accounts", "Automated insights and reporting", "Task and workflow automation"],
-      custom: ["HubSpot two-way sync", "Phone system call recordings"] },
-    aiCredits: { used: 312, included: null, remaining: null, percentUsed: 0, state: "ok", needsPlan: false, notLiveReason: null, unlimited: true },
-    stripe: { customer: false, subscription: false },
-  })],
-  ...(await import("./fixtures/api-plan-p2.mjs")).routes,
-  ...(await import("./fixtures/api-plan-p4.mjs")).apiPlanP4Routes.filter(([, re]) => String(re) !== String(/^\/api\/billing\/state$/)),
-  ...(await import("./fixtures/api-plan-p3.mjs")).apiPlanP3Routes,
-  ...(await import("./fixtures/api-plan-p1.mjs")).routes,
-];
-
 // Fixtures for Cloud-only surfaces (the revenue forecast and others, GET-843, GET-910) live in
 // preview/cloud/, which the open-source export leaves out; loaded only when the folder is here.
 const cloudPreview = existsSync(new URL("./cloud/index.mjs", import.meta.url)) ? await import("./cloud/index.mjs") : null;
@@ -180,13 +167,96 @@ const slackBlocksPreview = existsSync(new URL("./cloud/slackBlocks.mjs", import.
 
 // ── Route table ──────────────────────────────────────────────────────────────
 // [method, regex, handler(match, query, req, res)]
+// The Inbox (GET-1399): who to go back to, as GET /api/inbox/signals answers it. Invented names.
+const INBOX_SIGNALS = [
+  { id: "00000000-0000-4000-8000-000000000100", kind: "reply", label: "Owes reply", signal: "Booked a discovery call twice, no reply", days: 6, since: new Date(Date.now() - 6 * 864e5).toISOString(),
+    person: { id: "c_bram", name: "Bram Okafor", email: "bram@zenhaul.example" }, account: { id: null, name: "zenhaul.example", domain: "zenhaul.example" },
+    deal: null, last: { title: null, at: new Date(Date.now() - 6 * 864e5).toISOString(), talks: 2 }, icp: null },
+  { id: "00000000-0000-4000-8000-000000000101", kind: "stalled", label: "Stalled", signal: "No activity in 14 days · Proposal", days: 14, since: new Date(Date.now() - 14 * 864e5).toISOString(),
+    person: { id: "c_dana", name: "Dana Whitlow", email: "dana@harborline.example" }, account: { id: "a_harborline", name: "Harborline", domain: "harborline.example" },
+    deal: { id: "d_harb", name: "Harborline: Lumen Team", value: 48000, stage: "Proposal" }, last: { title: "Pricing walkthrough", at: new Date(Date.now() - 14 * 864e5).toISOString() }, icp: { score: 88, fit: true, reason: "Sales-led SaaS, 80 reps" } },
+  { id: "00000000-0000-4000-8000-000000000102", kind: "followup", label: "Follow-up due", signal: "Said: check back after Black Friday, 12 Nov call", days: 2, since: new Date(Date.now() - 2 * 864e5).toISOString(),
+    person: { id: "c_mira", name: "Mira Holt", email: "mira@fernpoint.example" }, account: { id: "a_fernpoint", name: "Fernpoint", domain: "fernpoint.example" },
+    deal: null, last: { title: null, at: new Date(Date.now() - 2 * 864e5).toISOString(), talks: 4 }, icp: { score: 81, fit: true, reason: "Fits size and stack" } },
+  { id: "00000000-0000-4000-8000-000000000103", kind: "signal", label: "Signal", signal: "Competitor mentioned: looking at Gong, 10 Nov", days: 7, since: new Date(Date.now() - 7 * 864e5).toISOString(),
+    person: { id: "c_tom", name: "Tom Asher", email: "tom@quillbridge.example" }, account: { id: "a_quill", name: "Quillbridge", domain: "quillbridge.example" },
+    deal: null, last: { title: null, at: new Date(Date.now() - 7 * 864e5).toISOString(), talks: 3 }, icp: null },
+];
+
+// ── Meeting bot (GET-1413): its card in Settings › Integrations. Installed and on, with calls. ──
+const previewBot = { configured: true, enabled: true, is_admin: true, on_plan: true, seat_enabled: true, installed: true, installed_at: "2026-11-02T10:00:00Z", calls: [
+  { id: "bc1", title: "Northwind Logistics · pricing follow-up", start_at: "2026-11-19T15:00:00Z", status: "scheduled", failure_reason: null },
+  { id: "bc2", title: "Meridian Analytics · security review", start_at: "2026-11-17T16:00:00Z", status: "done", failure_reason: null },
+  { id: "bc3", title: "Cobalt Labs · intro", start_at: "2026-11-14T14:00:00Z", status: "failed", failure_reason: "timeout_exceeded_waiting_room" },
+] };
+const botRoutes = [
+  ["GET", /^\/api\/meeting-bot$/, () => previewBot],
+  ["PUT", /^\/api\/meeting-bot\/settings$/, async (_m, _q, req) => { previewBot.enabled = !!(await readBody(req)).enabled; return { enabled: previewBot.enabled }; }],
+  ["PUT", /^\/api\/meeting-bot\/seat$/, async (_m, _q, req) => { previewBot.seat_enabled = !!(await readBody(req)).enabled; return { enabled: previewBot.seat_enabled }; }],
+  ["POST", /^\/api\/meeting-bot\/install$/, () => { Object.assign(previewBot, { installed: true, enabled: true }); return { installed: true, enabled: true }; }],
+  ["POST", /^\/api\/meeting-bot\/uninstall$/, () => { Object.assign(previewBot, { installed: false, enabled: false }); return { installed: false, enabled: false }; }],
+  ["POST", /^\/api\/meeting-bot\/calls\/([^/]+)\/skip$/, (m) => { const c = previewBot.calls.find((x) => x.id === m[1]); if (c) c.status = "skipped"; return { ok: true }; }],
+];
+
+
+// Thumbs on a Play's leads in the preview (GET-1524): playId -> Map(entityId -> { verdict, note }).
+const PREVIEW_THUMBS = new Map();
+function previewLeadFeedback(playId, ids) {
+  const play = PREVIEW_THUMBS.get(playId) ?? new Map();
+  const all = [...play.values()];
+  const kept = all.filter((v) => v.verdict === "up").length, dropped = all.filter((v) => v.verdict === "down").length;
+  const verdicts = Object.fromEntries(ids.filter((id) => play.has(id)).map((id) => [id, play.get(id)]));
+  return { verdicts, kept, dropped, total: kept + dropped, floor: 10, enough: kept + dropped >= 10 };
+}
+
+// A Play that finds people and saves them to "ICP buyers" (GET-1538): the table, its fields as the
+// API lists them (the record's own Name first) and its rows. Invented people at invented companies.
+// PREVIEW_LATE_TABLE=1: the first read of the fields list does not have the table yet, the way a
+// page read before the run made it, so the Play page has to read the list again to show it.
+const ICP_BUYER_OBJECT = {
+  key: "icp_buyer", label: "ICP buyer", plural: "ICP buyers", icon: "layers", description: "Rows a workflow saved. Edit them like any record.",
+  standard: false, records: 4, archived_at: null,
+  fields: [
+    { key: "name", label: "Name", type: "text", standard: true },
+    { key: "title", label: "Title", type: "text" },
+    { key: "linkedin_url", label: "Linkedin url", type: "url" },
+    { key: "company", label: "Company", type: "text" },
+    { key: "domain", label: "Domain", type: "url" },
+    { key: "found_as", label: "Found as", type: "number" },
+    { key: "company_fit", label: "Company fit", type: "text" },
+    { key: "email", label: "Email", type: "email" },
+  ],
+};
+const ICP_BUYER_ROWS = [
+  { id: "icp-1", name: "Dana Whitlock", created_at: "2026-11-22T08:00:00Z", archived: false, links: {},
+    values: { title: "VP Revenue Operations", linkedin_url: "https://www.linkedin.com/in/dana-whitlock-harborline/", company: "Harborline Freight", domain: "harborline.example", found_as: 1, company_fit: "Runs HubSpot across 40 reps, says forecasting is manual", email: "dana@harborline.example" } },
+  { id: "icp-2", name: "Leo Marsh", created_at: "2026-11-22T08:00:00Z", archived: false, links: {},
+    values: { title: "Head of Sales", linkedin_url: "https://www.linkedin.com/in/leo-marsh/", company: "Fernpoint Clinics", domain: "fernpoint.example", found_as: 2, company_fit: "Series B, hiring their first RevOps lead", email: "leo.marsh@fernpoint.example" } },
+  { id: "icp-3", name: "Mary Ann Okafor", created_at: "2026-11-22T08:00:00Z", archived: false, links: {},
+    values: { title: "Director, Sales \"Lumen\" Programs", linkedin_url: "linkedin.com/in/maryann-okafor", company: "Brightwell Labs, Inc.", domain: "brightwell.example", found_as: 1, company_fit: "Uses Lumen Desk today, renewal in Q1" } },
+];
+let previewFieldReads = 0;
+// The fields list itself is dashboards.mjs's; this adds the built-in objects (GET-1617) and the table to it.
+addPreviewObjects(() => {
+  previewFieldReads += 1;
+  return [...builtInObjects(), ...(process.env.PREVIEW_LATE_TABLE === "1" && previewFieldReads === 1 ? [] : [ICP_BUYER_OBJECT])];
+});
+
+addPreviewLinks(builtInLinks);
+
 const routes = [
-  ...(API_PLAN ? (await import("./fixtures/api-plan-p2.mjs")).routes : []),
-  ...(API_PLAN ? (await import("./fixtures/api-plan-p4.mjs")).apiPlanP4Routes : []),
+  ...botRoutes,
+  ["GET", /^\/api\/fields\/records\/icp_buyer$/, () => ({ records: ICP_BUYER_ROWS, total: ICP_BUYER_ROWS.length })],
+  // The GTM Brain (GET-1400): fixtures/brain.mjs.
+  ...brainRoutes,
+  ...playRoutes,
+  // The Data model's synced tables (GET-1617): fixtures/dataModel.mjs.
+  ...dataModelRoutes,
+  // The workspace's GitHub repo, Settings › Repository (GET-1441): fixtures/contextRepo.mjs.
+  ...contextRepoRoutes,
+  ["GET", /^\/api\/inbox\/signals$/, () => ({ items: INBOX_SIGNALS })],
+  ["POST", /^\/api\/inbox\/signals\/[^/]+\/(done|dismiss|reopen)$/, () => ({ ok: true })],
   ...cloudPreviewRoutes,
-  ...apiPlanRoutes,
-  ...(API_PLAN ? (await import("./fixtures/api-plan-p1.mjs")).routes : []),
-  ...apiDataRoutes,
   // Settings > Agent activity (GET-898, GET-900): a seeded call log, on every plan.
   ...(await import("./fixtures/api-activity.mjs")).routes,
   // The Events page (GET-939): a live-looking feed, on every plan.
@@ -198,18 +268,37 @@ const routes = [
   // Which CRM is connected (GET-602): the app names it everywhere ("View in HubSpot").
   ["GET", /^\/api\/onboarding\/checklist$/, () => ({ crm: { done: true, provider: "hubspot", imported: true, accounts: 20 } })],
   ["GET", /^\/api\/usage$/, () => USAGE],
-  ["GET", /^\/api\/usage\/ops-breakdown$/, () => OPS_BREAKDOWN],
   // Settings > Team (GET-1120): the agents behind each person, by the fixture's user ids.
   // Assign (GET-1122), in memory: what the person page and the Team log show.
+  // Artifacts > Skills (GET-1250): skills and guidelines, in memory, so an edit shows at once.
+  ["GET", /^\/v2\/assignments\/skills$/, (_m, q) => {
+    const team = PREVIEW_SKILLS.filter(s => s.status === "active" && (s.kind === "skill" || q.get("pins") === "1")).map(s => ({ ...s, shared: sharedOf(s) }));
+    // The team's skills only, as the API serves them (GET-1386): System skills are for agents.
+    return { skills: teamSkillsOnly(team) };
+  }],
+  ["GET", /^\/v2\/desk\/skills\/(system(?::|%3A)[^/]+)$/i, (m, q) => { const s = systemSkills().find(x => x.id === decodeURIComponent(m[1])); return s ? { id: s.id, title: s.title, body: q.get("full") === "1" ? fullText(s) : skillText(s), system: true } : {}; }],
+  ["GET", /^\/v2\/(?:assignments|desk\/skills)\/([^/]+)\/history$/, (m) => ({ history: PREVIEW_SKILL_HISTORY[m[1]] ?? [] })],
+  ["POST", /^\/v2\/changes\/(h-[^/]+)\/rollback$/, (m) => {
+    const id = m[1].slice(2).replace(/-\d+$/, "");
+    const h = PREVIEW_SKILL_HISTORY[id] ?? [], i = h.findIndex(v => v.id === m[1]), prev = h[i + 1], s = PREVIEW_SKILLS.find(x => x.id === id);
+    if (i < 0 || !prev || !s) return {};
+    h[i].undone = true; h[i].can_undo = false;
+    Object.assign(s, { title: prev.title, body: prev.body, updated_at: new Date().toISOString() });
+    h.unshift({ id: `h-${id}-${h.length}`, action: "restored", at: s.updated_at, by: "Avery Castellan", title: s.title, body: s.body, undone: false, can_undo: false });
+    return s;
+  }],
+  ["GET", /^\/v2\/desk\/library$/, () => ({ items: PREVIEW_SKILLS.filter(s => s.status === "active" && (s.own ? s.audience === "Jordan Reyes" : s.target_role !== "account_executive")).map(s => ({ ...s, shared: sharedOf(s) })) })],
+  ["POST", /^\/v2\/desk\/skills$/, async (_m, _q, req) => saveSkill(await readBody(req), true)],
   ["GET", /^\/v2\/assignments$/, () => ({ assignments: PREVIEW_ASSIGNED.filter(a => a.status === "active") })],
   ["POST", /^\/v2\/assignments$/, async (_m, _q, req) => {
     const b = await readBody(req);
-    const a = { id: `a${PREVIEW_ASSIGNED.length + 1}`, status: "active", audience: b.target_user_id ? "One person" : "Everyone", target_user_id: b.target_user_id ?? null, ...b };
-    PREVIEW_ASSIGNED.unshift(a);
-    PREVIEW_CHANGES.unshift({ id: `c${PREVIEW_CHANGES.length + 1}`, action: `${a.kind}_assigned`, subject: a.title, audience: a.audience, assignment_id: a.id, rolled_back_at: null, created_at: new Date().toISOString() });
-    return a;
+    const skill = saveSkill(b, false);
+    const a = { id: skill.id, status: "active", audience: skill.audience, target_user_id: b.target_user_id ?? null, ...b };
+    if (!b.id) PREVIEW_ASSIGNED.unshift(a);
+    PREVIEW_CHANGES.unshift({ id: `c${PREVIEW_CHANGES.length + 1}`, action: `${skill.kind}_${b.id ? "updated" : "assigned"}`, subject: skill.title, audience: skill.audience, assignment_id: skill.id, rolled_back_at: null, created_at: new Date().toISOString() });
+    return skill;
   }],
-  ["POST", /^\/v2\/assignments\/([^/]+)\/remove$/, (m) => { const a = PREVIEW_ASSIGNED.find(x => x.id === m[1]); if (a) a.status = "removed"; return a ?? {}; }],
+  ["POST", /^\/v2\/assignments\/([^/]+)\/remove$/, (m) => { const a = PREVIEW_ASSIGNED.find(x => x.id === m[1]); if (a) a.status = "removed"; const s = PREVIEW_SKILLS.find(x => x.id === m[1]); if (s) s.status = "removed"; return a ?? s ?? {}; }],
   ["GET", /^\/v2\/changes$/, () => ({ changes: PREVIEW_CHANGES })],
   ["POST", /^\/v2\/changes\/([^/]+)\/rollback$/, (m) => { const c = PREVIEW_CHANGES.find(x => x.id === m[1]); if (c) { c.rolled_back_at = new Date().toISOString(); const a = PREVIEW_ASSIGNED.find(x => x.id === c.assignment_id); if (a) a.status = "removed"; } return {}; }],
   ["GET", /^\/api\/usage\/team\/[^/]+$/, () => {
@@ -217,24 +306,25 @@ const routes = [
     const about = (id, name) => ({ id, type: "company", name });
     return {
       last_active_at: at(2), calls_7d: 81, calls_30d: 312,
-      agents: [{ name: "claude-code", last_at: at(2) }, { name: "grok", last_at: at(24) }],
+      agents: [{ name: "Claude Code MCP", last_at: at(2) }, { name: "Grok Bot MCP", last_at: at(24) }],
       tools: [{ route: "POST /v2/context", calls: 140 }, { route: "GET /v2/attention", calls: 71 }, { route: "POST /v2/record", calls: 52 }, { route: "GET /v2/deals", calls: 49 }],
       accounts: [{ ...about("c1", "Northwind"), at: at(2) }, { ...about("c2", "Brightlist"), at: at(26) }, { ...about("c3", "Halcyon"), at: at(50) }],
       calls: [
-        { id: "1", at: at(2), route: "POST /v2/context", target: "c1", about: about("c1", "Northwind"), status: 200, client: "claude-code/2.1.0" },
-        { id: "2", at: at(3), route: "POST /v2/record", target: "c1", about: about("c1", "Northwind"), status: 200, client: "claude-code/2.1.0" },
-        { id: "3", at: at(26), route: "GET /v2/attention", target: null, about: null, status: 200, client: "grok/1.0" },
+        { id: "1", at: at(2), route: "POST /v2/context", target: "c1", about: about("c1", "Northwind"), status: 200, client: "Claude Code MCP" },
+        { id: "2", at: at(3), route: "POST /v2/record", target: "c1", about: about("c1", "Northwind"), status: 200, client: "Claude Code MCP" },
+        { id: "3", at: at(26), route: "GET /v2/attention", target: null, about: null, status: 200, client: "Grok Bot MCP" },
       ],
       documents: [{ id: "d1", title: "Doctrine", folder: "Doctrine", shared: "workspace", updated_at: at(3) }, { id: "d2", title: "Q1 push", folder: "Initiatives", shared: "operators", updated_at: at(30) }],
       keys: [{ id: "k1", name: "Claude Code", created_at: at(400), revoked: false, expires_at: null }],
     };
   }],
-  ["GET", /^\/api\/usage\/team$/, () => ({ members: {
-    u1: { last_active_at: new Date(Date.now() - 2 * 3600e3).toISOString(), calls_7d: 81, agents: [{ name: "claude-code", last_at: new Date(Date.now() - 2 * 3600e3).toISOString() }, { name: "grok", last_at: new Date(Date.now() - 86400e3).toISOString() }] },
-    u2: { last_active_at: new Date(Date.now() - 3 * 86400e3).toISOString(), calls_7d: 12, agents: [{ name: "cursor", last_at: new Date(Date.now() - 3 * 86400e3).toISOString() }] },
+  ["GET", /^\/api\/usage\/team$/, () => ({ skills: { u1: 6, u2: 4 }, members: {
+    u1: { last_active_at: new Date(Date.now() - 2 * 3600e3).toISOString(), calls_7d: 81, agents: [{ name: "Claude Code MCP", last_at: new Date(Date.now() - 2 * 3600e3).toISOString() }, { name: "Grok Bot MCP", last_at: new Date(Date.now() - 86400e3).toISOString() }] },
+    u2: { last_active_at: new Date(Date.now() - 3 * 86400e3).toISOString(), calls_7d: 12, agents: [{ name: "Cursor MCP", last_at: new Date(Date.now() - 3 * 86400e3).toISOString() }] },
   } })],
-  ["GET", /^\/api\/billing\/state$/, () => BILLING_STATE],
-  ["GET", /^\/api\/workspaces$/, () => ({ workspaces: [{ id: WS, name: "Nous", icon: null }] })],
+  // Billing, Usage and AI (GET-1447): the GET-1446 contract, from fixtures/billing.mjs.
+  ...billingRoutes(),
+  ["GET", /^\/api\/workspaces$/, () => ({ workspaces: [{ id: WS, name: "Root", icon: null }] })],
   ["GET", /^\/api\/teams\/[^/]+\/members$/, () => ({ members: USERS.map(u => ({ user_id: u.id, name: u.name, email: u.email, role: u.role, avatar: null })) })],
   ["GET", /^\/api\/teams\/[^/]+\/invitations$/, () => ({ invitations: [] })],
   // Invites (GET-600): the first address gets an email, others return a link, so both result
@@ -243,14 +333,14 @@ const routes = [
     const body = await readBody(req);
     const email = String(body?.email ?? "");
     if (email.endsWith("@example.com")) return { __status: 400, error: "That address can't be invited." };
-    return email.startsWith("maya") ? { emailSent: true } : { emailSent: false, inviteLink: `https://app.opennous.cloud/accept-invitation?token=preview-${email.split("@")[0]}` };
+    return email.startsWith("maya") ? { emailSent: true } : { emailSent: false, inviteLink: `https://app.useroothq.com/accept-invitation?token=preview-${email.split("@")[0]}` };
   }],
   ["GET", /^\/api\/me\/agent-profile$/, () => ({ job_role: "founder", agent_instructions: "", job_roles: ["founder", "sales", "sdr", "revops"] })],
   ["PATCH", /^\/api\/me\/agent-profile$/, () => ({ ok: true })],
   ["GET", /^\/api\/me\/notification-prefs$/, () => ({ notification_prefs: null })],
   ["PATCH", /^\/api\/me\/notification-prefs$/, () => ({ ok: true })],
 
-  ["GET", /^\/api\/contacts$/, (_m, q) => {
+  ["GET", /^\/api\/contacts$/, (_m, q, req) => {
     let rows = CONTACTS;
     const needle = (q.get("search") ?? "").trim().toLowerCase();
     if (needle) rows = rows.filter(c =>
@@ -258,12 +348,21 @@ const routes = [
       (c.email ?? "").toLowerCase().includes(needle) ||
       (c.company ?? "").toLowerCase().includes(needle));
     const limit = Math.min(parseInt(q.get("limit") ?? "50", 10) || 50, 2000);
-    return { contacts: rows.slice(0, limit).map(c => ({ ...c, in_crm: !NOT_IN_CRM.has(c.id) })), limit, offset: 0, crm_connected: true };
+    const marked = rows.map(c => ({ ...c, in_crm: !NOT_IN_CRM.has(c.id), is_shared: isShared(c.id) }))
+      .filter(c => seesRecord(req, c.id, c.in_crm));
+    const shown = q.get("space") === "company" ? marked.filter(c => c.in_crm || c.is_shared) : marked;
+    return { contacts: shown.slice(0, limit), total: shown.length, limit, offset: 0, crm_connected: true };
   }],
   ["GET", /^\/api\/contacts\/counts$/, () => ({ active: CONTACTS.length, total: CONTACTS.length })],
   ["GET", /^\/api\/contacts\/enrich-active$/, () => ({ jobs: [] })],
   ["GET", /^\/api\/contacts\/(p\d+)$/, (m) => personRecord(m[1]) ?? { error: "not_found" }],
   ["PATCH", /^\/api\/contacts\/[^/]+$/, () => ({ ok: true })],
+  // A selection at once (GET-1143): an account shares its people with it on the real API.
+  ["POST", /^\/api\/(?:contacts|companies)\/share$/, async (_m, _q, req) => {
+    const { ids = [], shared } = await readBody(req);
+    return { results: ids.map(id => ({ id, ...setShared(id, shared !== false) })), shared: shared !== false };
+  }],
+  ["POST", /^\/api\/(?:contacts|companies)\/([^/]+)\/share$/, async (m, _q, req) => setShared(m[1], (await readBody(req)).shared !== false)],
   ["POST", /^\/api\/contacts\/[^/]+\/(mark-lost|mark-client|personal|enrich)$/, () => ({ ok: true })],
   ["POST", /^\/api\/contacts\/bulk-(delete|personal|internal|client)$/, () => ({ ok: true })],
   // Org chart "Add person" — append to the shared world array so the detail
@@ -398,6 +497,32 @@ const routes = [
   // GET-616: a few of the workspace's own, so the list, its last-run states and History draw.
   ["GET", /^\/api\/automations$/, () => ({ plan: "Custom", limit: null, used: PREVIEW_AUTOMATIONS.length, automations: PREVIEW_AUTOMATIONS, catalogue: [], destinations: [], triggers: [], templates: listRevPlayTemplates() })],
   ["GET", /^\/api\/automations\/runs$/, (_m, q) => previewAutomationRuns(q)],
+  ["GET", /^\/api\/workflows$/, () => previewWorkflowList()],
+  // The Library tab's cards (GET-1376), from the repo's playbook files.
+  // Pages agents and workflows wrote (GET-1379): Artifacts > Pages lists them, /artifacts/pages/:id reads one.
+  ["GET", /^\/api\/docs$/, (_m, q) => ({ docs: previewDocs().filter((d) => !q.get("kind") || q.get("kind").split(",").includes(d.kind)) })],
+  ["GET", /^\/api\/docs\/([^/]+)$/, (m) => previewDoc(m[1]) ?? { error: "not_found" }],
+  ["GET", /^\/api\/workflows\/playbooks$/, () => ({ playbooks: loadPlaybooks().map(playbookCard) })],
+  ["GET", /^\/api\/workflows\/runs$/, (_m, q) => previewAutomationRuns(q)],
+  ["GET", /^\/api\/workflows\/runs\/([^/]+)$/, (m) => previewWorkflowRun(m[1])],
+  ["PATCH", /^\/api\/workflows\/([^/]+)$/, async (m, _q, req) => {
+    const a = PREVIEW_AUTOMATIONS.find((x) => x.id === m[1]);
+    if (!a) return { error: "not_found" };
+    const b = await readBody(req);
+    if (typeof b?.enabled === "boolean") a.enabled = b.enabled;
+    return { ...a };
+  }],
+  // Thumbs on a Play's leads (GET-1524), kept in memory for the session.
+  ["GET", /^\/api\/workflows\/([^/]+)\/feedback$/, (m, q) => previewLeadFeedback(m[1], String(q.get?.("ids") ?? q.ids ?? "").split(",").filter(Boolean))],
+  ["PUT", /^\/api\/workflows\/([^/]+)\/feedback$/, async (m, _q, req) => {
+    const b = await readBody(req);
+    const play = PREVIEW_THUMBS.get(m[1]) ?? new Map();
+    if (b.verdict == null) play.delete(String(b.entity_id)); else play.set(String(b.entity_id), { verdict: b.verdict, note: b.verdict === "down" ? b.note ?? null : null });
+    PREVIEW_THUMBS.set(m[1], play);
+    const { verdicts, ...stats } = previewLeadFeedback(m[1], []);
+    return { verdict: b.verdict ?? null, ...stats };
+  }],
+  ["POST", /^\/api\/workflows\/([^/]+)\/test-run$/, () => ({ ok: true, run_id: "run-preview-now", trigger: null })],
   // GET-713: one step waiting on a person, so the Approvals tab has something to show.
   ["GET", /^\/api\/workflows\/approvals$/, () => ({ approvals: [{
     run_id: "run-ap-1", requested_at: new Date(Date.now() - 12 * 60000).toISOString(),
@@ -413,14 +538,14 @@ const routes = [
       { key: 2, title: "Share pricing for the Forecasting add-on", due_at: null },
     ] }],
     earlier: [
-      { step: 1, name: "OpenNous · Call summary", detail: "Wrote it", output: { kind: "brief", id: "d-ap-1", title: "Atlas Health call", headline: "Atlas wants Forecasting for the Boston team before Q4 planning.", text: "", parts: [{ label: "What happened", body: "Grace walked through the Boston rollout. Security review is the last gate; she needs the SOC 2 report this week." }] } },
-      { step: 2, name: "OpenNous · Draft follow-up", detail: "Wrote the email · Draft in Gmail", mail: { kind: "draft", mailbox: "avery@opennous.example", to: "grace@atlashealth.example", cc: null }, output: { kind: "email", id: "d-ap-2", title: null, subject: "SOC 2 and the Boston pilot", body: "Hi Grace,\n\nThanks for today. The SOC 2 report is attached, and I'll send times for the Boston kickoff tomorrow.\n\nAvery" } },
+      { step: 1, name: "Root · Call summary", detail: "Wrote it", output: { kind: "brief", id: "d-ap-1", title: "Atlas Health call", headline: "Atlas wants Forecasting for the Boston team before Q4 planning.", text: "", parts: [{ label: "What happened", body: "Grace walked through the Boston rollout. Security review is the last gate; she needs the SOC 2 report this week." }] } },
+      { step: 2, name: "Root · Draft follow-up", detail: "Wrote the email · Draft in Gmail", mail: { kind: "draft", mailbox: "avery@root.example", to: "grace@atlashealth.example", cc: null }, output: { kind: "email", id: "d-ap-2", title: null, subject: "SOC 2 and the Boston pilot", body: "Hi Grace,\n\nThanks for today. The SOC 2 report is attached, and I'll send times for the Boston kickoff tomorrow.\n\nAvery" } },
     ],
   }] })],
   ["POST", /^\/api\/automations\/approvals\/[^/]+\/(approve|reject)$/, () => ({ ok: true, status: "ok" })],
   // The From picker on every draft (GET-745): your own Gmail accounts.
   ["GET", /^\/api\/actions\/mailboxes$/, () => ({ mailboxes: [
-    { id: "mb-1", kind: "gmail", email: "avery@opennous.example" },
+    { id: "mb-1", kind: "gmail", email: "avery@root.example" },
     { id: "mb-2", kind: "gmail", email: "test.user.0001@gmail.com" },
   ], default_id: "mb-1" })],
   // The simple editor's email preview (GET-664), by the live route's shape: the email a run
@@ -500,6 +625,47 @@ const routes = [
   }],
 
   ["GET", /^\/api\/graph$/, () => GRAPH],
+  // Home (GET-1361..1364): counts and the week's chips, invented, so Home can be judged with data.
+  ["GET", /^\/api\/memory-topics\/home$/, () => ({
+    counts: { companies: 341, contacts: 1251, deals: 86, meetings: 341, emails: 87781, points: 2140, topics: 64 },
+    changes: [], changes_total: 23, since: null,
+    shifted: [
+      { kind: "topic", id: "t1", name: "Pricing", count: 5, last_at: "2026-11-14T10:00:00Z" },
+      { kind: "record", id: "c1", name: "Meridian Analytics", record_kind: "company", count: 3, last_at: "2026-11-13T10:00:00Z" },
+      { kind: "topic", id: "t2", name: "Security review", count: 2, last_at: "2026-11-12T10:00:00Z" },
+    ],
+    moves: [{ person: { id: "p1", name: "Dana Whitfield" }, company: "Northwind Logistics", status: "former", label: "VP Sales", said_at: "2026-11-13T10:00:00Z" }],
+    new_topics: [{ id: "t3", name: "Data residency", created_at: "2026-11-13T10:00:00Z", points: 4 }, { id: "t4", name: "Q1 budget", created_at: "2026-11-12T10:00:00Z", points: 3 }],
+  })],
+  // Home's Memory graph: an invented constellation (topics in groups, points, people).
+  ["GET", /^\/api\/memory-topics\/constellation$/, () => {
+    const groups = { Sales: ["Pricing", "Deal progress", "Outreach"], Product: ["Roadmap", "Security review", "Integrations"], Market: ["Competitors", "Data residency"], Team: ["Hiring", "Q1 budget"] };
+    const people = [["p1", "Dana Whitfield"], ["p2", "Omar Reyes"], ["p3", "Lena Vogt"], ["p4", "Priya Natarajan"], ["p5", "Jonas Berg"]];
+    const topics = [], beliefs = []; let i = 0;
+    for (const [g, names] of Object.entries(groups)) for (const name of names) {
+      const id = `t${++i}`; const n = 4 + (i * 7) % 9;
+      topics.push({ id, name, description: null, group: g, fact_count: n * 2, last_said_at: "2026-11-12T10:00:00Z", beliefs: n });
+      for (let k = 0; k < n; k++) { const [pid, pn] = people[(i + k) % people.length]; beliefs.push({ id: `b${i}_${k}`, topic_id: id, from: [{ id: pid, name: pn }], text: `${name} point ${k + 1}`, proof_count: 1 + (k % 4), last_said_at: "2026-11-10T10:00:00Z" }); }
+    }
+    return { topics, beliefs };
+  }],
+  // Memory in two layers (GET-1389): a mixed topic, the shared layer for everyone, "Only you" for the viewer.
+  ["GET", /^\/api\/memory-topics\/topics$/, () => ({ topics: PREVIEW_TOPICS })],
+  ["GET", /^\/api\/memory-topics\/topic\/([^/?]+)$/, (m) => PREVIEW_TOPIC_PAGES[m[1]] ?? { error: "not_found" }],
+  ["GET", /^\/api\/memory-topics\/point\/([^/]+)\/sources$/, () => ({ sources: [
+    { id: "f1", content: "Per seat pricing does not work for a team their size.", quote: "Honestly the one thing that keeps coming up is that per seat pricing does not work for a team of our size…", quote_label: "Dana Whitfield, call, 4 Nov", said_at: "2026-11-04T10:00:00Z", source_title: "Northwind pricing call", who: "Dana Whitfield" },
+  ] })],
+  // Settings > Permissions (GET-1254) with the Memory group (GET-1389), and Profile > Permissions (GET-1390).
+  ["GET", /^\/api\/workspaces\/[^/]+\/permissions$/, () => previewPermissions],
+  ["PATCH", /^\/api\/workspaces\/[^/]+\/permissions$/, async (_m, _q, req) => Object.assign(previewPermissions, await readBody(req))],
+  ["GET", /^\/api\/me\/mail$/, () => previewMail],
+  ["PATCH", /^\/api\/me\/mail$/, async (_m, _q, req) => {
+    const b = await readBody(req);
+    if (b.share_meetings !== undefined) previewMail.share_meetings = b.share_meetings;
+    if (b.personal_addresses) previewMail.personal_addresses = b.personal_addresses;
+    if (b.mailbox) previewMail.mailboxes = previewMail.mailboxes.map(x => (x.email === b.mailbox ? { ...x, personal: !!b.personal } : x));
+    return { ok: true };
+  }],
   ["GET", /^\/v2\/pipeline\/portfolio$/, () => PORTFOLIO],
   // The Reports page (routes/api/reportsOverview.mjs): `sections=` as the page asks, over the
   // session's live follow-up and task copies.
@@ -521,21 +687,6 @@ const routes = [
   ["DELETE", /^\/api\/workspace\/memories\/[^/]+$/, () => ({ ok: true })],
   ["GET", /^\/api\/foundations$/, () => ({ foundations: [] })],
 
-  ["GET", /^\/api\/playground\/threads$/, () => ({ threads })],
-  ["GET", /^\/api\/playground\/threads\/([^/]+)\/messages$/, (m) => ({ messages: threadMessages[m[1]] ?? [] })],
-  ["POST", /^\/api\/playground\/threads$/, () => {
-    // Live API creates threads titled 'New chat' and retitles on first message —
-    // Home.tsx only client-swaps a title that strictly equals 'New chat'.
-    const t = { id: `th_${Date.now()}`, title: "New chat", updated_at: new Date().toISOString(), created_at: new Date().toISOString(), routine: null, unseen: false };
-    threads.unshift(t);
-    threadMessages[t.id] = [];
-    return { thread: t };
-  }],
-  ["DELETE", /^\/api\/playground\/threads\/([^/]+)$/, (m) => {
-    const i = threads.findIndex(t => t.id === m[1]);
-    if (i >= 0) threads.splice(i, 1);
-    return { ok: true };
-  }],
   ["GET", /^\/api\/skills$/, () => SKILLS],
   // The composer's model levels (GET /api/models): the three the live route offers, Low by default.
   ["GET", /^\/api\/models$/, () => ({
@@ -572,7 +723,7 @@ const routes = [
 
   // Settings › Repo (GET-668): PREVIEW_REPO=1 serves a connected repo; otherwise nothing is connected.
   ["GET", /^\/api\/personal\/source$/, () => ({ source: process.env.PREVIEW_REPO === "1"
-    ? { source_type: "github", connected: true, repo: "avery/opennous-evidence", branch: "main", base_path: "nous", last_synced_at: new Date(Date.now() - 4 * 60_000).toISOString(), auto_sync: true, sync_mode: "webhook" }
+    ? { source_type: "github", connected: true, repo: "avery/root-evidence", branch: "main", base_path: "root", last_synced_at: new Date(Date.now() - 4 * 60_000).toISOString(), auto_sync: true, sync_mode: "webhook" }
     : { source_type: "none", connected: false, repo: null, branch: null, base_path: null, last_synced_at: null } })],
   ["GET", /^\/api\/workspace\/system-log$/, () => SYSTEM_LOG],
   ["GET", /^\/api\/workspace\/system-log\/stats$/, () => SYSTEM_LOG_STATS],
@@ -854,7 +1005,7 @@ function previewCloseLoop(key) {
     const entityId = `ib${co}`;
     const account = INSIGHT_BOARD.companies[co];
     const customer = !!INSIGHT_BOARD.money?.[co]?.[0];
-    const owner = customer ? { name: "Maya Chen", email: "maya@opennous.example" } : USERS.find((u) => u.id === "u2");
+    const owner = customer ? { name: "Maya Chen", email: "maya@root.example" } : USERS.find((u) => u.id === "u2");
     const extKey = `close_loop:${key}:${entityId}`;
     const created = !closedLoops.has(extKey);
     const property = `action_item.manual_loop_${co}_${tag}`;
@@ -911,16 +1062,16 @@ const server = http.createServer(async (req, res) => {
   // CORS — the app is on :8080 and calls :3000 directly (VITE_API_URL).
   res.setHeader("Access-Control-Allow-Origin", "*");
   res.setHeader("Access-Control-Allow-Methods", "GET,POST,PATCH,PUT,DELETE,OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "authorization, content-type, x-nous-client, x-preview-user");
+  res.setHeader("Access-Control-Allow-Headers", "authorization, content-type, x-root-client, x-preview-user");
   if (req.method === "OPTIONS") { res.writeHead(204); return res.end(); }
 
   const url = new URL(req.url, `http://localhost:${PORT}`);
   const path = url.pathname;
+  if (await handleDashboardsPreview(req, res, url, json)) return;
   if (path === "/api/revboxes/win-loss") return json(res, WIN_LOSS);
   if (cloudPreview?.handle && (await cloudPreview.handle(req, res, url, json))) return;
   if (slackBlocksPreview && (await slackBlocksPreview(req, res, url))) return;
 
-  if (req.method === "POST" && path === "/api/playground/chat/stream") return chatStream(req, res);
   if (path === "/health") return json(res, { ok: true, preview: true });
 
   for (const [method, re, handler] of routes) {
@@ -958,33 +1109,53 @@ server.listen(PORT, () => {
 // (routes/api/automations.mjs). Times count back from the preview clock.
 const agoIso = (mins) => new Date(Date.now() - mins * 60_000).toISOString();
 const PREVIEW_AUTOMATIONS = [
+  // GET-1375: the quarterly win/loss as its template sets it up: the period's deals from the CRM,
+  // Root memory, the real reason per deal, a row each, then the report as a page.
+  { id: "au-win-loss", name: "Quarterly win/loss", artifact: null, custom: true, prompt: null, when: "clock", destination: "none", destination_target: null,
+    enabled: true, last_run_at: agoIso(60 * 24 * 46), tools: [], frequency: "quarterly", at_time: "08:00", version: 4, draft: null,
+    trigger_config: { frequency: "quarterly", at: "08:00", day_of_month: 1, timezone: "Europe/Berlin" },
+    // GET-1381: the report reads the table itself; the reasons on Sonnet, the report on Opus by default.
+    steps: [
+      { id: "s1", type: "memory", config: { deals: { since: "quarter", outcome: "both", skip_table: "Win/loss" } } },
+      { id: "s2", type: "agent", config: { mode: "pick", job: "win_loss_reason", extra: "", prompt: "" } },
+      { id: "s3", type: "save_rows", config: { table: "Win/loss", upsert_on: "deal_id", rows: "{{steps.s2.output}}" } },
+      { id: "s5", type: "agent", config: { mode: "pick", job: "win_loss_report", extra: "", prompt: "", since: "quarter" } },
+      { id: "s6", type: "save_dashboard", config: { template: "win_loss", title: "Win/loss" } },
+    ] },
   { id: "au-follow-up", name: "Follow-up after every call", artifact: null, custom: true, prompt: null, when: "call_ended", destination: "none", destination_target: null,
     enabled: true, last_run_at: agoIso(120), tools: [], version: 3, draft: null,
     steps: [
-      { id: "s1", type: "agent", config: { mode: "pick", job: "follow_up", extra: "", prompt: "", model: "opennous" } },
+      { id: "s1", type: "agent", config: { mode: "pick", job: "follow_up", extra: "", prompt: "", model: "root" } },
       { id: "s2", type: "approval", config: {} },
       { id: "s3", type: "gmail", config: { mode: "draft", to: "{{call.attendees}}" } },
     ] },
   { id: "au-brief", name: "Brief before every external meeting", artifact: null, custom: true, prompt: null, when: "before_meeting", destination: "none", destination_target: null,
     enabled: true, last_run_at: agoIso(40), tools: [], offset_minutes: 30, version: 1, draft: null,
     steps: [
-      { id: "s1", type: "agent", config: { mode: "pick", job: "premeeting_brief", extra: "", prompt: "", model: "opennous" } },
+      { id: "s1", type: "agent", config: { mode: "pick", job: "premeeting_brief", extra: "", prompt: "", model: "root" } },
       { id: "s2", type: "slack", config: { channel: "#sales", text: "{{steps.s1.output}}" } },
     ] },
   { id: "au-handoff", name: "Hand over won deals to CS", artifact: null, custom: true, prompt: null, when: "deal_closed_won", destination: "none", destination_target: null,
     enabled: true, last_run_at: agoIso(60 * 26), tools: ["hubspot"], version: 2, draft: null,
     steps: [
-      { id: "s1", type: "agent", config: { mode: "pick", job: "deal_handoff", extra: "", prompt: "", model: "opennous" } },
+      { id: "s1", type: "agent", config: { mode: "pick", job: "deal_handoff", extra: "", prompt: "", model: "root" } },
       { id: "s2", type: "hubspot", config: { action: "note", body: "{{steps.s1.output}}" } },
     ] },
   { id: "au-digest", name: "Monday pipeline digest", artifact: null, custom: true, prompt: null, when: "clock", destination: "none", destination_target: null,
     enabled: true, last_run_at: agoIso(60 * 24 * 4 + 570), tools: [], frequency: "weekly", at_time: "08:00", version: 1, draft: null,
     steps: [
-      { id: "s1", type: "agent", config: { mode: "write", job: null, extra: "", prompt: "Summarise what moved in the pipeline last week.", model: "opennous" } },
-      { id: "s2", type: "email", config: { to: "avery@opennous.example", subject: "Pipeline digest", body: "{{steps.s1.output}}" } },
+      { id: "s1", type: "agent", config: { mode: "write", job: null, extra: "", prompt: "Summarise what moved in the pipeline last week.", model: "root" } },
+      { id: "s2", type: "email", config: { to: "avery@root.example", subject: "Pipeline digest", body: "{{steps.s1.output}}" } },
     ] },
   { id: "au-score", name: "Score every call", artifact: "call_score", custom: false, prompt: null, when: "call_ended", destination: "none", destination_target: null,
     enabled: false, last_run_at: null, tools: [], version: 1, draft: null },
+  // GET-1538: a Play whose output is a table of people.
+  { id: "au-icp-buyers", name: "Find ICP buyers", artifact: null, custom: true, prompt: null, when: "manual", destination: "none", destination_target: null,
+    enabled: true, last_run_at: agoIso(10), tools: [], version: 1, draft: null,
+    steps: [
+      { id: "s1", type: "agent", config: { mode: "write", job: null, extra: "", prompt: "Find the buyers at companies like our best customers.", model: "root" } },
+      { id: "s2", type: "save_rows", config: { table: "ICP buyers", rows: "{{steps.s1.output}}" } },
+    ] },
 ];
 // The email step's own subject or body with its variables filled for the sample, as the runner does.
 function fillPreview(text, sample, ai) {
@@ -1010,14 +1181,19 @@ function previewEmail(body) {
     email: {
       to: to ?? null, cc, attach: !inline, filename: `${sample.name} Account Brief.pdf`,
       subject: fillPreview(mail.config?.subject, sample, ai) || `${sample.name} · September 30, 2026 · Closed Won`,
-      text: fillPreview(mail.config?.body, sample, ai) || (inline ? ai : `${sample.name} closed won on September 30, 2026.\n\nWe created the account summary for you. You'll find it in the attached PDF, or you can read it in OpenNous: https://app.opennous.cloud/pages/preview`),
+      text: fillPreview(mail.config?.body, sample, ai) || (inline ? ai : `${sample.name} closed won on September 30, 2026.\n\nWe created the account summary for you. You'll find it in the attached PDF, or you can read it in Root: https://app.useroothq.com/pages/preview`),
     },
   };
 }
 
 // Newest first. [automation, minutes ago, status, report title?]
+// PREVIEW_WINLOSS_LIVE=1: the newest win/loss run is still going, its reasons being written (GET-1381).
+const WINLOSS_LIVE = process.env.PREVIEW_WINLOSS_LIVE === "1";
 const PREVIEW_RUN_ROWS = [
+  ["au-win-loss", 3, WINLOSS_LIVE ? "running" : "ok", WINLOSS_LIVE ? null : "Win/loss report · Q4 2026"],
+  ["au-icp-buyers", 10, "ok", null],
   ["au-brief", 40, "ok", "Brief: Meridian Analytics security review"],
+  ["au-win-loss", 60 * 24 * 46, "ok", "Win/loss report, Q3"],
   ["au-follow-up", 120, "ok", "Follow-up: Northwind Logistics"],
   ["au-brief", 60 * 5, "ok", "Brief: Beacon Financial renewal"],
   ["au-follow-up", 60 * 7, "ok", "Follow-up: Summit Manufacturing"],
@@ -1033,17 +1209,161 @@ const PREVIEW_RUN_ROWS = [
   ["au-digest", 60 * 24 * 11 + 570, "ok", "Pipeline digest, week 39"],
   ["au-follow-up", 60 * 24 * 12, "ok", "Follow-up: Pinecrest Foods"],
   ["au-digest", 60 * 24 * 18 + 570, "ok", "Pipeline digest, week 38"],
+  ["au-win-loss", 60 * 24 * 138, "ok", "Win/loss report, Q2"],
 ];
+// /api/workflows (GET-1371): the list with each row's next run and last three runs, one run step by
+// step, the switch, and Run now. The same shapes as routes/api/automations.mjs.
+const WIN_LOSS_DETAIL = ["6 deals, 38 calls, 112 emails, reading history for 1", "Found the reason for 6 deals", "Saved to Win/loss: 4 new, 2 updated, kept your edits on 1", "Wrote the report from 14 deals", "Win/loss is live"];
+// The deals a win/loss run found, what the reason job said, and what was saved (GET-1381). Invented.
+const HS = (id) => `https://app.hubspot.com/contacts/40001/record/0-3/${id}`;
+const WIN_LOSS_ITEMS = [
+  { key: "dl-harborline", name: "Harborline Freight · Platform", deal_id: "dl-harborline", account_id: "c1", outcome: "lost", amount: 48000, closed: "2026-11-03", owner: "Avery Castellan", url: HS(9101), evidence: "6 calls, 14 emails", crm_reason: "Price" },
+  { key: "dl-fernpoint", name: "Fernpoint Clinics · Pilot", deal_id: "dl-fernpoint", account_id: "c2", outcome: "won", amount: 18500, closed: "2026-10-28", owner: "Jules Moreno", url: HS(9102), evidence: "4 calls, 9 emails", crm_reason: null },
+  { key: "dl-brightwell", name: "Brightwell Labs · Expansion", deal_id: "dl-brightwell", account_id: "c3", outcome: "won", amount: 32000, closed: "2026-10-21", owner: "Avery Castellan", url: HS(9103), evidence: "3 calls, 22 emails", crm_reason: "Product fit" },
+  { key: "dl-oakmere", name: "Oakmere Retail · Rollout", deal_id: "dl-oakmere", account_id: "c4", outcome: "lost", amount: 61000, closed: "2026-10-17", owner: "Sam Lee", url: HS(9104), evidence: "8 calls, 31 emails", crm_reason: "No decision" },
+  { key: "dl-saltmarsh", name: "Saltmarsh Energy · Pilot", deal_id: "dl-saltmarsh", account_id: "c5", outcome: "lost", amount: 12000, closed: "2026-10-09", owner: "Jules Moreno", url: HS(9105), evidence: "1 call, 3 emails", crm_reason: "Timing" },
+  { key: "dl-copperline", name: "Copperline Media · Platform", deal_id: "dl-copperline", account_id: "c6", outcome: "won", amount: 27500, closed: "2026-10-06", owner: "Sam Lee", url: HS(9106), evidence: "5 calls, 17 emails", crm_reason: null },
+  { key: "dl-westvale", name: "Westvale Logistics · Renewal", deal_id: "dl-westvale", account_id: "c7", outcome: "lost", amount: 40000, closed: "2026-10-02", owner: "Avery Castellan", url: HS(9107), evidence: "Nothing on file", crm_reason: "Lost to competitor", history: "reading" },
+];
+const WIN_LOSS_RESULTS = [
+  { key: "dl-harborline", name: "Harborline Freight · Platform", main_reason: "Lost to a competitor: Lumen Desk", confidence: "Proven", agrees_with_crm: "Differs", status: "ok" },
+  { key: "dl-fernpoint", name: "Fernpoint Clinics · Pilot", main_reason: "Urgent pain", confidence: "Proven", agrees_with_crm: "No CRM reason", status: "ok" },
+  { key: "dl-brightwell", name: "Brightwell Labs · Expansion", main_reason: "Product fit", confidence: "Proven", agrees_with_crm: "Agrees", status: "ok" },
+  { key: "dl-oakmere", name: "Oakmere Retail · Rollout", main_reason: "No decision", confidence: "Hunch", agrees_with_crm: "Agrees", status: "ok" },
+  { key: "dl-saltmarsh", name: "Saltmarsh Energy · Pilot", main_reason: "Not enough evidence", confidence: "Hunch", agrees_with_crm: "Differs", status: "no_evidence" },
+  { key: "dl-copperline", name: "Copperline Media · Platform", main_reason: "Strong internal backer", confidence: "Proven", agrees_with_crm: "No CRM reason", status: "ok" },
+];
+const WIN_LOSS_SAVED = [
+  { id: "rec-1", name: "Harborline Freight · Platform", key: "dl-harborline", state: "updated", edited: ["competitor"] },
+  { id: "rec-2", name: "Fernpoint Clinics · Pilot", key: "dl-fernpoint", state: "created", edited: [] },
+  { id: "rec-3", name: "Brightwell Labs · Expansion", key: "dl-brightwell", state: "created", edited: [] },
+  { id: "rec-4", name: "Oakmere Retail · Rollout", key: "dl-oakmere", state: "updated", edited: [] },
+  { id: "rec-5", name: "Saltmarsh Energy · Pilot", key: "dl-saltmarsh", state: "created", edited: [] },
+  { id: "rec-6", name: "Copperline Media · Platform", key: "dl-copperline", state: "created", edited: [] },
+];
+function previewWorkflowList() {
+  const runs = previewAutomationRuns(new URLSearchParams()).runs;
+  const next = (a) => {
+    if (a.when !== "clock" || !a.enabled) return null;
+    const d = new Date(Date.now()); d.setUTCHours(8, 0, 0, 0);
+    if (a.frequency === "quarterly") { const m = Math.floor(d.getUTCMonth() / 3) * 3 + 3; d.setUTCMonth(m, 1); }
+    else if (a.frequency === "weekly") d.setUTCDate(d.getUTCDate() + ((8 - d.getUTCDay()) % 7 || 7));
+    else d.setUTCDate(d.getUTCDate() + 1);
+    return d.toISOString();
+  };
+  return { plan: "Custom", limit: null, used: PREVIEW_AUTOMATIONS.length, catalogue: [], destinations: [], triggers: [], templates: listRevPlayTemplates(),
+    // PREVIEW_EMPTY_WORKFLOWS=1 shows the empty state (screenshots of the first-run page).
+    automations: (process.env.PREVIEW_EMPTY_WORKFLOWS === "1" ? [] : PREVIEW_AUTOMATIONS).map((a) => ({ ...a, can_edit: true, next_run_at: next(a),
+      recent_runs: runs.filter((r) => r.routine_id === a.id).slice(0, 3).map(({ id, status, started_at, finished_at, error }) => ({ id, status, started_at, finished_at, error })) })) };
+}
+function previewWorkflowRun(runId) {
+  const run = previewAutomationRuns(new URLSearchParams()).runs.find((r) => r.id === runId);
+  if (!run) return { error: "not_found" };
+  const a = PREVIEW_AUTOMATIONS.find((x) => x.id === run.routine_id);
+  // A live win/loss run (GET-1381): the deals found, the reasons being written now.
+  if (a?.id === "au-win-loss" && run.status === "running") {
+    return { id: run.id, status: "running", error: null, started_at: run.started_at, credits: 0,
+      automation: { id: a.id, name: a.name, trigger: a.when }, waiting: null, trigger: null, test: false,
+      steps: [{ step: 1, id: "s1", type: "memory", name: "Root memory", status: "ok", detail: WIN_LOSS_DETAIL[0], items: WIN_LOSS_ITEMS, output: null }] };
+  }
+  const steps = (a?.steps ?? []).map((st, i, all) => {
+    const failed = run.status === "error" && i === all.length - 1;
+    const doc = run.document_id && (st.type === "document" || st.config?.job === "win_loss_report");
+    return {
+      step: i + 1, id: st.id, type: st.type, name: st.config?.label ?? st.type, status: failed ? "failed" : "ok",
+      detail: failed ? run.error : (a.id === "au-win-loss" ? WIN_LOSS_DETAIL[i] : "Done") ?? "Done",
+      // What GET-1370 logs: a document step's page, a save_rows step's table and count.
+      // A document step keeps a Wiki file; an AI step's page is a document (GET-1379).
+      ...(doc ? (st.type === "document" ? { file_id: run.document_id, file_title: run.document_title } : { document_id: run.document_id }) : {}),
+      ...(st.type === "save_dashboard" ? { dashboard_id: "dash-win-loss", dashboard_title: "Win/loss" } : {}),
+      ...(st.type === "save_rows" ? { table: st.config.table, table_label: st.config.table === "Win/loss" ? "Win/loss" : "Win/loss themes", count: st.config.table === "Win/loss" ? 6 : 6, record_ids: [] } : {}),
+      ...(a.id === "au-icp-buyers" && st.type === "save_rows" ? { table_label: "ICP buyers", count: ICP_BUYER_ROWS.length, record_ids: ICP_BUYER_ROWS.map((x) => x.id) } : {}),
+      // The run table (GET-1381): what each step did per deal.
+      ...(a.id === "au-win-loss" && st.type === "memory" ? { items: WIN_LOSS_ITEMS } : {}),
+      ...(a.id === "au-win-loss" && st.config?.job === "win_loss_reason" ? { item_results: WIN_LOSS_RESULTS } : {}),
+      ...(a.id === "au-win-loss" && st.type === "save_rows" ? { saved: WIN_LOSS_SAVED, record_ids: WIN_LOSS_SAVED.map((x) => x.id) } : {}),
+      output: doc ? { kind: "brief", id: run.document_id, title: run.document_title, headline: "Onboarding speed won us 14 deals; price lost us 9.",
+        text: "Why we won\nFaster onboarding (14 deals): \"We were live in two weeks.\"\nCRM sync (8): \"It just kept HubSpot right.\"\n\nWhy we lost\nPrice (9): \"The budget was set before we came in.\"\nMissing SSO (5): \"Security would not sign off.\"",
+        sections: ["Why we won", "Why we lost"] } : null,
+    };
+  });
+  return { id: run.id, status: run.status, error: run.error, started_at: run.started_at, credits: 0,
+    automation: { id: a?.id ?? null, name: a?.name ?? "Deleted workflow", trigger: a?.when ?? null }, steps, waiting: null, trigger: null, test: false };
+}
+// Pages from the GTM skills (GET-1383): the Objection playbook (one page kept current, its versions) and a
+// pre-meeting brief ending in Likely objections. Invented accounts and people.
+const PLAYBOOK_ID = "doc-objection-playbook";
+const BRIEF_ID = "doc-brief-harborline";
+// Who wrote it (GET-1386): the person whose agent or workflow saved it, for Created by.
+const PREVIEW_AUTHOR = { id: "u1", name: "Avery Castellan", avatar: null };
+const docRow = (id, kind, title, extra = {}) => ({ id, kind, series: null, cadence: null, title, headline: null, subject_entity_id: null, subject: null,
+  period_start: null, period_end: null, skill: null, version: 1, status: "live", word_count: 320, created_at: "2026-11-16T08:00:00Z", updated_at: "2026-11-16T08:00:00Z",
+  author_user_id: PREVIEW_AUTHOR.id, author: PREVIEW_AUTHOR, ...extra });
+const SKILL_DOCS = [
+  { row: docRow(PLAYBOOK_ID, "report", "Objection playbook", { series: "page:objection-playbook", version: 3, headline: "Data and privacy is now the top objection: 9 accounts this quarter, up from 4." }),
+    versions: [{ id: PLAYBOOK_ID, version: 3, status: "live", created_at: "2026-11-01T08:00:00Z", title: "Objection playbook" },
+      { id: "doc-op-v2", version: 2, status: "superseded", created_at: "2026-10-01T08:00:00Z", title: "Objection playbook" },
+      { id: "doc-op-v1", version: 1, status: "superseded", created_at: "2026-09-01T08:00:00Z", title: "Objection playbook" }],
+    sections: [
+      { label: "Data and privacy", body: "**What buyers say**\n\n> \"Our customer data cannot leave the EU, full stop.\"\n> *Dana Whitlock, Harborline, security review call, 4 Nov*\n\n> \"Legal will ask who hosts this before anything else.\"\n> *Leo Marsh, Fernpoint, email, 22 Oct*\n\n**The answer that worked** (Proven): EU hosting in Frankfurt first, then the SOC 2 report in the same email. Harborline and Tessel Labs both booked the security review within a week.\n\n**Proof to use**: the SOC 2 Type II report, the data processing agreement, Calderon Health as a reference.\n\n**What not to say**: \"We're working on it.\" It stalled Fernpoint for three weeks." },
+      { label: "Pricing", body: "**What buyers say**\n\n> \"For one team this is more than we pay for the CRM.\"\n> *Priya Nand, Lumen Labs, pricing call, 30 Oct*\n\n**The answer that worked** (Hunch): start with one team for a quarter, then expand. Two deals moved after it; too few to call it proven.\n\n**Proof to use**: the Northwind Freight rollout, one team first, then four.\n\n**What not to say**: a discount in the first call." },
+      { label: "Switching from the old CRM", body: "**What buyers say**\n\n> \"We just finished moving to this CRM. Another migration is a hard sell.\"\n> *Mara Lind, Calderon Health, demo, 10 Nov*\n\n**The answer that worked**: No answer has worked yet. New this quarter, 5 accounts.\n\n**Proof to use**: Root reads the CRM where it is; nothing moves.\n\n**What not to say**: \"It's a quick migration.\" There is none, and saying so is the answer." },
+    ] },
+  { row: docRow(BRIEF_ID, "meeting_brief", "Harborline x Root: security review", { subject: { id: "c-harborline", name: "Harborline", kind: "company" } }),
+    versions: [],
+    sections: [
+      { label: "Purpose and objective", body: "Get security sign-off so the platform deal (72,000) can move to contract this month." },
+      { label: "Who is attending", body: "- **Dana Whitlock**, Head of IT. Owns the security review; worried about where data lives.\n- **Jonas Ferre**, RevOps lead. Your champion; wants the HubSpot sync live before Q1." },
+      { label: "Where the deal stands", body: "Proposal sent 28 Oct. Waiting on security since 4 Nov." },
+      { label: "Open from earlier", body: "- You promised the data processing agreement (4 Nov call).\n- Jonas asked for a rollout plan for two teams." },
+      { label: "Questions to ask", body: "1. What does your security review need from us, in order?\n2. Who signs after Dana?" },
+      { label: "Likely objections", body: "- **Data and privacy** (raised 4 Nov): \"Our customer data cannot leave the EU, full stop.\" Dana Whitlock. Answer that worked: EU hosting in Frankfurt, then the SOC 2 report.\n- **Pricing** (similar accounts, 7 this quarter). Answer that worked: start with one team for a quarter, then expand." },
+    ] },
+];
+
+// The run outputs as documents (GET-1379), so a workflow's page opens inside Artifacts in the preview.
+function previewDocs() {
+  const runs = previewAutomationRuns(new URLSearchParams()).runs.filter((r) => r.document_id);
+  return [...SKILL_DOCS.map((d) => d.row), ...runs.map((r) => ({
+    id: r.document_id, kind: /^(Brief|Follow-up|Handoff)/.test(r.document_title ?? "") ? "brief" : "report", series: r.routine_id === "au-win-loss" ? "win_loss" : null,
+    cadence: r.routine_id === "au-win-loss" ? "quarterly" : null, title: r.document_title, headline: r.routine_id === "au-win-loss" ? "You won 14 of 23 closed deals, up from 48% last period." : null,
+    subject_entity_id: null, subject: null, period_start: null, period_end: null, skill: null, version: 1, status: "live", word_count: 240,
+    created_at: r.finished_at, updated_at: r.finished_at, author_user_id: PREVIEW_AUTHOR.id, author: PREVIEW_AUTHOR,
+  }))];
+}
+function previewDoc(id) {
+  const own = SKILL_DOCS.find((x) => x.row.id === id || x.versions.some((v) => v.id === id));
+  if (own) return { document: { ...own.row, sections: own.sections, body_md: "", content_hash: null, generated_from: ["Granola", "Gmail"], author_user_id: null, written_by: "automation", supersedes_id: null },
+    subject: own.row.subject ?? null, sources: [], mentions: [], outgoing: [], backlinks: [], versions: own.versions, related: [], chunks: 0, can_manage: true };
+  const d = previewDocs().find((x) => x.id === id);
+  if (!d) return null;
+  const sections = d.series === "win_loss"
+    // The report job's page (GET-1382): the numbers as stat tiles, then the sections, quotes with their source.
+    ? [{ label: "The numbers", blocks: [{ type: "metrics", items: [
+         { label: "Win rate", value: 61, unit: "pct", note: "48% last period", tone: "good" },
+         { label: "Won", value: 14, note: "412,000 in amount" },
+         { label: "Lost", value: 9, note: "268,000 in amount" },
+         { label: "Won amount", value: 412000, unit: "usd", note: "268,000 lost" }] }] },
+       { label: "Summary", body: "You won 14 of 23 closed deals, up from 48% last period. Onboarding speed decided most wins; price decided most losses." },
+       { label: "Why you win", body: "**Faster onboarding** (14 deals, 412,000). Buyers named the two-week go-live again and again.\n\n> \"We were live in two weeks. The last vendor took a quarter.\"\n> *Call with Dana Whitlock, Harborline, 12 Mar*\n\n**CRM sync** (8 deals). It kept HubSpot right without anyone touching it.\n\n> \"It just kept HubSpot right.\"\n> *Email from Leo Marsh, Fernpoint, 3 Apr*" },
+       { label: "Why you lose", body: "**Price** (9 deals, 268,000), mostly where the budget was set before you came in. **Missing SSO** (5 deals).\n\n> \"The budget was set before you came in.\"\n> *Call with Priya Nand, Lumen Labs, 28 Feb*" },
+       { label: "Three things to change", body: "1. Lead with the onboarding plan in the first call.\n2. Bring SSO forward on the roadmap.\n3. Ask about budget timing in discovery." }]
+    : [{ label: "At a glance", body: "- Renewal is on track\n- Champion is engaged\n- One open question on pricing" }];
+  return { document: { ...d, sections, body_md: "", content_hash: null, generated_from: ["HubSpot"], author_user_id: null, written_by: "workflow", supersedes_id: null },
+    subject: null, sources: [], mentions: [], outgoing: [], backlinks: [], versions: [], related: [], chunks: 0, can_manage: true };
+}
 function previewAutomationRuns(q) {
   const days = Number(q.get("days"));
   const routines = (q.get("routines") ?? "").split(",").filter(Boolean);
   const statuses = (q.get("status") ?? "").split(",").filter(Boolean);
-  const inWindow = PREVIEW_RUN_ROWS.filter(([id, mins]) => (!(days > 0) || mins <= days * 1440) && (!routines.length || routines.includes(id)));
+  // Each run keeps its index in the whole list, so its id is the same however the list is narrowed.
+  const inWindow = PREVIEW_RUN_ROWS.map((r, i) => [...r.slice(0, 4), i]).filter(([id, mins]) => (!(days > 0) || mins <= days * 1440) && (!routines.length || routines.includes(id)));
   const name = (id) => PREVIEW_AUTOMATIONS.find((a) => a.id === id);
-  const runs = inWindow.filter(([, , st]) => !statuses.length || statuses.includes(st)).map(([id, mins, status, title], i) => ({
+  const runs = inWindow.filter(([, , st]) => !statuses.length || statuses.includes(st)).map(([id, mins, status, title, i]) => ({
     id: `run-${id}-${i}`, routine_id: id, when: name(id)?.when ?? null, automation: name(id)?.name ?? "Deleted workflow", artifact: null,
     status, started_at: agoIso(mins), error: status === "error" ? "The model timed out before it finished." : null,
     document_id: title ? `doc-${id}-${i}` : null, document_title: title, version: name(id)?.version ?? 1,
+    finished_at: new Date(Date.parse(agoIso(mins)) + (id === "au-win-loss" ? 194_000 : 38_000)).toISOString(),
   }));
   return {
     stats: { days: days > 0 ? days : null, runs: inWindow.length, failed: inWindow.filter((r) => r[2] === "error").length, reports: inWindow.filter((r) => r[3]).length },

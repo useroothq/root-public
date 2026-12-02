@@ -1,9 +1,11 @@
+import { winRateDecided } from "@metric-rates";
 import { useEffect, useRef, useState } from "react";
 import { Plus, X, Check, Pencil, Sparkles } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { useAuth } from "@/contexts/AuthContext";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { appLocale } from "@/i18n/languages";
 
 const apiUrl = import.meta.env.VITE_API_URL ?? "";
 const ACCENT = "#FF5C00";
@@ -104,7 +106,8 @@ export default function IcpModel() {
 
   const won = sub?.predictions.won ?? 0, lost = sub?.predictions.lost ?? 0;
   const scored = sub?.predictions.total ?? accts.length;
-  const winRate = won + lost > 0 ? Math.round((won / (won + lost)) * 100) : null;
+  // The registry's decided-deals win rate (GET-1660): conversion of scored accounts that closed won or lost.
+  const winRate = winRateDecided({ won, lost }).value_pct;
 
   return (
     <div className="flex h-full">
@@ -132,9 +135,9 @@ export default function IcpModel() {
           <div className="mt-3 space-y-3.5">
             {/* metrics on top — scored · won · lost · win rate */}
             <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
-              <Kpi label="Scored" value={scored.toLocaleString()} sub="accounts scored" />
-              <Kpi label="Won" value={won.toLocaleString()} sub="closed-won" valueColor="#059669" />
-              <Kpi label="Lost" value={lost.toLocaleString()} sub="closed-lost" valueColor="#dc2626" />
+              <Kpi label="Scored" value={scored.toLocaleString(appLocale())} sub="accounts scored" />
+              <Kpi label="Won" value={won.toLocaleString(appLocale())} sub="closed-won" valueColor="#059669" />
+              <Kpi label="Lost" value={lost.toLocaleString(appLocale())} sub="closed-lost" valueColor="#dc2626" />
               <Kpi label="Win rate" value={winRate != null ? `${winRate}%` : "—"} sub={won + lost > 0 ? `of ${won + lost} closed` : "no deals yet"} valueColor={ACCENT} />
             </div>
 
@@ -585,7 +588,7 @@ function ScoreQualityPanel({ data }: { data: ScoreQuality | null }) {
   const graded = q.graded.won + q.graded.lost;
   const leftOut = q.left_out.already_decided;
   return (
-    <Panel title="How good is this score" note={`${graded.toLocaleString()} graded${leftOut ? ` · ${leftOut.toLocaleString()} left out` : ""}`}>
+    <Panel title="How good is this score" note={`${graded.toLocaleString(appLocale())} graded${leftOut ? ` · ${leftOut.toLocaleString(appLocale())} left out` : ""}`}>
       <div className="grid gap-6 lg:grid-cols-2">
         <div className="space-y-4">
           <div>
@@ -599,7 +602,7 @@ function ScoreQualityPanel({ data }: { data: ScoreQuality | null }) {
                 color={t.tier === "tier_1" || t.tier === "tier_2" ? ACCENT : "#94a3b8"} />
             ))}
           </div>
-          {leftOut > 0 && <div className="text-[11.5px] tabular-nums text-muted-foreground/60">{leftOut.toLocaleString()} left out: already customers or already lost when scored</div>}
+          {leftOut > 0 && <div className="text-[11.5px] tabular-nums text-muted-foreground/60">{leftOut.toLocaleString(appLocale())} left out: already customers or already lost when scored</div>}
         </div>
         <div>
           <div className="mb-2.5 text-[11px] font-semibold text-muted-foreground/55">What carries the score</div>
@@ -766,7 +769,7 @@ function ClosedDealsForm({ token, workspaceId, onDone }: { token: string; worksp
 
   return (
     <div>
-      <p className="mb-2.5 text-[11.5px] leading-snug text-muted-foreground/70">Paste the domains of deals you won and lost. Nous enriches each, finds what separates winners from losers, and re-weights the model.</p>
+      <p className="mb-2.5 text-[11.5px] leading-snug text-muted-foreground/70">Paste the domains of deals you won and lost. Root enriches each, finds what separates winners from losers, and re-weights the model.</p>
       <div className="space-y-2">
         <DomainInput label="Won" color="#059669" value={won} onChange={setWon} placeholder="acme.example, globex.example" />
         <DomainInput label="Lost" color="#dc2626" value={lost} onChange={setLost} placeholder="tinyco.example, misfit.example" />

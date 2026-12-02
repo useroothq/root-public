@@ -4,7 +4,7 @@
 // always resolved — so the agent briefed the wrong person and reported his empty pipeline as
 // a fact about the deal that was actually asked about. A confident wrong answer.
 //
-// Run: pnpm --filter @nous/core build && node --test packages/core/test/entities.resolveFocus.test.mjs
+// Run: pnpm --filter @useroothq/core build && node --test packages/core/test/entities.resolveFocus.test.mjs
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

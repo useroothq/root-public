@@ -1,7 +1,7 @@
 // Which account a PostHog user belongs to (GET-751): their company group first, then their work
 // email, then the company PostHog has on them. A free-mail user with none has no account here.
 //
-// Run: pnpm --filter @nous/core build && node --test packages/core/test/posthogAccounts.test.mjs
+// Run: pnpm --filter @useroothq/core build && node --test packages/core/test/posthogAccounts.test.mjs
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

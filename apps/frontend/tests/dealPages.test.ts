@@ -1,5 +1,5 @@
-// Deal pages are a Workspace-plan, Cloud-only surface (GET-1008). On the API plan, and in the
-// open-source build (no src/cloud/), an account still lists its deals, but a deal never opens.
+// Deal pages are a Cloud-only surface (GET-1008), on every plan since 2026-11-05. In the open-source
+// build (no src/cloud/), an account still lists its deals, but a deal never opens.
 //
 // Run: node --test apps/frontend/tests/dealPages.test.ts
 
@@ -12,8 +12,8 @@ import { dealPagesOn, dealRowHref, dealOrAccountPath } from "../src/lib/dealPage
 
 const src = join(dirname(fileURLToPath(import.meta.url)), "../src");
 
-test("the API plan has no deal pages, even on Cloud", () => {
-  assert.equal(dealPagesOn({ cloudDealPages: true, plan: "api" }), false);
+test("every plan on Cloud has deal pages, the API plan too (infra, 2026-11-05)", () => {
+  assert.equal(dealPagesOn({ cloudDealPages: true, plan: "api" }), true);
 });
 
 test("the open-source build has no deal pages, on any plan", () => {
@@ -28,12 +28,14 @@ test("a workspace plan on Cloud keeps its deal pages", () => {
 
 test("the account rail's deal row is plain without deal pages, a link with them", () => {
   assert.equal(dealRowHref(false, "acme-co", "d1"), null);
-  assert.equal(dealRowHref(true, "acme-co", "d1"), "/accounts/acme-co/deals/d1");
+  assert.equal(dealRowHref(true, "acme-co", "d1"), "/deals/d1");
 });
 
 test("a deal elsewhere (palette, home, pipeline) falls back to its account without deal pages", () => {
-  assert.equal(dealOrAccountPath(false, "acme-co", "d1"), "/accounts/acme-co");
-  assert.equal(dealOrAccountPath(true, "acme-co", "d1"), "/accounts/acme-co/deals/d1");
+  assert.equal(dealOrAccountPath(false, "acme-co", "d1"), "/companies/acme-co");
+  assert.equal(dealOrAccountPath(true, "acme-co", "d1"), "/deals/d1");
+  // An implied deal is addressed by its account.
+  assert.equal(dealOrAccountPath(true, "acme-co", "account"), "/deals/acme-co");
 });
 
 test("the deal page's code is not in the public tree", () => {

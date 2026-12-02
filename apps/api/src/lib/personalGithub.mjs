@@ -17,11 +17,10 @@ function headers(token) {
     Authorization: `Bearer ${token}`,
     Accept: 'application/vnd.github+json',
     'X-GitHub-Api-Version': '2022-11-28',
-    'User-Agent': 'nous-personal-sync',
+    'User-Agent': 'root-personal-sync',
   };
 }
 
-const b64encode = (s) => Buffer.from(s, 'utf8').toString('base64');
 const b64decode = (s) => Buffer.from(s, 'base64').toString('utf8');
 
 // Does this source use a folder map (each vault folder sourced from an arbitrary
@@ -75,36 +74,6 @@ function classifyWithMap(fullPath, folderMap) {
   return { folder: best.folder, subfolder: segs[0], name: segs.slice(1).join('/') };
 }
 
-// Discover the repo's folders for the connect mapping step: which folders actually
-// hold markdown (with a count), and a suggested vault→repo mapping (any md-holding
-// folder whose basename matches a foundation folder, shallowest first). No writes.
-export async function discoverFolders(cfg) {
-  const tree = await fetchTree(cfg.token, cfg.repo, cfg.branch);
-  // Count markdown AT OR BELOW every directory, so a PARENT folder is selectable too —
-  // e.g. a `projects/` that only holds subfolders of .md should be mappable (mapping it
-  // pulls the whole tree, subfolders preserved), not just the leaf dir that literally
-  // contains the files.
-  const dirCounts = new Map();
-  for (const node of tree) {
-    if (node.type !== 'blob' || !node.path.endsWith('.md')) continue;
-    const parts = node.path.split('/').slice(0, -1);
-    let acc = '';
-    for (const p of parts) {
-      acc = acc ? `${acc}/${p}` : p;
-      dirCounts.set(acc, (dirCounts.get(acc) || 0) + 1);
-    }
-  }
-  const folders = [...dirCounts.entries()].map(([path, count]) => ({ path, count })).sort((a, b) => a.path.localeCompare(b.path));
-  const suggested = {};
-  for (const f of FOUNDATION_FOLDERS) {
-    const match = folders
-      .filter((d) => d.path.split('/').pop().toLowerCase() === f)
-      .sort((a, b) => a.path.split('/').length - b.path.split('/').length)[0];
-    if (match) suggested[f] = match.path;
-  }
-  return { folders, suggested };
-}
-
 export async function validateRepo(token, repo) {
   const r = await fetch(`${GH}/repos/${repo}`, { headers: headers(token) });
   if (r.status === 404) throw new Error('Repo not found, or the token cannot see it.');
@@ -119,13 +88,32 @@ export async function validateRepo(token, repo) {
 // No blob contents are fetched here (the tree carries the shas), so it's cheap.
 // Fetch the repo's recursive tree (blobs carry their shas, so a diff is cheap and
 // no blob contents are read here). Shared by the vault scan and the skill scan.
+/** Has the repo no branches at all (just created, nothing committed)? */
+async function repoIsEmpty(token, repo) {
+  const r = await fetch(`${GH}/repos/${repo}/branches?per_page=1`, { headers: headers(token) });
+  if (!r.ok) return false;
+  const list = await r.json().catch(() => null);
+  return Array.isArray(list) && list.length === 0;
+}
+
 export async function fetchTree(token, repo, branch) {
   const br = await fetch(`${GH}/repos/${repo}/branches/${encodeURIComponent(branch)}`, { headers: headers(token) });
+  if (br.status === 404 && await repoIsEmpty(token, repo)) {
+    // A brand-new empty repo has no branches yet (GET-1661): its tree is empty, and the first commit
+    // (a contents PUT on the branch) creates the branch. Any other missing branch is still an error.
+    const empty = []; empty.truncated = false; empty.empty = true;
+    return empty;
+  }
   if (!br.ok) throw new Error(`Couldn't read branch "${branch}" (${br.status}).`);
   const treeSha = (await br.json())?.commit?.commit?.tree?.sha;
   const tr = await fetch(`${GH}/repos/${repo}/git/trees/${treeSha}?recursive=1`, { headers: headers(token) });
   if (!tr.ok) throw new Error(`Couldn't read the repo tree (${tr.status}).`);
-  return (await tr.json())?.tree ?? [];
+  const body = await tr.json();
+  const tree = body?.tree ?? [];
+  // GitHub cuts a very large tree short and says so: callers that read "not in the tree" as "deleted"
+  // must not trust a cut tree (GET-1661).
+  tree.truncated = !!body?.truncated;
+  return tree;
 }
 
 // The prefix a member's synced subtree lives under (base_path), '' for whole-repo.
@@ -216,20 +204,6 @@ async function readPlan(supabase, workspaceId, userId, cfg) {
   const removed = [];
   for (const [key, row] of byKey) if (!seen.has(key) && row.git_sha) removed.push(row);
   return { added, changed, removed };
-}
-
-// Scan → the workload summary (counts per folder), nothing written.
-export async function scanVault(supabase, workspaceId, userId, cfg) {
-  const { added, changed, removed } = await readPlan(supabase, workspaceId, userId, cfg);
-  const byFolder = {};
-  const bump = (f, k) => { (byFolder[f] ??= { added: 0, changed: 0, removed: 0 })[k]++; };
-  added.forEach((w) => bump(w.folder, 'added'));
-  changed.forEach((w) => bump(w.folder, 'changed'));
-  removed.forEach((w) => bump(w.folder, 'removed'));
-  return {
-    added: added.length, changed: changed.length, removed: removed.length,
-    byFolder: Object.entries(byFolder).map(([folder, c]) => ({ folder, ...c })),
-  };
 }
 
 // Ingest → apply the plan: fetch blobs for the new/changed files, write them, and
@@ -324,34 +298,6 @@ export async function deleteWebhook(token, repo, id) {
   try {
     await fetch(`${GH}/repos/${repo}/hooks/${id}`, { method: 'DELETE', headers: headers(token) });
   } catch { /* best-effort — a stale hook just pings a source that no longer ingests */ }
-}
-
-// ── Conflict resolution. 'theirs' adopts the stashed remote version; 'mine' pushes
-// the local content over the remote (using the stashed remote sha as the base so
-// GitHub accepts the overwrite). Either way the conflict is cleared.
-export async function resolveConflict(supabase, workspaceId, userId, fileId, keep, cfg) {
-  const { data: row } = await supabase.from('personal_files')
-    .select('*').eq('id', fileId).eq('workspace_id', workspaceId).eq('user_id', userId).maybeSingle();
-  if (!row) return { error: 'not_found' };
-  if (row.status !== 'conflict') return { error: 'not_in_conflict' };
-
-  if (keep === 'theirs') {
-    const fields = { content: row.conflict_content ?? '', source: 'git', status: 'synced', git_sha: row.conflict_sha, conflict_content: null, conflict_sha: null, updated_at: new Date().toISOString() };
-    await supabase.from('personal_files').update(fields).eq('id', fileId);
-    await embedVaultRow(supabase, { id: fileId, folder: row.folder, subfolder: row.subfolder, name: row.name, content: fields.content });
-    return { resolved: 'theirs' };
-  }
-
-  // keep === 'mine' → push local content over the remote at the conflicting sha.
-  try {
-    const sha = await pushFile(cfg.token, cfg, { folder: row.folder, subfolder: row.subfolder, name: row.name, content: row.content, git_sha: row.conflict_sha });
-    await supabase.from('personal_files')
-      .update({ status: 'synced', git_sha: sha, conflict_content: null, conflict_sha: null, updated_at: new Date().toISOString() })
-      .eq('id', fileId);
-    return { resolved: 'mine' };
-  } catch (e) {
-    return { error: e.message === 'conflict' ? 'remote_moved_again' : 'push_failed' };
-  }
 }
 
 // ── Skills from the repo (Layer D part 2). A member can author agent skills the way
@@ -512,72 +458,4 @@ export async function ingestRepoSkills(supabase, workspaceId, userId, cfg) {
     }
   }
   return { pulled, removed, refs, files, skipped };
-}
-
-// Push one file to the repo (create or update), returning the new blob sha.
-export async function pushFile(token, cfg, file) {
-  const path = repoPath(cfg, file.folder, file.subfolder, file.name);
-  const body = {
-    message: `nous: update ${path}`,
-    content: b64encode(file.content ?? ''),
-    branch: cfg.branch,
-  };
-  if (file.git_sha) body.sha = file.git_sha;
-  const r = await fetch(`${GH}/repos/${cfg.repo}/contents/${path}`, {
-    method: 'PUT', headers: { ...headers(token), 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-  });
-  if (r.status === 409) throw new Error('conflict'); // remote moved under us
-  if (!r.ok) throw new Error(`push failed (${r.status})`);
-  const d = await r.json();
-  return d?.content?.sha ?? null;
-}
-
-// ── Connect-time evidence backfill ──────────────────────────────────────────────
-// The live evidence push is WRITE-triggered (each new touch pushes itself). So without
-// this, connecting a repo AFTER evidence already exists would never send the history —
-// it would sit in Nous forever. This pushes ALL existing account/people evidence into a
-// newly connected repo in ONE commit (Git Trees API), so connect is order-independent:
-// connect the repo whenever, and the whole nous/accounts + nous/people history lands at
-// once (GitHub auto-creates the folders). Best-effort — the source is already saved, so a
-// failure just means "reconnect to re-run it".
-export async function backfillEvidenceToRepo(supabase, cfg, workspaceId, userId) {
-  const token = cfg.token;
-  const repo = cfg.repo || cfg.github_repo;
-  const branch = cfg.branch || cfg.github_branch || 'main';
-  const base_path = cfg.base_path ?? null;
-  if (!token || !repo) return { pushed: 0, reason: 'no_repo' };
-  const clean = (p) => String(p ?? '').replace(/^\/+|\/+$/g, '');
-  const NOUS_DIR = 'nous';
-
-  const { data: rows } = await supabase.from('personal_files')
-    .select('id, folder, subfolder, name, content')
-    .eq('workspace_id', workspaceId).eq('user_id', userId)
-    .in('folder', ['accounts', 'people']);
-  if (!rows?.length) return { pushed: 0, reason: 'nothing_to_backfill' };
-
-  const gh = async (method, path, body) => {
-    const r = await fetch(`${GH}${path}`, { method, headers: { ...headers(token), 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
-    if (!r.ok) throw new Error(`github ${method} ${path.split('?')[0]} ${r.status}`);
-    return r.json();
-  };
-
-  // Base commit + its tree, then one new tree that overlays every evidence file (base_tree
-  // preserves everything else in the repo), then a commit and a fast-forward of the branch.
-  const ref = await gh('GET', `/repos/${repo}/git/ref/heads/${encodeURIComponent(branch)}`);
-  const baseSha = ref.object.sha;
-  const baseCommit = await gh('GET', `/repos/${repo}/git/commits/${baseSha}`);
-  const tree = rows.map((r) => ({
-    path: [clean(base_path), NOUS_DIR, r.folder, clean(r.subfolder), r.name].filter(Boolean).join('/'),
-    mode: '100644', type: 'blob', content: r.content ?? '',
-  }));
-  const newTree = await gh('POST', `/repos/${repo}/git/trees`, { base_tree: baseCommit.tree.sha, tree });
-  const commit = await gh('POST', `/repos/${repo}/git/commits`, {
-    message: `nous: backfill account & people evidence (${rows.length} files)`, tree: newTree.sha, parents: [baseSha],
-  });
-  await gh('PATCH', `/repos/${repo}/git/refs/heads/${encodeURIComponent(branch)}`, { sha: commit.sha });
-  // Clear per-file git_sha so the next live single-file push re-resolves the sha cleanly
-  // (the tree commit changed every blob sha; the live pusher self-heals on 409/422).
-  await supabase.from('personal_files').update({ git_sha: null })
-    .eq('workspace_id', workspaceId).eq('user_id', userId).in('folder', ['accounts', 'people']);
-  return { pushed: rows.length, commit: commit.sha };
 }

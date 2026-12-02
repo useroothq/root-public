@@ -7,7 +7,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { routeFacts, splitAboutUs, markAboutUs, buildActivitySignalsPrompt, buildMeetingSignalsPrompt } from '../src/signals/index.mjs';
-import { aboutUsRow, normalizeAboutUsKind, withoutRepeatedPoints, saveAboutUsClaims, featureRequestedEvent, featureRequestsFor, TRIGGER_EVENTS } from '@nous/core';
+import { aboutUsRow, normalizeAboutUsKind, withoutRepeatedPoints, saveAboutUsClaims, featureRequestedEvent, featureRequestsFor, TRIGGER_EVENTS } from '@useroothq/core';
 
 const text = r => (typeof r === 'string' ? r : r.prompt);
 
@@ -76,28 +76,6 @@ test('a rewording of a point already filed from the same source, in the same kin
 test('a missing table or a failed write never throws: the account keeps its claims', async () => {
   const sb = { from: () => ({ select: () => ({ eq: () => ({ eq: () => ({ limit: async () => ({ data: null, error: { code: '42P01', message: 'relation "public.about_us_claims" does not exist' } }) }) }) }) }) };
   assert.equal(await saveAboutUsClaims(sb, 'ws', [{ content: 'x', quote: 'y' }], { sourceRef: 'source://granola/m1' }), 0);
-});
-
-test('history: an insight item becomes a claim about us with its kind and its board tag as `what`', async () => {
-  const { rowFromItem } = await import('../scripts/backfillAboutUsClaims.mjs');
-  const base = { id: 'i1', workspace_id: 'ws', statement: 'Wants Slack alerts', quote: null, created_at: '2026-10-01T00:00:00Z' };
-  assert.equal(rowFromItem({ ...base, category: 'product', subtype: null, sorted_at: '2026-10-02' }), null, 'the board sorted it out');
-  const r = rowFromItem({ ...base, category: 'product', subtype: 'feature', company_id: 'co-1' }, 'Slack');
-  assert.deepEqual([r.kind, r.home, r.what, r.origin, r.legacy_item_id, r.company_id], ['feature', 'our_product', 'Slack', 'insight_read', 'i1', 'co-1']);
-  assert.equal(rowFromItem({ ...base, category: 'product', kind: 'bug' }).kind, 'bug', 'unsorted: its own kind');
-  assert.deepEqual([rowFromItem({ ...base, category: 'market' }).kind, rowFromItem({ ...base, category: 'market' }).home], ['partners', 'market']);
-});
-
-test('history: words stay private unless the source is known to be shared', async () => {
-  const { rowFromItem } = await import('../scripts/backfillAboutUsClaims.mjs');
-  const base = { id: 'i1', workspace_id: 'ws', category: 'product', statement: 'Wants Slack alerts', quote: 'q', created_at: '2026-10-01T00:00:00Z' };
-  const priv = (it) => rowFromItem({ ...base, ...it }).quote_private;
-  assert.equal(priv({ source_system: 'fellow', source_ref: 'source://fellow/m1' }), false, 'a meeting');
-  assert.equal(priv({ source_system: 'gmail', source_ref: 'source://gmail/t1' }), true, 'a mailbox');
-  assert.equal(priv({ source_system: null, source_ref: null }), true, 'unknown source');
-  assert.equal(priv({ source_system: 'slack', source_ref: 'source://slack/T1/C123/hour-1/f1' }), false, 'a channel');
-  assert.equal(priv({ source_system: 'slack', source_ref: 'source://slack/T1/D123/hour-1/f1' }), true, 'a DM');
-  assert.equal(priv({ source_system: 'slack', source_ref: 'source://slack/T1/G123/hour-1/f1' }), true, 'a group DM');
 });
 
 test('a LinkedIn DM thread is private and has an identity, and our own "You:" lines are not theirs', async () => {

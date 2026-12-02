@@ -1,5 +1,5 @@
 {
-  "name": "@nous/core",
+  "name": "@useroothq/core",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -16,6 +16,7 @@
   "dependencies": {
     "@anthropic-ai/sdk": "^0.71.0",
     "@supabase/supabase-js": "^2.44.0",
+    "libpg-query": "17.8.2",
     "pdfkit": "^0.17.2"
   },
   "devDependencies": {

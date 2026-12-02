@@ -1,10 +1,11 @@
 // One clear way to show a change to a record (standard 7, GET-617, interface refresh).
 //
-// Whether Nous proposes a change and waits for you (ChangeApproval) or already made one you can
+// Whether Root proposes a change and waits for you (ChangeApproval) or already made one you can
 // reverse (ActionCard), it reads the same: what changes and on which record, the old value
 // struck through, the new value, where it came from, and the one or two buttons that decide it.
 import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
+import { useT } from "@/i18n";
 
 export function ChangeRow({ icon, tone = "neutral", title, record, from, to, reason, error, actions, className }: {
   icon: ReactNode;
@@ -20,6 +21,7 @@ export function ChangeRow({ icon, tone = "neutral", title, record, from, to, rea
   actions?: ReactNode;
   className?: string;
 }) {
+  const t = useT();
   const hasValues = from !== undefined || to !== undefined;
   return (
     <div className={cn("flex items-center gap-3 rounded-xl border border-border bg-card px-3.5 py-3", className)}>
@@ -38,9 +40,9 @@ export function ChangeRow({ icon, tone = "neutral", title, record, from, to, rea
             {hasValues && (
               <>
                 {/* The previous value first: it's the one the reader may want back. */}
-                <s className="text-muted-foreground/70">{from ?? "nothing"}</s>
+                <s className="text-muted-foreground/70">{from ?? t("workflows.approval.nothing")}</s>
                 <span className="mx-1">→</span>
-                <span className="font-medium text-foreground">{to ?? "nothing"}</span>
+                <span className="font-medium text-foreground">{to ?? t("workflows.approval.nothing")}</span>
               </>
             )}
             {hasValues && reason && <span> · </span>}

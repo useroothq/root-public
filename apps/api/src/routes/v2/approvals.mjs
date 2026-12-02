@@ -7,7 +7,7 @@
 // POST /v2/approvals/:runId/approve        → runs that step and the rest of the automation
 // POST /v2/approvals/:runId/reject         → ends the run as rejected
 import { Router } from 'express';
-import { getSupabaseClient, listAutomationApprovals, decideAutomationRun } from '@nous/core';
+import { getSupabaseClient, listAutomationApprovals, decideAutomationRun } from '@useroothq/core';
 import { routineAccess, canSeeRoutineRuns, routineRunGuard } from '../../lib/routineAccess.mjs';
 import { decidedBy, refuseApproval } from '../../lib/approvalGuard.mjs';
 

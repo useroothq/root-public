@@ -7,7 +7,7 @@
 -- shape, so a procedure written for one runs in the other.
 --
 -- Two kinds of row, one table:
---   workspace_id IS NULL     — a Nous built-in. Authored as a file in the repo
+--   workspace_id IS NULL     — a Northstar built-in. Authored as a file in the repo
 --                              (apps/api/src/skills/<name>/SKILL.md), seeded on
 --                              boot, visible to every workspace. Git is the
 --                              source of truth; this table is just the runtime.
@@ -18,7 +18,7 @@
 
 CREATE TABLE workspace_skills (
   id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  -- NULL = a Nous built-in, shared by every workspace.
+  -- NULL = a Northstar built-in, shared by every workspace.
   workspace_id UUID REFERENCES workspaces(id) ON DELETE CASCADE,
 
   -- The handle the model calls, kebab-case: 'meeting-brief'.

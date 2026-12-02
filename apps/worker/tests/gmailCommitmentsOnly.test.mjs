@@ -11,26 +11,16 @@ const strip = (s) => s.replace(/\/\/[^\n]*/g, '').replace(/\/\*[\s\S]*?\*\//g, '
 
 test('a commitments-only read skips claims and insights, and runs the commitments pass', async () => {
   const src = strip(await readFile(new URL('../src/noema/gmailRead.mjs', import.meta.url), 'utf8'));
-  assert.match(src, /commitmentsOnly \? \{ facts: \[\], offered: 0, grounded: 0 \}/, 'claims are skipped');
-  assert.match(src, /!dryRun && !commitmentsOnly\)\s*\{\s*insights = await extractCallInsights/s, 'insights are skipped');
-  assert.match(src, /treatment === 'live' \|\| commitmentsOnly/, 'the commitments pass runs regardless of treatment');
+  // An unread thread (GET-1152) skips claims the same way; a plan can also switch insights off.
+  assert.match(src, /commitmentsOnly(?: \|\| unread)? \? \{ facts: \[\], offered: 0, grounded: 0 \}/, 'claims are skipped');
+  assert.match(src, /!dryRun && !commitmentsOnly[^{]*\)\s*\{\s*insights = await extractCallInsights/s, 'insights are skipped');
+  assert.match(src, /\(treatment === 'live'[^|]*\) \|\| commitmentsOnly\)/, 'the commitments pass runs regardless of treatment');
 });
 
 test('a commitments-only read does NOT rewrite the thread read marker', async () => {
   const src = strip(await readFile(new URL('../src/noema/gmailRead.mjs', import.meta.url), 'utf8'));
   assert.match(src, /if \(!dryRun && !commitmentsOnly(?: && markable)?\) \{\s*await markThreadRead/s,
     'overwriting the marker with 0 claims/0 insights would make a read thread look unread');
-});
-
-test('the task lookup reads by range, never by prefix LIKE', async () => {
-  const src = strip(await readFile(new URL('../scripts/backfillGmailThreads.mjs', import.meta.url), 'utf8'));
-  assert.doesNotMatch(src, /\.like\(\s*'property'/, 'a prefix LIKE on property is a seq scan');
-  assert.match(src, /\.gte\('property', 'action_item\.'\)[\s\S]{0,80}\.lt\('property', 'action_item\/'\)/);
-});
-
-test('commitments-only selects threads that ARE read, not the unread ones', async () => {
-  const src = strip(await readFile(new URL('../scripts/backfillGmailThreads.mjs', import.meta.url), 'utf8'));
-  assert.match(src, /COMMITMENTS_ONLY \? doneRefs\.has\(threadSourceRef\(u\)\) : !doneRefs\.has\(threadSourceRef\(u\)\)/);
 });
 
 test('a thread re-read retires what the previous read left behind (GET-426)', async () => {
@@ -48,9 +38,4 @@ test('the previous-task lookup is ranged, and a failure is logged not swallowed'
   const fn = src.slice(src.indexOf('async function threadTaskIds'));
   assert.match(fn.slice(0, 600), /\.gte\('property', lo\)[\s\S]{0,60}\.lt\('property', `\$\{lo\}a`\)/);
   assert.match(fn.slice(0, 600), /console\.warn/);
-});
-
-test('--force re-reads every read thread, not only the taskless ones', async () => {
-  const src = strip(await readFile(new URL('../scripts/backfillGmailThreads.mjs', import.meta.url), 'utf8'));
-  assert.match(src, /if \(!FORCE\) candidates = candidates\.filter\(u => !withTasks\.has/);
 });

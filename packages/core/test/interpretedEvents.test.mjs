@@ -1,7 +1,7 @@
 // Interpreted events (GET-950): the champion left, the deal stalled, the customer asked for more.
 // The rules, against fixtures from the invented world (Harborline, Fernpoint, the Lumen products).
 //
-// Run: pnpm --filter @nous/core build && node --test packages/core/test/interpretedEvents.test.mjs
+// Run: pnpm --filter @useroothq/core build && node --test packages/core/test/interpretedEvents.test.mjs
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

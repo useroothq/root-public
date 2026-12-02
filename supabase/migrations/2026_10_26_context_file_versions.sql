@@ -1,5 +1,5 @@
 -- Versions of every context file (GET-1038). Each change to a file's title or text keeps the text it
--- now has as a version, with who wrote it (a person, OpenNous, or an edit pulled from the company
+-- now has as a version, with who wrote it (a person, Northstar, or an edit pulled from the company
 -- repo, GET-1037) and a one-line changelog. A file deleted later keeps its versions: no foreign key,
 -- the history outlives the file. With a repo connected, git_sha is the commit the version became.
 -- Service role only, like every context table. Idempotent.

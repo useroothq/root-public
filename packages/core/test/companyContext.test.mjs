@@ -2,7 +2,7 @@
 // interactions and its people as the committee. It used to return neither, because both were
 // read off the company entity, which holds no interactions and works nowhere.
 //
-// Run: pnpm --filter @nous/core build && node --test packages/core/test/companyContext.test.mjs
+// Run: pnpm --filter @useroothq/core build && node --test packages/core/test/companyContext.test.mjs
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -121,4 +121,18 @@ test('a company where only one person is engaged reads as single-threaded', asyn
   const ctx = await assembleContext(fakeSupabase(t), WS, ACME, 'account_review');
   assert.equal(ctx.committee.engaged, 1);
   assert.equal(ctx.committee.single_threaded, true);
+});
+
+// GET-1273: the summary and its date come back whatever the budget, outside the claim cap. A small
+// budget used to rank them out, and the agent saw an undated summary from before the newest call.
+test('the summary and when it was written come back on the smallest budget', async () => {
+  const t = tables();
+  for (let i = 0; i < 20; i++) t.claims.push(nameClaim(DANA, `custom_${i}`, `v${i}`));
+  t.claims.push({ ...nameClaim(DANA, 'memory_summary', 'Dana Reyes runs operations at Acme.'), confidence: 0, computed_at: daysAgo(40) });
+  t.claims.push({ ...nameClaim(DANA, 'summary_generated_at', daysAgo(40)), confidence: 0, computed_at: daysAgo(40) });
+  const ctx = await assembleContext(fakeSupabase(t), WS, DANA, 'account_review', 100);
+  const props = ctx.claims.map(c => c.property);
+  assert.ok(props.includes('memory_summary'));
+  assert.ok(props.includes('summary_generated_at'));
+  assert.ok(props.filter(p => !['memory_summary', 'summary_generated_at'].includes(p)).length <= 6, 'the rest is still capped');
 });

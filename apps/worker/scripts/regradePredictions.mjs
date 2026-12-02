@@ -18,7 +18,7 @@
 //
 //   node apps/worker/scripts/regradePredictions.mjs [--workspace=<uuid>] [--write]
 
-import { getSupabaseClient, regradeResolvedPredictions } from '@nous/core';
+import { getSupabaseClient, regradeResolvedPredictions } from '@useroothq/core';
 
 const WRITE = process.argv.includes('--write');
 const WS_ARG = process.argv.find(a => a.startsWith('--workspace='));

@@ -1,10 +1,14 @@
+import { requestBook, inBook, refuseTeamQueueToMember } from '../../lib/visibility.mjs';
 import { Router } from 'express';
 import {
-  getSupabaseClient, getOrCreateEntity, detectIdentifier,
+  getSupabaseClient, getOrCreateEntity, detectIdentifier, gtmBrain,
   proposeDecision, recordVerdict, confirmDecision, confirmByAction, listDecisions, summarizeDecisions,
+} from '@useroothq/core';
+import {
+  recordLeadVerdict, leadFeedbackStats, LEAD_FEEDBACK,
   learnedInstructions, renderInstructions, instructionsVersion,
   listConstraints, removeConstraint,
-} from '@nous/core';
+} from '@useroothq/core';
 
 // /v2/decisions — the recommendation-to-outcome write door for EVERY surface.
 //
@@ -45,6 +49,72 @@ decisionsV2Router.post('/', async (req, res) => {
       return res.status(400).json({ error: err.message });
     }
     console.error('[POST /v2/decisions]', err);
+    return res.status(500).json({ error: 'internal_error' });
+  }
+});
+
+// POST /v2/decisions/leads — a thumb on a lead a Play found (GET-1514).
+// Body: { verdicts: [{ focus?|entity_id?, verdict: 'accepted'|'rejected', score?, reason?,
+//         note?, signals?, name?, row? }], play_id?, run_id? }
+// `row` is the lead's fields as the person saw them; it is what the Brain learns from (GET-1519).
+// One call for a whole list, because a human judges ten leads in one sitting, not ten requests.
+decisionsV2Router.post('/leads', async (req, res) => {
+  try {
+    const supabase = getSupabaseClient();
+    const workspaceId = req.workspaceId;
+    const body = req.body ?? {};
+    const list = Array.isArray(body.verdicts) ? body.verdicts : [body];
+    if (!list.length) return res.status(400).json({ error: 'verdicts_required' });
+    if (list.length > 200) return res.status(400).json({ error: 'too_many_verdicts' });
+    const out = [];
+    for (const v of list) {
+      const entityId = await resolveEntity(supabase, workspaceId, v ?? {});
+      if (!entityId) { out.push({ focus: v?.focus ?? null, error: 'not_found' }); continue; }
+      try {
+        const row = await recordLeadVerdict(supabase, workspaceId, {
+          entityId, playId: body.play_id ?? v.play_id ?? null, runId: body.run_id ?? v.run_id ?? null,
+          verdict: v.verdict, score: v.score, reason: v.reason, note: v.note,
+          signals: v.signals, name: v.name ?? v.row?.name, surface: v.surface ?? 'agent', agent: v.agent, row: v.row,
+        });
+        out.push({ entity_id: entityId, verdict: row?.verdict ?? null });
+      } catch (e) {
+        out.push({ entity_id: entityId, error: e.message === 'entity_id_required' ? e.message : 'failed' });
+      }
+    }
+    const recorded = out.filter(r => !r.error).length;
+    // Learn now rather than at tonight's pass (GET-1519), so a person who just judged a list sees
+    // the suggestion while they still remember why. Not awaited: the thumbs are recorded whatever
+    // the model does, and learnFromLeads never throws. Below the floor it returns before any call.
+    if (recorded) gtmBrain.learnFromLeads(supabase, workspaceId).catch(() => {});
+    return res.json({ status: 'recorded', recorded, results: out });
+  } catch (err) {
+    console.error('[POST /v2/decisions/leads]', err);
+    return res.status(500).json({ error: 'internal_error' });
+  }
+});
+
+// GET /v2/decisions/leads?play_id=&days= — how a Play's leads were received.
+// `enough` says whether there is yet a pattern worth acting on; a caller must not teach the
+// Brain while it is false.
+decisionsV2Router.get('/leads', async (req, res) => {
+  try {
+    const supabase = getSupabaseClient();
+    const days = Math.min(Math.max(Number(req.query.days) || 90, 1), 365);
+    const since = new Date(Date.now() - days * 86_400_000).toISOString();
+    let q = supabase.from('ri_decisions')
+      .select('entity_id, category, verdict, verdict_note, icp_score_at_decision, proposal_ref, created_at')
+      .eq('workspace_id', req.workspaceId).eq('category', LEAD_FEEDBACK)
+      .gte('created_at', since).limit(2000);
+    const playId = String(req.query.play_id ?? '').trim();
+    if (playId) q = q.like('decision_id', `lead:${playId}:%`);
+    const runId = String(req.query.run_id ?? '').trim();
+    if (runId) q = q.eq('proposal_ref', runId);
+    const { data, error } = await q;
+    if (error) throw error;
+    const floor = Number(req.query.floor) || undefined;
+    return res.json({ ...leadFeedbackStats(data ?? [], floor ? { floor } : {}), days });
+  } catch (err) {
+    console.error('[GET /v2/decisions/leads]', err);
     return res.status(500).json({ error: 'internal_error' });
   }
 });
@@ -169,8 +239,10 @@ decisionsV2Router.delete('/constraints/:id', async (req, res) => {
 decisionsV2Router.get('/summary', async (req, res) => {
   try {
     const supabase = getSupabaseClient();
+    if (await refuseTeamQueueToMember(supabase, req.workspaceId, req, res)) return;
     const days = Math.min(Math.max(Number(req.query.days) || 90, 1), 365);
-    return res.json(await summarizeDecisions(supabase, req.workspaceId, { days }));
+    const book = await requestBook(supabase, req.workspaceId, req);
+    return res.json(await summarizeDecisions(supabase, req.workspaceId, { days, keep: (id) => inBook(book, id) }));
   } catch (err) {
     console.error('[GET /v2/decisions/summary]', err);
     return res.status(500).json({ error: 'internal_error' });
@@ -187,7 +259,9 @@ decisionsV2Router.get('/', async (req, res) => {
       verdict: req.query.verdict,
       limit: req.query.limit,
     });
-    return res.json({ decisions, count: decisions.length });
+    const book = await requestBook(supabase, req.workspaceId, req);
+    const visible = decisions.filter(d => inBook(book, d.entity_id));
+    return res.json({ decisions: visible, count: visible.length });
   } catch (err) {
     console.error('[GET /v2/decisions]', err);
     return res.status(500).json({ error: 'internal_error' });

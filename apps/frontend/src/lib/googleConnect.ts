@@ -35,7 +35,7 @@ export type GoogleConnectResult =
 
 const ERROR_TEXT: Record<string, string> = {
   access_denied: "Google sign-in was cancelled.",
-  scope_not_granted: "Google did not grant the read access OpenNous needs. Connect again and leave the permission ticked.",
+  scope_not_granted: "Google did not grant the read access Root needs. Connect again and leave the permission ticked.",
   invalid_state: "This sign-in expired. Start the connection again.",
 };
 

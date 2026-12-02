@@ -11,7 +11,7 @@
 // (worker copy) and verifyLead (worker copy). Swapping in the providers' native
 // bulk file APIs later is isolated to this file.
 
-import { getSupabaseClient, logWorkerRun } from '@nous/core';
+import { getSupabaseClient, logWorkerRun } from '@useroothq/core';
 import { enrichContact } from '../utils/enrichContact.mjs';
 import { getVerifier, verifyLead } from '../utils/verifyLead.mjs';
 

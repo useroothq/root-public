@@ -52,7 +52,7 @@ test('the position-shift rules are always there, with or without anything on fil
 
 test('resolveReplaces turns the model\'s number into the claim id, and ignores anything else', () => {
   const facts = [
-    { content: 'Dana Reyes wants to present Nous to the other stakeholders.', replaces: 1 },
+    { content: 'Dana Reyes wants to present Root to the other stakeholders.', replaces: 1 },
     { content: 'x', replaces: '2' },
     { content: 'y', replaces: 7 },
     { content: 'z', replaces: 'the goal one' },
@@ -82,7 +82,7 @@ test('a time-bound fact is compared with every live claim of its category, not o
 
 test('the merge prompt dates both sides and offers SUPERSEDE', () => {
   const p = buildMergePrompt([{
-    fact: 'Dana Reyes wants to present Nous to the other stakeholders.', category: 'buying_signal', saidAt: '2026-10-07T18:00:00Z',
+    fact: 'Dana Reyes wants to present Root to the other stakeholders.', category: 'buying_signal', saidAt: '2026-10-07T18:00:00Z',
     candidates: [{ id: 'c-goal', content: ON_FILE[0].content, said_at: ON_FILE[0].said_at, category: 'goal' }],
   }]);
   assert.match(p, /NEW FACT \(said 2026-10-07, buying_signal\)/);

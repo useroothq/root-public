@@ -15,7 +15,7 @@
  *   - neither                                     → composio (today's page: the setup card)
  *
  * The row shape matches what the retired native route wrote (6bb69320^ oauthGoogle.mjs) so
- * @nous/core refreshGoogleToken reads it unchanged: access_token / refresh_token encrypted,
+ * @useroothq/core refreshGoogleToken reads it unchanged: access_token / refresh_token encrypted,
  * expiry_date as unix ms, email and scope in plain text.
  */
 
@@ -59,7 +59,7 @@ export function googleProviderName(segment) {
 /**
  * The callback URL registered on the Google OAuth client. GOOGLE_OAUTH_REDIRECT_URI when it is
  * set to a real value; otherwise derived from the API's own address (API_URL, or API_DOMAIN —
- * the variable every self-host install sets). The nous.env.example placeholder counts as unset.
+ * the variable every self-host install sets). The root.env.example placeholder counts as unset.
  * The worker has the same rule (apps/worker/src/utils/googleNative.mjs), so both sides agree on
  * whether native Google is configured.
  */

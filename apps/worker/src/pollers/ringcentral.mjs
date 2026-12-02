@@ -23,7 +23,7 @@
 // apps/api/src/lib/connectIngest.mjs), so connecting imports no history.
 
 import { withoutLapsedTrials } from '../lib/trialGate.mjs';
-import { getSupabaseClient, ringCentralGet, callFromCallLog, isConversation } from '@nous/core';
+import { getSupabaseClient, ringCentralGet, callFromCallLog, isConversation } from '@useroothq/core';
 import { reprocessRingCentral, getRingCentralConnections, fetchInsights } from '../webhooks/handlers/ringcentral.mjs';
 
 const LOOKBACK_MS = 2 * 3600_000;

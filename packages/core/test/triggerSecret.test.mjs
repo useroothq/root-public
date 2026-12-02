@@ -2,7 +2,7 @@
 // readable by every workspace member, so list/get never select signing_secret. The secret comes
 // back only from create and from a rotate.
 //
-// Run: pnpm --filter @nous/core build && node --test packages/core/test/triggerSecret.test.mjs
+// Run: pnpm --filter @useroothq/core build && node --test packages/core/test/triggerSecret.test.mjs
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

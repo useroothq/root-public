@@ -1,8 +1,8 @@
-// What automations cost (GET-714): a run's credits are the wallet's conversion of its own model
-// rows, split by step; other workspaces' and other runs' rows never count.
+// What automations cost (GET-714): a run's usage at list price (GET-1446) is its own model rows at
+// 5x, split by step; other workspaces' and other runs' rows never count.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseRunRequestId, creditsForRuns } from '../src/lib/automationCredits.mjs';
+import { parseRunRequestId, creditsForRuns, dataCreditsForRuns } from '../src/lib/automationCredits.mjs';
 
 const R1 = '11111111-1111-4111-8111-111111111111';
 const R2 = '22222222-2222-4222-8222-222222222222';
@@ -12,7 +12,7 @@ test('a request id names the run and the step', () => {
   assert.equal(parseRunRequestId('studio-email-draft'), null);
 });
 
-test('a run costs the credits of its own rows, rounded up per step and in total', async () => {
+test('a run costs the usage of its own rows, per step and in total', async () => {
   const rows = [
     { request_id: `automation-run:${R1}:step:2`, cost_usd: 0.004, occurred_at: '2026-10-05T10:00:00Z' },
     { request_id: `automation-run:${R1}:step:2`, cost_usd: 0.03, occurred_at: '2026-10-05T10:00:01Z' },
@@ -20,7 +20,7 @@ test('a run costs the credits of its own rows, rounded up per step and in total'
   ];
   const q = { select: () => q, eq: () => q, like: () => q, gte: () => q, order: () => q, range: async () => ({ data: rows, error: null }) };
   const credits = await creditsForRuns({ from: () => q }, 'ws', [{ id: R1, started_at: '2026-10-05T09:00:00Z' }]);
-  assert.deepEqual(credits.get(R1), { credits: 7, steps: [{ step: 2, credits: 7 }] });   // $0.034 → 7 credits at the plan's $0.005
+  assert.deepEqual(credits.get(R1), { credits: 0.17, usage_usd: 0.17, steps: [{ step: 2, credits: 0.17, usage_usd: 0.17 }] });   // $0.034 → $0.17 at 5x
   assert.equal(credits.has(R2), false);
 });
 
@@ -36,9 +36,24 @@ test('a run counts its dataset and Slack shaping calls, on the step that made th
   const q = { select: () => q, eq: () => q, like: () => q, gte: () => q, order: () => q, range: async () => ({ data: rows, error: null }) };
   // Without the run's step log the shaping calls still count toward the run.
   const plain = await creditsForRuns({ from: () => q }, 'ws', [{ id: R1, started_at: '2026-10-05T09:00:00Z' }]);
-  assert.equal(plain.get(R1).credits, 7);   // $0.035
+  assert.equal(plain.get(R1).credits, 0.175);   // $0.035 at 5x
   // With it, the dataset call lands on the step whose id it names.
   const logged = await creditsForRuns({ from: () => q }, 'ws', [{ id: R1, started_at: '2026-10-05T09:00:00Z', step_log: [{ step: 1, id: 's1' }, { step: 3, id: 's3' }] }]);
-  assert.equal(logged.get(R1).credits, 7);
-  assert.deepEqual(logged.get(R1).steps.filter(s => s.step > 0), [{ step: 1, credits: 4 }, { step: 3, credits: 2 }]);
+  assert.equal(logged.get(R1).credits, 0.175);
+  assert.deepEqual(logged.get(R1).steps.filter(s => s.step > 0), [{ step: 1, credits: 0.1, usage_usd: 0.1 }, { step: 3, credits: 0.05, usage_usd: 0.05 }]);
+});
+
+// GET-1544: a run's data credits (searches, people, emails) are its own, by the run in the ref.
+test("a run's data credits are the rows whose ref names it", async () => {
+  const rows = [
+    { credits: 5, ref: `play:${R1}:find` },
+    { credits: 6, ref: `play:${R1}:email` },
+    { credits: 9, ref: `play:${R2}:find` },
+    { credits: 3, ref: 'manual-topup' },
+  ];
+  const q = { select: () => q, eq: () => q, like: () => q, gte: () => q, limit: async () => ({ data: rows, error: null }) };
+  const got = await dataCreditsForRuns({ from: () => q }, 'ws', [{ id: R1, started_at: '2026-10-05T09:00:00Z' }]);
+  assert.equal(got.get(R1), 11);
+  assert.equal(got.has(R2), false, 'another run is not this one');
+  assert.equal((await dataCreditsForRuns({ from: () => q }, 'ws', [])).size, 0);
 });

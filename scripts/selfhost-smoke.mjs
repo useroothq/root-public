@@ -3,7 +3,7 @@
 // the path a new operator walks in the README quickstart. CI runs it on every PR that touches
 // self-host (.github/workflows/selfhost-smoke.yml); run it by hand against a laptop install too.
 //
-//   node scripts/selfhost-smoke.mjs [env-file]        (default nous.env)
+//   node scripts/selfhost-smoke.mjs [env-file]        (default root.env)
 //
 // Expects a FRESH install (no owner yet) with the Fernpoint demo seed NOT loaded; it loads the
 // seed itself. Uses https://$APP_DOMAIN and https://$API_DOMAIN, so on a laptop (Caddy's local
@@ -13,11 +13,14 @@ import { readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 
-const envFile = process.argv[2] || 'nous.env';
+const envFile = process.argv[2] || 'root.env';
 const env = Object.fromEntries(readFileSync(envFile, 'utf8').replace(/\r\n?/g, '\n').split('\n')
   .filter((l) => /^[A-Z_][A-Z0-9_]*=/.test(l)).map((l) => l.split(/=(.*)/s).slice(0, 2)));
-const APP = `https://${env.APP_DOMAIN}`;
-const API = `https://${env.API_DOMAIN}`;
+// HTTPS_PORT: when Caddy is published on another host port (docs/self-host-bundled.md#ports).
+const PORT = env.HTTPS_PORT && env.HTTPS_PORT !== '443' ? `:${env.HTTPS_PORT}` : '';
+const APP = `https://${env.APP_DOMAIN}${PORT}`;
+const API = `https://${env.API_DOMAIN}${PORT}`;
+const MCP = `https://${env.MCP_DOMAIN}${PORT}`;
 const ANON = env.SUPABASE_ANON_KEY;
 const DEMO_WS = 'f8c10df0-e4aa-4e30-a1b0-90847b243e08';
 const DEMO_PERSON = 'juno.whitlock@harborline-freight.example';
@@ -53,7 +56,7 @@ check('auth config: closed, setup required', cfg?.signupsDisabled === true && cf
 const stranger = await signup(`stranger-${Date.now()}@example.com`, pw());
 const strangerMe = await call('GET', `${APP}/api/me`, { token: stranger.json?.access_token });
 check('sign-up without the setup token is refused', strangerMe.json?.error === 'signups_disabled', strangerMe.text);
-const owner = await signup(`owner-${Date.now()}@example.com`, pw(), { name: 'Smoke Owner', company_name: 'Smoke Co', nous_setup_token: env.SELFHOST_SETUP_TOKEN });
+const owner = await signup(`owner-${Date.now()}@example.com`, pw(), { name: 'Smoke Owner', company_name: 'Smoke Co', root_setup_token: env.SELFHOST_SETUP_TOKEN });
 const ownerToken = owner.json?.access_token;
 const me = await call('GET', `${APP}/api/me`, { token: ownerToken });
 check('owner sign-up with the setup token', !!me.json?.user?.id && !!me.json?.workspace?.id, me.text);
@@ -73,12 +76,22 @@ const key = await call('POST', `${APP}/api/workspace/api-keys?workspaceId=${DEMO
 check('mint an API key', key.status === 201 && /^pk_/.test(key.json?.key || ''), key.text);
 const ctx = await call('POST', `${API}/v2/context`, { token: key.json?.key, body: { focus: DEMO_PERSON } });
 check('POST /v2/context resolves a demo contact', ctx.status === 200 && ctx.json?.timeline?.length > 0 && ctx.json?.stakeholders?.length > 0, ctx.text);
-const mcp = await fetch(`https://${env.MCP_DOMAIN}/mcp`, {
+const mcp = await fetch(`${MCP}/mcp`, {
   method: 'POST',
   headers: { authorization: `Bearer ${key.json?.key}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
   body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'smoke', version: '0' } } }),
 });
 check('MCP initialize', mcp.status === 200, await mcp.text().catch(() => ''));
+// The server is stateless (no session id), so tools/list goes straight after initialize.
+const tools = await fetch(`${MCP}/mcp`, {
+  method: 'POST',
+  headers: { authorization: `Bearer ${key.json?.key}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+  body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} }),
+});
+const toolsText = await tools.text().catch(() => '');
+const toolCount = (toolsText.match(/"inputSchema"/g) || []).length;
+check('MCP lists tools with the key', tools.status === 200 && toolCount > 0, toolsText);
+check('MCP /health', (await call('GET', `${MCP}/health`)).json?.status === 'ok');
 
 // 5. A teammate joins with a join link (Settings -> Members -> Create invite) through the CLI flow.
 const jt = await call('POST', `${APP}/api/teams/${teamId}/join-tokens`, { token: ownerToken, body: { role: 'member' } });

@@ -6,14 +6,14 @@
 // the Claude Code plugin, any other agent over plain HTTP, and our own app all produce the
 // SAME row shape. See supabase/migrations/2026_09_08_decision_loop.sql for the why.
 //
-// It lives in @nous/core (like audit.mjs) because BOTH sides need it and neither app can
+// It lives in @useroothq/core (like audit.mjs) because BOTH sides need it and neither app can
 // import from the other: the API writes proposals and verdicts, the worker confirms them off
 // ingested sends. A second copy of the body-hash normalization is precisely how the
 // accept-vs-edit label would silently rot.
 //
 // Nothing here stores a message body. Bodies are hashed and (optionally) pointed at with a
 // git ref; the only content that survives is the derived edit metric. That keeps the
-// plugin's contract intact — raw stays in the operator's git, never in Nous.
+// plugin's contract intact — raw stays in the operator's git, never in Root.
 
 import { createHash } from 'node:crypto';
 import { addConstraint } from './constraints.mjs';
@@ -500,15 +500,17 @@ const finish = (m) => ({
   edit_measurable: m.verified > 0,
 });
 
-export async function summarizeDecisions(supabase, workspaceId, { days = 90, limit = 2000 } = {}) {
+export async function summarizeDecisions(supabase, workspaceId, { days = 90, limit = 2000, keep = null } = {}) {
   const since = new Date(Date.now() - days * 86_400_000).toISOString();
-  const { data: rows, error } = await supabase.from('ri_decisions')
-    .select('decision_id, surface, agent, category, action_type, verdict, status, edit_ratio, edit_verified, icp_score_at_decision, evidence_ids, rationale, created_at')
+  const { data: found, error } = await supabase.from('ri_decisions')
+    .select('decision_id, entity_id, surface, agent, category, action_type, verdict, status, edit_ratio, edit_verified, icp_score_at_decision, evidence_ids, rationale, created_at')
     .eq('workspace_id', workspaceId)
     .gte('created_at', since)
     .order('created_at', { ascending: false })
     .limit(limit);
   if (error) throw error;
+  // `keep(entityId)`: only decisions on records the reader may see (GET-1143).
+  const rows = keep ? (found ?? []).filter(d => keep(d.entity_id)) : found;
   const decisions = rows ?? [];
 
   const overall = bucket(new Map(), 'all');
@@ -605,7 +607,7 @@ export async function mirrorDraftAsDecision(supabase, workspaceId, action, opts 
     entity_id: action.entity_id ?? null,
     rec_id: action.rec_id ?? null,
     surface: opts.surface ?? 'app',
-    agent: opts.agent ?? 'nous-studio',
+    agent: opts.agent ?? 'root-studio',
     category: opts.category ?? 'outreach',
     action_type: opts.actionType,
     recipient: action.recipient_email || action.linkedin_url || null,

@@ -44,22 +44,22 @@ export default function SupabaseSignInForm({ redirectTo, redirectQuery }: SignIn
   return (
     <AuthCard
       heading="Welcome back"
-      sub="Sign in to your OpenNous workspace."
+      sub="Sign in to your workspace."
       // Closed instances still offer it on the way to a join/invite page (the token is
       // the gate there) and while the owner account has not been created.
       footer={signupAllowed(authConfig, redirectTo) ? (
-        <>New to OpenNous? <Link to={`/signup${redirectQuery}`} className={linkCls}>Create an account</Link></>
+        <>New here? <Link to={`/signup${redirectQuery}`} className={linkCls}>Create an account</Link></>
       ) : undefined}
     >
-      <form onSubmit={submit} className="mt-6 space-y-4">
+      <form onSubmit={submit} className="mt-5 space-y-3.5">
         <Field label="Work email" htmlFor="si-email">
           <Input id="si-email" type="email" placeholder="you@company.com" value={email} onChange={(e) => setEmail(e.target.value)}
             required autoFocus disabled={busy} className={inputCls} autoComplete="email" />
         </Field>
         <div className="space-y-1.5">
           <div className="flex items-center justify-between">
-            <label htmlFor="si-password" className="text-[13.5px] font-normal text-[#2B303A]">Password</label>
-            <button type="button" onClick={forgot} disabled={busy} className="text-[13.5px] font-light text-[#6E7480] hover:text-[#C2410C]">
+            <label htmlFor="si-password" className="text-[13px] font-medium text-[#1D1D1B]">Password</label>
+            <button type="button" onClick={forgot} disabled={busy} className="text-[13.5px] text-[#6E6D68] hover:text-[#1D1D1B]">
               Forgot password?
             </button>
           </div>

@@ -9,7 +9,7 @@
 // expandIdentifiers emits the URL a handle implies, so the two spellings resolve
 // to each other.
 //
-// Run: pnpm --filter @nous/core build && node --test packages/core/test/expandIdentifiers.test.mjs
+// Run: pnpm --filter @useroothq/core build && node --test packages/core/test/expandIdentifiers.test.mjs
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
