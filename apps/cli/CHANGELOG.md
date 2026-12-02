@@ -2,6 +2,19 @@
 
 The CLI was published as `root` up to 0.20.0.
 
+## 0.22.0
+
+### Self-host: Gmail and Calendar, and the open-source repo
+
+- `selfhost` offers a Google OAuth client step for Gmail and Calendar. It prints the redirect URI
+  for your install and links the guide. `--google-client-id` and `--google-client-secret` set it
+  without asking, and `selfhost keys google` adds it later and restarts (GET-1720).
+- `selfhost --source` clones the open-source repo, `useroothq/root-public`, instead of the private
+  one. `--repo` still picks another (GET-1718).
+- After the install, `selfhost` prints how to connect your agent: the `claude mcp add` line for
+  Claude Code. On localhost it says that claude.ai and ChatGPT need a domain install (GET-1716).
+- The prebuilt images are public, so `npx @useroothq/cli selfhost` works for anyone with Docker.
+
 ## 0.21.0
 
 ### New name: `root`
