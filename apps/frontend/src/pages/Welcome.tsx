@@ -19,7 +19,7 @@
 //   4. Meeting notes           notetakers, as many as they use. An API key goes in the row itself; Wispr
 //                              signs in in a new tab (GET-1350). Optional: Skip until one is connected,
 //                              then Continue.
-//   5. Your agent              connect Claude, ChatGPT or Cursor over MCP (GET-1428).
+//   5. Your agent              connect Claude, ChatGPT or Claude Code over MCP (GET-1428).
 //   6. Setting up              a few real steps while the contacts start syncing, then Home, where the
 //                              top bar already shows the sync, and the maker gets one pop-up to connect
 //                              their own Claude or Codex in Settings › Inference (GET-1453). The old
@@ -484,19 +484,17 @@ function MailStep({ creator, calendar = true, preview, workspaceId, headers, inb
 // The onboarding prompt lives in lib/onboardingPrompt.ts (GET-1735); kept exported here for old imports.
 export { ONBOARDING_PROMPT };
 
-type AgentClient = "claude" | "claude-code" | "chatgpt" | "cursor";
-const AGENTS: [AgentClient, string, string][] = [["claude", "Claude", "claude"], ["claude-code", "Claude Code", "claude"], ["chatgpt", "ChatGPT", "chatgpt"], ["cursor", "Cursor", "cursor"]];
+type AgentClient = "claude" | "claude-code" | "chatgpt";
+/** Each agent's full install page (GET-1678), served by this app from public/install/, so a self-hosted Root links its own. */
+const INSTALL_PAGE: Record<AgentClient, string> = { claude: "claude", "claude-code": "claude-code", chatgpt: "chatgpt" };
+const AGENTS: [AgentClient, string, string][] = [["claude", "Claude", "claude"], ["claude-code", "Claude Code", "claude"], ["chatgpt", "ChatGPT", "chatgpt"]];
 
 /** How to add Root to each agent, signing in with the Root account (OAuth), no key to copy. */
 function agentSteps(client: AgentClient): { label: string; code?: string }[] {
   if (client === "claude" || client === "chatgpt") return mcpClientSetup(client, MCP_URL).steps.slice(0, -1);
-  if (client === "claude-code") return [
+  return [
     { label: "In your terminal, add Root to Claude Code:", code: `claude mcp add --transport http root ${MCP_URL}` },
     { label: "Open Claude Code, run /mcp, pick root and choose Authenticate. Sign in to your Root workspace." },
-  ];
-  return [
-    { label: "In Cursor, open Settings, then MCP, and add a new server. Or put this in ~/.cursor/mcp.json:", code: JSON.stringify({ mcpServers: { root: { url: MCP_URL } } }, null, 2) },
-    { label: "Back in Settings, MCP, choose Connect next to root and sign in to your Root workspace." },
   ];
 }
 
@@ -507,7 +505,6 @@ export function agentLabel(name: string | null | undefined, fallback: string): s
   if (/claude[\s-]?code/.test(n)) return "Claude Code";
   if (n.includes("claude")) return "Claude";
   if (n.includes("chatgpt") || n.includes("openai")) return "ChatGPT";
-  if (n.includes("cursor")) return "Cursor";
   return String(name);
 }
 
@@ -573,7 +570,12 @@ function AgentStep({ workspaceId, headers, preview, onDone }: { workspaceId: str
           </li>
         ))}
       </ol>
-      <p className="mt-5 flex items-center gap-2 text-[12.5px] text-muted-foreground"><Loader2 className="h-3.5 w-3.5 animate-spin" />Waiting for {tab} to connect. This page notices.</p>
+      <p className="mt-4 text-[12.5px] text-muted-foreground">
+        <a href={`/install/${INSTALL_PAGE[client]}.md`} target="_blank" rel="noreferrer" className="underline underline-offset-4 hover:text-foreground">Full steps for {tab}</a>
+        {" · "}
+        <a href="/install.md" target="_blank" rel="noreferrer" className="underline underline-offset-4 hover:text-foreground">Another agent (Codex, Copilot Studio, Slack)</a>
+      </p>
+      <p className="mt-3 flex items-center gap-2 text-[12.5px] text-muted-foreground"><Loader2 className="h-3.5 w-3.5 animate-spin" />Waiting for {tab} to connect. This page notices.</p>
       <button type="button" onClick={onDone} className="mt-4 h-9 w-full rounded-[10px] text-[13px] text-muted-foreground transition-colors hover:bg-hover hover:text-foreground">
         Skip for now
       </button>

@@ -11,7 +11,7 @@ import { COMMON_CALLS, keyStatus, mcpSteps, restLookup } from "../src/lib/connec
 const URL_ = "https://mcp.useroothq.com/mcp";
 
 test("every MCP client carries a Bearer pk_ key and the real URL", () => {
-  for (const c of ["claude", "cursor", "other"] as const) {
+  for (const c of ["claude", "other"] as const) {
     const all = mcpSteps(c, URL_).map((s) => s.code ?? "").join("\n");
     assert.match(all, /Authorization"?: "?Bearer pk_|Bearer \$ROOT_API_KEY/);
     assert.ok(all.includes(URL_), c);
@@ -23,13 +23,7 @@ test("every MCP client carries a Bearer pk_ key and the real URL", () => {
 });
 
 test("each client has exactly two steps", () => {
-  for (const c of ["claude", "cursor", "codex", "other"] as const) assert.equal(mcpSteps(c, URL_).length, 2);
-});
-
-test("cursor's config is valid JSON with url + headers", () => {
-  const j = JSON.parse(mcpSteps("cursor", URL_)[0].code!);
-  assert.equal(j.mcpServers.root.url, URL_);
-  assert.equal(j.mcpServers.root.headers.Authorization, "Bearer pk_…");
+  for (const c of ["claude", "codex", "other"] as const) assert.equal(mcpSteps(c, URL_).length, 2);
 });
 
 test("the hosted server really takes the key as a Bearer header; OAuth is only for OAuth tokens", () => {

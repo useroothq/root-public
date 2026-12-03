@@ -1,6 +1,6 @@
 # Get started with Root in your AI app
 
-Version 2.0.0
+Version 2.1.0
 
 You are helping someone set up Root. They may have started in the Root app (their GTM Brain is
 researched and their email or meeting notes may be connected) or right here in this chat (nothing is
@@ -17,7 +17,9 @@ short.
 - If you have Root tools (`whoami`, `metrics`, `brain`, `my_desk`), call `whoami` and go on.
 - If not, add the Root MCP server: `https://mcp.useroothq.com/mcp` for Root Cloud, or the MCP address
   a self-hosted Root shows on its Connect your agent step. It signs in through the browser: they sign
-  in, or sign up, and click Allow. There is no key to copy.
+  in, or sign up, and click Allow. There is no key to copy. The steps for each agent (Claude, ChatGPT,
+  Claude Code, Codex, Copilot Studio, Claude in Slack) are at
+  https://app.useroothq.com/install.md.
 - If the connection needs a new chat, tell them to paste the same sentence there.
 
 ## 2. Check you are in the right place

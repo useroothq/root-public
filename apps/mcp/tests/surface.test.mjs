@@ -155,3 +155,33 @@ test('every tool the instructions, the description and the System skills name is
   }
   assert.deepEqual(missing, []);
 });
+
+// GET-1668: the header comment in server.js is the map people and coding agents read first. It listed
+// `enrich` for weeks after the tool was gone. Each group is one line, `name (what it is for)`, separated
+// by " · "; this reads it back and holds it to what is actually registered.
+test('the header catalog in server.js names exactly the registered tools', async () => {
+  process.env.ROOT_API_KEY ??= 'k';
+  const { existsSync } = await import('node:fs');
+  const src = await readFile(join(here, '..', 'src', 'server.js'), 'utf8');
+  const header = src.slice(0, src.indexOf('*/'));
+  const groups = {};
+  const cloud = new Set();
+  for (const m of header.matchAll(/^ \*   ([A-Z]+) {2,}(.+)$/gm)) {
+    groups[m[1]] = m[2].split(' · ').map((item) => {
+      const name = item.replace(/\([^)]*\)/g, '').trim();
+      assert.match(name, /^[a-z_]+$/, `"${item}" in the ${m[1]} line is not a tool name`);
+      if (m[1] === 'CLOUD' || /\(Cloud\)/.test(item)) cloud.add(name);
+      return name;
+    });
+  }
+  assert.ok(groups.ALL && groups.IDENTITY, 'the catalog keeps its one-line-per-group shape');
+  // The open-source edition has no src/cloud/, so the Cloud tools are named but not registered there.
+  const hasCloud = existsSync(join(here, '..', 'src', 'cloud', 'index.js'));
+  const keep = (names) => names.filter((n) => hasCloud || !cloud.has(n)).sort();
+  const listedInHeader = keep(Object.entries(groups).filter(([g]) => g !== 'ALL').flatMap(([, n]) => n));
+  const { createServer } = await import('../src/server.js');
+  const every = Object.keys(createServer({ toolset: 'all' })._registeredTools);
+  const listed = Object.keys(createServer({ tools: new Set(every) })._registeredTools);
+  assert.deepEqual(listedInHeader, [...listed].sort(), 'the default-list groups match tools/list');
+  assert.deepEqual(keep(groups.ALL), every.filter((t) => !listed.includes(t)).sort(), 'the ALL line matches what toolset=all adds');
+});

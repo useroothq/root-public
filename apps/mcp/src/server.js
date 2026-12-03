@@ -11,22 +11,23 @@
  * "updates" — it records observations; Root derives.
  *
  * The revenue-plugin surface: PLUGIN_TOOLS below, and nothing else. PLUGIN_TOOLS is the statement
- * of record; this catalog is a reader's map of it and goes stale if nobody keeps it honest
- * (checked 2026-12-02, GET-1712). Listed by default (CORE_TOOLS), so a user's agent carries about half
- * the tool text it used to:
- *   IDENTITY  whoami   (who the key acts as · scope · GTM role[s] · usage left)
- *   ORIENT    search (the front door; Pulse by topic with pulse: true) · my_desk (the skills)
- *   READ      find (lists, and deal outlook) · context (one record; intent full_record for all of it) ·
- *             conversations · sql (read-only SQL over the warehouse views, held to the caller's book)
- *   KNOW      brain (company GTM knowledge, the ICP with set_icp, the user's rules with rules)
+ * of record; this catalog is a reader's map of it, and tests/surface.test.mjs fails when the two
+ * differ (GET-1668). One line per group, each tool as `name (what it is for)`, separated by " · ".
+ * Listed by default (CORE_TOOLS, GET-1712):
+ *   IDENTITY  whoami (who the key acts as, scope, GTM role, usage left, next setup steps)
+ *   ORIENT    search (the front door; the Pulse by topic with pulse: true) · my_desk (the skills and GTM jobs)
+ *   READ      find (lists of people, accounts and deals; kind outlook for deal health) · context (one record; intent full_record for all of it) · conversations (call and email cards, then one source's words) · sql (read-only SQL over the warehouse views, held to the caller's book)
+ *   KNOW      brain (the GTM Brain; the ICP with action set_icp, the user's rules with action rules)
  *   SCORE     score
  *   WRITE     record
- *   CLOUD     metrics (numbers and definitions, computed in code) · audit_answers
- * Off the default list, served with ?toolset=all (hosted) or ROOT_TOOLSET=all (stdio), routes untouched:
- *   activity · inbox · tasks · assign · records · plays · webhooks · (Cloud) api_search · execute
+ *   CLOUD     metrics (numbers and definitions, computed in code) · audit_answers (the GTM audit's interview answers)
+ * Off the default list, listed and served with ?toolset=all (hosted) or ROOT_TOOLSET=all (stdio), routes untouched:
+ *   ALL       activity · inbox · tasks · assign · records · webhooks · plays · api_search (Cloud) · execute (Cloud)
  *   A call to one on the default list gets upgradePath.js's pointer to what does the job now.
- * Old names (toolHints OLD_TOOL_NAMES) still answer: get_account → context, deals → find, pulse → search,
- * set_icp and rules → brain, reports → metrics, workflows → plays.
+ * Old names (toolHints OLD_TOOL_NAMES) still answer: get_context and get_account → context, deals → find,
+ * pulse, insights and get_insights → search, set_icp and rules → brain, reports → metrics, query → activity,
+ * attention and priorities → inbox, data_model → records, workflows → plays. Removed tools (RETIRED_TOOLS in
+ * upgradePath.js) answer with what to use instead.
  * Off the surface for now, registration intact: dashboards (GET-1489, with Artifacts).
  */
 

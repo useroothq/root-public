@@ -1,9 +1,10 @@
 // What the Connect agent dialogs tell you to paste (GET-626, GET-627). Pure, so
 // tests/connectSnippets.test.ts pins every line against how the servers actually authenticate.
 //
-// How the MCP server authenticates (checked against apps/mcp/src/http.js + client.js, 2026-10-02):
-// the hosted server at /mcp takes the workspace API key as `Authorization: Bearer pk_…` on every
-// request. There is no OAuth on it. The stdio package (`npx -y @useroothq/mcp`) reads the same key
+// How the MCP server authenticates (apps/mcp/src/http.js + oauth.js): the hosted server at /mcp signs
+// people in with OAuth in the browser (GET-762), which is what the install pages in public/install/
+// and the Connect your agent step use. These snippets are the key path for clients that cannot do
+// that sign-in: the same server takes a workspace API key as `Authorization: Bearer pk_…`. The stdio package (`npx -y @useroothq/mcp`) reads the same key
 // from ROOT_API_KEY, or from ~/.root/config.json, which the plugin's /root:login writes after a
 // browser sign-in that mints a key. Either way it is a pk_ key, so every snippet carries one.
 //
@@ -12,7 +13,7 @@
 
 import { when } from "./format.ts";
 
-export type McpClient = "claude" | "cursor" | "codex" | "other";
+export type McpClient = "claude" | "codex" | "other";
 export type Step = { label: string; code?: string; mono?: string };
 
 export const KEY_PLACEHOLDER = "pk_…";
@@ -27,19 +28,6 @@ export function mcpSteps(client: McpClient, mcpUrl: string): Step[] {
           code: `export ROOT_API_KEY=${KEY_PLACEHOLDER}\nclaude mcp add --transport http ${SERVER_NAME} ${mcpUrl} --header "Authorization: Bearer $ROOT_API_KEY"`,
         },
         { label: "Run /mcp in Claude Code and check root shows connected", mono: "/mcp" },
-      ];
-    case "cursor":
-      return [
-        {
-          label: "Add this to ~/.cursor/mcp.json",
-          mono: "~/.cursor/mcp.json",
-          code: JSON.stringify(
-            { mcpServers: { [SERVER_NAME]: { url: mcpUrl, headers: { Authorization: `Bearer ${KEY_PLACEHOLDER}` } } } },
-            null,
-            2,
-          ),
-        },
-        { label: "Open Cursor settings, MCP, and check root is on" },
       ];
     case "codex":
       // Codex runs the stdio package, which takes the key from ROOT_API_KEY.
