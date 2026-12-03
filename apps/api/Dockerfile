@@ -24,4 +24,8 @@ COPY tsconfig.base.json ./
 RUN pnpm --filter @useroothq/core run build
 
 EXPOSE 3000
+# The release this image is (GET-1727): the self-host sidebar shows it, even on ROOT_VERSION=latest.
+# Empty on a local or source build, where the sidebar shows the commit instead.
+ARG APP_VERSION=""
+ENV APP_VERSION=$APP_VERSION
 CMD ["node", "apps/api/src/index.mjs"]

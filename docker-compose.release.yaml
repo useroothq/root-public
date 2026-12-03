@@ -22,9 +22,6 @@
 services:
   api:
     image: ghcr.io/useroothq/root-api:${ROOT_VERSION:?set ROOT_VERSION in root.env, e.g. 1.2.3}
-    environment:
-      # The release this install runs, for the sidebar's version line (GET-1727).
-      APP_VERSION: ${ROOT_VERSION}
 
   worker:
     image: ghcr.io/useroothq/root-worker:${ROOT_VERSION:?set ROOT_VERSION in root.env, e.g. 1.2.3}

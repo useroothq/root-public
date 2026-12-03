@@ -103,10 +103,11 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          # Only the frontend reads these. Self-host signs in with Supabase Auth on the same
+          # APP_VERSION goes into the api image (its sidebar version line). The rest only the frontend reads. Self-host signs in with Supabase Auth on the same
           # origin; the per-install values (Supabase URL and anon key, the MCP address) are placeholders
           # filled in at container start.
           build-args: |
+            APP_VERSION=${{ steps.meta.outputs.version }}
             VITE_AUTH_PROVIDER=supabase
             VITE_CLERK_PUBLISHABLE_KEY=
             VITE_SUPABASE_URL=__ROOT_RUNTIME_SUPABASE_URL__
