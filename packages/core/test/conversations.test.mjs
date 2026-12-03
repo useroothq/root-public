@@ -285,3 +285,24 @@ test('cardClass and matchesRelationship follow memoryVisibility (GET-1434)', () 
   assert.equal(hiddenFromViewer({ call_type: 'internal', owner_user_id: 'u-avery' }, { attendee_emails: ['theo@harborline.example'] }, THEO), false, 'an attendee keeps it');
   assert.equal(hiddenFromViewer({ call_type: 'internal', owner_user_id: 'u-avery' }, null, null), false, 'a system job reads everything');
 });
+
+test('a filed, unread email card (no class, no owner) is listed to who may read its messages, and to no one else (GET-1746)', async () => {
+  const filed = { workspace_id: 'ws', ref: 'source://gmail/T1', kind: 'email_thread', tool: 'gmail', title: 'Deck', occurred_at: '2026-11-08T10:00:00Z',
+    participants: [{ entity_id: 'e-rowan', name: 'Rowan', side: 'them' }], account_id: 'e-fernpoint', call_type: null, relationship: null,
+    summary: null, next_step: null, facets: [], topics: [], mentions: [], read_status: 'unread', owner_user_id: null };
+  DB.conversations.push(filed);
+  // The fake db ignores select aliases: give the messages the column readableSourceRefs selects as thread_id.
+  for (const m of DB.observations) m.thread_id = m.raw.thread_id;
+  try {
+    const listed = async (viewer) => (await listConversations(fakeDb(), 'ws', {}, { viewer, inBook: everyAccount })).conversations.find((c) => c.ref === filed.ref);
+    assert.equal((await listed(AVERY))?.title, 'Deck', 'a message in her mailbox');
+    assert.equal((await listed(THEO))?.read_status, 'unread', 'his own reply is on it');
+    const MEL = { userId: 'u-mel', emails: new Set() };
+    assert.equal(await listed(MEL), undefined, 'not on it: not even that it happened');
+    assert.deepEqual((await readConversationSource(fakeDb(), 'ws', filed.ref, { viewer: AVERY })).messages.map((m) => m.body), ['Here is the deck']);
+    assert.equal((await readConversationSource(fakeDb(), 'ws', filed.ref, { viewer: MEL })).not_found, true);
+  } finally {
+    DB.conversations.splice(DB.conversations.indexOf(filed), 1);
+    for (const m of DB.observations) delete m.thread_id;
+  }
+});

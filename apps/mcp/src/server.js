@@ -1409,6 +1409,8 @@ LOCKED: you were not on this ${d.kind === "email_thread" ? "thread" : "call"}, a
         lines.push(`${c.occurred_at ? relAge(c.occurred_at) : "?"} · ${c.title ?? c.kind}${who ? ` · with ${who}` : ""}${c.call_type ? ` · ${c.call_type}` : ""}${c.read_status !== "read" ? ` · ${c.read_status.toUpperCase()}` : ""}`);
         if (c.summary) lines.push(`  ${c.summary}`);
         else if (c.words_private) lines.push("  (summary private: you were not on it)");
+        // Filed by a sync and not read yet (GET-1746): no summary, but its words are there by ref.
+        else if (c.read_status === "unread") lines.push(`  (not read yet: open its words with conversations { ref: "${c.ref}" })`);
         if (c.tags?.length) lines.push(`  tags: ${c.tags.join(" ")}`);
         if (c.mentioned?.length) lines.push(`  mentioned: ${c.mentioned.join(", ")}`);
         lines.push(`  ref ${c.ref}`);

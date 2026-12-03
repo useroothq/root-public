@@ -121,6 +121,7 @@ export { passagesOf, fusePassages, writeConversationPassages, searchConversation
 export { listConversations, readConversationSource, trackedCompetitors, passagesAround, cardInBook, shapeCard, cardClass, matchesRelationship, hiddenFromViewer, conversationMeta, RELATIONSHIP_VALUES, CONVERSATIONS_MAX, SOURCE_PAGE } from './services/conversations.mjs';
 // The conversation card (GET-1270): one record per conversation, with our summary and tags.
 export { PROMOTE_AT, normalizeTag, facetsOf, topicsOf, mentionsOf, cardSummary, resolveTopic, cardFromRun, writeConversationCard, markConversationFailed } from './services/conversationCard.mjs';
+export { emailThreadRef, threadSubject, callTitle, emailThreadCard, filedCallCard, transcriptOf, fileConversationCards, filedSince, fileRecentConversationCards } from './services/filedCards.mjs';
 export { markMeetingUnread, READABLE_MEETING_SOURCES, filedMeetingId, filedMeetingRef, readRefsFrom, unreadFiledMeetings, loadFiledMeetingRows, loadReadMeetingRefs, stampMeetingRead, READ_DONE, readDoneId, cutShortMeetings, CUT_SHORT_SINCE } from './services/filedMeetings.mjs';
 export { machineSenderReason, isRoleInbox, MIN_THREAD_CHARS, normalizeSubject, threadKeyOf, sideOf, groupIntoThreads, selectEmailThreads, lastAt } from './services/emailThreadRules.mjs';
 export * from './utils/linkedin.js';

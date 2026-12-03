@@ -15,6 +15,7 @@ import express from 'express';
 import cron from 'node-cron';
 import { runAutomationDailyPoll, emitDealEventsPoll, emitStalledDealsPoll, emitIcpEventsPoll, emitPeopleAddedPoll, pruneWebhookDeliveries, reconcileAfterCallWebhooks, processAccountSignals, detectNextStepSignalsPoll, processHubspotFieldChanges, processPostHogEvents, registerStepHandler, resumeWaitingRuns, tickMonitors, workflowAiSource } from '@useroothq/core';
 
+import { fileRecentConversationCards } from '@useroothq/core';
 import { getSupabaseClient, sweepSupportAccess, registerCrmPushHandler, pushActivityToAllCrms, logWorkerRun, registerActivityHook, pipelineStageHook, crmAgentHook, registerCommitteeProvider, loadBuyingCommittee } from '@useroothq/core';
 import { registerEvidenceLayer } from './lib/evidence/index.mjs';
 import { registerEngineStepHandlers } from './lib/engineStepHandlers.mjs';
@@ -410,6 +411,19 @@ async function runReadRetry() {
 }
 cron.schedule('12,27,42,57 * * * *', runReadRetry);
 console.log('[WORKER] Reads cut short — every 15 min, offset');
+
+// ── A card for every filed conversation — hourly (GET-1746) ──────────────────
+// A sync files emails and calls and reads nothing; `conversations` and `search` read cards. So each
+// conversation filed in the last few hours gets an unread card (and a call's transcript is indexed
+// for search) until a read writes the full one.
+async function runFiledCards() {
+  try {
+    const n = await fileRecentConversationCards(getSupabaseClient(), { since: new Date(Date.now() - 3 * 3600_000).toISOString() });
+    if (n.emails || n.calls) console.log(`[FILED_CARDS] ${JSON.stringify(n)}`);
+  } catch (err) { console.error('[WORKER] Filed cards error:', err.message); }
+}
+cron.schedule('17 * * * *', runFiledCards);
+console.log('[WORKER] Filed conversation cards — hourly at :17');
 
 // ── Who we are — hourly (GET-1174) ───────────────────────────────────────────
 // Every workspace's Company page and every person's About you page, written from the website and the

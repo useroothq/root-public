@@ -187,8 +187,10 @@ export async function listConversations(supabase, workspaceId, filters = {}, { v
     });
     for (const r of rows) {
       const meta = metas.get(r.ref) ?? null;
-      // Another member's partner or private conversation: not even that it happened (GET-1434).
-      if (hiddenFromViewer(r, meta, viewer, settings)) continue;
+      // Another member's partner or private conversation: not even that it happened (GET-1434). An
+      // email thread is never hidden from who may read its messages, its mailbox owner first: a thread
+      // filed and not read yet has no class, and unknown is private (GET-1746).
+      if (!(r.kind === 'email_thread' && readable.has(r.ref)) && hiddenFromViewer(r, meta, viewer, settings)) continue;
       if (relationship && !matchesRelationship(r, relationship, meta)) continue;
       // A call from a tool we do not know as a call tool is closed, never shared.
       const words = readable.has(r.ref) && (r.kind !== 'call' || isMeetingRef(r.ref));
@@ -236,7 +238,9 @@ export async function readConversationSource(supabase, workspaceId, ref, { viewe
     .eq('workspace_id', workspaceId).eq('ref', ref).maybeSingle());
   if (card && cardInBook(card, inBook) === false) return { ref, not_found: true };
   // Another member's partner or private call is not found, whatever the account it sits on (GET-1434).
-  if (card && viewer?.userId && hiddenFromViewer(card, (await conversationMeta(supabase, workspaceId, [ref])).get(ref) ?? null, viewer, await memorySettings(supabase, workspaceId))) return { ref, not_found: true };
+  const hidden = Boolean(card && viewer?.userId && hiddenFromViewer(card, (await conversationMeta(supabase, workspaceId, [ref])).get(ref) ?? null, viewer, await memorySettings(supabase, workspaceId)));
+  // An email thread is judged message by message below, as before it had a card (GET-1746).
+  if (hidden && card.kind !== 'email_thread') return { ref, not_found: true };
 
   if (tool === 'gmail' || tool === 'outlook') {
     const threadId = ref.split('/').slice(3).join('/');
@@ -249,7 +253,7 @@ export async function readConversationSource(supabase, workspaceId, ref, { viewe
     if (!rows.length) return { ref, not_found: true };
     if (rows.some((r) => r.entity_id && !inBook(r.entity_id))) return { ref, not_found: true };
     const mine = rows.filter((r) => isPrivateMessageType(r.property) && canReadMessage(r, viewer));
-    if (!mine.length) return { ref, kind: 'email_thread', locked: true, messages_total: rows.length };
+    if (!mine.length) return hidden ? { ref, not_found: true } : { ref, kind: 'email_thread', locked: true, messages_total: rows.length };
     const messages = mine.map((r) => ({
       at: r.observed_at, from: r.raw?.from ?? r.raw?.participants?.from ?? null, to: r.raw?.to ?? r.raw?.participants?.to ?? null,
       subject: r.raw?.subject ?? null, body: String(r.raw?.text ?? r.raw?.body_text ?? '').slice(0, SOURCE_PAGE),

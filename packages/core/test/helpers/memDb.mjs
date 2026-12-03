@@ -3,7 +3,8 @@ export function memDb(seed = {}) {
   const tables = Object.fromEntries(Object.entries(seed).map(([k, v]) => [k, v.map(r => ({ ...r }))]));
   let n = 0;
   const rowsOf = (t) => (tables[t] ??= []);
-  const get = (row, key) => key.split('->>').reduce((v, k, i) => (v == null ? v : i === 0 ? v[k.split('->')[0]] : v[k]), row);
+  // A JSON path (`value->metadata->>source_ref`) walks every step.
+  const get = (row, key) => key.split(/->>?/).reduce((v, k) => (v == null ? v : v[k]), row);
   return {
     tables,
     from(table) {
@@ -25,7 +26,7 @@ export function memDb(seed = {}) {
           filters.push(r => alts.some(a => a.op2 === 'eq' && String(get(r, a.k)) === a.v));
           return q;
         },
-        gte: () => q, lt: () => q, lte: () => q, like: () => q, ilike: () => q, contains: () => q,
+        gt: () => q, gte: () => q, lt: () => q, lte: () => q, like: () => q, ilike: () => q, contains: () => q,
         order: (k, o = {}) => { order = { k, asc: o.ascending !== false }; return q; },
         limit: (x) => { limit = x; return q; },
         range: (a, b) => { limit = b - a + 1; return q; },
