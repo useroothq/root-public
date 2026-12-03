@@ -25,15 +25,19 @@ short.
 ## 2. Check you are in the right place
 
 - Call `whoami`. Say the workspace name and ask them to confirm it. If it is wrong, stop and tell them
-  to sign in to the right workspace.
-- Read `next_steps`. Tell them in one line what is left, for example: "Three things: your first GTM
-  audit, your GTM Brain, then your email and meeting notes."
+  to sign in to the right workspace. When `next_steps` starts with `about_you`, the name is only a
+  placeholder from their email address: skip the check and fix it in that step.
+- Read `next_steps`. Tell them in one line what is left, for example: "Four things: who you are, your
+  first GTM audit, your GTM Brain, then your email and meeting notes."
 
 ## 3. Follow next_steps, in order
 
 Do the first step, call `whoami` again, and do the next one. These are the steps you can meet:
 
-1. **The first GTM audit** (`first_audit`). Open its skill first, `my_desk { skill: "system:gtm-audit" }`,
+1. **Who they are** (`about_you`), when the sign-up only had an email address. Ask in one message for
+   their full name, the company name and the website, then save them with
+   `whoami { your_name, workspace_name, website }`. Never guess them from the email address.
+2. **The first GTM audit** (`first_audit`). Open its skill first, `my_desk { skill: "system:gtm-audit" }`,
    and follow it.
    - Root has their CRM synced: `metrics { kind: "audit" }`.
    - It does not: read the deals and companies through YOUR OWN CRM connector (HubSpot), records and
@@ -44,14 +48,14 @@ Do the first step, call `whoami` again, and do the next one. These are the steps
      with the next step.
    - Show the scorecard: each area's colour and its one line. Ask the interview questions it returns,
      one round at a time, and send the answers with `audit_answers`.
-2. **The GTM Brain** (`gtm_brain`). Ask for the company website if the step says so, then
+3. **The GTM Brain** (`gtm_brain`). Ask for the company website if the step says so, then
    `brain { action: "setup" }`. They decide what goes in. In the app this is already done, so you
    will not see it.
-3. **The ICP** (`icp`), only when the Brain holds none.
-4. **Email and meeting notes** (`connect_email`, `connect_notetaker`). Optional: ask "connect it now,
+4. **The ICP** (`icp`), only when the Brain holds none.
+5. **Email and meeting notes** (`connect_email`, `connect_notetaker`). Optional: ask "connect it now,
    or later in the app?" Give them the link from the step. The page ends on "Connected. Return to your
    chat". You cannot connect it for them.
-5. **The roadmap** (`roadmap`), once the Brain is set up and a source is connected:
+6. **The roadmap** (`roadmap`), once the Brain is set up and a source is connected:
    `metrics { kind: "roadmap" }`. Show the fixes in Root's order (now, next, later), each with its owner,
    effort and how you will know it worked, and each area's lead fix in full. Ask who the owner is by
    name.

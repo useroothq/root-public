@@ -28,7 +28,8 @@ import { markWorkspaceActivated } from '../../lib/onboardingState.mjs';
 import { hasLiveWebhook } from '../../lib/webhookStatus.mjs';
 import { resolveWhoami } from '../../lib/whoami.mjs';
 import { loadWhoamiSetup } from '../../lib/whoamiSetup.mjs';
-import { setupSteps } from '../../lib/setupSteps.mjs';
+import { setupSteps, identityToConfirm } from '../../lib/setupSteps.mjs';
+import { normalizeWebsite, setWorkspaceIdentity } from '../../lib/workspaceIdentity.mjs';
 import { appUrl } from '../../lib/oauth.mjs';
 import { toolsOnThisBuild } from '../../lib/cloud.mjs';
 import { requireFeature, resolveTeamAndPlan, resolveRequestTeam, hasFeature, isSelfHosted } from '../../lib/access.mjs';
@@ -786,7 +787,9 @@ workspaceStatusV2Router.get('/members', listWorkspaceMembers);
 // person, their scope (admin = whole workspace; member = own book + shared graph), their
 // GTM role(s) (job_roles — a person can hold several, e.g. AE + founder), and the key's
 // capability. The identity primitive the plugin's whoami tool reads. See PRIVACY_MODEL.md.
-workspaceStatusV2Router.get('/whoami', async (req, res) => {
+workspaceStatusV2Router.get('/whoami', (req, res) => answerWhoami(req, res));
+
+async function answerWhoami(req, res) {
   try {
     const supabase = getSupabaseClient();
     const answer = await resolveWhoami(supabase, {
@@ -811,12 +814,41 @@ workspaceStatusV2Router.get('/whoami', async (req, res) => {
     // What this caller's role can use, so MCP lists only that (GET-1111).
     // Only the tools this build serves: a self-hosted (open-source) install has no Cloud tools (GET-1716).
     const tools = toolsOnThisBuild(toolsFor(principalFromReq(req)));
-    const setup = { ...answer.setup, ...more };
+    // Names the sign-up made from the email address, for whoami to ask about first (GET-1739).
+    const setup = { ...answer.setup, ...more, identity: answer.you?.user_id ? identityToConfirm({ workspaceName: answer.workspace?.name, you: answer.you }) : null };
     // Where setup stands and the one thing to do next (GET-1666). None on a workspace that is set up.
     const next_steps = setupSteps(setup, { tools, appUrl: appUrl(), admin: (req.viewerScope || 'admin') === 'admin' });
     return res.json({ ...answer, setup, you: { ...answer.you, tools }, usage, next_step: next_steps[0] ?? null, next_steps });
   } catch (err) {
     console.error('[GET /v2/workspace/whoami]', err);
+    return res.status(500).json({ error: 'internal_error' });
+  }
+}
+
+// POST /v2/workspace/whoami { your_name?, workspace_name?, website? } (GET-1739): who they are, set from
+// the chat. A sign-up in Claude or ChatGPT never passes /welcome, so the agent asks and saves it here.
+// Your own name is yours to set; the workspace's name and website are the admin's. -> what GET returns.
+workspaceStatusV2Router.post('/whoami', async (req, res) => {
+  try {
+    if (req.keyCapability === 'read_only') return res.status(403).json({ error: 'read_only_key' });
+    const { your_name, workspace_name, website: rawSite } = req.body ?? {};
+    const supabase = getSupabaseClient();
+    if (your_name != null) {
+      const name = String(your_name).trim().slice(0, 120);
+      if (!name || name.includes('@')) return res.status(400).json({ error: 'invalid_name', detail: 'Send their full name, like Ana Lopez.' });
+      if (!req.memberUserId) return res.status(400).json({ error: 'no_person', detail: 'This key acts for no one person, so there is no name to set.' });
+      const { error } = await supabase.from('users').update({ name }).eq('id', req.memberUserId);
+      if (error) throw error;
+    }
+    if (workspace_name != null || rawSite != null) {
+      if ((req.viewerScope || 'admin') !== 'admin') return res.status(403).json({ error: 'admin_key_required', detail: 'Only a workspace admin can set the company name and website.' });
+      const website = rawSite != null ? normalizeWebsite(rawSite) : null;
+      if (rawSite != null && !website) return res.status(400).json({ error: 'invalid_website', detail: 'Send the company website, e.g. harborline.example.' });
+      await setWorkspaceIdentity(supabase, req.workspaceId, { name: workspace_name != null ? String(workspace_name) : null, website });
+    }
+    return answerWhoami(req, res);
+  } catch (err) {
+    console.error('[POST /v2/workspace/whoami]', err);
     return res.status(500).json({ error: 'internal_error' });
   }
 });

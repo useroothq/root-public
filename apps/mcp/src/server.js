@@ -503,7 +503,7 @@ export const CORE_TOOLS = new Set([
  */
 export const SERVER_INSTRUCTIONS = [
   "Root is the team's GTM Brain: the Brain holds the go-to-market (GTM Strategy, Context Graph, Motions, Plays) and applies it to every account; Intelligence maps every call, email, meeting, deal and market signal to it; the learning loops keep the Brain true as the evidence grows.",
-  "Start a session with whoami: who you act as (workspace, scope, GTM role) and, while setup is not finished, next_steps. Follow them in order, whether the person started in the app or in this chat: the first GTM audit (open the gtm-audit skill), the GTM Brain (brain { action: \"setup\" }), email and note-taker (optional), then the roadmap. Steps already done in the app are not listed. Then my_desk: the guidelines to follow, the skills, and the GTM jobs.",
+  "Start a session with whoami: who you act as (workspace, scope, GTM role) and, while setup is not finished, next_steps. Follow them in order, whether the person started in the app or in this chat: who they are (about_you: full name, company name, website, saved with whoami), the first GTM audit (open the gtm-audit skill), the GTM Brain (brain { action: \"setup\" }), email and note-taker (optional), then the roadmap. Steps already done in the app are not listed. Then my_desk: the guidelines to follow, the skills, and the GTM jobs.",
   "Call context before drafting outreach or preparing for a meeting. Call record after every interaction, or whenever you learn something: you observe, Root derives.",
   "GTM JOBS: before you advise on or build anything for a GTM job (objections, win/loss, pre-meeting briefs, pipeline review, forecast, quiet deals, call coaching, CRM cleanup, the ICP), open its skill: my_desk { topic: \"<what they asked, in their words>\" }. It holds how to think about the job, what you can set up, and how to build each.",
   "TWO MODES. Exploring (\"help me with objections\", \"what can we do about X\"): read their data first (search, conversations, find, metrics), then suggest two or three setups as your own advice, tied to what you found (\"You had 14 privacy objections this quarter. I can keep a live Objections dashboard, ...\"). Asked for one specific thing: build exactly that, with no menu.",
@@ -2850,11 +2850,16 @@ LOCKED: you were not on this ${d.kind === "email_thread" ? "thread" : "call"}, a
     "SDR, founder — a person can hold several), the key's capability (read/write vs read-only), and the " +
     "budget left (level, usage left in dollars, data credits left; unlimited when there is no cap; " +
     "a paused meter pauses only its own work, MCP keeps working). " +
-    "Call it to confirm the plugin is wired to the right workspace and identity, and to scope " +
-    "role-specific work to the right person — a member gets their own view, an admin the whole team's.",
-    {},
-    async () => {
-      const r = await get("/v2/workspace/whoami");
+    "Call it to confirm the workspace and identity and to scope role-specific work. " +
+    "your_name / workspace_name / website save them (step about_you).",
+    {
+      your_name: z.string().optional().describe("Their full name."),
+      workspace_name: z.string().optional().describe("The company name. Admin only."),
+      website: z.string().optional().describe("The company website. Admin only."),
+    },
+    async ({ your_name, workspace_name, website } = {}) => {
+      const set = Object.fromEntries(Object.entries({ your_name, workspace_name, website }).filter(([, v]) => typeof v === "string" && v.trim()));
+      const r = Object.keys(set).length ? await post("/v2/workspace/whoami", set) : await get("/v2/workspace/whoami");
       const w = r.workspace || {};
       const y = r.you || {};
       const who = y.name || (y.user_id ? "(unnamed member)" : "a shared workspace key (no person)");

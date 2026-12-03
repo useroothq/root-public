@@ -266,6 +266,21 @@ export function createOAuthRouters({ getClient = getSupabaseClient, requireSessi
     }
   });
 
+  // Onboarding in a chat (GET-1739): someone who connects an agent before any setup started in the app
+  // (no Brain research run in their workspace) is setting up there. Their first run is marked done, so
+  // the app opens on Home instead of sending them through /welcome to repeat it. Someone connecting from
+  // /welcome's last step already has a run, and /welcome finishes the first run itself. Never fails the
+  // connection.
+  async function markChatOnboarding(supabase, userId, workspaceId) {
+    if (!userId) return;
+    try {
+      const { data: runs } = await supabase.from('brain_setup_runs').select('id').eq('workspace_id', workspaceId).limit(1);
+      if (runs?.length) return;
+      await supabase.from('users').update({ account_setup_completed_at: new Date().toISOString() })
+        .eq('id', userId).is('account_setup_completed_at', null);
+    } catch (e) { console.warn('[oauth] first run not marked:', e?.message ?? e); }
+  }
+
   // POST /api/mcp-oauth/requests/:id/approve { workspace_id } — mint the grant + code.
   oauthConsentRouter.post('/requests/:id/approve', requireSession, async (req, res) => {
     try {
@@ -301,6 +316,7 @@ export function createOAuthRouters({ getClient = getSupabaseClient, requireSessi
         return res.status(409).json({ error: 'already_used' });
       }
 
+      await markChatOnboarding(supabase, req.internalUserId, workspaceId);
       audit(req, {
         action: 'oauth.client_authorized', target_type: 'api_key', target_id: keyRow.id,
         target_workspace_id: workspaceId, metadata: { name: keyRow.name, client_id: r.row.client_id },

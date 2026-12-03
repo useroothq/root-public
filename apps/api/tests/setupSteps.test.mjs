@@ -152,3 +152,22 @@ test('the first audit and the roadmap name the gtm-audit skill; a CRM still sync
   assert.deepEqual(ids(roadmap), ['roadmap']);
   assert.equal(roadmap[0].skill, 'system:gtm-audit');
 });
+
+test('a name taken from the email: the first step confirms who they are, in the chat (GET-1739)', async () => {
+  const { identityToConfirm } = await import('../src/lib/setupSteps.mjs');
+  // The sign-up named the workspace and the person after the email address.
+  assert.deepEqual(identityToConfirm({ workspaceName: 'ana.lopez', you: { name: 'ana.lopez', email: 'ana.lopez@harborline.example' } }), { your_name: true, workspace_name: true });
+  assert.deepEqual(identityToConfirm({ workspaceName: 'My Workspace', you: { name: null, email: 'a@harborline.example' } }), { your_name: true, workspace_name: true });
+  assert.deepEqual(identityToConfirm({ workspaceName: "Ana Lopez's Team", you: { name: 'Ana Lopez', email: 'a@harborline.example' } }), { your_name: false, workspace_name: true });
+  assert.equal(identityToConfirm({ workspaceName: 'Harborline', you: { name: 'Ana Lopez', email: 'ana@harborline.example' } }), null);
+
+  const steps = setupSteps({ brain: { setup: 'none' }, website: null, identity: { your_name: true, workspace_name: true } }, APP);
+  assert.equal(steps[0].id, 'about_you');
+  assert.deepEqual(steps[0].do, { tool: 'whoami', args: { your_name: '<ask the user>', workspace_name: '<ask the user: the company name>', website: '<ask the user>' } });
+  assert.equal(steps[1].id, 'gtm_brain');
+  // A member can only fix their own name; the workspace's is the admin's.
+  const member = setupSteps({ identity: { your_name: true, workspace_name: true } }, { ...APP, admin: false });
+  assert.deepEqual(member[0].do, { tool: 'whoami', args: { your_name: '<ask the user>' } });
+  // Nothing to confirm: no step.
+  assert.ok(!ids(setupSteps({ brain: { setup: 'none' }, identity: null }, APP)).includes('about_you'));
+});

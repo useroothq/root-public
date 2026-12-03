@@ -21,12 +21,46 @@
 /** The skill the first audit and the roadmap follow (apps/api/src/systemSkills/gtm-audit). */
 export const AUDIT_SKILL = 'system:gtm-audit';
 
+/**
+ * Names a sign-up made up (GET-1739): the workspace and the person named after the email address, or
+ * the defaults ("My Workspace", "<name>'s Team"). A chat sign-up has no /welcome to fix them, so whoami
+ * asks first. -> { your_name, workspace_name } (what to confirm), or null when both look real. Pure.
+ */
+export function identityToConfirm({ workspaceName = null, you = {} } = {}) {
+  const local = String(you?.email ?? '').split('@')[0].trim().toLowerCase();
+  const person = String(you?.name ?? '').trim();
+  const ws = String(workspaceName ?? '').trim();
+  const fromEmail = (v) => !!local && v.toLowerCase() === local;
+  const your_name = !person || person.includes('@') || fromEmail(person);
+  const workspace_name = !ws || fromEmail(ws) || /^my (workspace|team)$/i.test(ws) || /'s (team|workspace)$/i.test(ws) || ws.includes('@')
+    || (!!person && ws.toLowerCase() === person.toLowerCase());
+  return your_name || workspace_name ? { your_name, workspace_name } : null;
+}
+
 export function setupSteps(setup = {}, { tools = null, appUrl = 'https://app.useroothq.com', admin = true } = {}) {
   const s = setup ?? {};
   const can = (t) => !tools || tools.includes(t);
   const page = (path) => `${String(appUrl).replace(/\/+$/, '')}${path}`;
   const connect = (group) => connectDo(page, group);
   const steps = [];
+
+  // Who they are (GET-1739), first: a chat sign-up never passes /welcome, so the names are still the
+  // ones made from the email address. The agent asks and saves them with whoami. The workspace's name
+  // and website are the admin's to set; a member only fixes their own name.
+  const id = s.identity;
+  const asks = id ? {
+    ...(id.your_name ? { your_name: '<ask the user>' } : {}),
+    ...(id.workspace_name && admin ? { workspace_name: '<ask the user: the company name>' } : {}),
+    ...(id.workspace_name && admin && s.website === null ? { website: '<ask the user>' } : {}),
+  } : {};
+  if (Object.keys(asks).length && can('whoami')) {
+    steps.push({
+      id: 'about_you',
+      what: 'Confirm who they are: their full name, the company name and website',
+      why: 'The sign-up only had an email address, so the names are placeholders. Ask in one short message, then save them; the website is what the GTM Brain is researched from.',
+      do: { tool: 'whoami', args: asks },
+    });
+  }
 
   // The first audit: once the CRM has synced, read it. Only when we know no reading exists yet
   // (audit_readings is null where the count could not be read, e.g. a self-hosted build without it).

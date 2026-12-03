@@ -51,11 +51,16 @@ test("self-host has no /welcome to arm it: a new account (under 7 days old) coun
   assert.equal(welcomeView({ ...sh, accountCreatedAt: new Date(NOW - 30 * DAY).toISOString() }), null);
   assert.equal(welcomeView({ ...sh, accountCreatedAt: null }), null);
   assert.equal(welcomeView({ ...sh, accountCreatedAt: new Date(NOW - DAY).toISOString(), dismissed: true }), null);
-  // Hosted: a new account alone never arms it; only finishing /welcome does.
-  assert.equal(welcomeView({ ...base, armed: false, accountCreatedAt: new Date(NOW - DAY).toISOString(), billing: onTrial(7) }), null);
 });
 
 test("the flags are per person", () => {
   assert.notEqual(welcomeArmedKey("a"), welcomeArmedKey("b"));
   assert.notEqual(welcomeArmedKey("a"), welcomeSeenKey("a"));
+});
+
+test("someone who set up in a chat never passes /welcome: a new account counts as armed on Cloud too (GET-1739)", () => {
+  const chat = { ...base, armed: false, billing: onTrial(6) };
+  assert.deepEqual(welcomeView({ ...chat, accountCreatedAt: new Date(NOW - DAY).toISOString() })?.trial?.daysLeft, 6);
+  assert.equal(welcomeView({ ...chat, accountCreatedAt: new Date(NOW - 30 * DAY).toISOString() }), null);
+  assert.equal(welcomeView({ ...chat, accountCreatedAt: new Date(NOW - DAY).toISOString(), dismissed: true }), null);
 });

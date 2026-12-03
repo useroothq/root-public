@@ -154,3 +154,14 @@ test('an off-list tool points to what does the job now, and a folded name just w
   assert.match(out.text, /PERSON: Mira Holt/);
   assert.equal(out.calls[0].query.intent, 'account_review');
 });
+
+test('whoami saves who they are when given a name, the company name or the website (GET-1739)', async () => {
+  const { text, calls } = await callTool('whoami', { your_name: 'Ana Lopez', workspace_name: 'Harborline', website: 'harborline.example' }, {
+    'POST /v2/workspace/whoami': () => [200, { ...WHO, setup: { onboarded: true }, next_steps: [] }],
+  });
+  assert.deepEqual(calls.map((c) => `${c.method} ${c.path}`), ['POST /v2/workspace/whoami']);
+  assert.deepEqual(calls[0].body, { your_name: 'Ana Lopez', workspace_name: 'Harborline', website: 'harborline.example' });
+  assert.match(text, /Harborline/);
+  const plain = await callTool('whoami', {}, { 'GET /v2/workspace/whoami': () => [200, { ...WHO, setup: { onboarded: true }, next_steps: [] }] });
+  assert.deepEqual(plain.calls.map((c) => c.method), ['GET']);
+});

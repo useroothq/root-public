@@ -12,7 +12,7 @@
 // of credits, nothing is written and the next hour tries again.
 import {
   createMessage, aboutCompany, companyEvidence, buildCompanyPagePrompt, buildCompetitorPagePrompt, competitorEvidence, notCompetitor, asNotCompetitor, isNotCompetitor, nameKey, COMPETITOR_FOLDER, buildPersonPagePrompt, withoutDraft, pageText, pageTitle,
-  PROFILE_FOLDER, recordContextVersion, isFreeEmailDomain,
+  PROFILE_FOLDER, recordContextVersion,
 } from '@useroothq/core';
 import { mayReadWorkspace } from '../lib/creditGate.mjs';
 
@@ -54,16 +54,16 @@ async function callsSince(sb, ws, since) {
 
 // ── Company ────────────────────────────────────────────────────────────────────────────────────
 
-async function websiteOf(sb, ws, members) {
-  // The website set in General first, then a domain the workspace owns.
+/**
+ * The company's own domain: the website set in General, else a domain the workspace owns. Never a
+ * guess from a member's email (GET-1739: a sign-up from a university address got a Company page
+ * about the university before the agent had asked for the website). No domain, no Company page yet.
+ */
+export async function websiteOf(sb, ws) {
   const site = String(must(await sb.from('workspaces').select('website').eq('id', ws).limit(1))[0]?.website ?? '').trim()
     .replace(/^https?:\/\//i, '').replace(/^www\./i, '').split('/')[0].toLowerCase();
   if (site) return site;
-  const own = must(await sb.from('workspace_own_domains').select('domain').eq('workspace_id', ws).limit(1))[0]?.domain;
-  if (own) return own;
-  // Otherwise the work address the members share (never a mail provider's).
-  const domains = members.map((m) => String(m.email ?? '').split('@')[1]?.toLowerCase()).filter((d) => d && !isFreeEmailDomain(d));
-  return domains[0] ?? null;
+  return must(await sb.from('workspace_own_domains').select('domain').eq('workspace_id', ws).limit(1))[0]?.domain ?? null;
 }
 
 async function fetchSite(domain) {
@@ -94,7 +94,9 @@ async function companyPage(sb, ws, members) {
     if (last && Date.now() - Date.parse(last) < MIN_GAP) return null;
     if (!(await callsSince(sb, ws, have.updated_at))) return null;   // nothing new since the page last changed
   }
-  const domain = await websiteOf(sb, ws, members);
+  const domain = await websiteOf(sb, ws);
+  // A first Company page needs the company's own domain; an existing one keeps updating from calls.
+  if (!domain && !have) return null;
   const pages = domain ? await fetchSite(domain) : [];
   const company = must(await sb.from('workspaces').select('name').eq('id', ws).limit(1))[0]?.name ?? null;
   const titled = have ? /^#\s+(.+)$/m.exec(withoutDraft(have.body))?.[1] ?? null : null;

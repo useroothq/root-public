@@ -2,10 +2,11 @@
 // /welcome. It says they are on the free trial and how long is left, what the trial includes, what to
 // do next (connect your agent, run the first GTM audit), and who to reach.
 //
-// /welcome arms it when the first run ends; dismissing it marks it seen, so it never shows again.
+// /welcome arms it when the first run ends, and a new account arms it too: someone who set up in a chat
+// never passes /welcome (GET-1739). Dismissing it marks it seen, so it never shows again.
 // Both are per person in localStorage: there is no per-user flag on the server to put it in, and a
-// person who signed up before this shipped is never armed, so they never see it. Self-host has no
-// /welcome (the first-run gate skips it), so there a new account (under SELF_HOST_NEW_DAYS old) arms it.
+// person who signed up before this shipped is never armed, so they never see it. A new account is one
+// under NEW_ACCOUNT_DAYS old, on Cloud and on self-host (which has no /welcome at all).
 //
 // Pure: no React, no storage, an injectable `now`. Pinned by tests/trialWelcome.test.ts.
 import { billingOff, trialView } from "./billingModel.ts";
@@ -19,7 +20,7 @@ export type WelcomeInput = {
   onboardingCompleted: boolean;
   /** /welcome finished on this browser. */
   armed: boolean;
-  /** users.created_at: arms it on self-host, which has no /welcome. */
+  /** users.created_at: a new account arms it (a chat setup and self-host never pass /welcome). */
   accountCreatedAt?: string | null;
   /** Dismissed before. */
   dismissed: boolean;
@@ -31,8 +32,8 @@ export type WelcomeInput = {
   now?: number | Date;
 };
 
-/** How new a self-host account must be for the welcome to show without /welcome arming it. */
-export const SELF_HOST_NEW_DAYS = 7;
+/** How new an account must be for the welcome to show without /welcome arming it. */
+export const NEW_ACCOUNT_DAYS = 7;
 
 export type WelcomeView = { trial: { daysLeft: number; usageUsd: number; credits: number } | null };
 
@@ -40,8 +41,8 @@ export type WelcomeView = { trial: { daysLeft: number; usageUsd: number; credits
 export function welcomeView(i: WelcomeInput): WelcomeView | null {
   if (!i.onboardingCompleted || i.dismissed) return null;
   const created = Date.parse(i.accountCreatedAt ?? "");
-  const newOnSelfHost = i.selfHosted && Number.isFinite(created) && +(i.now ?? Date.now()) - created < SELF_HOST_NEW_DAYS * 86_400_000;
-  if (!i.armed && !newOnSelfHost) return null;
+  const isNew = Number.isFinite(created) && +(i.now ?? Date.now()) - created < NEW_ACCOUNT_DAYS * 86_400_000;
+  if (!i.armed && !isNew) return null;
   // Self-host bills nothing and has no trial: show straight away, no trial lines.
   if (i.selfHosted) return { trial: null };
   // Hosted: wait for the billing state, so the trial lines never appear after the pop-up has opened.

@@ -382,3 +382,22 @@ test('pk_ keys still work unchanged', async () => {
     assert.equal((await r.json()).viewerScope, 'admin');
   } finally { await close(); }
 });
+
+test('connecting an agent before any setup in the app means onboarding in the chat: the first run is marked done (GET-1739)', async () => {
+  const { db, base, close } = await startApp();
+  try {
+    db.tables.users = [{ id: USER, account_setup_completed_at: null }];
+    await signIn(base);
+    assert.ok(db.tables.users[0].account_setup_completed_at, 'the app opens on Home, never /welcome, after setup in a chat');
+  } finally { await close(); }
+});
+
+test('connecting an agent from /welcome (setup already started in the app) leaves the first run to /welcome (GET-1739)', async () => {
+  const { db, base, close } = await startApp();
+  try {
+    db.tables.users = [{ id: USER, account_setup_completed_at: null }];
+    db.tables.brain_setup_runs = [{ id: 'r1', workspace_id: WS, mode: 'server' }];
+    await signIn(base);
+    assert.equal(db.tables.users[0].account_setup_completed_at, null);
+  } finally { await close(); }
+});
