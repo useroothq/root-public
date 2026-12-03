@@ -56,6 +56,7 @@ import { AppSidebar } from "@/components/AppSidebar";
 import { LogsDrawer } from "@/components/logdrawer/LogsDrawer";
 import { LogsProvider, OpenSignals, OpenRouting } from "@/components/logdrawer/logsState";
 import { TrialBanner } from "@/components/TrialBanner";
+import { TrialWelcomeDialog } from "@/components/TrialWelcomeDialog";
 import { READY_PLAYS } from "@/lib/plays";
 import { PLAYS_COMING_SOON } from "@/lib/comingSoon";
 import { PlaysComingSoon } from "@/components/PlaysComingSoon";
@@ -98,7 +99,8 @@ function HomeRoute() {
   // (cloud.variants.home, GET-754); without it, the public Home.
   const Landing = cloud.variants?.home ?? HomeLanding;
   // The Inference pop-up (GET-1453) is part of the Sync complete pop-up since GET-1464.
-  return <Suspense fallback={<MinimalLoader />}><Landing /></Suspense>;
+  // The welcome after onboarding (GET-1735): once, the first time Home opens after /welcome.
+  return <Suspense fallback={<MinimalLoader />}><Landing /><TrialWelcomeDialog /></Suspense>;
 }
 
 /** /automations and /rev-plays[/:id][?…] → the same place under /workflows (GET-1043, GET-1203). */

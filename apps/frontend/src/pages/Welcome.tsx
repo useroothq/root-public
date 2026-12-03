@@ -54,6 +54,8 @@ import { IMPORT_GUIDE_FORCE, importGuideKey } from "@/components/account/ImportA
 import { CodeSnippet } from "@/components/connect/shared";
 import { Prose } from "@/components/AgentMarkdown";
 import { cleanRepo, DEMO_REPO, DEMO_REPO_FILES, linkLabel, LINKS_KEY, MAX_LINKS, parseFolders, parseLinks, repoReadLine, type OwnSources, type RepoSource } from "@/lib/ownSources";
+import { ONBOARDING_PROMPT } from "@/lib/onboardingPrompt";
+import { welcomeArmedKey, welcomeSeenKey } from "@/lib/trialWelcome";
 import { connectComposioInTab, connectOAuthInTab, KEY_PAGE, noteConnectKind, saveNoteKey } from "@/lib/connectTab";
 
 const apiUrl = import.meta.env.VITE_API_URL ?? "";
@@ -283,13 +285,15 @@ export default function Welcome() {
               onDone={() => {
                 if (preview) {
                   // Like a real signup: Home, and the Import guide the first time the company brain opens.
-                  try { localStorage.removeItem(importGuideKey(userId)); sessionStorage.setItem(IMPORT_GUIDE_FORCE, "1"); sessionStorage.setItem("getstarted.shown", "1"); } catch { /* private mode */ }
+                  try { localStorage.removeItem(importGuideKey(userId)); sessionStorage.setItem(IMPORT_GUIDE_FORCE, "1"); sessionStorage.setItem("getstarted.shown", "1"); localStorage.setItem(welcomeArmedKey(userId), "1"); localStorage.removeItem(welcomeSeenKey(userId)); } catch { /* private mode */ }
                   navigate("/");
                   return;
                 }
                 // Home, not the setup chat or the Get started panel: they just did the setup. The top bar
                 // shows the sync; the rest of Get started is a click away there.
                 try { sessionStorage.setItem(`root_setup_nudged:${workspace.id}`, "1"); sessionStorage.setItem("getstarted.shown", "1"); } catch { /* private mode */ }
+                // The welcome on Home, once (GET-1735): the trial, what it includes, what next, who to reach.
+                try { localStorage.setItem(welcomeArmedKey(userId), "1"); } catch { /* private mode */ }
                 // The workspace they just made brands itself from its logo on the next load (GET-1232).
                 if (BRANDING_ENABLED && liveRun.creator && workspace.id) try { localStorage.setItem(AUTO_FLAG(workspace.id), "1"); } catch { /* private mode */ }
                 refreshUserData();
@@ -477,13 +481,8 @@ function MailStep({ creator, calendar = true, preview, workspaceId, headers, inb
   );
 }
 
-/** What a person pastes into their agent once it is connected (GET-1428). The server's own
- *  instructions (my_desk, the GTM Brain) do the rest, so the prompt stays a sentence a person would write. */
-// GET-1465: the agent follows our onboarding file (apps/frontend/public/onboarding.md), Pancake-style.
-// The app hands over to the agent for the first GTM audit: wherever a person starts, the audit comes
-// next (whoami's next_steps). The file is served by this app, so a self-hosted Root points at its own.
-const APP_ORIGIN = typeof window !== "undefined" ? window.location.origin : "https://app.useroothq.com";
-export const ONBOARDING_PROMPT = `Set up Root with me and run our first GTM audit, following ${APP_ORIGIN}/onboarding.md`;
+// The onboarding prompt lives in lib/onboardingPrompt.ts (GET-1735); kept exported here for old imports.
+export { ONBOARDING_PROMPT };
 
 type AgentClient = "claude" | "claude-code" | "chatgpt" | "cursor";
 const AGENTS: [AgentClient, string, string][] = [["claude", "Claude", "claude"], ["claude-code", "Claude Code", "claude"], ["chatgpt", "ChatGPT", "chatgpt"], ["cursor", "Cursor", "cursor"]];
