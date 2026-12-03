@@ -37,7 +37,7 @@ note-taker connected. Then check whether you have a CRM connector of your own, a
   note-taker and email in Root (Settings > Integrations) to get fixes with evidence.
 - No CRM connector that can write: the review list is the result. The owner makes each change in the
   CRM.
-- No `metrics` or `audit_answers` in whoami's tools: this is a self-hosted Root, and the audit's checks
+- No `metrics` or `audit_answers` tool in your tool list: this is a self-hosted Root, and the audit's checks
   are part of Root Cloud. Find the gaps with `sql` over the warehouse views instead, and say the list
   comes from your own queries.
 

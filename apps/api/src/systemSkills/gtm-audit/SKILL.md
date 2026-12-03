@@ -36,7 +36,7 @@ CRM and the Context Graph and keeps each run, so the next one shows what moved.
   count mode could not assess (the plan's `not_countable`) and what would.
 - Brain not set up, or no email, calendar or note-taker connected: the audit runs, the roadmap does not.
   Say so, and offer the setup step from whoami's `next_steps`.
-- No `metrics` in whoami's tools: this is a self-hosted Root, and the GTM audit, its roadmap and its
+- No `metrics` tool in your tool list: this is a self-hosted Root, and the GTM audit, its roadmap and its
   readout are part of Root Cloud. Say so plainly and stop; do not run an audit of your own instead.
 
 ## How to think about it

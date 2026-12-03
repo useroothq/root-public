@@ -31,7 +31,7 @@ note-taker connected.
   stage moves, close dates pushed, deals with no activity), but not why a deal is at risk: risk then rests
   on dates and stages only, and you say so. Tell them to connect a note-taker and email in Root
   (Settings > Integrations) for the buyer's side.
-- No `metrics` in whoami's tools: this is a self-hosted Root, and `metrics` is part of Root Cloud.
+- No `metrics` tool in your tool list: this is a self-hosted Root, and `metrics` is part of Root Cloud.
   Read the counts with `sql` over the warehouse views instead, say they come from your own queries and
   not from Root's definitions, and never estimate a number you could not query.
 

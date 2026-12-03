@@ -32,7 +32,7 @@ note-taker connected.
   works on CRM data alone: expected revenue, the band, what moved), but every deal stays in Best case or
   Pipeline, since nothing the buyer said confirms Commit. Tell them to connect a note-taker and email in
   Root (Settings > Integrations) to get a real Commit.
-- No `metrics` in whoami's tools: this is a self-hosted Root, and `metrics` is part of Root Cloud.
+- No `metrics` tool in your tool list: this is a self-hosted Root, and `metrics` is part of Root Cloud.
   Read the counts with `sql` over the warehouse views instead, say they come from your own queries and
   not from Root's definitions, and never estimate a number you could not query.
 

@@ -33,7 +33,7 @@ note-taker connected.
   the numbers (`metrics { kind: "win_loss" }`: win rate, the closed cohort, cycle times) and the CRM's own
   reasons, but those reasons are a dropdown picked on the way out, so every reason stays a Hunch. Tell
   them to connect a note-taker and email in Root (Settings > Integrations) to find the real reasons.
-- No `metrics` in whoami's tools: this is a self-hosted Root, and `metrics` is part of Root Cloud.
+- No `metrics` tool in your tool list: this is a self-hosted Root, and `metrics` is part of Root Cloud.
   Read the counts with `sql` over the warehouse views instead, say they come from your own queries and
   not from Root's definitions, and never estimate a number you could not query.
 

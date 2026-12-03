@@ -39,7 +39,7 @@ note-taker connected.
   works on CRM data alone: firmographics, deal size, cycle length, where deals die. The lost-deal
   deep-dive (step 2) can't run, so loss reasons rest on the CRM field and are marked thin. Tell them to
   connect a note-taker and email in Root (Settings > Integrations) to read the real reasons.
-- No `metrics` in whoami's tools: this is a self-hosted Root, and `metrics` is part of Root Cloud.
+- No `metrics` tool in your tool list: this is a self-hosted Root, and `metrics` is part of Root Cloud.
   Read the counts with `sql` over the warehouse views instead, say they come from your own queries and
   not from Root's definitions, and never estimate a number you could not query.
 
