@@ -10,7 +10,7 @@
 import {
   createMessage, readConversation, peopleFor, accountKeyOf, newAccountState, fileConversation, linkCertainMentions,
   engineV2ParseAnswer, engineV2UuidOf, emptyTaskProvenance, recordObservations, settleClaimTargets, nameIndex, namesIn, isSyncOnly, whoWeAreFor,
-  writeConversationCard, markConversationFailed, writeConversationPassages, markMeetingUnread,
+  writeConversationCard, markConversationFailed, writeConversationPassages, markMeetingUnread, withWorkspace,
 } from '@useroothq/core';
 import { catalogueFor } from './alreadyHave.mjs';
 import { mayReadWorkspace } from '../lib/creditGate.mjs';
@@ -145,8 +145,16 @@ async function linkFacts(supabase, workspaceId, claimIds) {
 /**
  * Read one call with engine v2 and file it. `contactIds` are the people filed on the call.
  * Returns { skipped } or { filed: counts }.
+ *
+ * Every model call the read makes is this workspace's (GET-1753): a workspace that runs its AI on
+ * Codex (GET-1740) reads on its runner. The passes call the door without naming a workspace, so
+ * without this the read went to our models, and failed there on a box that has none to spare.
  */
-export async function readWithEngineV2(supabase, workspaceId, { sourceRef, title = null, occurredAt = null, source = 'call', text = null, contactIds = [], force = false }) {
+export function readWithEngineV2(supabase, workspaceId, opts) {
+  return withWorkspace(workspaceId, () => readHere(supabase, workspaceId, opts));
+}
+
+async function readHere(supabase, workspaceId, { sourceRef, title = null, occurredAt = null, source = 'call', text = null, contactIds = [], force = false }) {
   const started = new Date().toISOString();
   // Filed now, read later (a sync), and a workspace out of credits reads nothing until it has them.
   if (isSyncOnly()) return { skipped: 'sync only', unread: true };
