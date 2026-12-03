@@ -185,7 +185,9 @@ export async function advanceRun(db, run, ctx, deps, { stepId = null, signal = n
   await doing(workingNote(step.id));
   try { text = await deps.credits(request); }
   catch (e) {
-    await markStep(db, run.workspace_id, run.id, step.id, { status: 'failed', note: String(e?.message ?? 'The model did not answer').slice(0, 200) });
+    // The person sees a plain line; the provider's error (a 402, a timeout) stays in our logs (GET-1733).
+    console.warn(`[BRAIN_SETUP] ${step.id} failed:`, String(e?.message ?? e).slice(0, 300));
+    await markStep(db, run.workspace_id, run.id, step.id, { status: 'failed', note: "The research didn't run. Try again in a minute." });
     return { step: step.id, status: 'failed' };
   }
   return finish(text, allowed);

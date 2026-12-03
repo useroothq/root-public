@@ -347,3 +347,28 @@ test("the trial's days left, from when it ends", () => {
   assert.equal(trialDaysLeft("2026-11-22T10:00:00Z", now), 0);
   assert.equal(trialDaysLeft(null, now), null);
 });
+
+test("research where every step failed never says the Brain is ready: it says so and offers to run it again (GET-1733)", () => {
+  const steps = ["company", "icp", "competitors", "voice"].map((id) => step(id, "failed"));
+  const t = chatTurns({ website: "acme.example", company: "Acme", steps }, researchCards(steps, []), {});
+  const last = t.at(-1);
+  assert.equal(last?.kind, "failed");
+  assert.equal(t.some((x) => x.kind === "end"), false);
+  assert.doesNotMatch(JSON.stringify(t), /is ready/);
+});
+
+test("research where some steps failed ends by naming what didn't finish (GET-1733)", () => {
+  const steps = [step("company", "done", 3), { ...step("competitors", "failed"), label: "Research competitors" }, step("icp", "done", 2)];
+  const last = chatTurns({ website: "acme.example", company: "Acme", steps }, researchCards(steps, []), {}).at(-1);
+  assert.equal(last?.kind, "end");
+  assert.deepEqual(last?.kind === "end" ? last.missed : null, ["Research competitors"]);
+  assert.match(last?.kind === "end" ? last.text : "", /Research competitors/);
+  assert.doesNotMatch(last?.kind === "end" ? last.text : "", /is ready/);
+});
+
+test("a milestone whose steps all failed is not ticked (GET-1733)", () => {
+  const steps = ["company", "icp", "competitors", "voice", "keywords", "stack", "signals"].map((id) => step(id, "failed"));
+  const plan = researchPlan(steps, [], "2026-11-23T10:00:00Z");
+  assert.equal(plan.done, 0);
+  assert.equal(plan.milestones[0].status, "failed");
+});

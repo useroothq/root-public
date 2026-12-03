@@ -244,3 +244,20 @@ test('a step past its time limit writes no more notes over its failed status (GE
   assert.equal(company.status, 'failed');
   assert.match(company.note, /Took too long/);
 });
+
+test("a step the model couldn't answer says so in plain words, never the provider's error (GET-1733)", async () => {
+  const db = memDb({ workspaces: [{ id: WS, name: 'Harborline', website: 'harborline.example' }] });
+  await gtmBrain.startRun(db, WS, { userId: 'u1', mode: 'server', aiSource: 'credits' });
+  const deps = () => ({
+    readSite: async () => [{ url: 'https://harborline.example', text: 'Fleet routing.' }], search: null, emails: async () => [],
+    credits: async () => { throw new Error('openai/gpt-x unavailable: openrouter 402: This request requires more credits'); },
+  });
+  const warn = console.warn; console.warn = () => {};
+  try { await advanceBrainSetups(db, { deps }); } finally { console.warn = warn; }
+  const failed = (await gtmBrain.latestRun(db, WS)).steps.filter(s => s.status === 'failed');
+  assert.ok(failed.length > 0);
+  for (const s of failed) {
+    assert.doesNotMatch(s.note, /openrouter|402|credits/i);
+    assert.match(s.note, /research/i);
+  }
+});

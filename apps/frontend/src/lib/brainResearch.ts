@@ -350,7 +350,7 @@ export function withoutFrontMatter(text: string | null | undefined): string {
 
 export type MilestoneKey = "company" | "audience" | "market" | "activate";
 /** "waiting": its research is done and it waits on your answer (no spinner, no clock). */
-export type Milestone = { key: MilestoneKey; label: string; status: "done" | "active" | "waiting" | "pending"; since: string | null };
+export type Milestone = { key: MilestoneKey; label: string; status: "done" | "active" | "waiting" | "pending" | "failed"; since: string | null };
 const MILESTONES: { key: MilestoneKey; label: string; cards: CardKey[] }[] = [
   { key: "company", label: "Read your company", cards: ["company"] },
   { key: "audience", label: "Confirm ICP & buyer personas", cards: ["audience"] },
@@ -370,10 +370,13 @@ export function researchPlan(steps: SetupStep[], proposals: BrainProposal[], sta
   const researched = MILESTONES.map((m) => { const mine = stepsOf(m.cards); return mine.length > 0 && mine.every((s) => FINISHED.has(s.status)); });
   // Only a question holds a milestone: what is just added never waits on you.
   const asked = MILESTONES.map((m) => proposals.some((p) => p.origin === "setup" && CARDS.some((c) => c.asks && m.cards.includes(c.key) && c.match(p.path))));
-  const isDone = MILESTONES.map((_, i) => researched[i] && !asked[i]);
-  const active = isDone.findIndex((d) => !d);
+  const failedAll = MILESTONES.map((m) => { const mine = stepsOf(m.cards); return mine.length > 0 && mine.every((s) => s.status === "failed"); });
+  const isDone = MILESTONES.map((_, i) => researched[i] && !asked[i] && !failedAll[i]);
+  const active = isDone.findIndex((d, i) => !d && !failedAll[i]);
   const milestones = MILESTONES.map((m, i): Milestone => {
-    const status = isDone[i] ? "done" : i !== active ? "pending" : researched[i] ? "waiting" : "active";
+    // Every step of it failed: it is not done, it failed (GET-1733), and it never holds the plan up.
+    const allFailed = stepsOf(m.cards).length > 0 && stepsOf(m.cards).every((s) => s.status === "failed");
+    const status = allFailed ? "failed" : isDone[i] ? "done" : i !== active ? "pending" : researched[i] ? "waiting" : "active";
     let since: string | null = null;
     if (status === "active") {
       const before = stepsOf(MILESTONES.slice(0, i).flatMap((x) => x.cards)).map((s) => s.at).filter(Boolean) as string[];
@@ -449,7 +452,12 @@ export type ChatTurn =
   | { kind: "chip"; id: string; text: string }
   | { kind: "ask"; id: string; card: CardState }
   | { kind: "fix"; id: string }
-  | { kind: "end"; id: string; text: string };
+  | { kind: "end"; id: string; text: string; missed: string[] }
+  /** Every step failed: nothing was researched, so nothing is ready (GET-1733). */
+  | { kind: "failed"; id: string; text: string };
+
+/** "a", "a and b", "a, b and c". Pure. */
+const listOf = (xs: string[]) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}`);
 
 /**
  * The conversation so far. Cards come in research order, one question at a time: a card you've
@@ -490,9 +498,18 @@ export function chatTurns(setup: Pick<BrainSetupState, "website" | "company" | "
     t.push({ kind: "chip", id: `chip-${c.def.key}`, text: notes[c.def.key] ?? c.def.confirmed });
   }
   if (researchFinished(setup.steps)) {
+    // A failed step never reads as ready (GET-1733: the model ran out and every step failed, yet the
+    // chat ended on "Your GTM Brain is ready").
+    const failed = setup.steps.filter((s) => s.status === "failed");
+    if (failed.length === setup.steps.length) {
+      t.push({ kind: "failed", id: "failed", text: "I couldn't research your company this time: the research didn't run, so nothing was added to your Brain. Nothing is lost. Run it again in a minute." });
+      return t;
+    }
+    const missed = failed.map((s) => s.label);
     const agent = setup.steps.some((s) => s.status === "needs_agent");
     const more = "You can now connect your sources if you want to, to unify your team's conversations into a context graph that helps your Brain learn and improve over time.";
-    t.push({ kind: "end", id: "end", text: agent ? `Your GTM Brain is ready. A few steps are left for your agent: copy the prompt below and paste it in. ${more}` : `Your GTM Brain is ready. ${more}` });
+    const head = missed.length ? `Your GTM Brain is set up, except ${listOf(missed)}, which didn't finish. You can run the research again from the Brain page.` : "Your GTM Brain is ready.";
+    t.push({ kind: "end", id: "end", missed, text: agent ? `${head} A few steps are left for your agent: copy the prompt below and paste it in. ${more}` : `${head} ${more}` });
   }
   return t;
 }

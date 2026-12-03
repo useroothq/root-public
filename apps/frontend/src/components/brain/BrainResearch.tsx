@@ -44,6 +44,8 @@ type Source = {
   decideFile?: (path: string, decision: "accept" | "dismiss", text?: string) => Promise<void>;
   /** Save a corrected website and start the research again (after a website that couldn't be opened). */
   retry?: (website: string) => Promise<void>;
+  /** Start the research again on the same website (after a run where every step failed, GET-1733). */
+  rerun?: () => Promise<void>;
 };
 
 const card = "rounded-xl border border-border/70 bg-card";
@@ -100,7 +102,8 @@ function ResearchView({ src, onContinue, continueLabel = "Continue" }: Omit<Prop
   // The question pops up as soon as it's ready; close it and it waits in the chat until you open it again.
   const [closedFor, setClosedFor] = useState<CardKey | null>(null);
   const popup = !!asking && closedFor !== asking.card.def.key;
-  const done = turns.at(-1)?.kind === "end";
+  const end = turns.at(-1);
+  const done = end?.kind === "end";
   const [readyClosed, setReadyClosed] = useState(false);
   const live = researchLive(setup) || reveal.telling;
   const now = useClock(live);
@@ -138,6 +141,7 @@ function ResearchView({ src, onContinue, continueLabel = "Continue" }: Omit<Prop
                   : t.kind === "plan" ? <PlanCard setup={setup} steps={steps} proposals={proposals} now={now} />
                   : t.kind === "fix" ? <WebsiteFix website={setup?.website ?? ""} note={steps.find((s) => s.id === "company")?.note ?? null} retry={src.retry} />
                   : t.kind === "end" ? <Bubble from="bot">{t.text}</Bubble>
+                  : t.kind === "failed" ? <ResearchFailed text={t.text} rerun={src.rerun} />
                   : <AskInline card={t.card} onOpen={() => setClosedFor(null)} />}
               </li>
             ))}
@@ -156,7 +160,7 @@ function ResearchView({ src, onContinue, continueLabel = "Continue" }: Omit<Prop
 
       {popup && asking && <AskModal card={asking.card} ask={ask}
         onFull={(path) => { setOpen(path); setClosedFor(asking.card.def.key); }} onClose={() => setClosedFor(asking.card.def.key)} />}
-      {done && !readyClosed && <ReadyModal files={map ? brainCounts(map).files : 0} trialDays={src.trialDays ?? null}
+      {done && !readyClosed && <ReadyModal files={map ? brainCounts(map).files : 0} missed={end?.kind === "end" ? end.missed : []}
         onStart={onContinue} label={continueLabel} onClose={() => setReadyClosed(true)} />}
     </div>
   );
@@ -298,7 +302,12 @@ function useLiveSource(links?: string[], repo?: RepoSource | null): Source {
     cache.setQueryData(["brain-setup", ws], r);
     await cache.invalidateQueries({ queryKey: ["brain", ws] });
   };
-  return { setup: setupQ.data, overview: overviewQ.data, decide, decideFile, create, trialDays, file, retry, remember: true };
+  const rerun = async () => {
+    const r = await call<BrainSetupState>("/api/brain/setup", { method: "POST", body: "{}" });
+    cache.setQueryData(["brain-setup", ws], r);
+    await cache.invalidateQueries({ queryKey: ["brain", ws] });
+  };
+  return { setup: setupQ.data, overview: overviewQ.data, decide, decideFile, create, trialDays, file, retry, rerun, remember: true };
 }
 
 function useDemoSource(own?: OwnSources | null): Source {
@@ -365,12 +374,14 @@ function PlanCard({ setup, steps, proposals, now }: { setup: BrainSetupState | u
         {milestones.map((m) => (
           <li key={m.key} className="flex items-center gap-2.5 text-[13px]">
             {m.status === "done" ? <Check className="size-4 flex-shrink-0 text-positive" strokeWidth={2.4} aria-hidden />
+              : m.status === "failed" ? <X className="size-4 flex-shrink-0 text-destructive" strokeWidth={2.4} aria-hidden />
               : m.status === "active" ? <Loader2 className="size-4 flex-shrink-0 animate-spin text-foreground" aria-hidden />
               : m.status === "waiting" ? <Hourglass className="size-4 flex-shrink-0 text-amber-600 dark:text-amber-400" strokeWidth={2} aria-hidden />
               : <Circle className="size-4 flex-shrink-0 text-muted-foreground opacity-50" strokeWidth={1.8} aria-hidden />}
             <span className={cn(m.status === "pending" ? "text-muted-foreground" : "text-foreground", m.status === "done" && "text-ink-2", (m.status === "active" || m.status === "waiting") && "font-medium")}>{m.label}</span>
             {m.status === "active" && m.since && <span className="ml-auto text-[11.5px] tabular-nums text-muted-foreground">{elapsed(m.since, now)}</span>}
             {m.status === "waiting" && <span className="ml-auto text-[11.5px] text-amber-700 dark:text-amber-400">Waiting for you</span>}
+            {m.status === "failed" && <span className="ml-auto text-[11.5px] text-destructive">Didn't run</span>}
           </li>
         ))}
       </ol>
@@ -620,16 +631,17 @@ function AddCompetitor({ onAdd }: { onAdd: (a: Added) => void }) {
 }
 
 /** When the research is done: the Brain is ready, the trial starts, no card needed. */
-function ReadyModal({ files, trialDays, onStart, label, onClose }: { files: number; trialDays: number | null; onStart?: () => void; label: string; onClose: () => void }) {
+function ReadyModal({ files, missed, onStart, label, onClose }: { files: number; missed: string[]; onStart?: () => void; label: string; onClose: () => void }) {
+  const title = missed.length ? "Your GTM Brain is set up" : "Your GTM Brain is ready";
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/35 p-4 backdrop-blur-[2px] animate-in fade-in duration-300" role="dialog" aria-modal="true" aria-label="Your GTM Brain is ready">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/35 p-4 backdrop-blur-[2px] animate-in fade-in duration-300" role="dialog" aria-modal="true" aria-label={title}>
       <div className="w-full max-w-[440px] rounded-2xl border border-border/70 bg-card px-7 pb-6 pt-7 text-center shadow-[0_30px_80px_-30px_rgba(0,0,0,0.45)] animate-in zoom-in-95 duration-300">
         <span className="mx-auto inline-flex size-11 items-center justify-center rounded-full bg-positive/15 text-positive"><Check className="size-5" strokeWidth={2.6} /></span>
-        <h2 className="mt-4 text-[21px] font-semibold tracking-[-0.01em] text-foreground">Your GTM Brain is ready</h2>
+        <h2 className="mt-4 text-[21px] font-semibold tracking-[-0.01em] text-foreground">{title}</h2>
         <p className="mt-2 text-[13.5px] leading-relaxed text-ink-2">
           {files > 0 ? `${files} files on what you sell, who buys it and who you're up against. ` : ""}
-          {trialDays != null ? `Your ${trialDays}-day free trial starts now. No credit card needed.` : ""}
         </p>
+        {missed.length > 0 && <p className="mt-2 text-[13px] leading-relaxed text-ink-2">{missed.join(", ")} didn't finish. You can run the research again from the Brain page.</p>}
         <p className="mt-3 text-[13px] leading-relaxed text-muted-foreground">
           You can now connect your sources, so Intelligence can map your team's conversations to your Brain and it keeps learning what wins.
         </p>
@@ -643,6 +655,22 @@ function ReadyModal({ files, trialDays, onStart, label, onClose }: { files: numb
 }
 
 /** The website couldn't be opened: say so, and take the right one. */
+/** Every research step failed (GET-1733): say so plainly and offer to run it again, never "ready". */
+function ResearchFailed({ text, rerun }: { text: string; rerun?: () => Promise<void> }) {
+  const [busy, setBusy] = useState(false);
+  const go = async () => {
+    if (!rerun || busy) return;
+    setBusy(true);
+    try { await rerun(); } catch { toast.error("Couldn't start the research"); } finally { setBusy(false); }
+  };
+  return (
+    <div className={cn(card, "px-4 py-3.5")} role="alert">
+      <p className="flex items-start gap-2 text-[13.5px] leading-relaxed text-foreground"><X className="mt-0.5 size-4 flex-shrink-0 text-destructive" strokeWidth={2.4} aria-hidden />{text}</p>
+      {rerun && <button type="button" onClick={go} disabled={busy} className={cn(primary, "mt-3")}>{busy ? <Loader2 className="size-4 animate-spin" /> : null}Run the research again</button>}
+    </div>
+  );
+}
+
 function WebsiteFix({ website, note, retry }: { website: string; note: string | null; retry?: (website: string) => Promise<void> }) {
   const [value, setValue] = useState(website);
   const [busy, setBusy] = useState(false);
