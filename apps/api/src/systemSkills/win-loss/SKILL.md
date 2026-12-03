@@ -2,7 +2,7 @@
 name: Win/loss
 order: 10
 match: [win/loss, win loss, winloss, why we won, why we lost, why we lose, why do we lose, why you won, why you lost, lost deals, loss reasons, won deals, closed lost]
-description: Find the real reason each deal was won or lost, from what was said on calls, in emails and in meeting notes, instead of the CRM dropdown a rep picked on the way out. You write it yourself, in your own host: a Win/loss table (one row per closed deal) and the report for the period. One read now, or every quarter on a schedule in your own agent. Use for "why do we lose deals", "win/loss analysis", "why did we lose Acme", "what do our wins have in common", "is the CRM's lost reason right". Do NOT use for open deals (use Pipeline review or Forecast), for the objections buyers raise along the way (use Objections), or to define who to sell to (use Build ICP).
+description: Find the real reason each deal was won or lost, from what was said on calls, in emails and in meeting notes, instead of the CRM dropdown a rep picked on the way out. You write it yourself, in your own host: a Win/loss table (one row per closed deal) and the report for the period. One read now, or every quarter on a schedule in your own agent. Use for "why do we lose deals", "win/loss analysis", "why did we lose Acme", "what do our wins have in common", "is the CRM's lost reason right". Do NOT use for open deals (use Pipeline review or Forecast), for the objections buyers raise along the way (use Objections), or to define who to sell to (use ICP review).
 ---
 
 # Win/loss
@@ -90,4 +90,4 @@ Nothing is saved into Root.
 
 - Open deals: use Pipeline review or Forecast.
 - The objections raised along the way: use Objections.
-- Define the ICP from wins and losses: use Build ICP.
+- Define the ICP from wins and losses: use ICP review.

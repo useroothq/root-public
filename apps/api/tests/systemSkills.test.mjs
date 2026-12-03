@@ -9,7 +9,7 @@ const skills = loadSystemSkills();
 
 test('the system skills load in their order: the tools, then the GTM jobs (GET-1383)', () => {
   // The two Artifacts builders are shipped but not served while Artifacts is hidden (GET-1489).
-  assert.deepEqual(skills.map(s => s.title), ['Create skill', 'Build ICP', 'Classify and score accounts', 'Coach reps from their calls', 'Keep the CRM clean',
+  assert.deepEqual(skills.map(s => s.title), ['Create skill', 'ICP review', 'Classify and score accounts', 'Coach reps from their calls', 'Keep the CRM clean',
     'Objections', 'Pre-meeting brief', 'Win/loss', 'Pipeline review', 'Forecast', 'Deals going quiet', 'GTM audit']);
   for (const s of skills) {
     assert.ok(isSystemId(s.id), s.id);
@@ -38,8 +38,8 @@ test('an agent opening a skill sees how to open its references', () => {
 });
 
 test('a team or personal skill with the same name takes over, case and spaces aside', () => {
-  const left = unshadowed(skills, [{ kind: 'skill', title: '  build icp ' }, { kind: 'pin', title: 'Create skill' }]);
-  assert.ok(!left.some(s => s.title === 'Build ICP'));
+  const left = unshadowed(skills, [{ kind: 'skill', title: '  icp review ' }, { kind: 'pin', title: 'Create skill' }]);
+  assert.ok(!left.some(s => s.title === 'ICP review'));
   assert.ok(left.some(s => s.title === 'Create skill'), 'a guideline with the name does not take over');
 });
 

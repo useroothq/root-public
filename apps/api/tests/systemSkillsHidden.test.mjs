@@ -46,11 +46,11 @@ test('Artifacts > Skills hides System skills and unchanged copies; agents still 
   assert.equal(op.status, 200, JSON.stringify(op.body));
   // The team's skills plus the general System skills (2026-11-17); never a GTM job skill like Objections.
   // The two Artifacts builders are not served while Artifacts is hidden (GET-1489).
-  assert.deepEqual(op.body.skills.map(s => s.title).sort(), ['Build ICP', 'Classify and score accounts', 'Create skill', 'Discovery call prep', 'Win/loss']);
+  assert.deepEqual(op.body.skills.map(s => s.title).sort(), ['Classify and score accounts', 'Create skill', 'Discovery call prep', 'ICP review', 'Win/loss']);
   assert.ok(!op.body.skills.some(s => s.id === 'system:objections' || s.id === 'system:win-loss'));
   const lib = await get('/desk/library');
   assert.equal(lib.status, 200, JSON.stringify(lib.body));
-  assert.deepEqual(lib.body.items.map(s => s.title).sort(), ['Build ICP', 'Classify and score accounts', 'Create skill', 'Discovery call prep', 'Win/loss']);
+  assert.deepEqual(lib.body.items.map(s => s.title).sort(), ['Classify and score accounts', 'Create skill', 'Discovery call prep', 'ICP review', 'Win/loss']);
 
   // What an agent gets: the desk lists the System skills and the GTM jobs; find by topic and open by id work.
   const desk = await get('/desk');

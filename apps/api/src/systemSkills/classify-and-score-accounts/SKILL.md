@@ -1,7 +1,7 @@
 ---
 name: Classify and score accounts
 order: 3
-description: Score accounts and people against the workspace's ICP and sort them into tiers, or classify them with a decision model of the person's own (a segment, a motion, a priority, "worth a founder call"), each with the reason. Scores are written onto the record in Root; a classification is your list, and goes into the CRM only through your own CRM connector when the person asks. Use when someone asks to score, rescore, tier, rank, grade, qualify, prioritise, triage or classify accounts, leads or a list; "score my accounts", "which accounts fit our ICP", "tier my pipeline", "rank these leads", "who should we go after first", "classify these companies by segment", "build a decision model", "re-score after the ICP change". Needs an ICP; to define or refresh the ICP itself, use Build ICP first.
+description: Score accounts and people against the workspace's ICP and sort them into tiers, or classify them with a decision model of the person's own (a segment, a motion, a priority, "worth a founder call"), each with the reason. Scores are written onto the record in Root; a classification is your list, and goes into the CRM only through your own CRM connector when the person asks. Use when someone asks to score, rescore, tier, rank, grade, qualify, prioritise, triage or classify accounts, leads or a list; "score my accounts", "which accounts fit our ICP", "tier my pipeline", "rank these leads", "who should we go after first", "classify these companies by segment", "build a decision model", "re-score after the ICP change". Needs an ICP; to define or refresh the ICP itself, use ICP review first.
 ---
 
 # Classify and score accounts
@@ -32,7 +32,7 @@ order. Two kinds of job, often together:
 **Check before you run.** Call `whoami` first. It says whether Root has a CRM, an email account and a
 note-taker connected, and whether the workspace is scored by Root's model or by its own scorer.
 
-- No ICP in the brain: stop and offer Build ICP.
+- No ICP in the brain: stop and offer ICP review.
 - No CRM in Root: score a pasted list, or the accounts your own CRM connector returns, with
   `score { leads }` (scored inline, nothing written). Neither: ask for the list, or tell them to connect
   HubSpot in Root (Settings > Integrations).
@@ -47,7 +47,7 @@ note-taker connected, and whether the workspace is scored by Root's model or by 
 - **Every value carries its reason.** One line, from the record or a call: "Series B, 140 people, RevOps
   lead on two calls". A score nobody can explain gets ignored.
 - **The model is the source of truth for fit.** Don't invent your own fit number next to Root's. If
-  the person disagrees with scores, the fix is the ICP (Build ICP), not a second score.
+  the person disagrees with scores, the fix is the ICP (ICP review), not a second score.
 
 ## Before you start
 
@@ -120,14 +120,14 @@ Reply with a short summary in your own host, in this order:
    scoring high. These are where the ICP or the data needs attention.
 4. **What's missing**: the fields most often in `missing`, and how many accounts each would sharpen.
 5. **Next**: offer one of: "Want me to draft first touches for the Tier 1 accounts?", or "Refresh the
-   ICP first?" (Build ICP) when the surprises suggest it.
+   ICP first?" (ICP review) when the surprises suggest it.
 
 For more than about 50 accounts, give the full list as a table or file in your host (an artifact, a
 spreadsheet, a CSV) rather than pasting it into the reply.
 
 ## What this skill does not do
 
-- Define or change the ICP: use Build ICP.
+- Define or change the ICP: use ICP review.
 - Switch the workspace to its own scorer.
 - Change deal stages, owners or other CRM fields outside the decision model it was asked to fill.
 - Draft outreach to the accounts it scored.

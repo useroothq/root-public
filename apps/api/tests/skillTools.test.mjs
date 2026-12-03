@@ -112,7 +112,7 @@ test('every skill opens with what it needs and a check before it runs', () => {
 });
 
 test('no skill runs as a Play, saves a page or dashboard into Root, or points at a skill that does not exist', () => {
-  const titles = new Set(['create skill', 'build icp', 'classify and score accounts', 'coach reps from their calls', 'keep the crm clean', 'objections',
+  const titles = new Set(['create skill', 'icp review', 'classify and score accounts', 'coach reps from their calls', 'keep the crm clean', 'objections',
     'pre-meeting brief', 'win/loss', 'pipeline review', 'forecast', 'deals going quiet']);
   for (const f of files) {
     assert.doesNotMatch(f.text, /\bas a Play\b(?! )|set up (a|the) [a-z -]*workflow|in Artifacts|Artifacts >|save_page|before_meeting|last week's page/i, `${f.file}: runs in the user's agent`);

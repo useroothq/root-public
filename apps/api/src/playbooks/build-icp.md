@@ -10,7 +10,7 @@ match: icp, ideal customer, ideal customer profile, who should we sell to, best 
 # Define the ICP
 
 The evidence for the Ideal Customer Profile, from the won and lost deals of the last 12 months and what
-was said on their calls. The method is the system skill "Build ICP" (`my_desk { skill: "system:build-icp" }`).
+was said on their calls. The method is the system skill "ICP review" (`my_desk { skill: "system:build-icp" }`).
 For the ICP itself (the definition scores use), run that skill with the user; this workflow writes the
 evidence page that feeds it.
 

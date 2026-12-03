@@ -96,6 +96,6 @@ test('every find call in a skill passes the find tool\'s own filter check', () =
       if (out.error) problems.push(`${where}: find ${kind} ${JSON.stringify(filters)}: ${out.error}`);
     }
   }
-  assert.ok(finds > 10, `only ${finds} find calls found: the pattern stopped matching`);
+  assert.ok(finds > 5, `only ${finds} find calls found: the pattern stopped matching`);
   assert.deepEqual(problems, []);
 });

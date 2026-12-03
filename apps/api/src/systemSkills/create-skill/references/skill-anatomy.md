@@ -29,10 +29,10 @@ Sections in this order. Leave out any that don't apply; don't add empty ones.
    connector); and be honest about what the skill can still do without it. A skill that reads only
    calls is useless without them: say so and stop.
 3. **Core principle** (optional). The one idea that, if the agent remembers nothing else, keeps it on
-   track. Example from Build ICP: "Don't interview the person. Their deals and calls have the answers."
+   track. Example from ICP review: "Start from what Root learned, not from scratch."
 4. **Before you start.** What to read first (`brain { action: "file", path: "brain/icp/core.md" }`,
    another file in `brain`, the fields with `sql`) and what must exist. Say what to do when it doesn't
-   ("If there's no ICP yet, say so and offer the Build ICP skill").
+   ("If there's no ICP yet, say so and offer the ICP review skill").
 5. **Steps.** Numbered. Each names the tool and what to look for, and says why when it isn't obvious.
    Say how much is enough ("the 20 most recent", "until you have three examples").
 6. **Output.** Exactly what the person gets: a message or document written in the agent's own host (an
