@@ -9,6 +9,7 @@
 import { useRef, useState, type ReactNode } from "react";
 import { Check, Copy, UserPlus, X } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
+import { usePlan } from "@/hooks/usePlan";
 import { activeTeam } from "@/lib/activeTeam";
 import { cn } from "@/lib/utils";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
@@ -51,6 +52,8 @@ export function InviteMemberButton({ collapsed = false, className = "", trigger,
   const [draft, setDraft] = useState("");
   const [role, setRole] = useState<Role>(defaultRole);
   const [sending, setSending] = useState(false);
+  // A self-hosted Root sends no invite email (GET-1743): it makes a link per person to send yourself.
+  const { selfHosted } = usePlan();
   const [results, setResults] = useState<Result[] | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -118,6 +121,7 @@ export function InviteMemberButton({ collapsed = false, className = "", trigger,
           <div className="flex items-center px-5 pb-1 pt-4">
             <DialogTitle className="text-[13.5px] font-medium tracking-[-0.01em]">{t("settings.invite.title")}</DialogTitle>
           </div>
+          {selfHosted && !results && <p className="px-5 pb-1 text-[12px] leading-relaxed text-muted-foreground">{t("settings.invite.selfHostedHint")}</p>}
 
           {results ? (
             <div className="flex flex-col px-3 py-3">
@@ -210,7 +214,9 @@ export function InviteMemberButton({ collapsed = false, className = "", trigger,
               <>
                 <Button variant="outline" onClick={() => setOpen(false)}>{t("common.cancel")}</Button>
                 <Button onClick={() => void send()} disabled={!n || sending}>
-                  {sending ? t("settings.invite.sending") : n > 1 ? t("settings.invite.sendN", { count: n }) : t("settings.invite.sendOne")}
+                  {sending ? t("settings.invite.sending")
+                    : selfHosted ? (n > 1 ? t("settings.invite.linkN", { count: n }) : t("settings.invite.linkOne"))
+                    : n > 1 ? t("settings.invite.sendN", { count: n }) : t("settings.invite.sendOne")}
                   <span className="ml-0.5 font-mono text-[10px] text-primary-foreground/60">⌘↵</span>
                 </Button>
               </>

@@ -116,6 +116,12 @@ export function AiSettings() {
       const own = source === "subscription";
       await call(q("/api/reading"), { method: "PUT", body: JSON.stringify({ mode: own ? "own_plan" : "hosted", fallback_after_hours: null }) });
       await call(q("/api/reading/workflows"), { method: "PUT", body: JSON.stringify({ ai_source: own ? "own_plan" : "credits" }) });
+      // The rest of the AI follows (GET-1743): on a subscription with a Codex runner, all of it runs on
+      // Codex; back on ours, none of it. Set for the whole server (root.env): not ours to change.
+      const codex = own && !!status.data?.runners.some((r) => r.agent === "codex");
+      if (!status.data?.ai_runs_on_instance) {
+        await call(q("/api/reading/ai"), { method: "PUT", body: JSON.stringify({ ai_runs_on: codex ? "codex" : "ours" }) }).catch(() => null);
+      }
     },
     onSuccess: () => toast.success(t("settings.ai.saved")),
     onError: (e: Error & { code?: string }) => toast.error(e.code === "no_runner" ? t("settings.ai.needsRunner") : t("settings.ai.failed")),
@@ -123,15 +129,6 @@ export function AiSettings() {
       qc.invalidateQueries({ queryKey: key });
       qc.invalidateQueries({ queryKey: ["billing-state", ws] });
     },
-  });
-
-  // All AI on Codex (GET-1740): every model call the workspace makes waits for a Codex runner.
-  const allOnCodex = useMutation({
-    mutationFn: (on: boolean) => call(q("/api/reading/ai"), { method: "PUT", body: JSON.stringify({ ai_runs_on: on ? "codex" : "ours" }) }),
-    onMutate: (on) => qc.setQueryData<Status>(key, (d) => (d ? { ...d, ai_runs_on: on ? "codex" : "ours" } : d)),
-    onSuccess: (_d, on) => toast.success(on ? t("settings.ai.allOnCodexOn") : t("settings.ai.allOnCodexOff")),
-    onError: (e: Error & { code?: string }) => toast.error(e.code === "no_codex_runner" ? t("settings.ai.allOnCodexNeedsRunner") : t("settings.ai.failed")),
-    onSettled: () => qc.invalidateQueries({ queryKey: key }),
   });
 
   // Once a runner checks in after "A connected subscription" was picked, save the switch.
@@ -200,6 +197,10 @@ export function AiSettings() {
                 </div>
                 <p className="mt-4 text-[14px] font-medium text-foreground">{AGENT_NAME[agent]}</p>
                 <p className="mt-1 text-[12.5px] text-muted-foreground">{agent === "claude" ? t("settings.ai.claudeLine") : t("settings.ai.codexLine")}</p>
+                {/* Connected Codex runs all of the workspace's AI (GET-1743): said here, no second switch. */}
+                {agent === "codex" && s.ai_runs_on === "codex" && (
+                  <p className="mt-2 text-[12.5px] text-foreground">{t("settings.ai.codexRunsAll")}</p>
+                )}
                 <div className="mt-5">
                   <Button variant={online ? "outline" : "default"} size="sm" className="h-8 text-[12.5px]"
                     onClick={() => setOpen(open === agent ? null : agent)}>
@@ -230,18 +231,6 @@ export function AiSettings() {
           </div>
         )}
       </section>
-
-      {(s.is_admin || s.ai_runs_on_instance) && (
-        <SettingsGroup title={t("settings.ai.allOnCodex")} description={t("settings.ai.allOnCodexHint")}>
-          <SettingsRow icon={<img src={LOGO.codex} alt="" className="h-4 w-4 rounded-[3px]" />} label={t("settings.ai.allOnCodex")}
-            hint={!s.runners.some((r) => r.agent === "codex") ? t("settings.ai.allOnCodexNeedsRunner")
-              : s.ai_runs_on_instance ? t("settings.ai.allOnCodexInstance") : undefined} htmlFor="all-on-codex">
-            <Switch id="all-on-codex" className={smallSwitchCls} checked={s.ai_runs_on === "codex"}
-              disabled={allOnCodex.isPending || !!s.ai_runs_on_instance || (s.ai_runs_on !== "codex" && !s.runners.some((r) => r.agent === "codex"))}
-              onCheckedChange={(on) => allOnCodex.mutate(on)} />
-          </SettingsRow>
-        </SettingsGroup>
-      )}
 
       {s.runners.length > 0 && (
         <SettingsGroup title={t("settings.yourPlan.runners")} description={t("settings.ai.runnersHint")} bodyClassName="overflow-x-auto">

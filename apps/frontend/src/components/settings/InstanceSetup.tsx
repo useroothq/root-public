@@ -112,18 +112,24 @@ export function InstanceSetup() {
   const workspaceId = (userData as { workspace?: { id?: string } } | null)?.workspace?.id ?? "";
   const [setup, setSetup] = useState<Setup | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Whether all AI runs on Codex (GET-1743): then there are no providers or models to set up here.
+  const [onCodex, setOnCodex] = useState(false);
 
   useEffect(() => {
     if (!token || !workspaceId) return;
     fetch(`${apiUrl}/api/instance/setup?workspaceId=${encodeURIComponent(workspaceId)}`, { headers: { Authorization: `Bearer ${token}` } })
       .then(async (r) => (r.ok ? setSetup(await r.json()) : setError(r.status === 403 ? t("settings.instanceSetup.adminsOnly") : t("settings.instanceSetup.loadFailed"))))
       .catch(() => setError(t("settings.instanceSetup.loadFailed")));
+    fetch(`${apiUrl}/api/reading?workspaceId=${encodeURIComponent(workspaceId)}`, { headers: { Authorization: `Bearer ${token}` } })
+      .then(async (r) => { if (r.ok) setOnCodex((await r.json())?.ai_runs_on === "codex"); })
+      .catch(() => null);
   }, [token, workspaceId]);
 
   if (error) return <p className="px-2 text-[13px] text-muted-foreground">{error}</p>;
   if (!setup) return <div className="flex justify-center py-10"><Loader2 className="h-4 w-4 animate-spin text-muted-foreground" /></div>;
 
   const { ai } = setup;
+  const google = setup.integrations.filter((i) => i.id === "gmail_oauth" && !i.ready);
   return (
     <>
       <p className="mb-5 px-1 text-[13px] leading-relaxed text-muted-foreground">
@@ -139,6 +145,14 @@ export function InstanceSetup() {
         </SettingsRow>
       </SettingsGroup>
 
+      {onCodex ? (
+        <SettingsGroup title={t("settings.instanceSetup.ai")}>
+          <SettingsRow label={t("settings.instanceSetup.onCodex")} hint={t("settings.instanceSetup.onCodexHint")}
+            leading={<img src="/provider-logos/codex.png" alt="" className="h-5 w-5 rounded" />}>
+            <Link to="/settings?section=inference" className="text-[12.5px] text-muted-foreground underline underline-offset-4 hover:text-foreground">{t("settings.instanceSetup.openInference")}</Link>
+          </SettingsRow>
+        </SettingsGroup>
+      ) : <>
       <SettingsGroup title={t("settings.instanceSetup.aiProviders")}>
         <SettingsRow label="Anthropic" hint={ai.providers.claudeVia === "openrouter" ? t("settings.instanceSetup.anthropicViaHint") : t("settings.instanceSetup.anthropicHint")}
           leading={<img src="/model-logos/anthropic.png" alt="" className="h-5 w-5 rounded" />}>
@@ -175,6 +189,8 @@ export function InstanceSetup() {
         </p>
       </SettingsGroup>
 
+      {/* Recommended setups only while a model isn't working (GET-1743): a working setup needs no menu. */}
+      {ai.jobs.some((j) => !j.ready && !(j.fallback && j.fallbackReady)) && (
       <SettingsGroup title={t("settings.instanceSetup.recommended")}>
         <div className="grid gap-2 p-1">
           {PRESETS.map((p) => (
@@ -193,9 +209,14 @@ export function InstanceSetup() {
             components={{ a: <a className="underline underline-offset-4 hover:text-foreground" href="https://openrouter.ai/models" target="_blank" rel="noreferrer" /> }} />
         </p>
       </SettingsGroup>
+      )}
+      </>}
 
+      {/* Only Google (Gmail and Calendar), and only while it isn't set up (GET-1743): every other tool
+          is connected by each person from Integrations with their own key, nothing to set here. */}
+      {google.length > 0 && (
       <SettingsGroup title={t("settings.instanceSetup.integrations")} action={<GuideLink href={`${setup.guide}#integrations`} />}>
-        {setup.integrations.map((i) => (
+        {google.map((i) => (
           <SettingsRow key={i.id} label={i.name} hint={i.kind}
             leading={<img src={`/provider-logos/${i.id === "gmail_oauth" ? "gmail" : i.id}.svg`} alt="" className="h-5 w-5 object-contain" />}>
             {i.ready
@@ -207,6 +228,7 @@ export function InstanceSetup() {
           <Trans i18nKey="settings.instanceSetup.integrationsNote" components={{ l: <Link to="/integrations" className="underline underline-offset-4 hover:text-foreground" /> }} />
         </p>
       </SettingsGroup>
+      )}
 
       <SettingsGroup title={t("settings.instanceSetup.email")} action={<GuideLink href={setup.email.guide} />}>
         <SettingsRow label={t("settings.instanceSetup.signInEmails")} hint={t("settings.instanceSetup.signInEmailsHint")}>
@@ -214,13 +236,6 @@ export function InstanceSetup() {
         </SettingsRow>
       </SettingsGroup>
 
-      <SettingsGroup title={t("settings.instanceSetup.yourAgent")}>
-        <SettingsRow label={t("settings.instanceSetup.connectAgent")} hint={t("settings.instanceSetup.connectAgentHint")}>
-          {setup.agent.connected
-            ? <Status ok>{t("settings.instanceSetup.connected")}</Status>
-            : <Link to="/keys" className="inline-flex h-7 items-center rounded-lg border border-border bg-card px-2.5 text-[12.5px] font-medium text-foreground hover:bg-hover">{t("settings.instanceSetup.createKey")}</Link>}
-        </SettingsRow>
-      </SettingsGroup>
     </>
   );
 }

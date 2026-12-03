@@ -264,9 +264,21 @@ test('removing an offline runner forgets it; an online one is marked for its nex
   };
   const gone = mk(ago(3 * 3_600_000));
   assert.equal(await removeRunner(gone, 'w', 'u', 'r1', { now: () => NOW }), 'removed');
-  assert.deepEqual(gone.writes, [{ name: 'own_model_runners', delete: true }]);
+  // With no Codex runner left, the workspace's AI goes back to ours (GET-1743).
+  assert.deepEqual(gone.writes, [{ name: 'own_model_runners', delete: true }, { name: 'workspaces', update: { ai_runs_on: 'ours' } }]);
   const live = mk(ago(30_000));
   assert.equal(await removeRunner(live, 'w', 'u', 'r1', { now: () => NOW }), 'removing');
   assert.equal(live.writes[0].update.remove_requested_at, new Date(NOW).toISOString());
   assert.equal(await removeRunner(fake({ own_model_runners: { rows: [] } }), 'w', 'u', 'r9', { now: () => NOW }), null);
+});
+
+test('a Codex runner on a self-host puts all AI on Codex; on Cloud, or for Claude, nothing changes (GET-1743)', async () => {
+  const { adoptCodex } = await import('../src/lib/runner.mjs');
+  const db = fake({});
+  assert.equal(await adoptCodex(db, 'w', { agent: 'codex' }, { selfHosted: true }), true);
+  assert.deepEqual(db.writes, [{ name: 'workspaces', update: { ai_runs_on: 'codex' } }]);
+  const cloud = fake({});
+  assert.equal(await adoptCodex(cloud, 'w', { agent: 'codex' }, { selfHosted: false }), false);
+  assert.equal(await adoptCodex(cloud, 'w', { agent: 'claude' }, { selfHosted: true }), false);
+  assert.deepEqual(cloud.writes, []);
 });

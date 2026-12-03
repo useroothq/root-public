@@ -27,6 +27,7 @@ import { useT } from "@/i18n";
 import { shellLabel } from "./labels";
 import { TrialChip } from "@/components/TrialBanner";
 import { BookSetupButton } from "./BookSetupButton";
+import { StarOnGitHubButton } from "./StarOnGitHubButton";
 import { ApiTopBarContext, type ConnectKind, type Ctx, type Parent, type Slots } from "./apiTopBarContext";
 
 export { useApiTopBar, useInApiShell, useOpenConnect, type ConnectKind } from "./apiTopBarContext";
@@ -148,6 +149,7 @@ function ApiTopBar({ route, slots }: {
           {/* Book a guided setup (GET-1421), where Connect agent was. Connecting an agent is Home and,
               soon, the last onboarding step (GET-1417); API keys live in Settings under Account. */}
           <TrialChip />
+          <StarOnGitHubButton />
           <BookSetupButton />
         </>
       }

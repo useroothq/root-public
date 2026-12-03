@@ -145,6 +145,17 @@ const MemoryPage      = lazyWithErrorBoundary(() => import("@/pages/MemoryPage")
 const BrainPage       = lazyWithErrorBoundary(() => import("@/pages/BrainPage"));
 // The sidebar's Build group: the Data model (GET-1617), the tables and their records.
 const DataModelPage   = lazyWithErrorBoundary(() => import("@/pages/DataModelPage"));
+// The Inbox (GET-1399), public since GET-1743: its route sat in the Cloud-only route file, so a
+// self-host had the sidebar link and a 404. Its API (/api/inbox) was always open source.
+const InboxPage       = lazyWithErrorBoundary(() => import("@/components/inbox/SignalInbox"));
+
+function InboxRoute() {
+  // Priorities' old links (?item=, ?tab=) land there.
+  const { search } = useLocation();
+  const q = new URLSearchParams(search);
+  if (q.has("item") || q.has("tab")) return <Navigate to={`/priorities${search}`} replace />;
+  return <Suspense fallback={<TableLoader />}><InboxPage /></Suspense>;
+}
 const BrainSetup      = lazyWithErrorBoundary(() => import("@/pages/BrainSetup"));
 // Lists / triggers / reports / tasks / skills are headless — backends live, no pages.
 // The Vault retired 2026-07-31: only the ICP survived, and it lives on /icp now.
@@ -328,6 +339,7 @@ export function AppRoutes() {
             <Route path="/brain/*" element={<div className="relative h-full w-full overflow-hidden"><Suspense fallback={<MinimalLoader />}><BrainPage /></Suspense></div>} />
             {/* The Build group: the Data model (GET-1617), every table the workspace has and its records. Every
                 plan, self-host too. Its schema is configured in Settings › Data model. */}
+            <Route path="/inbox" element={<InboxRoute />} />
             <Route path="/data" element={<Suspense fallback={<MinimalLoader />}><DataModelPage /></Suspense>} />
             <Route path="/data/:key" element={<RequiresFeature feature="accounts"><Suspense fallback={<MinimalLoader />}><DataModelPage /></Suspense></RequiresFeature>} />
             {/* The research setup (GET-1400 PR 2): from an empty brain and the welcome flow. */}

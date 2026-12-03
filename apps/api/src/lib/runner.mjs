@@ -9,6 +9,7 @@
 import { OWN_BACKFILL_OPEN, loadReading, runnerOnline } from '@useroothq/core';
 import { historyFiledState } from './historyBackfill.mjs';
 import { leasePersonCalls } from './ownBackfill.mjs';
+import { isSelfHosted } from './plans.mjs';
 
 /** How often a poll asks whether this person has a history to keep current. */
 export const LIVE_EVERY_MS = 10 * 60_000;
@@ -145,6 +146,25 @@ export async function adoptOwnPlan(supabase, workspaceId) {
   if (error) throw error;
 }
 
+/**
+ * A self-hosted Root with a Codex runner runs all of its AI on it (GET-1743): connecting Codex in
+ * Settings → AI is the choice, there is no second switch. Only from 'ours', and only on self-host:
+ * on Cloud the admin's "A connected subscription" choice sets it (PUT /api/reading/ai).
+ */
+export async function adoptCodex(supabase, workspaceId, runner, { selfHosted = isSelfHosted() } = {}) {
+  if (!selfHosted || runner?.agent !== 'codex') return false;
+  const { error } = await supabase.from('workspaces').update({ ai_runs_on: 'codex' }).eq('id', workspaceId).eq('ai_runs_on', 'ours');
+  return !error;
+}
+
+/** The last Codex runner gone: the workspace's AI goes back to our models, so nothing waits on nobody (GET-1743). */
+export async function settleAiRunsOn(supabase, workspaceId) {
+  const { data } = await supabase.from('own_model_runners').select('id').eq('workspace_id', workspaceId).eq('agent', 'codex').limit(1);
+  if (data?.length) return false;
+  const { error } = await supabase.from('workspaces').update({ ai_runs_on: 'ours' }).eq('id', workspaceId).eq('ai_runs_on', 'codex');
+  return !error;
+}
+
 /** The longest a poll is held open waiting for calls, and how often it looks meanwhile. */
 export const MAX_WAIT_MS = 50_000;
 export const LOOK_EVERY_MS = 2_000;
@@ -169,6 +189,7 @@ export async function runnerPoll(supabase, workspaceId, userId, runner, { limit,
     return { calls: [], needs_backfill: false, reading: null, ...(removing ? { uninstall: true } : { reading_off: true }) };
   }
   await adopt(supabase, workspaceId).catch((err) => console.warn('[RUNNER] switching to own-plan reading failed:', err?.message || err));
+  await adoptCodex(supabase, workspaceId, runner).catch((err) => console.warn('[RUNNER] switching AI to Codex failed:', err?.message || err));
   const started = await ensure(supabase, workspaceId, userId, { now }).catch((err) => {
     console.warn('[RUNNER] keeping the reading going failed:', err?.message || err);
     return null;
@@ -234,6 +255,7 @@ export async function readingStatus(supabase, workspaceId, userId, { now = Date.
 export async function removeRunnerByHost(supabase, workspaceId, userId, host) {
   const { data } = await supabase.from('own_model_runners').delete()
     .eq('workspace_id', workspaceId).eq('user_id', userId).eq('host', String(host ?? '')).select('id');
+  await settleAiRunsOn(supabase, workspaceId).catch(() => {});
   return (data ?? []).length;
 }
 
@@ -248,6 +270,7 @@ export async function removeRunner(supabase, workspaceId, userId, runnerId, { no
   if (!row) return null;
   if (!runnerOnline(row.last_seen_at, now())) {
     await supabase.from('own_model_runners').delete().eq('id', row.id);
+    await settleAiRunsOn(supabase, workspaceId).catch(() => {});
     return 'removed';
   }
   const { error } = await supabase.from('own_model_runners').update({ remove_requested_at: new Date(now()).toISOString() }).eq('id', row.id);
