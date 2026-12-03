@@ -57,6 +57,7 @@ import { cleanRepo, DEMO_REPO, DEMO_REPO_FILES, linkLabel, LINKS_KEY, MAX_LINKS,
 import { ONBOARDING_PROMPT } from "@/lib/onboardingPrompt";
 import { welcomeArmedKey, welcomeSeenKey } from "@/lib/trialWelcome";
 import { connectComposioInTab, connectOAuthInTab, KEY_PAGE, noteConnectKind, saveNoteKey } from "@/lib/connectTab";
+import { connectNativeGoogle, fetchGoogleNative, isGoogleProduct } from "@/lib/googleConnect";
 
 const apiUrl = import.meta.env.VITE_API_URL ?? "";
 
@@ -132,6 +133,17 @@ export default function Welcome() {
   const [repoSource, setRepoSource] = useState<RepoSource | null>(null);
   const [agentDone, setAgentDone] = useState(() => readFlag("agent-done"));
 
+  // Self-host (GET-1737): the same pages, with Google through this server's own OAuth client, and a
+  // tool whose OAuth app root.env doesn't have yet shown as needing setup instead of a Connect that fails.
+  const selfHosted = (userData as { self_hosted?: boolean } | null)?.self_hosted === true;
+  const setupIds = new Set<string>((userData as { integrations_needing_setup?: string[] } | null)?.integrations_needing_setup ?? []);
+  const needsSetup = (id: string) => !preview && selfHosted && (setupIds.has(id) || (isGoogleProduct(id) && setupIds.has("gmail_oauth")));
+  const [googleNative, setGoogleNative] = useState(false);
+  useEffect(() => {
+    if (!selfHosted || preview || !token || !workspace.id) return;
+    void fetchGoogleNative(apiUrl, token, String(workspace.id)).then(setGoogleNative);
+  }, [selfHosted, preview, token, workspace.id]);
+
   const demoRun: FirstRun = { done: false, creator: !asTeammate, domain: "acme.com",
     join: [] };
   const liveRun = preview ? demoRun : run;
@@ -148,6 +160,17 @@ export default function Welcome() {
     if (id === "wispr") {
       void connectOAuthInTab({ call, workspaceId: String(workspace.id), provider: id, name: toolName(id) })
         .then((ok) => { if (!ok) toast.error(`Couldn't start ${toolName(id)}. Try again.`); });
+      return;
+    }
+    if (needsSetup(id)) return;
+    if (googleNative && isGoogleProduct(id)) {
+      setWaiting(id);
+      void connectNativeGoogle({ apiUrl, workspaceId: String(workspace.id), provider: id, getToken: () => token }).then((r) => {
+        setWaiting((w) => (w === id ? null : w));
+        reload();
+        if (r.ok) toast.success(`${toolName(id)} connected`);
+        else if (!("closed" in r)) toast.error(r.message);
+      });
       return;
     }
     stopWaiting.current?.();
@@ -234,10 +257,11 @@ export default function Welcome() {
               {/* A row each, each with its own Connect (GET-1350). */}
               <div className="flex flex-col gap-2">
                 {[MAIL[0][0], CALENDAR[0][0]].map((id) => (
-                  <ConnectRow key={id} id={id} sub={id === MAIL[0][0] ? "Who you write with" : "Who you meet"}
+                  <ConnectRow key={id} id={id} sub={id === MAIL[0][0] ? "Who you write with" : "Who you meet"} setup={needsSetup(id)}
                     connected={id === MAIL[0][0] ? state.gmail : state.calendar} busy={waiting === id} onConnect={() => connect(id)} />
                 ))}
               </div>
+              {needsSetup(MAIL[0][0]) && <ServerSetupNote what="Gmail and Calendar need this server's Google OAuth client" command="npx @useroothq/cli selfhost keys google" />}
               <p className="mt-4 text-[12px] leading-relaxed text-muted-foreground">
                 Read-only. What you read stays yours: teammates see the accounts, not your inbox.
               </p>
@@ -265,7 +289,7 @@ export default function Welcome() {
                       return err;
                     }} />
                 ) : (
-                  <ConnectRow key={id} id={id} sub={NOTE_HELP[id] ?? "Meeting notes"} connected={noteProviders.includes(id)} onConnect={() => connect(id)} />
+                  <ConnectRow key={id} id={id} sub={NOTE_HELP[id] ?? "Meeting notes"} setup={needsSetup(id)} connected={noteProviders.includes(id)} onConnect={() => connect(id)} />
                 ))}
               </div>
               {state.notes ? (
@@ -311,7 +335,7 @@ export default function Welcome() {
 }
 
 /** One tool as a row: logo, name, a grey line, and Connected, Waiting, or Connect (GET-1350). */
-function ConnectRow({ id, sub, connected, busy = false, onConnect }: { id: string; sub: string; connected: boolean; busy?: boolean; onConnect: () => void }) {
+function ConnectRow({ id, sub, connected, busy = false, setup = false, onConnect }: { id: string; sub: string; connected: boolean; busy?: boolean; setup?: boolean; onConnect: () => void }) {
   return (
     <div className="flex items-center gap-3 rounded-xl border border-hairline bg-card px-3.5 py-3">
       <Logo id={id} />
@@ -319,7 +343,9 @@ function ConnectRow({ id, sub, connected, busy = false, onConnect }: { id: strin
         <span className="block font-medium">{toolName(id)}</span>
         <span className="block truncate text-[12px] text-muted-foreground">{sub}</span>
       </span>
-      {connected ? <Connected /> : busy ? (
+      {connected ? <Connected /> : setup ? (
+        <span className="shrink-0 text-[12px] text-muted-foreground" title="This server doesn't have the sign-in app for it yet">Needs server setup</span>
+      ) : busy ? (
         <button type="button" onClick={onConnect} title="Open it again"
           className="inline-flex h-7 items-center gap-1.5 rounded-lg px-2 text-[12.5px] text-muted-foreground hover:bg-hover">
           <Loader2 className="h-3.5 w-3.5 animate-spin" />Waiting
@@ -327,6 +353,16 @@ function ConnectRow({ id, sub, connected, busy = false, onConnect }: { id: strin
       ) : (
         <button type="button" onClick={onConnect} className={rowButton}>Connect<ArrowUpRight className="h-3.5 w-3.5 text-muted-foreground" /></button>
       )}
+    </div>
+  );
+}
+
+/** Self-host: what to run on the server before a tool can connect (GET-1737). Skipping is fine. */
+function ServerSetupNote({ what, command }: { what: string; command: string }) {
+  return (
+    <div className="mt-3 rounded-xl border border-hairline bg-muted/40 px-3.5 py-3 text-[12px] leading-relaxed text-muted-foreground">
+      {what}. Add it on your server, then come back here (or skip for now and connect later in Settings):
+      <code className="mt-1.5 block font-mono text-[11.5px] text-foreground">{command}</code>
     </div>
   );
 }

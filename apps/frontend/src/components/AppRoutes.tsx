@@ -232,9 +232,9 @@ export function AppRoutes() {
   // Wait for the plan before gating, so nothing flashes on a cold load.
   if (isAuthenticated && wsId && planLoading) return <MinimalLoader />;
   // First run (GET-1189): a new person's first pages, full screen, until they are through. Everyone who
-  // was here before it was marked through. Self-host installs set themselves up their own way.
-  const me = userData as { user?: { account_setup_completed_at?: string | null }; self_hosted?: boolean } | null;
-  const firstRun = isAuthenticated && !!wsId && !!me?.user && !me.user.account_setup_completed_at && !me.self_hosted;
+  // was here before it was marked through. Self-host goes through the same pages (GET-1737).
+  const me = userData as { user?: { account_setup_completed_at?: string | null } } | null;
+  const firstRun = isAuthenticated && !!wsId && !!me?.user && !me.user.account_setup_completed_at;
   // A connect link from the chat (/connect/:slug, GET-1676) gets through: whoever is handed one is
   // usually still in setup, and /welcome would drop the source they came to connect.
   if (firstRun && !firstRunAllows(location.pathname)) return <Navigate to="/welcome" replace />;

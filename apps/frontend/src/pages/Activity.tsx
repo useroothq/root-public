@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { InstanceSetupCard } from "@/components/settings/InstanceSetupCard";
 import { BackfillProgressButton } from "@/components/BackfillProgressButton";
 import { usePlan } from "@/hooks/usePlan";
 import { CalendarDays, CircleDot, Filter, Plug, RefreshCw } from "lucide-react";
@@ -217,7 +216,6 @@ export default function Activity(_props: { mine?: boolean } = {}) {
       </PageToolbar>
       )}
 
-      <InstanceSetupCard />
 
       {/* What we connected to and what we read, above the ledger: on the API plan this page is
           the home page and that is the first question it has to answer. The same cards on every

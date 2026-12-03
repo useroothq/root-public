@@ -9,7 +9,6 @@ import { Check, ExternalLink, Loader2 } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { SettingsGroup, SettingsRow } from "@/components/settings/SettingsKit";
 import { CodeSnippet } from "@/components/connect/shared";
-import { GetDataIn } from "@/components/settings/GetDataIn";
 import { cn } from "@/lib/utils";
 import { useT, type TKey } from "@/i18n";
 import { Trans } from "react-i18next";
@@ -139,8 +138,6 @@ export function InstanceSetup() {
           {setup.address.public ? <Status ok>{t("settings.instanceSetup.reachable")}</Status> : <><Status ok={false}>{t("settings.instanceSetup.localOnly")}</Status><GuideLink href={setup.address.guide}>{t("settings.instanceSetup.how")}</GuideLink></>}
         </SettingsRow>
       </SettingsGroup>
-
-      <GetDataIn jobs={ai.jobs} providerLabel={ai.providers.openRouter ? "OpenRouter" : ai.providers.endpoint} />
 
       <SettingsGroup title={t("settings.instanceSetup.aiProviders")}>
         <SettingsRow label="Anthropic" hint={ai.providers.claudeVia === "openrouter" ? t("settings.instanceSetup.anthropicViaHint") : t("settings.instanceSetup.anthropicHint")}

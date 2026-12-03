@@ -16,7 +16,7 @@
 // they open Sync done on Connect Claude when there is a finished sync to show.
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { Check, Loader2, Settings2 } from "lucide-react";
+import { Check, Loader2 } from "lucide-react";
 import { usePlan } from "@/hooks/usePlan";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/contexts/AuthContext";
@@ -170,26 +170,12 @@ function BackfillDetails({ c }: { c: OnboardingChecklist }) {
 }
 
 export function SyncStatusButton() {
-  // A self-hosted install has no sync button: what decides whether it works (an AI key, the OAuth
-  // apps, email) is the operator's root.env, which Instance setup reads. So the same spot opens
-  // that page instead, and nothing pops up on first visit (GET-837).
-  const { selfHosted } = usePlan();
-  if (selfHosted) return <InstanceSetupButton />;
+  // One button on Cloud and self-host alike (GET-1737): the self-host owner goes through the same first
+  // pages and gets the same Sync done pop-up, which starts the history read.
   return <CloudSyncButton />;
 }
 /** The old name, for anything still importing it. */
 export const GetStartedButton = SyncStatusButton;
-
-function InstanceSetupButton() {
-  const navigate = useNavigate();
-  return (
-    <button onClick={() => navigate("/settings?section=instance")}
-      className="inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-border bg-card px-2 text-[12.5px] font-medium text-foreground shadow-[0_1px_0_rgba(20,20,18,0.04)] transition-colors duration-fast hover:bg-hover sm:px-2.5">
-      <Settings2 className="h-3.5 w-3.5 text-muted-foreground" aria-hidden />
-      <span className="hidden sm:inline">Instance setup</span>
-    </button>
-  );
-}
 
 /** Syncing's and Backfilling's pop-up: one size, one shadow (GET-1211). */
 const popover = "w-[320px] overflow-hidden rounded-xl p-0 shadow-[0_0_0_1px_rgba(20,20,18,0.06),0_16px_40px_-12px_rgba(20,20,18,0.25)]";
@@ -200,7 +186,8 @@ function CloudSyncButton() {
   const { session, userData } = useAuth();
   const workspaceId = userData?.workspace?.id ?? "";
   const token = session?.access_token ?? "";
-  const ended = trialEnded(useBillingState().data);
+  const { selfHosted } = usePlan();
+  const ended = trialEnded(useBillingState(!selfHosted).data);
   const [params, setParams] = useSearchParams();
   const [syncDoneOpen, setSyncDoneOpen] = useState(false);
   const [startAt, setStartAt] = useState<"agent" | null>(null);
