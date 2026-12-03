@@ -155,7 +155,7 @@ function Tick({ on }: { on: boolean }) {
   return on ? <Check className="ml-auto size-4 text-positive" strokeWidth={2.4} /> : <span className="ml-auto size-2 rounded-full bg-border" />;
 }
 
-const AGENT_NAME: Record<string, string> = { claude: "Claude", "claude-code": "Claude Code", chatgpt: "ChatGPT", cursor: "Cursor" };
+const AGENT_NAME: Record<string, string> = { claude: "Claude", "claude-code": "Claude Code", chatgpt: "ChatGPT" };
 
 /** Connect your agent: the onboarding prompt pasted in, and the agent picking it up (GET-1428). */
 export function AgentVisual({ client, prompt, connected }: { client: string; prompt: string; connected: boolean }) {

@@ -55,7 +55,7 @@ export function TrialWelcomeDialog() {
         {connecting ? (
           <>
             <DialogTitle className="sr-only">Connect your agent</DialogTitle>
-            <DialogDescription className="sr-only">Connect Claude, ChatGPT or Cursor to Root.</DialogDescription>
+            <DialogDescription className="sr-only">Connect Claude, ChatGPT or Claude Code to Root.</DialogDescription>
             <ConnectMcpPanel />
             <div className="border-t border-hairline px-5 py-4">
               <p className="text-[12.5px] text-muted-foreground">Then paste this into your agent to run your first GTM audit:</p>
@@ -104,7 +104,7 @@ export function TrialWelcomeDialog() {
               <div className="min-w-0 flex-1">
                 <p className="text-[14px] font-medium">Next: connect your agent</p>
                 <p className="mt-1 text-[12.5px] leading-relaxed text-muted-foreground">
-                  Claude, ChatGPT or Cursor. Then ask it to run your first GTM audit.
+                  Claude, ChatGPT or Claude Code. Then ask it to run your first GTM audit.
                 </p>
                 <button type="button" onClick={() => setConnecting(true)}
                   className="mt-3 inline-flex h-8 items-center rounded-[9px] bg-brand px-3 text-[12.5px] font-medium text-brand-foreground transition-opacity hover:opacity-90">

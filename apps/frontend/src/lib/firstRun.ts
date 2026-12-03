@@ -47,7 +47,7 @@ export function currentStep(s: FirstRunState): FirstRunStep {
   // Google is optional (GET-1504): Skip, or Continue with what's connected, marks it done.
   if (!s.googleDone) return "google";
   if (!s.notesSkipped && !(s.notes && s.notesDone)) return "notes";
-  // Last, connect your own agent (Claude, Claude Code, ChatGPT, Cursor) and paste the onboarding prompt (GET-1428).
+  // Last, connect your own agent (Claude, Claude Code, ChatGPT) and paste the onboarding prompt (GET-1428).
   if (!s.agentDone) return "agent";
   return "setup";
 }
