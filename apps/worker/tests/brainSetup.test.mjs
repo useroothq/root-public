@@ -16,7 +16,7 @@ test('one pass: a server run on credits works all seven steps (GET-1418); an age
   await gtmBrain.startRun(db, 'ws2', { userId: 'u2', mode: 'agent' });
   const deps = () => ({
     readSite: async () => [{ url: 'https://harborline.example', text: 'Fleet routing.' }], search: null, emails: async () => [],
-    credits: async (req) => JSON.stringify({ items: req.feature === 'brain-setup:company' ? [{ section: 'pillars', title: 'Fewer empty miles', sources: ['https://harborline.example'] }] : [] }),
+    credits: async (req) => JSON.stringify({ items: req.feature.startsWith('brain-setup:company') ? [{ section: 'pillars', title: 'Fewer empty miles', sources: ['https://harborline.example'] }] : [] }),
   });
   assert.equal(await advanceBrainSetups(db, { deps }), 7);
   const run = await gtmBrain.latestRun(db, WS);
@@ -152,7 +152,7 @@ test('after the company step, the other steps run at the same time and none over
     },
   });
   assert.equal(await advanceBrainSetups(db, { deps }), 7);
-  assert.equal(order[0], 'brain-setup:company', 'the company step goes first');
+  assert.deepEqual(order.slice(0, 2), ['brain-setup:company:overview', 'brain-setup:company:positioning'], 'the company step goes first, in two passes (GET-1734)');
   assert.ok(most >= 5, `steps after the company ran together (most at once: ${most})`);
   const run = await gtmBrain.latestRun(db, WS);
   assert.deepEqual(run.steps.map(s => s.status), ['done', 'done', 'done', 'done', 'done', 'done', 'done']);
@@ -214,7 +214,7 @@ test('the 15 second pass and a kick never work the same run at once, and a long 
   assert.equal(await kickBrainSetup(db, fresh.id, { deps }), 7, 'the new run finishes while the slow one is still going');
   release();
   assert.equal(await pass, 7);
-  assert.equal(asked, 8, 'four answered steps per run (company, icp, voice, signals), none twice');
+  assert.equal(asked, 10, 'five answers per run (the company in two passes, icp, voice, signals), none twice');
   assert.equal(await advanceBrainSetups(db, { deps }), 0);
 });
 
@@ -229,7 +229,7 @@ test('a pass that selected a run before a kick finished it does not research it 
   const from = db.from.bind(db);
   const staleDb = { ...db, from: (t) => { const q = from(t); if (t !== 'brain_setup_runs') return q; const sel = q.select; q.select = (...a) => { const r = sel(...a); r.in = () => ({ order: () => ({ limit: async () => ({ data: [stale], error: null }) }) }); return r; }; return q; } };
   assert.equal(await advanceBrainSetups(staleDb, { deps }), 0);
-  assert.equal(asked, 4);
+  assert.equal(asked, 5);
 });
 
 test('a step past its time limit writes no more notes over its failed status (GET-1508)', async () => {

@@ -28,7 +28,7 @@ const deps = (sb, run) => {
   return {
     readSite: (d, opts = {}) => { if (!sites.has(d)) sites.set(d, gtmBrain.readSite(d, { get, ...opts })); return sites.get(d); },
     search: null, emails: async () => [], judge: async () => null,
-    credits: async (req) => { await sleep(MODEL_MS); return JSON.stringify({ items: req.feature === 'brain-setup:company'
+    credits: async (req) => { await sleep(MODEL_MS); return JSON.stringify({ items: req.feature.startsWith('brain-setup:company')
       ? [{ section: 'pillars', title: 'Fewer empty miles', sources: ['https://harborline.example'] }, { section: 'value-prop', title: 'Routes in minutes', sources: ['https://harborline.example/product'] }] : [] }); },
   };
 };

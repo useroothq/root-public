@@ -64,9 +64,9 @@ test('competitors are searched by what the company does, once the company step w
   assert.equal(gtmBrain.aboutFromDigest('## Files (0)\n(none yet)', 'Rev-Box'), null);
   const q = gtmBrain.searchQueries('competitors', { company: 'Rev-Box', website: 'rev-box.com', about });
   assert.ok(q.every(x => x.includes('insurance agencies')));
-  assert.ok(!q[0].includes('Rev-Box'));
-  // No overview yet: the name searches, plus the category's leaders (GET-1463).
-  assert.deepEqual(gtmBrain.searchQueries('competitors', { company: 'Rev-Box', website: 'rev-box.com' }), ['Rev-Box (rev-box.com) competitors and alternatives', 'rev-box.com vs', "Leading companies in Rev-Box (rev-box.com)'s category"]);
+  assert.match(q[0], /^Direct competitors of Rev-Box \(rev-box\.com\), a system architecture firm/);
+  // No overview yet: the name searches; never the category's best-known names (GET-1734).
+  assert.deepEqual(gtmBrain.searchQueries('competitors', { company: 'Rev-Box', website: 'rev-box.com' }), ['Rev-Box (rev-box.com) competitors and alternatives', 'Alternatives to Rev-Box (rev-box.com)']);
 });
 
 test('competitor results leave out the company\'s own pages and repeats', () => {

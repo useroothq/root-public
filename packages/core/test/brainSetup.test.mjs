@@ -32,7 +32,7 @@ test('the server does what it can: no web search means the agent does competitor
   assert.equal(serverCan({ id: 'voice' }, {}), true, 'voice can read email alone');
   assert.equal(serverCan({ id: 'signals' }, {}), true);
   assert.deepEqual(searchQueries('company', { company: 'Harborline' }), []);
-  assert.equal(searchQueries('competitors', { company: 'Harborline', website: 'harborline.example' }).length, 3, 'the best-known leaders first, then direct alternatives');
+  assert.equal(searchQueries('competitors', { company: 'Harborline', website: 'harborline.example' }).length, 2, 'direct competitors, then alternatives (GET-1734)');
   // Every web search says what it is for (Exa's objective, GET-1424).
   for (const id of ['competitors', 'stack', 'keywords']) assert.match(searchObjective(id, { company: 'Harborline', website: 'harborline.example' }), /Harborline/);
 });
@@ -42,7 +42,7 @@ test("the agent's plan: every open step with how to do it, how to propose, how t
   assert.equal(p.run_id, 'r1');
   assert.match(p.text, /Set up the GTM Brain for Harborline \(harborline\.example\)/);
   assert.match(p.text, /\[done\] company: Research your company/);
-  assert.match(p.text, /\[ \] competitors: Research competitors → competitors\n {3}Search the web/);
+  assert.match(p.text, /\[ \] competitors: Research competitors → competitors\n {3}Find the competitors buyers really compare/);
   assert.match(p.text, /step: "<step id>", status: "done" \| "skipped"/);
   assert.ok(!/\[done\] company[^\n]*\n {3}Read the company/.test(p.text), 'a done step has no instructions');
 });
@@ -74,6 +74,14 @@ test('the prompt holds the sources and the brain, and asks for JSON with sources
   assert.equal(r.feature, 'brain-setup:company');
   assert.match(r.system, /Answer with JSON only/);
   assert.match(r.system, /Sections allowed: market, pillars/);
+  // Each part of the company step is its own call, with its own sections and room (GET-1734).
+  const o = stepPrompt('company', { company: 'Harborline', part: 'overview' });
+  assert.equal(o.feature, 'brain-setup:company:overview');
+  assert.match(o.system, /Sections allowed: market, products\./);
+  assert.equal(o.tier, 'brain_strong');
+  assert.equal(o.max_tokens, 6000);
+  assert.match(stepPrompt('company', { part: 'positioning' }).system, /Sections allowed: value-prop, pillars\./);
+  assert.equal(stepPrompt('voice', {}).tier, 'brain');
   assert.match(r.messages[0].content, /SOURCE https:\/\/harborline\.example\nWe help fleets\./);
 });
 
@@ -125,7 +133,7 @@ test('a server run on credits: website steps write their files (GET-1425), web s
     emails: async () => [],
     credits: async (req) => {
       asked.push(req.feature);
-      if (req.feature === 'brain-setup:company') return JSON.stringify({ items: [{ section: 'market', title: 'Overview', body: 'Routing for fleets.', fields: { shifting: ['EV fleets'] }, sources: ['https://harborline.example'] }] });
+      if (req.feature === 'brain-setup:company:overview') return JSON.stringify({ items: [{ section: 'market', title: 'Overview', body: 'Routing for fleets.', fields: { shifting: ['EV fleets'] }, sources: ['https://harborline.example'] }] });
       if (req.feature === 'brain-setup:icp') return JSON.stringify({ items: [{ section: 'personas', title: 'Fleet manager', sources: ['https://harborline.example'] }] });
       return '{"items":[]}';
     },
@@ -139,7 +147,8 @@ test('a server run on credits: website steps write their files (GET-1425), web s
     seen.push(`${r.step}:${r.status}`);
   }
   assert.deepEqual(seen, ['company:done', 'icp:done', 'competitors:needs_agent', 'stack:needs_agent', 'voice:done', 'keywords:needs_agent', 'signals:done']);
-  assert.deepEqual(asked, ['brain-setup:company', 'brain-setup:icp', 'brain-setup:voice', 'brain-setup:signals']);
+  // The company step is two calls (GET-1734): overview and products, then positioning and pillars.
+  assert.deepEqual(asked, ['brain-setup:company:overview', 'brain-setup:company:positioning', 'brain-setup:icp', 'brain-setup:voice', 'brain-setup:signals']);
   const end = await latestRun(db, WS);
   assert.equal(end.status, 'done');
   assert.match(end.steps.find(s => s.id === 'competitors').note, /Ask your agent/);
@@ -199,10 +208,13 @@ test('a website that cannot be opened stops the run: company failed with why, th
   assert.equal(await advanceRun(db, end, { website: 'useroot.example' }, deps), null, 'nothing left to do');
 });
 
-test('competitors are searched for the best-known leaders first; the ICP step may write segments to icp/ (GET-1463)', async () => {
-  const q = searchQueries('competitors', { company: 'Harborline', website: 'harborline.example', about: 'fleet routing software for logistics teams' });
-  assert.match(q[0], /^Best known companies/);
-  assert.match(stepPrompt('competitors', { company: 'Harborline' }).system, /best-known market leaders/);
+test('competitors are searched as direct competitors in the category, never as the best-known leaders; the ICP step may write segments to icp/ (GET-1463, GET-1734)', async () => {
+  const q = searchQueries('competitors', { company: 'Harborline', website: 'harborline.example', category: 'fleet routing software', buyers: 'logistics teams' });
+  assert.match(q[0], /^Direct competitors of Harborline \(harborline\.example\): other fleet routing software for logistics teams/);
+  const sys = stepPrompt('competitors', { company: 'Harborline' }).system;
+  assert.ok(!/best-known|market leaders/.test(sys));
+  assert.match(sys, /three tiers/);
+  assert.match(sys, /Never a broad platform just because it is famous/);
   const answer = JSON.stringify({ items: [
     { section: 'icp', title: 'Regional carriers', body: 'Logistics · 50 to 500 people · US\n\n## Why they buy\nEmpty miles cost them.', sources: ['https://harborline.example'] },
     { section: 'personas', title: 'Fleet manager', fields: { role: 'Runs the fleet.', problems: ['Empty miles.'] }, sources: ['https://harborline.example'] },
@@ -265,7 +277,7 @@ test('a step says what it is doing before the model answers: reading the site, p
     credits: async () => { seen.push(note()); return '{"items":[]}'; },
   };
   await advanceRun(db, run, { website: 'harborline.example', company: 'Harborline' }, deps, { stepId: 'company' });
-  assert.deepEqual(seen, ['Reading harborline.example', 'Read 3 pages', 'Looking for your market']);
+  assert.deepEqual(seen, ['Reading harborline.example', 'Read 3 pages', 'Looking for your market', "Finding how you're different"]);
   assert.equal(workingNote('icp'), 'Shaping your ICP and personas');
   assert.ok(SETUP_STEPS.every(s => workingNote(s.id)), 'every step has one');
 });

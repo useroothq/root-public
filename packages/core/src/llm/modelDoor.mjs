@@ -46,6 +46,11 @@ const DEFAULT_WRITING_MODEL = 'z-ai/glm-5.2';
 // quality at the lowest price (about 1.5 cents a whole setup; Sonnet 5.5 was 22, GLM 5.2 3 and flatter).
 const DEFAULT_BRAIN_MODEL = 'openai/gpt-5.6-luna';
 const DEFAULT_BRAIN_FALLBACK_MODEL = 'deepseek/deepseek-v4.1-flash';
+// The research calls that decide how the Brain reads (GET-1734): the company's overview and products, its
+// positioning and pillars, and its competitors. Luna wrote them too generic; these few calls get GLM 5.2
+// (open weights, about 3 cents a setup in the GET-1442 test, against 22 for Sonnet), with Luna behind it.
+// The other steps stay on the brain tier.
+const DEFAULT_BRAIN_STRONG_MODEL = 'z-ai/glm-5.2';
 
 // Reasoning models spend max_tokens on thinking BEFORE the answer. A budget sized for a
 // 12-fact JSON array can be eaten entirely by reasoning and return an empty answer. Open
@@ -240,6 +245,11 @@ export function brainModel() {
   return env('BRAIN_MODEL') || DEFAULT_BRAIN_MODEL;
 }
 
+/** The strong brain tier (GET-1734): BRAIN_STRONG_MODEL, else GLM 5.2. */
+export function brainStrongModel() {
+  return env('BRAIN_STRONG_MODEL') || DEFAULT_BRAIN_STRONG_MODEL;
+}
+
 /** The brain tier's fallback: BRAIN_FALLBACK_MODEL, else DeepSeek V4.1 Flash. */
 export function brainFallbackModel() {
   const m = env('BRAIN_FALLBACK_MODEL') || DEFAULT_BRAIN_FALLBACK_MODEL;
@@ -303,6 +313,7 @@ export function modelSetupStatus() {
       job('extraction', 'Reading calls and email', pipelineModel(), pipelineFallbackModel()),
       job('writing', 'Writing summaries and reports', writingModel(), writingFallbackModel()),
       job('brain', 'Researching your GTM Brain', brainModel(), brainFallbackModel()),
+      job('brain_strong', 'Reading your company and competitors', brainStrongModel(), brainModel()),
       job('insights', 'Insights board', insightBoardModel(), null),
     ],
   };
@@ -311,6 +322,7 @@ export function modelSetupStatus() {
 /** [primary, fallback] for a tier. */
 export function tierModels(tier = 'extraction') {
   if (tier === 'brain') return [brainModel(), brainFallbackModel()];
+  if (tier === 'brain_strong') { const m = brainStrongModel(); return [m, m !== brainModel() ? brainModel() : brainFallbackModel()]; }
   return tier === 'writing'
     ? [writingModel(), writingFallbackModel()]
     : [pipelineModel(), pipelineFallbackModel()];

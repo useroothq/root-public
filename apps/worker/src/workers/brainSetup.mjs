@@ -108,7 +108,7 @@ export function setupDeps(sb, run, { search = exaSearch(), get = getLink, conten
         const gate = await mayReadWorkspace(run.workspace_id);
         if (gate && gate.allowed === false) throw new Error('Out of credits. Nothing was written.');
       }
-      const msg = await createMessage({ meter: { workspaceId: run.workspace_id }, feature: free ? `${ON_US_PREFIX}${req.feature}` : req.feature, tier: 'brain', max_tokens: req.max_tokens ?? 4000,
+      const msg = await createMessage({ meter: { workspaceId: run.workspace_id }, feature: free ? `${ON_US_PREFIX}${req.feature}` : req.feature, tier: req.tier === 'brain_strong' ? 'brain_strong' : 'brain', max_tokens: req.max_tokens ?? 4000,
         system: req.system, messages: req.messages, accept: (t) => t.includes('{') });
       return (msg.content?.find?.((b) => b.type === 'text')?.text ?? '').trim();
     },

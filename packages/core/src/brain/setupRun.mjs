@@ -11,7 +11,7 @@
 //   deps.dropOwn(id)                                         the call is done with
 //   deps.ownDocs()             -> [{ url, title, text }]    what the company already wrote down (GET-1518), optional
 
-import { stepOf, runSteps, nextStep, serverCan, stepPrompt, parseStepAnswer, markStep, stopRun, dropLookalikes } from './setup.mjs';
+import { stepOf, runSteps, nextStep, serverCan, stepPrompt, parseStepAnswer, markStep, stopRun, dropLookalikes, companyVocabulary, namedCompetitors, researchGaps } from './setup.mjs';
 import { applySetup, brainDigest } from './files.mjs';
 import { ownSourcesFor, ownNote } from './ownSources.mjs';
 
@@ -34,18 +34,29 @@ export function aboutFromDigest(digest, company = null) {
 }
 
 /**
- * What the web search looks for, per step. Pure. Competitors are searched by what the company does
- * (`about`), not by its name: a name search finds the company's own pages and other companies with a
- * similar name, and the model then has no competitor to cite (rev-box.com, GET-1442).
+ * What the web search looks for, per step, and only for what the company's own text leaves out
+ * (GET-1734: `gaps`, from researchGaps). Competitors are searched as direct competitors in the
+ * company's own category and for its own buyers (`category`, `buyers` from its vocabulary), never as
+ * "the best-known leaders": that found Gong and ZoomInfo for a context graph. `about` (what the company
+ * step wrote) stands in when the company names no category. Pure.
  */
-export function searchQueries(stepId, { company = null, website = null, about = null } = {}) {
+export function searchQueries(stepId, { company = null, website = null, about = null, category = null, buyers = null, gaps = null, named = [] } = {}) {
   const who = [company, website ? `(${website})` : null].filter(Boolean).join(' ') || website || company || '';
   if (!who) return [];
-  // Competitors: the category's best-known leaders first (GET-1463: the research found four tiny lookalikes and missed Gong).
-  if (stepId === 'competitors' && about) return [`Best known companies that are ${about}`, `Top software for ${about}: leaders compared`, `Alternatives to ${who}: ${about}`];
-  if (stepId === 'competitors') return [`${who} competitors and alternatives`, `${website ?? company} vs`, `Leading companies in ${who}'s category`];
+  const want = (g) => !gaps || gaps.includes(g);
+  const what = category || about;
+  if (stepId === 'competitors') {
+    const out = [];
+    const known = named.length ? ` Not ${named.slice(0, 4).map(n => n.name).join(', ')}.` : '';
+    // Their own category word reads "other <category>"; the overview's sentence ("a firm for ...") follows the name.
+    if (want('direct') && category) out.push(`Direct competitors of ${who}: other ${category}${buyers ? ` for ${buyers}` : ''}.${known}`);
+    else if (want('direct') && about) out.push(`Direct competitors of ${who}, ${about}.${known}`);
+    else if (want('direct')) out.push(`${who} competitors and alternatives`);
+    if (want('alternatives')) out.push(`Alternatives to ${who}${category ? ` (${category})` : about ? `, ${about}` : ''}`);
+    return out;
+  }
   if (stepId === 'stack') return [`${who} customers tech stack integrations`, `${who} customers hiring`];
-  if (stepId === 'keywords') return [`${who} category`, `${who} problem buyers search for`];
+  if (stepId === 'keywords') return [...(want('category') ? [`${who} ${category ?? 'category'}`] : []), `${who} problem buyers search for`];
   return [];
 }
 
@@ -55,10 +66,19 @@ export function searchQueries(stepId, { company = null, website = null, about = 
  */
 export function searchObjective(stepId, { company = null, website = null } = {}) {
   const who = [company, website ? `(${website})` : null].filter(Boolean).join(' ') || 'the company';
-  if (stepId === 'competitors') return `Find the competitors buyers compare ${who} with: the best-known market leaders in its category first, then close alternatives. Rank review sites, "best X software" lists, comparison pages and "alternatives to" articles first; leave out ${website ?? 'the company'}'s own pages and job boards. Pull each competitor's name, what it does, for whom, where it is strong and where it is weak.`;
+  if (stepId === 'competitors') return `Find the direct competitors of ${who}: companies in the same category that sell to the same buyer, the ones buyers compare it with. Rank comparison pages, "alternatives to" articles and review sites first; leave out ${website ?? 'the company'}'s own pages, job boards, broad platforms that only touch the category, and companies with a similar name. Pull each competitor's name, its website, what it does, for whom, where it is strong and where it is weak.`;
   if (stepId === 'stack') return `Find which hiring and tech stack changes mark a good prospect for ${who}: the roles its customers hire and the tools they adopt or leave. Rank customer stories, integration pages and job descriptions first. Pull role titles and tool names.`;
   if (stepId === 'keywords') return `Find the words buyers use for the problem ${who} solves, its product category and its competitors. Rank buyer-written pages first: forums, reviews, comparison articles. Pull the exact phrases buyers use.`;
   return `Research ${who} for its go-to-market brain.`;
+}
+
+/** A competitor's likely home: its own domain from the search results, else <key>.com. Pure. */
+export function rivalDomains(named = [], results = [], { max = 5 } = {}) {
+  const hostOf = (u) => { try { return new URL(u).hostname.toLowerCase().replace(/^www\./, ''); } catch { return ''; } };
+  return named.slice(0, max).map(n => {
+    const hit = results.map(r => hostOf(r.url)).find(h => h && h.split('.')[0].replace(/[^a-z0-9]/g, '') === n.key);
+    return { ...n, domain: hit ?? `${n.key}.com` };
+  });
 }
 
 /**
@@ -94,8 +114,10 @@ const WORKING = {
   company: 'Looking for your market', icp: 'Shaping your ICP and personas', competitors: 'Comparing your competitors',
   stack: 'Checking hiring and tech stack', voice: 'Learning your voice', keywords: 'Picking your keywords', signals: 'Choosing buying signals',
 };
-/** The note a step shows while the model works on it. Pure. */
-export function workingNote(stepId) { return WORKING[stepId] ?? 'Thinking'; }
+// The company step's second call (GET-1734).
+const WORKING_PART = { positioning: "Finding how you're different" };
+/** The note a step (or one part of it) shows while the model works on it. Pure. */
+export function workingNote(stepId, partId = null) { return (partId && WORKING_PART[partId]) || WORKING[stepId] || 'Thinking'; }
 
 export async function advanceRun(db, run, ctx, deps, { stepId = null, signal = null } = {}) {
   const steps = runSteps(run.steps);
@@ -106,9 +128,10 @@ export async function advanceRun(db, run, ctx, deps, { stepId = null, signal = n
   // `signal`: the worker gave up on this step (its time limit) and marked it failed; nothing more is written.
   const doing = (note) => (signal?.aborted ? Promise.resolve(null) : markStep(db, run.workspace_id, run.id, step.id, { status: 'running', note }).catch(() => null));
   const actor = { userId: run.started_by ?? null, kind: 'system' };
+  // `text`: the answer, or [{ text, part }] for a step answered in parts (GET-1734).
   const finish = async (text, allowed) => {
     if (signal?.aborted) return { step: step.id, status: 'failed' };
-    const items = parseStepAnswer(step.id, text, { allowed });
+    const items = Array.isArray(text) ? text.flatMap(a => parseStepAnswer(step.id, a.text, { allowed, part: a.part })) : parseStepAnswer(step.id, text, { allowed });
     let n = 0;
     const files = [];
     for (const it of items) {
@@ -144,7 +167,6 @@ export async function advanceRun(db, run, ctx, deps, { stepId = null, signal = n
   const def = stepOf(step.id);
   // What the company already wrote down comes first (GET-1518): a doc that covers this step is its draft.
   const allOwn = deps.ownDocs ? await Promise.resolve(deps.ownDocs()).catch(() => []) : [];
-  const own = ownSourcesFor(step.id, allOwn);
   if (step.id === 'company' && allOwn.length) await doing(`Reading your docs: ${allOwn.length} file${allOwn.length === 1 ? '' : 's'}`);
   const startNote = ownNote(step.id, allOwn);
   if (startNote) await doing(startNote);
@@ -152,16 +174,37 @@ export async function advanceRun(db, run, ctx, deps, { stepId = null, signal = n
   // Each page read is counted on the step as it lands (only the first step to read the site sees this;
   // the others get the pages the pass already read).
   const onPage = (n) => doing(`Read ${n} page${n === 1 ? '' : 's'}`);
-  const site = def.needs.includes('website') && ctx.website ? await deps.readSite(ctx.website, { onPage }).catch(() => []) : [];
+  const read = def.needs.includes('website') && ctx.website ? await deps.readSite(ctx.website, { onPage }).catch(() => []) : [];
+  // GET-1734: what the company wrote for models (llms-full.txt, llms.txt) is read like its own docs,
+  // right after them; its own words and the competitors it names come from all it wrote.
+  const llms = read.filter(p => p.kind === 'llms').map(p => ({ url: p.url, title: p.url.split('/').pop(), text: p.text, kind: 'llms' }));
+  const site = read.filter(p => p.kind !== 'llms');
+  const own = [...ownSourcesFor(step.id, allOwn), ...llms];
+  const vocab = companyVocabulary([...allOwn.map(d => d.text), ...llms.map(d => d.text), ...site.map(p => p.text)], { company: ctx.company });
+  const named = step.id === 'competitors' ? namedCompetitors(read, { company: ctx.company, website: ctx.website }) : [];
   const brain = (await brainDigest(db, run.workspace_id).catch(() => '')).slice(0, 6000);
-  const qctx = { ...ctx, about: step.id === 'competitors' ? aboutFromDigest(brain, ctx.company) : null };
-  if (def.needs.includes('web_search') && deps.search) await doing('Searching the web');
-  const search = def.needs.includes('web_search') && deps.search
-    ? searchResults((await Promise.all(searchQueries(step.id, qctx).map(q => deps.search(q, searchObjective(step.id, ctx)).catch(() => [])))).flat(), ctx.website, { ownSite: step.id !== 'competitors' }) : [];
+  const gaps = researchGaps(step.id, { own: [...own.map(d => d.text), ...site.map(p => p.text)].join('\n'), named, vocab });
+  const qctx = { ...ctx, about: step.id === 'competitors' ? aboutFromDigest(brain, ctx.company) : null, category: vocab.category[0] ?? null, buyers: vocab.buyers[0] ?? null, gaps, named };
+  const queries = def.needs.includes('web_search') && deps.search ? searchQueries(step.id, qctx) : [];
+  if (queries.length) await doing('Searching the web');
+  const search = queries.length
+    ? searchResults((await Promise.all(queries.map(q => deps.search(q, searchObjective(step.id, ctx)).catch(() => [])))).flat(), ctx.website, { ownSite: step.id !== 'competitors' }) : [];
+  // Each competitor the company names is read on its own site too, so strong / weak and how we win
+  // use its real positioning (GET-1734).
+  let rivals = [];
+  if (step.id === 'competitors' && named.length) {
+    await doing(`Reading ${named.length} competitor site${named.length === 1 ? '' : 's'}`);
+    rivals = (await Promise.all(rivalDomains(named, search).map(async (n) => {
+      const pages = await deps.readSite(n.domain, { light: true }).catch(() => []);
+      const text = pages.map(p => p.text).join('\n\n');
+      // A guessed domain that is someone else entirely is left out.
+      return text && text.toLowerCase().includes(n.name.toLowerCase().split(' ')[0]) ? { url: pages[pages.length - 1].url, name: n.name, text } : null;
+    }))).filter(Boolean);
+  }
   const emails = def.needs.includes('emails') ? await deps.emails().catch(() => []) : [];
   // The company step is the first read of the website. Nothing there (a wrong or dead domain): stop the
   // whole run and ask for the right website, instead of researching a company we couldn't read.
-  if (step.id === 'company' && ctx.website && !site.length && !own.length) {
+  if (step.id === 'company' && ctx.website && !read.length && !own.length) {
     await stopRun(db, run.workspace_id, run.id, step.id, { note: `Couldn't open ${ctx.website}. Check your website and try again.`, reason: 'website' });
     return { step: step.id, status: 'failed', stopped: 'website' };
   }
@@ -170,8 +213,9 @@ export async function advanceRun(db, run, ctx, deps, { stepId = null, signal = n
     return { step: step.id, status: 'needs_agent' };
   }
   // A step with no page to cite (buying signals) cites the company's site.
-  const allowed = [...own.map(d => d.url), ...site.map(p => p.url), ...search.map(r => r.url), ...(ctx.website ? [`https://${ctx.website}`] : [])];
-  const request = stepPrompt(step.id, { company: ctx.company, website: ctx.website, site, emails, search, brain, own });
+  const allowed = [...own.map(d => d.url), ...site.map(p => p.url), ...rivals.map(r => r.url), ...search.map(r => r.url), ...(ctx.website ? [`https://${ctx.website}`] : [])];
+  const input = { company: ctx.company, website: ctx.website, site, emails, search, brain, own, vocab, named, rivals };
+  const request = stepPrompt(step.id, input);
   if (run.ai_source === 'own_plan' && deps.queueOwn) {
     const call = await deps.queueOwn(request);
     if (call?.error || !call?.id) {
@@ -180,6 +224,28 @@ export async function advanceRun(db, run, ctx, deps, { stepId = null, signal = n
     }
     await markStep(db, run.workspace_id, run.id, step.id, { status: 'waiting', note: 'Waiting for your Claude or Codex', own_call: { id: call.id, timeout_at: call.timeout_at ?? null, allowed } });
     return { step: step.id, status: 'waiting' };
+  }
+  // The company step is two calls (GET-1734): what it is and sells, then how it is different and the
+  // pillars, which read what the first proposed.
+  if (def.parts?.length) {
+    const answers = [];
+    const prior = [];
+    for (const part of def.parts) {
+      await doing(workingNote(step.id, part.id));
+      let text;
+      try { text = await deps.credits(stepPrompt(step.id, { ...input, part: part.id, prior })); }
+      catch (e) {
+        console.warn(`[BRAIN_SETUP] ${step.id}:${part.id} failed:`, String(e?.message ?? e).slice(0, 300));
+        if (!answers.length) {
+          await markStep(db, run.workspace_id, run.id, step.id, { status: 'failed', note: "The research didn't run. Try again in a minute." });
+          return { step: step.id, status: 'failed' };
+        }
+        break;
+      }
+      answers.push({ text, part: part.id });
+      prior.push(...parseStepAnswer(step.id, text, { allowed, part: part.id }));
+    }
+    return finish(answers, allowed);
   }
   let text;
   await doing(workingNote(step.id));

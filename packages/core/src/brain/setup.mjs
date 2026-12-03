@@ -15,21 +15,30 @@
 
 import { cleanLinks, keptRepoSource, runSources } from './ownSources.mjs';
 
+// The company step's two passes (GET-1734): what it is and sells, then how it is different and the pillars.
+const COMPANY_OVERVIEW = `Propose two things. (1) The Market profile Overview (section market, title 'Overview'; body: two or three sentences on what the company does, for whom and why now, in their words: their category name, the way they name their buyers; fields.shifting: two to four changes in its market). (2) What it sells (GET-1592): one Products file per offering they name (section products, title: the offering's own name, like 'Lumen Pulse'; most companies have one to three). fields.use_cases: two to four use cases, a few words each, in their words. Body: '## Capabilities', then one '### <capability>' per thing the offering does that a buyer would pay for (two to five), named as they name it, each with these lines: '- **Solves:** <the buyer's pain it answers, in their words; several separated by ;>', '- **Outcome:** <what the buyer gets, one sentence>', '- **Proof:** <a customer, a number or a quote from their text; leave the line out when there is none>', '- **Feature:** <the product's own name for it, when it has one>'.`;
+const COMPANY_POSITIONING = `Propose two things, from what they wrote and the overview and products already proposed. (1) How it is different (section value-prop, title "How it's different"): the two or three categories a buyer would confuse it with (for example a CRM, an automation builder, a personal note tool), one bullet each in the form '**Not a <category>.** <what that category does>; <what this company does that it can't>', in their terms. When they already say how they differ (a 'not a CRM' line, a comparison table), use that, not your own. (2) Three to five Message pillars, each a different angle to lead with (title: the buyer's pain in one sentence, in the words they use for it, like 'Pipeline reviews run on CRM fields that went stale a month ago'). A pillar has no body, only fields: fields.pain (that pain, one sentence), fields.value (their answer to it, one sentence, in their words), fields.for (which persona or segment it speaks to), fields.proof (one or two concrete proof points from their text: a customer, a number, a quote; leave it empty when there is none, never invent one), fields.capability (the products/<offering>.md#<capability> that answers it, lower case, dashes, so it links), fields.outcome (what the buyer gets). Make the pillars differ: different pains, not one claim said five ways.`;
+
 /** The steps, in order. `needs`: what a step reads; web search steps fall back to the agent. */
 export const SETUP_STEPS = [
   // GET-1463: fuller files, but short and to the point. A field is never repeated in the body.
   { id: 'company', label: 'Research your company', sections: ['market', 'pillars', 'value-prop', 'products'], needs: ['website'],
-    agent: "Read the company's website (home, product, pricing, customers, about). Propose four things. (1) The Market profile Overview (section market, title 'Overview'; body: two or three sentences on what the company does, for whom and why now; fields.shifting: two to four changes in its market). (2) How it is different (section value-prop, title \"How it's different\"): the two or three categories a buyer would confuse it with (for example a CRM, an automation builder, a personal note tool), one bullet each in the form '**Not a <category>.** <what that category does>; <what this company does that it can't>'. Short and concrete, in the company's own terms. (3) Three to five Message pillars, each a different angle to lead with (title: the buyer's pain in one sentence, in their words, like 'Pipeline reviews run on CRM fields that went stale a month ago'). A pillar has no body, only fields: fields.pain (that pain, one sentence), fields.value (the value proposition that answers it, one sentence), fields.for (which persona or segment it speaks to), fields.proof (one or two concrete proof points taken from the site: a customer, a number, a quote; leave it empty when the site has none, never invent one). Make the pillars differ from each other: different pains, not one claim said five ways. (4) What it sells (GET-1592): one Products file per offering the site names (section products, title: the offering's name, like 'Lumen Pulse'; most companies have one to three). fields.use_cases: two to four use cases, a few words each. Body: '## Capabilities', then one '### <capability>' per thing the offering does that a buyer would pay for (two to five), each with these lines: '- **Solves:** <the pillar titles it answers, separated by ;>', '- **Outcome:** <what the buyer gets, one sentence>', '- **Proof:** <a customer, a number or a quote from the site; leave the line out when there is none>', '- **Feature:** <the product's own name for it, when it has one>'. On each pillar, fields.capability is the capability that answers it, written as products/<offering>.md#<capability> (lower case, dashes) so it links, and fields.outcome what the buyer gets. Cite every page you used as a source URL." },
+    // GET-1734: two calls, each with room: what it is and sells, then how it is different and the pillars.
+    parts: [
+      { id: 'overview', sections: ['market', 'products'], strong: true, max_tokens: 6000, agent: COMPANY_OVERVIEW },
+      { id: 'positioning', sections: ['value-prop', 'pillars'], strong: true, max_tokens: 6000, agent: COMPANY_POSITIONING },
+    ],
+    agent: `Read what the company wrote first: its own docs, then <site>/llms-full.txt and /llms.txt, then the sitemap's main pages (product, pricing, customers, about), and keep their words. Two passes. FIRST: ${COMPANY_OVERVIEW} THEN: ${COMPANY_POSITIONING} Cite every page you used as a source URL.` },
   { id: 'icp', label: 'Shape your ICP and personas', sections: ['market', 'icp', 'personas'], needs: ['website'],
     agent: "From the site's customers, case studies and pricing (and the deals already in Root, if any), propose three things. Be selective: an ICP that fits everyone is useless. (1) The Ideal customer profile (section market, title 'Ideal customer profile'); body: '**Best fit:**' one or two sentences, '**Buying path:**' one sentence, '**Not a fit:**' one sentence. (2) One to three ICP segments (section icp; title: a narrow segment, like 'Series A–C B2B SaaS with a 5–20 person sales team on HubSpot'). Each segment's body is markdown, short bullets, in this order: a first line 'Industry · Company size (employees and team size) · Region'; '## Why they buy' (one or two sentences); '## Tools they already use' (the CRM, call recorder and other tools they run, two to four bullets); '## Pain inside the team' (two or three bullets: what breaks, for whom); '## Technical capacity' (one or two bullets: who would set it up, and whether they have an engineer or RevOps person to do it); '## Qualifies when' (three bullets); '## Not a fit when' (two or three hard disqualifiers); '## Signs they need it now' (two or three bullets, each something you could spot from outside the company); '## People' (one bullet per persona: '**Persona title** (signs / pushes for it / uses it): what they care about'). Segments must not overlap. (3) Two to four Personas (section personas; title: the role, like 'Head of RevOps'), each a different buying role: one who signs, one who pushes for it, one who uses it day to day. Two personas must never share their role, their pains or their words. Fields only, no body: fields.role (one sentence: who they are, their seniority and what they own), fields.titles (two to four job titles), fields.problems (their two or three top pains, one sentence each, in their terms, different from the other personas'), fields.how_they_buy (one sentence), fields.words (two or three phrases they use). The best information, nothing padded. Cite sources." },
-  { id: 'competitors', label: 'Research competitors', sections: ['competitors'], needs: ['web_search'],
-    agent: "Search the web for the competitors buyers actually compare this company with: first the best-known market leaders and big names in its category (the ones a buyer has heard of), then at most one or two close, smaller alternatives. Never list a small unknown project instead of a known leader. Propose four to six Competitors (title: the company name). Body is markdown: one sentence on what they do and for whom, then '## Where they're strong' (two bullets) and '## Where they're weak' (two bullets). fields.how_we_win: one or two sentences. Cite sources." },
+  { id: 'competitors', label: 'Research competitors', sections: ['competitors'], needs: ['website', 'web_search'], strong: true,
+    agent: "Find the competitors buyers really compare this company with, in three tiers (GET-1734). FIRST the ones the company names itself: its own vs, compare and alternative pages and its llms.txt. THEN direct competitors: the same category and the same buyer, found with a web search only when the company names fewer than four. LAST at most one or two indirect ones (what buyers use instead, like a spreadsheet or a general tool). Never a broad platform just because it is famous, and never a company with a similar name. Read each competitor's own site and llms.txt so you use its real positioning. Propose three to six Competitors (title: the company name). Body is markdown: one sentence on what they do and for whom, then '## Where they're strong' (two bullets) and '## Where they're weak' (two bullets). fields.type: 'direct' or 'indirect'; fields.named_by_company: true when the company's own pages name it; fields.how_we_win: one or two sentences, in the company's words (from its compare page when it has one). Cite the page that names or compares it." },
   { id: 'stack', label: 'Check hiring and tech stack', sections: ['signals'], needs: ['web_search'],
     agent: "Work out which hiring and tech stack changes mark a good prospect for this company. Propose four to six Signals, no body, a mix of the two types: hiring (roles being hired that show the pain, like a first RevOps hire or a sales team doubling) and tech_stack (tools they adopt or leave, like moving to HubSpot or buying a call recorder). Title: the signal in a few words, like 'Hiring a first RevOps lead'. fields.type 'hiring' or 'tech_stack', fields.look_for (one or two concrete things to look for: the job title, the tool name), fields.why (one sentence: why it means they need this now). Cite sources." },
   { id: 'voice', label: 'Learn your voice', sections: ['voice'], needs: ['website', 'emails'],
     agent: "Read how the company writes on its site (and, if the user lets you, a few of their own sent business emails; never personal or internal mail). Propose three to five Voice rules (title: the rule, like 'Lead with the outcome'), no body: fields.do (one or two items), fields.dont (one item), fields.phrases (one or two phrases they really use, quoted from the source)." },
   { id: 'keywords', label: 'Propose keywords', sections: ['keywords'], needs: ['web_search'],
-    agent: "Propose five to ten Keywords buyers use for the problem, the solution category and competitors (title: the keyword itself), no body: fields.intent (problem, solution, competitor or category), fields.where (where you saw it). Cite where you saw them." },
+    agent: "Propose five to ten Keywords buyers use for the problem, the solution category and competitors (title: the keyword itself), no body: fields.intent (problem, solution, competitor or category), fields.where (where you saw it). Start from the company's own words (its category name, the phrases it repeats); search the web only for the words buyers use that its text leaves out. Cite where you saw them." },
   { id: 'signals', label: 'Configure buying signals', sections: ['signals'], needs: [],
     agent: "Propose three to five external buying Signals to watch: funding rounds, leadership changes (a new CRO, VP Sales or Head of RevOps) and anything else that makes an account ready now. No body: fields.type (funding, leadership or other), fields.look_for, fields.why (one sentence)." },
 ];
@@ -81,6 +90,9 @@ export function agentPlan({ run = null, website = null, company = null, brain = 
     ]),
     `Set up the GTM Brain for ${company ?? 'this company'}${website ? ` (${website})` : ''}. One-time research. Work through the steps in order with your web tools.`,
     'Before you research, ask the user what to use: their website (always), and anything they already wrote down (an ICP doc, positioning, a pitch deck, files in this repository, links). Read their own material first and keep its words; the web only fills what it leaves out. The user decides what goes in.',
+    `READ IN THIS ORDER: their own docs, then ${website ? `https://${website}` : 'the site'}/llms-full.txt and /llms.txt (what they wrote for models: read them like their docs), then the sitemap's main pages, then the home page's links. Their own vs, compare and alternative pages name their real competitors.`,
+    'USE THEIR WORDS: before proposing anything, list their own phrases (the name of their category, how they name their buyers, their product and feature names, the terms they repeat). Reuse them in every title, pillar and product; never rename their category. An item their own text does not say is marked inferred: start its reason with "Inferred:".',
+    'SEARCH ONLY FOR GAPS: search the web only for what their own text leaves out (direct competitors they do not name, the words buyers use).',
     'Show the user what you found for each step in a few lines and let them correct it before you propose it.',
     'The brain is markdown files under brain/ (read brain/BRAIN.md first). Each item you propose lands in its file: a persona in brain/personas/<name>.md, a competitor in brain/competitors/<name>.md, a pillar as a ### block under Pillars in brain/VALUE-PROP.md, a keyword or signal under Keywords or Signals in brain/MARKET.md, a voice rule in brain/VOICE.md, an ICP segment in brain/icp/<segment>.md, and so on. One document is one file at the top (COMPANY.md, VALUE-PROP.md, HOW-WE-SELL.md, VOICE.md, MARKET.md); folders only for icp, personas, competitors and objections. Link the files to each other with `links` (a persona to the objections it raises and the competitors it compares).',
     'For each item: brain { action: "propose", step: "<step id>", section, title, body, fields, links?: [{ path, label }], evidence: { sources: [{ url, title }], quotes? }, reason }.',
@@ -99,36 +111,74 @@ export function agentPlan({ run = null, website = null, company = null, brain = 
 
 // ── The server's step: the prompt and the answer ────────────────────────────
 
-const JSON_SHAPE = `{"items":[{"section":"<one of the step's sections>","title":"<short>","body":"<markdown, or empty when the fields say it all>","fields":{...},"sources":["<url>"],"reason":"<one line>"}]}`;
+const JSON_SHAPE = `{"items":[{"section":"<one of the step's sections>","title":"<short>","body":"<markdown, or empty when the fields say it all>","fields":{...},"sources":["<url>"],"reason":"<one line>","inferred":false}]}`;
 
-/** The model's request for one step. `site`: [{ url, text }]; `emails`: [text]; `search`: [{ url, title, text }]. Pure. */
-/** `own`: what the company already wrote down (GET-1518), [{ url, title, text }], read before anything else. */
-export function stepPrompt(stepId, { company = null, website = null, site = [], emails = [], search = [], brain = '', own = [] } = {}) {
+/** The part of a step a call works on (the company step has two, GET-1734), or the step itself. Pure. */
+export function stepPart(stepId, partId = null) {
   const s = stepOf(stepId);
+  if (!s) return null;
+  const p = partId ? (s.parts ?? []).find(x => x.id === partId) : null;
+  return p ? { ...p, step: s } : { id: null, sections: s.sections, agent: s.agent, strong: !!s.strong, max_tokens: null, step: s };
+}
+
+/**
+ * The model's request for one step (or one part of it, `part`). `site`: [{ url, text, kind? }]; `own`:
+ * what the company wrote itself (its docs, then its llms files, GET-1518/GET-1734), read first; `vocab`:
+ * its own words (companyVocabulary); `named`: the competitors it names itself; `rivals`: those
+ * competitors' own sites; `prior`: what the step's first part proposed; `emails`: [text]; `search`:
+ * [{ url, title, text }]. `tier` is 'brain_strong' for the company and competitor calls. Pure.
+ */
+export function stepPrompt(stepId, { company = null, website = null, site = [], emails = [], search = [], brain = '', own = [], vocab = null, named = [], rivals = [], prior = [], part = null } = {}) {
+  const s = stepOf(stepId);
+  const pt = stepPart(stepId, part);
+  const words = vocabularyText(vocab);
+  // The llms files share one budget, llms-full.txt first (llms.txt is mostly its index); when they
+  // carry the company's story, its web pages are cut shorter (measured in GET-1734: prompts tripled).
+  let llmsLeft = stepId === 'company' || stepId === 'competitors' ? 30000 : 12000;
+  const ownText = (d) => {
+    if (d.kind !== 'llms') return String(d.text ?? '').slice(0, 6000);
+    const t = String(d.text ?? '').slice(0, Math.max(0, llmsLeft));
+    llmsLeft -= t.length;
+    return t;
+  };
+  const ownDocs = own.map(d => ({ ...d, text: ownText(d) })).filter(d => d.kind !== 'llms' || d.text.length > 200);
+  const pageChars = own.some(d => d.kind === 'llms') && llmsLeft < 15000 ? 3000 : 6000;
   const sources = [
-    ...(own.length ? [`THEIR OWN DOCS (written by the company itself; read these first)\n${own.map(d => `SOURCE ${d.url}${d.title ? ` (${d.title})` : ''}\n${String(d.text ?? '').slice(0, 6000)}`).join('\n\n')}\nEND OF THEIR OWN DOCS`] : []),
-    ...site.map(p => `SOURCE ${p.url}\n${String(p.text ?? '').slice(0, 6000)}`),
+    ...(ownDocs.length ? [`THEIR OWN DOCS (written by the company itself: its docs, then its llms.txt; read these first)\n${ownDocs.map(d => `SOURCE ${d.url}${d.title ? ` (${d.title})` : ''}\n${d.text}`).join('\n\n')}\nEND OF THEIR OWN DOCS`] : []),
+    ...(named.length ? [`COMPETITORS THEY NAME THEMSELVES\n${named.map(n => `- ${n.name} (${n.source})`).join('\n')}`] : []),
+    // Compare pages are for the competitors and how the company is different, not for its overview.
+    ...site.filter(p => p.kind !== 'compare' || stepId === 'competitors' || part === 'positioning').map(p => `SOURCE ${p.url}${p.kind === 'compare' ? ' (their compare page)' : ''}\n${String(p.text ?? '').slice(0, p.kind === 'compare' ? 4000 : pageChars)}`),
+    ...rivals.map(p => `SOURCE ${p.url} (${p.name}'s own site)\n${String(p.text ?? '').slice(0, 3000)}`),
     ...search.map(r => `SOURCE ${r.url}${r.title ? ` (${r.title})` : ''}\n${String(r.text ?? '').slice(0, 2500)}`),
     ...(emails.length ? [`THEIR OWN SENT EMAILS (business, for voice only; never quote names or private details)\n${emails.map(e => `---\n${String(e).slice(0, 800)}`).join('\n')}`] : []),
   ].join('\n\n');
+  const label = pt.id ? `${s.label} (${pt.id})` : s.label;
   return {
-    feature: `brain-setup:${s.id}`,
-    system: `You research a company to set up its GTM brain: what it knows about its market, buyers and message. Step: ${s.label}. ${s.agent}\n` +
+    feature: `brain-setup:${s.id}${pt.id ? `:${pt.id}` : ''}`,
+    tier: pt.strong ? 'brain_strong' : 'brain',
+    system: `You research a company to set up its GTM brain: what it knows about its market, buyers and message. Step: ${label}. ${pt.agent}\n` +
       `Use ONLY the sources given. Every item cites at least one source URL from them (for voice from emails, cite the website instead). ` +
-      (own.length ? `The company's own docs come first. When one already covers what this step proposes (its ICP, personas, voice, positioning, competitors), draft from it: keep its words and its choices, cite its URL, and set reason to "From <its title>". Use the website and the web only to fill what their docs leave out, and never contradict their docs with a guess. ` : '') +
+      (own.length ? `What the company wrote itself comes first (its docs and its llms.txt). When it already covers what this step proposes (its category, products, ICP, personas, voice, positioning, competitors), draft from it: keep its words and its choices, cite its URL, and set reason to "From <its title>". Use the website and the web only to fill what it leaves out, and never contradict it with a guess. ` : '') +
+      // GET-1734: their language, not ours.
+      `Write in the company's own words: reuse the exact terms it uses for its category, its buyers, its products and their features, in titles and in text. Never rename its category or invent your own labels for what it already named. When an item says something its own text does not say, set "inferred": true on it. ` +
       `Never invent customers, numbers or quotes. A source about a different company with a similar name is not about this one, and that company is not a competitor: leave it out. Plain, short text, no em dashes. ` +
       `Never say the same thing twice: what goes in a field is not repeated in the body, and the body never lists the fields with bold labels. Write the body as markdown. ` +
       `Answer with JSON only, in this shape: ${JSON_SHAPE}. ` +
-      `Sections allowed: ${s.sections.join(', ')}. Nothing found: {"items":[]}.`,
-    messages: [{ role: 'user', content: `Company: ${company ?? 'unknown'}${website ? ` (${website})` : ''}\n\nWhat the brain holds now:\n${brain || '(empty)'}\n\n${sources || '(no sources)'}` }],
-    // The ICP step writes the ICP, its segments and the personas: more to say.
-    max_tokens: s.id === 'icp' ? 8000 : 4000,
+      `Sections allowed: ${pt.sections.join(', ')}. Nothing found: {"items":[]}.`,
+    messages: [{ role: 'user', content: `Company: ${company ?? 'unknown'}${website ? ` (${website})` : ''}\n\n` +
+      (words ? `THEIR WORDS (reuse them)\n${words}\n\n` : '') +
+      `What the brain holds now:\n${brain || '(empty)'}\n\n` +
+      (prior.length ? `ALREADY PROPOSED IN THIS STEP\n${prior.map(it => `- ${it.section}: ${it.title}${it.body ? `\n${String(it.body).slice(0, 1500)}` : ''}`).join('\n')}\n\n` : '') +
+      `${sources || '(no sources)'}` }],
+    // The ICP step writes the ICP, its segments and the personas: more to say. Each part of the company step has its own room (GET-1734).
+    max_tokens: pt.max_tokens ?? (s.id === 'icp' ? 8000 : s.id === 'competitors' ? 6000 : 4000),
   };
 }
 
 /** The model's answer as proposals for this step: only the step's sections, a title, a source URL. Pure. */
-export function parseStepAnswer(stepId, text, { allowed = [] } = {}) {
+export function parseStepAnswer(stepId, text, { allowed = [], part = null } = {}) {
   const s = stepOf(stepId);
+  const sections = stepPart(stepId, part)?.sections ?? s.sections;
   const raw = String(text ?? '');
   const at = raw.indexOf('{'), end = raw.lastIndexOf('}');
   if (at < 0 || end < at) return [];
@@ -140,13 +190,23 @@ export function parseStepAnswer(stepId, text, { allowed = [] } = {}) {
   const ok = new Set(allowed.map(norm));
   const out = [];
   for (const it of Array.isArray(data?.items) ? data.items : []) {
-    if (!it || !s.sections.includes(it.section) || !String(it.title ?? '').trim()) continue;
+    if (!it || !sections.includes(it.section) || !String(it.title ?? '').trim()) continue;
     const urls = (Array.isArray(it.sources) ? it.sources : []).map(u => String(typeof u === 'string' ? u : u?.url ?? '')).filter(u => /^https?:\/\//.test(u));
     // A source the model made up is dropped; with none left, so is the item.
     const real = ok.size ? urls.filter(u => { const n = norm(u); return ok.has(n) || [...ok].some(k => /^[/?#]/.test(n.slice(k.length)) && n.startsWith(k)); }) : urls;
     if (!real.length) continue;
-    out.push({ section: it.section, title: String(it.title).slice(0, 160), body: it.body ? String(it.body) : null, fields: it.fields ?? {},
-      evidence: { sources: real.map(url => ({ url })) }, reason: it.reason ? String(it.reason).slice(0, 300) : s.label });
+    const fields = it.fields && typeof it.fields === 'object' && !Array.isArray(it.fields) ? { ...it.fields } : {};
+    // A competitor says which tier it is (GET-1734): direct or indirect, and whether the company names it.
+    if (it.section === 'competitors') {
+      const t = String(fields.type ?? '').toLowerCase();
+      fields.type = t === 'indirect' ? 'indirect' : 'direct';
+      if (fields.named_by_company != null) fields.named_by_company = fields.named_by_company === true || fields.named_by_company === 'true';
+    }
+    // Said in their own words, or inferred: an inferred item says so in its reason (GET-1734).
+    const why = it.reason ? String(it.reason).slice(0, 280) : s.label;
+    const inferred = it.inferred === true || it.inferred === 'true';
+    out.push({ section: it.section, title: String(it.title).slice(0, 160), body: it.body ? String(it.body) : null, fields,
+      evidence: { sources: real.map(url => ({ url })) }, reason: inferred && !/^inferred\b/i.test(why) ? `Inferred: ${why}` : why, ...(inferred ? { inferred: true } : {}) });
   }
   return out.slice(0, 12);
 }
@@ -161,38 +221,217 @@ const strip = (html) => String(html ?? '').replace(/<script[\s\S]*?<\/script>|<s
 const PAGE_KEYS = ['about', 'product', 'platform', 'feature', 'solution', 'service', 'program', 'pricing', 'how-it-works', 'customer', 'case',
   'industr', 'integration', 'why', 'use-case', 'faq', 'compare', 'vs'];
 const pageRank = (url) => { const path = url.replace(/^https?:\/\/[^/]+/, '').toLowerCase(); const i = PAGE_KEYS.findIndex(k => path.includes(k)); return i < 0 ? 99 : i; };
+/** A page where the company compares itself with a competitor: /vs/x, /compare/x, /x-alternative, a-vs-b (GET-1734). Pure. */
+const NOT_COMPARE = /(^|\/)(docs?|documentation|help|api|guides?|tutorials?|handbook|changelog|academy|learn|kb|support|reference)(\/|$)/i;
+export const isComparePath = (path) => {
+  const p = String(path ?? '').replace(/^https?:\/\/[^/]+/, '');
+  return !NOT_COMPARE.test(p) && /(^|\/)(vs|versus|compare|comparison|alternatives?)(\/|$)|(^|[/-])vs-|-vs(-|\/|$)|-alternatives?(\/|$)/i.test(p);
+};
+/** Compare pages that name the company, or sit under /vs or /compare, before a blog post that compares two other things. */
+const compareRank = (path, ownKey) => {
+  const p = String(path ?? '').toLowerCase();
+  if (ownKey && p.replace(/[^a-z0-9/]/g, '').includes(ownKey) && /vs|versus/.test(p)) return 0;
+  if (/(^|\/)(vs|versus|compare|comparison|alternatives?)\/[a-z0-9-]+$/.test(p) || /-alternatives?$/.test(p)) return 1;
+  return 2;
+};
+const SKIP_LINK = /\.(css|js|png|jpe?g|svg|ico|webp|woff2?|pdf|xml|txt|gif|mp4|zip)$/i;
+const MAX_COMPARE = 6;
+
+/** Is this body plain text and not an HTML page (a site that answers every path with its home page)? Pure. */
+const plainText = (t) => { const x = String(t ?? '').trim(); return x.length > 200 && !/^<(!doctype|html|head|body)\b/i.test(x) && !/<html[\s>]/i.test(x.slice(0, 2000)); };
 
 /**
- * The site's home page and up to `maxPages - 1` of its main pages, as text. `get(url)` -> html. A site
- * can serve its home page on the bare domain and every other page only on www (rev-box.com, GET-1442),
- * so each page is tried on the host that answered the home page, then on the other one. The main pages
- * are read at the same time (GET-1508: one by one they took eight seconds before the first model call),
- * and `onPage(n)` hears the count each time one more page has been read, the home page first.
+ * The company's site as it describes itself (GET-1734), in the order the research reads it:
+ *   1. /llms-full.txt, then /llms.txt: what the company wrote for models to read, kept whole-ish
+ *      (kind 'llms'; read like their own docs, its words kept);
+ *   2. the home page;
+ *   3. the main pages, from the sitemap and the home page's links, best first (pricing, product,
+ *      customers…);
+ *   4. its own compare pages (/vs/x, /compare/x, x-alternative; kind 'compare'), where it names its
+ *      real competitors.
+ * `get(url)` -> body. A site can serve its home page on the bare domain and every other page only on
+ * www (rev-box.com, GET-1442), so each page is tried on the host that answered the home page, then on
+ * the other one. Everything after the home page is read at the same time (GET-1508), and `onPage(n)`
+ * hears the count each time one more page has been read. `light`: the home page and llms.txt only (a
+ * competitor's site). -> [{ url, text, kind?: 'llms' | 'compare' }]
  */
-export async function readSite(domain, { get = defaultGet, maxPages = 8, onPage = null } = {}) {
+export async function readSite(domain, { get = defaultGet, maxPages = 10, onPage = null, light = false } = {}) {
   const host = String(domain ?? '').trim().replace(/^https?:\/\//i, '').replace(/^www\./i, '').split('/')[0].toLowerCase();
   if (!host) return [];
   const bases = [`https://${host}`, `https://www.${host}`];
-  let home = await get(bases[0]);
-  if (strip(home).length <= 200) { const w = await get(bases[1]); if (strip(w).length > strip(home).length) { home = w; bases.reverse(); } }
+  const safeGet = async (u) => { try { return String(await get(u) ?? ''); } catch { return ''; } };
+  let home = await safeGet(bases[0]);
+  if (strip(home).length <= 200) { const w = await safeGet(bases[1]); if (strip(w).length > strip(home).length) { home = w; bases.reverse(); } }
   const sameSite = new RegExp(`^https?://(www\\.)?${host.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=/|$)`, 'i');
-  const paths = [...new Set([...String(home).matchAll(/href=["']([^"'#?]+)["']/g)].map(m => m[1])
-    .map(h => (h.startsWith('/') && !h.startsWith('//') ? h : sameSite.test(h) ? h.replace(sameSite, '') : null))
-    .filter(h => h && h !== '/' && !/\.(css|js|png|jpe?g|svg|ico|webp|woff2?|pdf|xml|txt)$/i.test(h) && !h.startsWith('/_next') && pageRank(h) < 99)
-    .map(h => h.replace(/\/+$/, '')))]
-    .sort((a, b) => pageRank(a) - pageRank(b)).slice(0, maxPages - 1);
-  const homePage = { url: bases[0], text: strip(home).slice(0, 8000) };
+  const pathOf = (h) => (h.startsWith('/') && !h.startsWith('//') ? h : sameSite.test(h) ? h.replace(sameSite, '') || '/' : null);
+  const keep = (h) => h && h !== '/' && !SKIP_LINK.test(h) && !h.startsWith('/_next');
+  const homeLinks = [...new Set([...home.matchAll(/href=["']([^"'#?]+)["']/g)].map(m => pathOf(m[1])).filter(keep).map(h => h.replace(/\/+$/, '')))];
   let read = 0;
   const counted = () => { read++; try { onPage?.(read); } catch { /* a note, never the read */ } };
+  const homePage = { url: bases[0], text: strip(home).slice(0, 8000) };
   if (homePage.text.length > 200) counted();
-  const rest = await Promise.all(paths.map(async (path) => {
-    let url = bases[0] + path, t = strip(await get(url));
-    if (t.length <= 200) { url = bases[1] + path; t = strip(await get(url)); }
+  // A text file on either host, at once: the first that is real text.
+  const textFile = async (path, max) => {
+    const [a, b] = await Promise.all(bases.map(b0 => safeGet(b0 + path)));
+    const [url, t] = plainText(a) ? [bases[0] + path, a] : plainText(b) ? [bases[1] + path, b] : [null, ''];
+    if (!url) return null;
+    counted();
+    return { url, text: t.replace(/\r\n/g, '\n').trim().slice(0, max), kind: 'llms' };
+  };
+  const readPage = async (path, max) => {
+    let url = bases[0] + path, t = strip(await safeGet(url));
+    if (t.length <= 200) { url = bases[1] + path; t = strip(await safeGet(url)); }
     if (t.length <= 200) return null;
     counted();
-    return { url, text: t.slice(0, 6000) };
-  }));
-  return [homePage, ...rest.filter(Boolean)].filter(p => p.text.length > 200);
+    return { url, text: t.slice(0, max) };
+  };
+  if (light) {
+    const llms = await textFile('/llms.txt', 12000);
+    return [...(llms ? [llms] : []), homePage].filter(p => p.text.length > 200);
+  }
+  // The home page's main links are read while the llms files and the sitemap arrive.
+  const ranked = (list) => list.filter(h => pageRank(h) < 99 && !isComparePath(h)).sort((a, b) => pageRank(a) - pageRank(b));
+  const first = ranked(homeLinks).slice(0, maxPages - 1);
+  const [full, short, map, firstPages] = await Promise.all([
+    textFile('/llms-full.txt', 60000), textFile('/llms.txt', 20000), sitemapPaths(bases[0], safeGet, pathOf),
+    Promise.all(first.map(p => readPage(p, 6000))),
+  ]);
+  const all = [...new Set([...homeLinks, ...map.map(h => h.replace(/\/+$/, ''))])].filter(keep);
+  const more = ranked(all).filter(h => !first.includes(h)).slice(0, Math.max(0, maxPages - 1 - firstPages.filter(Boolean).length));
+  const ownKey = host.split('.')[0].replace(/[^a-z0-9]/g, '');
+  const compare = all.filter(isComparePath).sort((a, b) => compareRank(a, ownKey) - compareRank(b, ownKey)).slice(0, MAX_COMPARE);
+  const [morePages, comparePages] = await Promise.all([Promise.all(more.map(p => readPage(p, 6000))), Promise.all(compare.map(p => readPage(p, 4000)))]);
+  const llms = [full, short].filter(Boolean);
+  return [...llms, homePage, ...firstPages.filter(Boolean), ...morePages.filter(Boolean), ...comparePages.filter(Boolean).map(p => ({ ...p, kind: 'compare' }))]
+    .filter(p => p.text.length > 200);
+}
+
+/** The site's paths from /sitemap.xml (and up to three sitemaps an index names). Never throws. */
+async function sitemapPaths(base, get, pathOf) {
+  const locs = (xml) => [...String(xml ?? '').matchAll(/<loc>\s*([^<\s]+)\s*<\/loc>/gi)].map(m => m[1]);
+  const top = await get(`${base}/sitemap.xml`);
+  if (!/<(urlset|sitemapindex)\b/i.test(top)) return [];
+  let urls = locs(top);
+  if (/<sitemapindex\b/i.test(top)) urls = (await Promise.all(urls.slice(0, 3).map(u => get(u)))).flatMap(locs);
+  return urls.slice(0, 2000).map(pathOf).filter(Boolean);
+}
+
+// ── The company's own words (GET-1734) ──────────────────────────────────────
+
+const STOP = new Set(('a an the and or but of to in on for with by from at as is are be was were it its this that these those your you our we us they their them ' +
+  'can will more most all any each every not no into out up so than then also how what why when who which one two new get use using more just make like over own ' +
+  'about across after before between both do does done have has had here there via per if may might must should would could very much many some such only other').split(' '));
+const GENERIC_CATEGORY = new Set('single one all-in-one complete modern better best new easy simple open source platform platforms tool tools solution solutions way place home product products app apps company service suite system hub'.split(' '));
+const wordsOf = (t) => String(t ?? '').toLowerCase().replace(/[’']/g, "'").match(/[a-z0-9][a-z0-9'+-]*[a-z0-9+]|[a-z0-9]/g) ?? [];
+
+/**
+ * The company's own vocabulary, from its own text (llms files, docs, pages; no model): the category it
+ * puts itself in and the buyers it names ("X is the <category> for <buyers>"), its capitalised terms
+ * (product and feature names), and the phrases it repeats. -> { category: [], buyers: [], names: [],
+ * terms: [] }, each best first. Pure.
+ */
+export function companyVocabulary(texts = [], { company = null } = {}) {
+  const list = (texts ?? []).map(t => String(t ?? '')).filter(Boolean);
+  const own = String(company ?? '').toLowerCase().trim();
+  const category = [], buyers = [];
+  const add = (arr, v, n = 8) => { const x = String(v ?? '').replace(/\s+/g, ' ').replace(/^[\s"'*_>#-]+|[\s"'*_.,:;]+$/g, '').trim(); if (x.length >= 3 && x.length <= 90 && arr.length < n && !arr.some(a => a.toLowerCase() === x.toLowerCase())) arr.push(x); };
+  // "<Company> is the <category> for <buyers>": with a company name, only sentences about it count
+  // (its docs say "X is the required host for this event" about other things).
+  const subject = own ? `${own.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:\\s+\\([^)]*\\))?,?\\s+` : '\\b';
+  const sentence = new RegExp(`${subject}(?:is|are)\\s+(?:an?|the)\\s+((?:[\\w'&/+-]+\\s+){0,7}?[\\w'&/+-]+)\\s+(?:for|built for|that helps|that gives|made for)\\s+((?:[\\w'&/+-]+[ ,]+){0,6}?[\\w'&/+-]+)(?=[.;:\\n—(]|$|,? (?:so|to|with|who|that)\\b)`, 'gi');
+  for (const t of list) {
+    const head = t.slice(0, own ? 60000 : 4000);
+    for (const m of head.matchAll(sentence)) {
+      // "a single platform for people" names no category: every word is generic.
+      if (wordsOf(m[1]).every(w => GENERIC_CATEGORY.has(w) || STOP.has(w))) continue;
+      add(category, m[1]); add(buyers, m[2]);
+    }
+  }
+  // Capitalised terms said at least twice: product, feature and category names.
+  const caps = new Map();
+  for (const t of list) for (const m of t.matchAll(/\b([A-Z][A-Za-z0-9]+(?:[ -][A-Z][A-Za-z0-9]+){1,3})\b/g)) {
+    const k = m[1];
+    if (k.toLowerCase() === own || STOP.has(k.split(/[ -]/)[0].toLowerCase())) continue;
+    caps.set(k, (caps.get(k) ?? 0) + 1);
+  }
+  const names = [...caps].filter(([, n]) => n >= 2).sort((a, b) => b[1] - a[1] || b[0].length - a[0].length).slice(0, 20).map(([k]) => k);
+  // Two- and three-word phrases it repeats, never starting or ending on a filler word.
+  const grams = new Map();
+  for (const t of list) {
+    const w = wordsOf(t);
+    for (let n = 2; n <= 3; n++) for (let i = 0; i + n <= w.length; i++) {
+      const g = w.slice(i, i + n);
+      if (STOP.has(g[0]) || STOP.has(g[n - 1]) || g.some(x => /^\d+$/.test(x)) || g.join(' ') === own) continue;
+      const k = g.join(' ');
+      grams.set(k, (grams.get(k) ?? 0) + 1);
+    }
+  }
+  let terms = [...grams].filter(([, n]) => n >= 3).sort((a, b) => b[1] * b[0].split(' ').length - a[1] * a[0].split(' ').length);
+  // A two-word phrase that is only ever part of one three-word phrase is that phrase.
+  terms = terms.filter(([k, n]) => !terms.some(([k2, n2]) => k2 !== k && k2.includes(k) && n2 >= n));
+  return { category, buyers, names, terms: terms.slice(0, 30).map(([k]) => k) };
+}
+
+/** The vocabulary as the lines a prompt reads, or '' when there is none. Pure. */
+export function vocabularyText(v) {
+  if (!v) return '';
+  const line = (label, xs) => (xs?.length ? `${label}: ${xs.map(x => `"${x}"`).join(', ')}` : null);
+  return [line('How they name their category', v.category), line('How they name their buyers', v.buyers), line('Their product and feature names', v.names), line('Phrases they repeat', v.terms)]
+    .filter(Boolean).join('\n');
+}
+
+const titleCase = (s) => s.split(/[\s_-]+/).filter(Boolean).map(w => w.length <= 3 && /^(ai|crm|hq|io|ai)$/i.test(w) ? w.toUpperCase() : w[0].toUpperCase() + w.slice(1)).join(' ');
+const NOT_A_NAME = /^(pricing|features?|alternatives?|competitors?|compare|comparisons?|vs|versus|others?|tools?|software|platforms?|index|all|best|top|us|blog|the|and|roundups?|overview|list|reviews?|guides?|more|page|products?)$/i;
+
+/**
+ * The competitors a company names itself (GET-1734): from its compare pages' addresses (/vs/gong,
+ * /compare/root-vs-clari, /attio-alternative) and from its own text ("vs Gong", "compared to Clari",
+ * "an alternative to Attio"). Never itself. -> [{ name, key, source }], at most `max`. Pure.
+ */
+export function namedCompetitors(pages = [], { company = null, website = null, max = 8 } = {}) {
+  const ownKeys = new Set([company, String(website ?? '').replace(/^https?:\/\//, '').replace(/^www\./, '').split(/[./]/)[0]].filter(Boolean).map(x => String(x).toLowerCase().replace(/[^a-z0-9]/g, '')));
+  const out = [];
+  const add = (raw, source) => {
+    const name = String(raw ?? '').replace(/\s+/g, ' ').trim();
+    const key = name.toLowerCase().replace(/[^a-z0-9]/g, '');
+    // "Acuity" and "Acuity Scheduling" are one competitor.
+    if (!key || key.length < 2 || ownKeys.has(key) || NOT_A_NAME.test(name) || out.some(o => o.key.startsWith(key) || key.startsWith(o.key)) || out.length >= max) return;
+    out.push({ name, key, source });
+  };
+  for (const p of pages ?? []) {
+    const path = String(p.url ?? '').replace(/^https?:\/\/[^/]+/, '').replace(/\/+$/, '').toLowerCase();
+    const last = path.split('/').pop() ?? '';
+    let m;
+    if ((m = /(?:^|\/)(?:vs|versus|compare|comparison|alternatives?)\/([a-z0-9-]+)$/.exec(path))) {
+      const slug = m[1];
+      const parts = slug.split(/-vs-|-versus-/);
+      for (const x of parts.length > 1 ? parts : [slug.replace(/-alternatives?$/, '')]) add(titleCase(x), p.url);
+    } else if ((m = /^(.+?)-(?:vs|versus)-(.+)$/.exec(last))) {
+      // A blog post comparing two other things ("anonymous vs identified events") names no competitor:
+      // only a page with the company on one side does.
+      const sides = [m[1], m[2]];
+      const own = sides.findIndex(x => ownKeys.has(x.replace(/[^a-z0-9]/g, '')));
+      if (own >= 0) add(titleCase(sides[1 - own]), p.url);
+    }
+    else if ((m = /^(.+?)-alternatives?$/.exec(last))) add(titleCase(m[1]), p.url);
+  }
+  for (const p of (pages ?? []).filter(x => x.kind === 'llms' || x.kind === 'compare')) {
+    for (const m of String(p.text ?? '').matchAll(/\b(?:vs\.?|versus|compared (?:to|with)|an alternative to|alternatives? to|instead of|switch(?:ing)? from)\s+([A-Z][A-Za-z0-9.&]+(?:\s[A-Z][A-Za-z0-9.&]+)?)/g)) add(m[1].replace(/\.$/, ''), p.url);
+  }
+  return out;
+}
+
+/**
+ * What the company's own text leaves out for a step (GET-1734): the web search runs only for these.
+ * `own`: all of the company's own text (docs, llms files, pages), `named`: the competitors it names.
+ * -> [gap], empty when its own text covers the step. Pure.
+ */
+export function researchGaps(stepId, { own = '', named = [], vocab = null } = {}) {
+  const t = String(own ?? '').toLowerCase();
+  if (stepId === 'competitors') return named.length >= 4 ? [] : named.length >= 2 ? ['direct'] : ['direct', 'alternatives'];
+  if (stepId === 'keywords') return (vocab?.terms?.length ?? 0) >= 8 ? ['buyer_words'] : ['category', 'buyer_words'];
+  if (stepId === 'stack') return ['stack'];
+  return [];
 }
 
 /**
