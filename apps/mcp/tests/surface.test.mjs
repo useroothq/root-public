@@ -104,6 +104,18 @@ test('the default toolset lists and serves the everyday set; all adds the rest',
   for (const t of ['get_account', 'deals', 'pulse', 'set_icp', 'rules', 'reports', 'workflows']) assert.ok(!every.has(t), t);
 });
 
+// GET-1744: an agent can suggest archiving Brain files (never delete them); the person accepts it in the app.
+test('brain has the archive action, with the files and a reason', async () => {
+  process.env.ROOT_API_KEY ??= 'k';
+  const { createServer } = await import('../src/server.js');
+  const brain = createServer()._registeredTools.brain;
+  const shape = brain.inputSchema?.shape ?? brain.inputSchema?.def?.shape ?? {};
+  assert.ok(shape.action.safeParse('archive').success, 'archive is a brain action');
+  assert.ok(shape.paths.safeParse(['brain/personas/fleet-manager.md']).success, 'paths names the files');
+  assert.match(brain.description, /'archive' \{ paths, reason \}/);
+  assert.match(brain.description, /kept and can be restored/);
+});
+
 test('the default list is about half the tokens it was (GET-1712)', async () => {
   process.env.ROOT_API_KEY ??= 'k';
   const { createServer } = await import('../src/server.js');

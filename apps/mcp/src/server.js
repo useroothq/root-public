@@ -2046,21 +2046,19 @@ LOCKED: you were not on this ${d.kind === "email_thread" ? "thread" : "call"}, a
     "corrects how you work for the team, propose it as a rule: { path: 'brain/BRAIN.md', text }. 'accept' / 'dismiss' " +
     "{ ids } decide suggestions when the user says so. 'write' { path, text } writes a file directly (admins only; " +
     "prefer propose; your user's own instructions file is always theirs to write). 'move' { path, to } renames a file " +
-    "and rewrites every link to it (admins). 'tidy' { folder? , preview? }: find files that are the same thing said in other words " +
-    "(by meaning) and suggest merging each group into one file named by its theme; accepting a merge archives the others and rewrites links. " +
-    "Use it when the user asks to clean up or dedupe the brain. SETUP (one time, when the brain is empty or the user asks): action " +
+    "and rewrites every link to it (admins). 'archive' { paths, reason }: suggest taking files out (wrong or stale, e.g. research on another company); the user accepts it, the files are kept and can be restored. 'tidy' { folder? , preview? }: find files that are the same thing said in other words " +
+    "and suggest merging each group into one file named by its theme; accepting a merge archives the others and rewrites links. SETUP (one time, when the brain is empty or the user asks): action " +
     "'setup' { website?, name? } sets the company website when you send it (ask the user for it first) and returns the research plan (seven steps: company, icp, competitors, stack, voice, keywords, signals); " +
     "propose each item with `step` and its source URLs, then 'setup' { step, status: 'done' | 'skipped' }. 'learn': " +
     "run the learning loops now: check Intelligence's evidence (shared buyer calls and emails, closed deals) for suggested diffs; it runs daily by itself. " +
     "ICP SCORING: 'set_icp' { body_md } writes (or replaces) the ICP as markdown with its scoring rules (how the score works, the buyer, " +
-    "personas, firmographics, signals, hard disqualifiers; admins). It is versioned; the scoring model is built from it only when the " +
-    "workspace has none, so outcome-trained weights survive a text edit; the result says which happened. Read the current ICP first. " +
+    "personas, firmographics, signals, hard disqualifiers; admins). Read the current ICP first; the result says whether the scoring model was rebuilt. " +
     "RULES: 'rules' holds the user's own rules for their deals, said once (\"a dated next step within 48 hours of every meeting\"). " +
     "rule_action 'add' { statement, check?, hours?, days?, weight? }: with a check (next_step_after_meeting, reply_to_buyer_email: hours; " +
     "stage_without_meeting: days) Root holds them to it and a broken rule opens a flag and a task; with none it is guidance you apply " +
     "yourself (say so). 'list' (default), 'checks', and 'pause' / 'resume' / 'remove' { id }.",
     {
-      action: z.enum(["read", "list", "file", "search", "proposals", "propose", "accept", "dismiss", "write", "move", "setup", "learn", "tidy", "set_icp", "rules"]).optional().describe("read (default), list, file, search, proposals, propose, accept, dismiss, write, move, setup, learn, tidy, set_icp, rules."),
+      action: z.enum(["read", "list", "file", "search", "proposals", "propose", "accept", "dismiss", "write", "move", "archive", "setup", "learn", "tidy", "set_icp", "rules"]).optional().describe("read (default)."),
       body_md: z.string().optional().describe("set_icp: the full ICP as markdown, the buyer definition and the scoring rules."),
       rule_action: z.enum(["list", "add", "pause", "resume", "remove", "checks"]).optional().describe("rules: list (default), add, pause, resume, remove, checks."),
       statement: z.string().optional().describe("rules add: the rule in the user's words."),
@@ -2071,6 +2069,7 @@ LOCKED: you were not on this ${d.kind === "email_thread" ? "thread" : "call"}, a
       id: z.string().optional().describe("rules pause/resume/remove: the rule id from list."),
       path: z.string().optional().describe("file / propose / write / move: the file, e.g. brain/competitors/attio.md (brain/ may be left out)."),
       to: z.string().optional().describe("move: the new path."),
+      paths: z.array(z.string()).optional().describe("archive: the files to take out."),
       folder: z.enum(BRAIN_FOLDERS).optional().describe("list / proposals / tidy: one folder."),
       preview: z.boolean().optional().describe("tidy: show the groups it would merge without suggesting anything."),
       text: z.string().optional().describe("write / propose: the file's whole new text (markdown with its front matter)."),
@@ -2093,9 +2092,9 @@ LOCKED: you were not on this ${d.kind === "email_thread" ? "thread" : "call"}, a
         counts: z.record(z.number()).optional(),
         note: z.string().optional(),
       }).optional().describe("propose: what backs it. At least one quote, source, account or count."),
-      reason: z.string().optional().describe("propose: one line on why, e.g. 'Named in 3 calls this month'."),
+      reason: z.string().optional().describe("propose / archive: one line on why, e.g. 'Named in 3 calls this month'."),
     },
-    async ({ action = "read", path, to, folder, text, q, ids, section, block, title, body, fields, links, evidence, reason, step, status, preview, body_md, rule_action, statement, check, hours, days, weight, id, website, name }) => {
+    async ({ action = "read", path, paths, to, folder, text, q, ids, section, block, title, body, fields, links, evidence, reason, step, status, preview, body_md, rule_action, statement, check, hours, days, weight, id, website, name }) => {
       // The ICP and the user's rules, once tools of their own (GET-1712).
       if (action === "set_icp") {
         if (!body_md?.trim()) return { isError: true, content: [{ type: "text", text: "Pass `body_md`: the full ICP as markdown." }] };
@@ -2153,7 +2152,7 @@ LOCKED: you were not on this ${d.kind === "email_thread" ? "thread" : "call"}, a
         const rows = r.proposals ?? [];
         if (!rows.length) return { content: [{ type: "text", text: "No suggested updates waiting." }] };
         return { content: [{ type: "text", text: [`${rows.length} suggested update${rows.length === 1 ? "" : "s"}`, ...rows.map((p, i) =>
-          `${i + 1}. ${p.kind === "new" ? "New" : "Update"}: ${p.path}${p.reason ? ` · ${p.reason}` : ""}${p.evidence_line ? ` (${p.evidence_line})` : ""}\n   id: ${p.id}\n${diffText(p.diff).split("\n").slice(0, 24).map((l) => `   ${l}`).join("\n")}`)].join("\n") }] };
+          `${i + 1}. ${p.archive ? `Archive: ${p.archive.paths.join(", ")}` : `${p.kind === "new" ? "New" : "Update"}: ${p.path}`}${p.reason ? ` · ${p.reason}` : ""}${p.evidence_line ? ` (${p.evidence_line})` : ""}\n   id: ${p.id}\n${diffText(p.diff).split("\n").slice(0, 24).map((l) => `   ${l}`).join("\n")}`)].join("\n") }] };
       }
       if (action === "propose") {
         if (!path && !(section && title)) return { isError: true, content: [{ type: "text", text: "Pass path, or section and title." }] };
@@ -2179,6 +2178,15 @@ LOCKED: you were not on this ${d.kind === "email_thread" ? "thread" : "call"}, a
         const w = await put("/v2/gtm-brain/file", { path, text });
         if (w.matched) return { content: [{ type: "text", text: `Not a new file: it is the same as "${w.matched.title}" (${w.matched.path}). ${w.proposal ? `Suggested adding it there (id ${w.proposal.id}).` : "That file already says it."}` }] };
         return { content: [{ type: "text", text: `Saved ${w.file.path}.` }] };
+      }
+      if (action === "archive") {
+        const list = paths?.length ? paths : path ? [path] : [];
+        if (!list.length || !reason) return { isError: true, content: [{ type: "text", text: "Pass paths (or path) and reason." }] };
+        const r = await post("/v2/gtm-brain/proposals", { kind: "archive", paths: list, reason });
+        const out = (r.left_out ?? []).map((x) => `- not included: ${x.path} (${x.why.replace(/_/g, " ")})`);
+        if (r.skipped) return { content: [{ type: "text", text: ["Nothing suggested.", ...out].join("\n") }] };
+        const n = r.proposal?.archive?.paths?.length ?? list.length;
+        return { content: [{ type: "text", text: [`Suggested archiving ${n} file${n === 1 ? "" : "s"}. The user accepts it in the GTM Brain; archived files are kept and can be restored.\nid: ${r.proposal?.id}`, ...out].join("\n") }] };
       }
       if (action === "move") {
         if (!path || !to) return { isError: true, content: [{ type: "text", text: "Pass path and to." }] };

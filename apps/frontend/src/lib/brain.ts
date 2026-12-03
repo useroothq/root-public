@@ -20,7 +20,10 @@ export type BrainProposal = {
   created_at: string; updated_at: string; evidence_line: string | null;
   /** A suggested merge from Tidy up (GET-1429): these files become one, the others archived. */
   merge?: BrainMerge | null;
+  /** A suggestion to archive files (GET-1744): they leave the brain, kept with their versions, restorable. */
+  archive?: BrainArchive | null;
 };
+export type BrainArchive = { paths: string[]; titles?: string[] };
 export type BrainMerge = { folder: string; target: string; into: string; sources: string[]; title: string; how: string | null };
 export type BrainFile = BrainFileRow & {
   folder: string | null; kind: string; body: string; content: string; fields: Record<string, unknown>; evidence: Evidence; evidence_line: string | null;
@@ -164,6 +167,8 @@ export type BrainLogEntry = BrainChange & {
   added: number; removed: number; created: boolean;
   /** The suggestion it was accepted from: where it came from and its evidence counts. */
   proposal: { origin: string; counts: NonNullable<Evidence["counts"]> } | null;
+  /** This version archived the file, and the file is still archived: Restore (GET-1744). */
+  archived?: boolean; file_archived?: boolean;
 };
 export type ChangeSource = "person" | "learning" | "agent" | "suggestion" | "workflow" | "setup" | "git" | "root";
 
@@ -205,7 +210,9 @@ const lines = (n: number) => `${n} line${n === 1 ? "" : "s"}`;
 export function changeWhat(c: Pick<BrainLogEntry, "author_kind" | "note" | "proposal" | "author" | "added" | "created">): string {
   const s = changeSource(c);
   const note = c.note ?? "";
-  if (/^removed$/i.test(note)) return "Removed";
+  if (/^removed\b/i.test(note)) return "Removed";
+  if (/^archived\b/i.test(note)) return "Archived";
+  if (/^restored$/i.test(note)) return "Restored";
   if (/^moved from /i.test(note)) return "Moved";
   if (s === "suggestion" || s === "learning" || s === "agent" || (c.proposal && !c.created)) {
     const hit = COUNT_WORDS.find(([k]) => (c.proposal?.counts?.[k] ?? 0) > 0);
@@ -247,10 +254,19 @@ export function dayGroup(at: string, now: number = Date.now()): string {
 }
 
 /** "New" or "Update", and where it came from in one word. Pure. */
-export function proposalTag(p: Pick<BrainProposal, "kind" | "origin"> & { merge?: BrainMerge | null }): { kind: string; origin: string } {
+export function proposalTag(p: Pick<BrainProposal, "kind" | "origin"> & { merge?: BrainMerge | null; archive?: BrainArchive | null }): { kind: string; origin: string } {
   const origin = LEARNING_ORIGINS.has(p.origin) ? "Learning loops" : p.origin === "setup" ? "Research" : p.origin === "person" ? "Suggested" : p.origin === "workflow" ? "Play" : p.origin === "tidy" ? "Tidy up" : "Agent";
-  return { kind: p.merge ? "Merge" : p.kind === "new" ? "New" : "Update", origin };
+  return { kind: p.archive ? "Archive" : p.merge ? "Merge" : p.kind === "new" ? "New" : "Update", origin };
 }
+
+/** What an archive suggestion takes out, in a line: "Archive 2 files" / "Archive fleet-manager.md". Pure. */
+export function archiveLine(a: BrainArchive): string {
+  const n = a.paths.length;
+  return n === 1 ? `Archive ${a.paths[0].split("/").pop()}` : `Archive ${n} files`;
+}
+
+/** Files that are never archived: the root, the company file and the ICP (core files/archiveFile). Pure. */
+export const canArchivePath = (path: string) => !["brain/BRAIN.md", "brain/COMPANY.md", "brain/icp/core.md"].includes(path) && !path.startsWith("brain/people/");
 
 /** A merge in a line: "why-not-just-claude.md + copilot-already-searches-files.md → we-can-do-this.md". Pure. */
 export function mergeLine(m: BrainMerge): string {

@@ -29,13 +29,18 @@ const now = () => new Date().toISOString();
  */
 export function brainSyncable(f) {
   return !!f && typeof f.path === 'string' && f.path.startsWith('brain/') && !gtmBrain.isPersonalPath(f.path)
-    && f.visibility === 'workspace' && !f.document_id && !syncable(f) && (!f.repo_path || f.repo_path === f.path || brainRepoPath(f.repo_path));
+    && f.visibility === 'workspace' && !f.document_id && !syncable(f) && (!f.repo_path || f.repo_path === f.path || brainRepoPath(f.repo_path) || isArchiveRepoPath(f.repo_path));
 }
 /** Is the file archived (taken out of the brain, or merged into another file)? Pure. */
 const archived = (f) => gtmBrain.parseFile(f?.body ?? '').meta?.status === 'archived';
 
-/** A repo path the brain may read: an .md under brain/, already normal, not a member's own. Pure. */
-export const brainRepoPath = (p) => typeof p === 'string' && /^brain\/.+\.md$/i.test(p) && gtmBrain.normPath(p) === p && !gtmBrain.isPersonalPath(p);
+/** Where an archived file lives in the repo (GET-1744): brain/_archive/ plus its own path. Pure. */
+export const ARCHIVE_DIR = 'brain/_archive';
+export const archiveRepoPath = (path) => `${ARCHIVE_DIR}/${String(path).replace(/^brain\//, '')}`;
+export const isArchiveRepoPath = (p) => typeof p === 'string' && p.startsWith(`${ARCHIVE_DIR}/`);
+
+/** A repo path the brain may read: an .md under brain/, already normal, not a member's own, not the archive. Pure. */
+export const brainRepoPath = (p) => typeof p === 'string' && /^brain\/.+\.md$/i.test(p) && !isArchiveRepoPath(p) && gtmBrain.normPath(p) === p && !gtmBrain.isPersonalPath(p);
 
 /** Who a commit names as its author for a brain write: the person, else Root. */
 async function authorOfActor(sb, actor) {
@@ -110,11 +115,16 @@ export async function pushBrainFile(sb, ws, fileId, { message, author = ROOT, cf
     const token = tokenOf(repo);
     if (!token) throw new Error('The repo token cannot be read. Connect the repo again.');
     const msg = String(message || `${file.path.replace(/^brain\//, '')}: updated · by Root`).slice(0, 250);
-    // Archived (removed, or merged into another file by the layout move, GET-1416): out of the branch.
+    // Archived (taken out, merged into another file, GET-1416): moved to brain/_archive/, kept with its
+    // history, so git reads a move and a restore moves it back (GET-1744).
     if (archived(file)) {
-      if (file.repo_path) await deletePath(token, repo, file.repo_path, { message: msg, author, sha: file.git_sha });
-      await sb.from('workspace_context_files').update({ repo_path: null, git_sha: null, repo_synced_at: now() }).eq('workspace_id', ws).eq('id', file.id);
-      return { status: 'removed', path: file.repo_path ?? file.path };
+      const dest = archiveRepoPath(file.path);
+      if (file.repo_path === dest) return { status: 'skipped' };
+      const there = await readPath(token, repo, dest).catch(() => null);
+      const sha = await putPath(token, repo, dest, file.body ?? '', { message: msg, author, sha: there?.sha ?? null });
+      if (file.repo_path) await deletePath(token, repo, file.repo_path, { message: msg, author, sha: file.git_sha }).catch(e => console.warn('[brain-repo] archived file not moved out:', file.repo_path, e?.message ?? e));
+      await sb.from('workspace_context_files').update({ repo_path: dest, git_sha: sha, repo_synced_at: now() }).eq('workspace_id', ws).eq('id', file.id);
+      return { status: 'archived', path: dest, ...(file.repo_path ? { moved_from: file.repo_path } : {}) };
     }
     // Moved (a rename, the layout move): the new path is written, then the old one goes, so git reads a move.
     const movedFrom = file.repo_path && file.repo_path !== file.path ? file.repo_path : null;
@@ -188,6 +198,7 @@ async function catchUpMessage(sb, ws, file) {
 async function applyRepoDeletions(sb, cfg, tree, out) {
   const ws = cfg.workspace_id;
   const inRepo = new Set((tree ?? []).filter(t => t.type === 'blob').map(t => t.path));
+  const inArchive = new Map((tree ?? []).filter(t => t.type === 'blob' && isArchiveRepoPath(t.path)).map(t => [t.path, t.sha]));
   const { data: rows } = await sb.from('workspace_context_files').select(BRAIN_COLS).eq('workspace_id', ws).like('path', 'brain/%');
   const synced = (rows ?? []).filter(f => brainSyncable(f) && f.git_sha && f.repo_path === f.path && !archived(f));
   const gone = synced.filter(f => !inRepo.has(f.path));
@@ -200,8 +211,10 @@ async function applyRepoDeletions(sb, cfg, tree, out) {
     if (!restoreAll && !appChanged) {
       try {
         const c = await lastCommit(tokenOf(cfg), cfg, f.path).catch(() => null);
-        await gtmBrain.archiveFile(sb, ws, f.path, { kind: 'repo', userId: null, name: c?.author?.name ?? null }, { writers });
-        await sb.from('workspace_context_files').update({ repo_path: null, git_sha: null, repo_synced_at: now() }).eq('workspace_id', ws).eq('id', f.id);
+        await gtmBrain.archiveFile(sb, ws, f.path, { kind: 'repo', userId: null, name: c?.author?.name ?? null }, { writers, note: c?.message ? `Removed in the repo: ${c.message}`.slice(0, 200) : 'Removed in the repo' });
+        // Moved to brain/_archive/ in the repo: that copy is the file's place there now, so a restore moves it back.
+        const kept = inArchive.get(archiveRepoPath(f.path)) ?? null;
+        await sb.from('workspace_context_files').update({ repo_path: kept ? archiveRepoPath(f.path) : null, git_sha: kept, repo_synced_at: now() }).eq('workspace_id', ws).eq('id', f.id);
         out.removed++;
         continue;
       } catch (e) {

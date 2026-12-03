@@ -7,7 +7,7 @@ import { Check, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { MarkdownEditor } from "@/components/brain/MarkdownEditor";
 import { splitFrontMatter } from "@/lib/markdownDoc";
-import { diffStatText, mergeLine, newFileOutline, proposalTag, type BrainProposal, type DiffLine } from "@/lib/brain";
+import { archiveLine, diffStatText, mergeLine, newFileOutline, proposalTag, type BrainArchive, type BrainProposal, type DiffLine } from "@/lib/brain";
 
 export function DiffLines({ diff, max = 40 }: { diff: DiffLine[]; max?: number }) {
   const [all, setAll] = useState(false);
@@ -53,16 +53,17 @@ export function ProposalCard({ p, canDecide, onDecide, onOpen, compact = false, 
 }) {
   const [busy, setBusy] = useState(false);
   const tag = proposalTag(p);
-  const isNew = p.kind === "new" || !String(p.base_body ?? "").trim();
+  const isNew = !p.archive && (p.kind === "new" || !String(p.base_body ?? "").trim());
   const act = async (d: "accept" | "dismiss") => { setBusy(true); try { await onDecide(p, d); } finally { setBusy(false); } };
   return (
     <article className="rounded-lg border border-border/70 bg-card">
       <header className="flex flex-wrap items-center gap-x-2 gap-y-1 px-4 pb-2 pt-3">
         <span className="rounded border border-border/70 px-1.5 py-px text-[11px] text-muted-foreground">{tag.kind}</span>
-        {onOpen
+        {p.archive ? <span className="min-w-0 truncate text-[12.5px] font-medium text-foreground">{archiveLine(p.archive)}</span>
+          : onOpen
           ? <button type="button" onClick={() => onOpen(p.path)} className="min-w-0 truncate font-mono text-[12.5px] text-foreground hover:underline">{p.path.replace(/^brain\//, "")}</button>
           : <span className="min-w-0 truncate font-mono text-[12.5px] text-foreground">{p.path.replace(/^brain\//, "")}</span>}
-        <span className="text-[12px] tabular-nums text-muted-foreground">{isNew ? `+${p.diff_stat?.added ?? 0} lines` : diffStatText(p.diff_stat)}</span>
+        {!p.archive && <span className="text-[12px] tabular-nums text-muted-foreground">{isNew ? `+${p.diff_stat?.added ?? 0} lines` : diffStatText(p.diff_stat)}</span>}
         <span className="flex-1" />
         <span className="text-[12px] text-muted-foreground">{tag.origin}</span>
       </header>
@@ -71,7 +72,8 @@ export function ProposalCard({ p, canDecide, onDecide, onOpen, compact = false, 
         <p className="px-4 pb-2 text-[12.5px] text-muted-foreground">{[p.reason, p.evidence_line].filter(Boolean).join(" · ")}</p>
       )}
       <div className="px-4 pb-3">
-        {!isNew ? <DiffLines diff={p.diff} max={compact ? 14 : 40} />
+        {p.archive ? <ArchiveFiles a={p.archive} p={p} onOpen={onOpen} />
+          : !isNew ? <DiffLines diff={p.diff} max={compact ? 14 : 40} />
           : full ? <div className="rounded-md border border-hairline bg-background px-5 py-4 [&_.ProseMirror]:!min-h-0"><MarkdownEditor markdown={splitFrontMatter(p.body ?? "").body} editable={false} onChange={() => {}} /></div>
           : <NewFilePreview body={p.body} title={p.title} onOpen={onOpen ? () => onOpen(p.path) : undefined} />}
       </div>
@@ -84,5 +86,28 @@ export function ProposalCard({ p, canDecide, onDecide, onOpen, compact = false, 
         </footer>
       )}
     </article>
+  );
+}
+
+/**
+ * What an archive suggestion takes out (GET-1744): each file, and the text going away on demand. Archived
+ * files leave the map, search and context, keep their versions, and come back from the changelog.
+ */
+function ArchiveFiles({ a, p, onOpen }: { a: BrainArchive; p: BrainProposal; onOpen?: (path: string) => void }) {
+  const [text, setText] = useState(false);
+  return (
+    <div className="flex flex-col gap-2">
+      <ul className="flex flex-col gap-1">
+        {a.paths.map((path) => (
+          <li key={path} className="font-mono text-[12.5px] text-foreground">
+            {onOpen ? <button type="button" onClick={() => onOpen(path)} className="hover:underline">{path.replace(/^brain\//, "")}</button> : path.replace(/^brain\//, "")}
+          </li>
+        ))}
+      </ul>
+      <p className="text-[12px] text-muted-foreground">Archived files leave the map, search and context. Their versions are kept and you can restore them from the changelog.</p>
+      {p.diff.length > 0 && (text
+        ? <DiffLines diff={p.diff} max={40} />
+        : <button type="button" onClick={() => setText(true)} className="self-start text-[12px] text-muted-foreground hover:text-foreground">Show the text of {p.path.split("/").pop()}</button>)}
+    </div>
   );
 }

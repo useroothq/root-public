@@ -8,7 +8,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   viewOf, brainFileHref, brainFolderHref, cleanBrainHref, newFileOutline, fileLabel, shownFolders, readFolded, writeFolded, toggleFold, filterTree, proposalTag, mergeLine, proposalsFor, diffStatText, linkedTo,
-  evidenceChips, versionDiff, isCompetitorPage, competitorPageTarget, brainCompetitorHref, FOLD_KEY, type BrainFolder, type BrainProposal,
+  evidenceChips, versionDiff, isCompetitorPage, competitorPageTarget, brainCompetitorHref, FOLD_KEY, archiveLine, canArchivePath, changeWhat, type BrainFolder, type BrainProposal,
 } from "../src/lib/brain.ts";
 
 const FOLDERS: BrainFolder[] = [
@@ -157,4 +157,17 @@ test("a link in a brain file opens the file it points at (GET-1525)", async () =
   assert.equal(brainLinkTarget("brain/VOICE.md", "/brain/icp/core.md"), "brain/icp/core.md");
   assert.equal(brainLinkTarget("brain/VOICE.md", "./MARKET.md#who"), "brain/MARKET.md");
   for (const web of ["https://example.com", "mailto:a@b.example", "#top", "//cdn.example/x", "../../etc.md", ""]) assert.equal(brainLinkTarget("brain/VOICE.md", web), null, web);
+});
+
+// GET-1744: an archive suggestion reads as one, names what it takes out, and the changelog says what happened.
+test("archive: tagged Archive, named in a line, fixed files never offered, changelog words", () => {
+  assert.deepEqual(proposalTag({ kind: "update", origin: "agent", archive: { paths: ["brain/personas/fleet-manager.md"] } }), { kind: "Archive", origin: "Agent" });
+  assert.equal(archiveLine({ paths: ["brain/personas/fleet-manager.md"] }), "Archive fleet-manager.md");
+  assert.equal(archiveLine({ paths: ["brain/personas/a.md", "brain/competitors/b.md"] }), "Archive 2 files");
+  for (const p of ["brain/BRAIN.md", "brain/COMPANY.md", "brain/icp/core.md", "brain/people/dana.md"]) assert.equal(canArchivePath(p), false, p);
+  assert.equal(canArchivePath("brain/icp/mid-market.md"), true);
+  const base = { author_kind: "person", proposal: null, author: "Dana", added: 0, created: false };
+  assert.equal(changeWhat({ ...base, note: "Archived: research on another company" }), "Archived");
+  assert.equal(changeWhat({ ...base, note: "Restored" }), "Restored");
+  assert.equal(changeWhat({ ...base, note: "Removed in the repo: tidy" }), "Removed");
 });

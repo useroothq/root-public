@@ -7,6 +7,7 @@
 //   PUT    /file                     { path, text, title? }   admin (or your own instructions): a version; member: a suggestion
 //   POST   /file/move                { from, to }             admin: the path changes, every link to it is rewritten
 //   DELETE /file?path=               admin: archived (its versions stay)
+//   POST   /file/restore             { path }   admin: an archived file back in the brain (GET-1744)
 //   POST   /proposals/:id/accept     { edits?: { text } }     member
 //   POST   /proposals/:id/dismiss    member
 //   GET    /search?q=                { results }
@@ -96,6 +97,13 @@ export function brainRouter({ db = getSupabaseClient, auth = verifySupabaseAuth 
   router.delete('/file', ...handle('DELETE /api/brain/file', async (req, res, supabase, s) => {
     if (!s.rights.write) return res.status(403).json({ error: 'admin_required' });
     const row = await gtmBrain.archiveFile(supabase, s.ws, String(req.query.path ?? ''), s.actor, { writers: brainWriters(supabase, s.ws) });
+    res.json({ file: fileRow(gtmBrain.fileOf(row)) });
+  }));
+
+  // Bring an archived file back (GET-1744): from the changelog or the file itself. Admins, like archiving.
+  router.post('/file/restore', ...handle('POST /api/brain/file/restore', async (req, res, supabase, s) => {
+    if (!s.rights.write) return res.status(403).json({ error: 'admin_required' });
+    const row = await gtmBrain.restoreFile(supabase, s.ws, String(req.body?.path ?? ''), s.actor, { writers: brainWriters(supabase, s.ws) });
     res.json({ file: fileRow(gtmBrain.fileOf(row)) });
   }));
 

@@ -353,6 +353,9 @@ export async function brainChangelog(db, ws, viewer = {}, { limit = 100 } = {}) 
       author: v.author_kind === 'root' ? 'Root' : names.get(v.author_user_id) ?? v.author_name ?? (v.author_kind === 'repo' ? 'Git' : 'Someone'),
       created_at: v.created_at, added: diff.filter(d => d.op === '+').length, removed: diff.filter(d => d.op === '-').length, created: !prev,
       proposal: p ? { origin: p.origin ?? 'agent', counts: cleanEvidence(p.evidence ?? {}).counts ?? {} } : null,
+      // The version that archived the file, and whether it is still archived: the changelog offers Restore (GET-1744).
+      archived: parseFile(v.body ?? '').meta.status === 'archived' && parseFile(prev?.body ?? '').meta.status !== 'archived',
+      file_archived: fileOf(r).status === 'archived',
     };
   });
 }
@@ -539,16 +542,51 @@ async function relink(db, ws, oldPath, newPath, a, skipId = null) {
   return fixed;
 }
 
-/** Take a file out of the brain: kept with its versions, marked archived, off the map. */
-export async function archiveFile(db, ws, path, actor, { writers = {} } = {}) {
+/** Files that are never archived: the root (BRAIN.md), the company file and the ICP. Pure. */
+export const isFixedPath = (p) => p === BRAIN_PATH || p === COMPANY_PATH || p === ICP_PATH;
+
+/**
+ * Take a file out of the brain (GET-1744): kept with its versions, marked archived, off the map, out of
+ * search, context and scoring, and restorable. Its open suggestions are closed (all but `keep`, the
+ * archive suggestion being accepted) and its own links leave the backlinks of the files it pointed at.
+ * A git-synced brain moves it to brain/_archive/ (apps/api/src/lib/brainRepo.mjs).
+ */
+export async function archiveFile(db, ws, path, actor, { writers = {}, note = null, proposalId = null, keep = null } = {}) {
   const p = normPath(path);
-  if (p === BRAIN_PATH || p === COMPANY_PATH || p === ICP_PATH) throw new BrainError('fixed_file', 409);
+  if (!p || isFixedPath(p) || isPersonalPath(p)) throw new BrainError('fixed_file', 409);
   const row = await first(db.from('workspace_context_files').select(FILE_COLS).eq('workspace_id', ws).eq('path', p).limit(1));
   if (!row) throw new BrainError('not_found', 404);
   const { meta, body } = parseFile(row.body);
-  const out = await writeRow(db, ws, { id: row.id, path: p, body: renderFile({ ...meta, status: 'archived' }, body) }, actorOf(actor), { note: 'Removed', map: false });
+  const out = await writeRow(db, ws, { id: row.id, path: p, body: renderFile({ ...meta, status: 'archived' }, body) }, actorOf(actor), { note: clip(note, 200) || 'Archived', map: false, proposalId });
+  await rows(db.from('context_file_links').delete().eq('workspace_id', ws).eq('from_file_id', row.id)).catch(() => null);
+  for (const op of await listProposals(db, ws, { path: p, limit: 20 }).catch(() => [])) {
+    if (op.id === keep) continue;
+    await rows(db.from('brain_proposals').update({ status: 'dismissed', reason: clip(`${op.reason ?? ''} (the file was archived)`, 400), decided_at: now(), updated_at: now() }).eq('id', op.id).eq('status', 'proposed')).catch(() => null);
+  }
   await refreshBrainMap(db, ws);
   // A segment that's gone takes its rules with it.
+  if (isSegmentPath(p)) segmentsChanged(writers, actorOf(actor));
+  return out;
+}
+
+/**
+ * Bring an archived file back (GET-1744): the status it had before it was archived (from its versions),
+ * a new version noted "Restored", its links indexed again, back on the map. -> the row.
+ */
+export async function restoreFile(db, ws, path, actor, { writers = {} } = {}) {
+  const p = normPath(path);
+  if (!p) throw new BrainError('invalid_path');
+  const row = await first(db.from('workspace_context_files').select(FILE_COLS).eq('workspace_id', ws).eq('path', p).limit(1));
+  if (!row || !canRead(row, actorOf(actor))) throw new BrainError('not_found', 404);
+  const { meta, body } = parseFile(row.body);
+  if (meta.status !== 'archived') throw new BrainError('not_archived', 409);
+  // The newest version that was not archived says what it was.
+  const before = (await versionsOf(db, ws, row.id, { limit: 200 })).map(v => parseFile(v.body ?? '').meta).find(m => m.status !== 'archived');
+  const prev = before?.status ?? null;
+  const next = { ...meta };
+  if (prev) next.status = prev; else delete next.status;
+  const out = await writeRow(db, ws, { id: row.id, path: p, body: renderFile(next, body) }, actorOf(actor), { note: 'Restored', map: false });
+  await refreshBrainMap(db, ws);
   if (isSegmentPath(p)) segmentsChanged(writers, actorOf(actor));
   return out;
 }
@@ -575,7 +613,7 @@ export async function personalFile(db, ws, userId, { create = true } = {}) {
 export function proposalOut(p) {
   if (!p) return null;
   const diff = lineDiff(p.base_body ?? '', p.body ?? '');
-  return { ...p, diff, diff_stat: diffStat(diff), evidence_line: evidenceSummary(cleanEvidence(p.evidence)), merge: p.fields?.merge ?? null };
+  return { ...p, diff, diff_stat: diffStat(diff), evidence_line: evidenceSummary(cleanEvidence(p.evidence)), merge: p.fields?.merge ?? null, archive: p.fields?.archive ?? null };
 }
 
 /** Open (or decided) suggestions, newest first; one folder's, one file's, or all. */
@@ -636,6 +674,8 @@ export async function propose(db, ws, input, actor, { origin = 'agent', reason =
   const base = row?.body ?? '';
   const why = clip(reason ?? input.reason, 400) || null;
   const open = await first(db.from('brain_proposals').select(PROPOSAL_COLS).eq('workspace_id', ws).eq('path', t.path).eq('status', 'proposed').limit(1));
+  // The file is suggested for archiving (GET-1744): nothing is added to it until someone decides.
+  if (open?.fields?.archive) return { skipped: 'archive_pending', proposal: open };
   const from = open ? open.body ?? '' : base;
   const next = applyChange(t, from, change, { at, origin });
   // Only the date moved (GET-1477): nothing changed, so no suggestion and no version.
@@ -682,6 +722,7 @@ export async function decideProposal(db, ws, id, decision, actor, { writers = {}
   const a = actorOf(actor);
   let file = null;
   if (decision === 'accept' && p.fields?.merge) return acceptMerge(db, ws, p, a, { writers, edits, note });
+  if (decision === 'accept' && p.fields?.archive) return acceptArchive(db, ws, p, a, { writers, note });
   if (decision === 'accept') {
     const cur = await first(db.from('workspace_context_files').select(FILE_COLS).eq('workspace_id', ws).eq('path', p.path).limit(1));
     let text = p.body ?? '';
@@ -1236,4 +1277,69 @@ async function acceptMerge(db, ws, p, a, { writers = {}, edits = null, note = nu
     console.warn('[brain] merge failed:', e?.message ?? e);
     throw e instanceof BrainError ? e : new BrainError('merge_failed', 500);
   }
+}
+
+// ── Archive suggestions (GET-1744) ──────────────────────────────────────────
+
+/**
+ * Suggest taking files out of the brain: one suggestion for them all, with `fields.archive` = { paths,
+ * titles } and the reason, on the first file that has no suggestion open (one open suggestion per
+ * file). Its diff is that file's text going away. Fixed files (BRAIN.md, COMPANY.md, the ICP), someone's
+ * own file, a missing or already archived file, or one another archive suggestion covers are left out
+ * and named in `left_out`. -> { proposal, left_out } | { skipped, left_out }
+ */
+export async function proposeArchive(db, ws, { paths = [], reason = null } = {}, actor = { kind: 'agent' }) {
+  const a = actorOf(actor);
+  const why = clip(reason, 400);
+  if (!why) throw new BrainError('reason_required');
+  const want = [...new Set((Array.isArray(paths) ? paths : [paths]).map(x => normPath(x)).filter(Boolean))].slice(0, 50);
+  if (!want.length) throw new BrainError('paths_required');
+  const open = await listProposals(db, ws, { limit: 500 });
+  const covered = new Set(open.flatMap(p => p.fields?.archive?.paths ?? []));
+  const busy = new Set(open.map(p => p.path));
+  const take = [], leftOut = [];
+  for (const p of want) {
+    if (isFixedPath(p) || isPersonalPath(p)) { leftOut.push({ path: p, why: 'fixed_file' }); continue; }
+    const r = await rowAt(db, ws, p);
+    if (!r) { leftOut.push({ path: p, why: 'not_found' }); continue; }
+    if (fileOf(r).status === 'archived') { leftOut.push({ path: p, why: 'already_archived' }); continue; }
+    if (covered.has(p)) { leftOut.push({ path: p, why: 'already_suggested' }); continue; }
+    take.push(r);
+  }
+  if (!take.length) return { skipped: 'nothing_to_archive', left_out: leftOut };
+  const head = take.find(r => !busy.has(r.path));
+  if (!head) return { skipped: 'open_suggestion', left_out: [...leftOut, ...take.map(r => ({ path: r.path, why: 'open_suggestion' }))] };
+  const archive = { paths: [head, ...take.filter(r => r.id !== head.id)].map(r => r.path), titles: take.map(r => fileOf(r).title) };
+  const title = take.length === 1 ? `Archive ${fileOf(head).title}` : `Archive ${take.length} files`;
+  const r = await one(db.from('brain_proposals').insert({
+    workspace_id: ws, section: folderKeyOf(head.path) ?? 'brain', key: head.path, path: head.path, item_id: null, kind: 'update', title,
+    body: '', base_body: head.body ?? '', changes: [{ target: { path: head.path, folder: folderKeyOf(head.path) ?? null }, change: { archive }, origin: 'agent' }],
+    fields: { archive }, evidence: {}, reason: why, origin: a.kind === 'person' ? 'person' : 'agent', status: 'proposed', created_by: a.userId, created_by_kind: a.kind,
+  }).select(PROPOSAL_COLS));
+  return { proposal: r, left_out: leftOut };
+}
+
+/**
+ * Accept an archive suggestion, all of it or nothing: every file it names is archived (a version noted
+ * "Archived: <reason>"); if one fails, the ones already archived are restored. A file archived or
+ * gone since is passed over. -> { proposal, file: null, archived: [paths] }
+ */
+async function acceptArchive(db, ws, p, a, { writers = {}, note = null } = {}) {
+  const paths = [...new Set([p.path, ...(p.fields.archive.paths ?? [])].filter(Boolean))];
+  const done = [];
+  const label = note ?? clip(`Archived${p.reason ? `: ${p.reason}` : ''}`, 200);
+  try {
+    for (const path of paths) {
+      const r = await rowAt(db, ws, path);
+      if (!r || fileOf(r).status === 'archived') continue;
+      await archiveFile(db, ws, path, a, { writers, note: label, proposalId: p.id, keep: p.id });
+      done.push(path);
+    }
+  } catch (e) {
+    for (const path of done.reverse()) await restoreFile(db, ws, path, a, { writers }).catch(err => console.warn('[brain] archive rollback:', path, err?.message ?? err));
+    console.warn('[brain] archive failed:', e?.message ?? e);
+    throw e instanceof BrainError ? e : new BrainError('archive_failed', 500);
+  }
+  const closed = await one(db.from('brain_proposals').update({ status: 'accepted', decided_by: a.userId, decided_at: now(), updated_at: now() }).eq('id', p.id).eq('status', 'proposed').select(PROPOSAL_COLS));
+  return { proposal: closed ?? { ...p, status: 'accepted' }, file: null, archived: done };
 }

@@ -3,22 +3,25 @@
 // file as it reads now. Since GET-1467 account updates are in it too: an account's memory written or
 // rewritten, one row per account per run, its logo, its points in the hover. A click opens the file
 // at that version, or the account. Since GET-1602 the learning loops are tagged: accepted suggestions born from
-// evidence and account updates read "Learning loops", and one chip shows only those.
+// evidence and account updates read "Learning loops", and one chip shows only those. Since GET-1744 an
+// archive suggestion waits on top for Accept / Dismiss, and the row that archived a file has Restore (admins).
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
-import { ArrowUpRight, Clock, FileText, Folder, GitCommitHorizontal, RefreshCw, User } from "lucide-react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
+import { ArrowUpRight, Clock, FileText, Folder, GitCommitHorizontal, RefreshCw, RotateCcw, User } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
 import { Prose } from "@/components/AgentMarkdown";
 import { FileName } from "@/components/brain/BrainPanel";
+import { ProposalCard } from "@/components/brain/DiffView";
 import { AccountTile } from "@/components/pipeline/DealBits";
 import { useApi } from "@/components/logdrawer/LogsDrawer";
 import { Grid, td } from "@/components/logdrawer/table";
 import { accountPath } from "@/components/record/listOrder";
 import { time } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { brainVersionHref, byDay, changeStat, changeWhat, changeWhere, changeWho, isLearningLoop, type BrainFile, type BrainFolder, type BrainLogEntry } from "@/lib/brain";
+import { brainVersionHref, byDay, changeStat, changeWhat, changeWhere, changeWho, isLearningLoop, type BrainFile, type BrainFolder, type BrainLogEntry, type BrainProposal } from "@/lib/brain";
 import { readableBody } from "@/lib/brainResearch";
 
 /** An account's facts changing in the Context Graph (GET-1467). */
@@ -35,9 +38,22 @@ export function accountWhat(c: Pick<AccountLogEntry, "edits" | "created">): stri
   return c.created ? `${n} new fact${n === 1 ? "" : "s"}` : `Updated ${n} point${n === 1 ? "" : "s"}`;
 }
 
-export function BrainChangelog({ folders }: { folders: BrainFolder[] }) {
+export function BrainChangelog({ folders, proposals = [], canDecide = false, canWrite = false, onDecide, onOpen }: {
+  folders: BrainFolder[]; proposals?: BrainProposal[]; canDecide?: boolean; canWrite?: boolean;
+  onDecide?: (p: BrainProposal, d: "accept" | "dismiss") => Promise<void> | void; onOpen?: (path: string) => void;
+}) {
   const { ws, call } = useApi();
   const navigate = useNavigate();
+  const cache = useQueryClient();
+  const archives = proposals.filter((p) => p.archive);
+  const decide = async (p: BrainProposal, d: "accept" | "dismiss") => { await onDecide?.(p, d); await cache.invalidateQueries({ queryKey: ["brain-changelog", ws] }); };
+  const restore = async (path: string) => {
+    try {
+      await call("/api/brain/file/restore", { method: "POST", body: JSON.stringify({ path }) });
+      toast(`Restored ${path.split("/").pop()}`);
+      await Promise.all([cache.invalidateQueries({ queryKey: ["brain-changelog", ws] }), cache.invalidateQueries({ queryKey: ["brain", ws] }), cache.invalidateQueries({ queryKey: ["brain-file", ws] })]);
+    } catch { toast.error("Couldn't restore"); }
+  };
   const [limit, setLimit] = useState(100);
   const q = useQuery({ queryKey: ["brain-changelog", ws, limit], enabled: !!ws, refetchInterval: 15_000, placeholderData: (prev) => prev,
     queryFn: () => call<{ changes: Entry[] }>(`/api/brain/changelog?limit=${limit}`).then((r) => r.changes ?? []) });
@@ -55,6 +71,11 @@ export function BrainChangelog({ folders }: { folders: BrainFolder[] }) {
         </button>
         {loopsOnly && <span className="text-[12px] text-muted-foreground">What the Brain learned from calls, emails, deals and campaigns</span>}
       </div>
+      {archives.length > 0 && !loopsOnly && (
+        <section aria-label="Suggested to archive" className="flex flex-col gap-3 px-3 pb-3">
+          {archives.map((p) => <ProposalCard key={p.id} p={p} compact canDecide={canDecide} onDecide={decide} onOpen={onOpen} />)}
+        </section>
+      )}
       <Grid cols={[
         { label: "When", icon: Clock, w: 90 }, { label: "File", icon: FileText, w: 260 }, { label: "Change", icon: GitCommitHorizontal },
         { label: "By", icon: User, w: 150 }, { label: "Where", icon: Folder, w: 170 },
@@ -64,7 +85,7 @@ export function BrainChangelog({ folders }: { folders: BrainFolder[] }) {
           <tr key={`day-${g.day}`} aria-label={g.day}>
             <td colSpan={5} className="h-[30px] border-b border-hairline bg-muted/30 px-3 text-[11.5px] font-medium text-muted-foreground">{g.day}</td>
           </tr>,
-          ...g.rows.map((c) => <Row key={c.id} c={c} folders={folders} onOpen={() => open(c)} />),
+          ...g.rows.map((c) => <Row key={c.id} c={c} folders={folders} onOpen={() => open(c)} onRestore={canWrite ? restore : undefined} />),
         ])}
       </Grid>
       {all.length >= limit && limit < 500 && (
@@ -74,8 +95,9 @@ export function BrainChangelog({ folders }: { folders: BrainFolder[] }) {
   );
 }
 
-function Row({ c, folders, onOpen }: { c: Entry; folders: BrainFolder[]; onOpen: () => void }) {
+function Row({ c, folders, onOpen, onRestore }: { c: Entry; folders: BrainFolder[]; onOpen: () => void; onRestore?: (path: string) => void }) {
   const account = isAccount(c);
+  const restorable = !account && !!c.archived && !!c.file_archived && !!onRestore;
   const what = account ? accountWhat(c) : changeWhat(c);
   const stat = account ? null : changeStat(c);
   return (
@@ -91,7 +113,13 @@ function Row({ c, folders, onOpen }: { c: Entry; folders: BrainFolder[]; onOpen:
           </td>
           <td className={cn(td, "text-ink-2")}>
             {what}
-            {stat && !what.startsWith("+") && <span className="ml-2 font-mono text-[11.5px] text-muted-foreground/80">{stat}</span>}
+            {stat && !what.startsWith("+") && !restorable && <span className="ml-2 font-mono text-[11.5px] text-muted-foreground/80">{stat}</span>}
+            {restorable && (
+              <button type="button" onClick={(e) => { e.stopPropagation(); onRestore!(c.path); }}
+                className="ml-2 inline-flex h-6 items-center gap-1 rounded-md border border-border/70 px-1.5 text-[11.5px] text-foreground transition-colors hover:bg-hover">
+                <RotateCcw className="size-3" />Restore
+              </button>
+            )}
           </td>
           <td className={cn(td, "text-muted-foreground")}>{account ? "Learning loops" : changeWho(c)}</td>
           <td className={cn(td, "text-muted-foreground")}>{account ? "Context Graph" : changeWhere(c.path, folders)}</td>

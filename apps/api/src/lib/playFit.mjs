@@ -3,6 +3,7 @@
 // Play's row (ri_recommendations evidence.fit) with the ICP it was checked against, so a page load
 // never waits on the model and a changed ICP checks again.
 import { createHash } from 'node:crypto';
+import { gtmBrain } from '@useroothq/core';
 import { requireUsage } from './meters.mjs';
 import { createMessage, messageText, pipelineModel } from './llm.mjs';
 
@@ -17,7 +18,7 @@ export async function brainIcp(supabase, ws) {
   const { data, error } = await supabase.from('workspace_context_files').select('path, body')
     .eq('workspace_id', ws).like('path', 'brain/icp/%').limit(20);
   if (error) return null;
-  const files = (data ?? []).filter((f) => stripFront(f.body))
+  const files = (data ?? []).filter((f) => stripFront(f.body) && gtmBrain.parseFile(f.body ?? '').meta.status !== 'archived')
     .sort((a, b) => (a.path === 'brain/icp/core.md' ? -1 : b.path === 'brain/icp/core.md' ? 1 : a.path.localeCompare(b.path)));
   if (!files.length) return null;
   const text = files.map((f) => stripFront(f.body)).join('\n\n').slice(0, ICP_CHARS);

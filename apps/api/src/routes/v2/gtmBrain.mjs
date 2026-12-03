@@ -8,6 +8,8 @@
 //   GET  /v2/gtm-brain/proposals?folder=&path=   { proposals }   each with its diff
 //   POST /v2/gtm-brain/proposals           { path? | section+title, item_id?, body?, replace?, fields?, links?, evidence, reason?, step? }  brain.propose
 //                                          with `step` (setup research): written into the file, { applied, created, file } (GET-1425)
+//                                          with `kind: "archive"` { paths[], reason }: suggest taking files out of the brain (GET-1744),
+//                                          -> { proposal, left_out } | { skipped, left_out }; accepting archives them (kept, restorable in the app)
 //   POST /v2/gtm-brain/proposals/:id/accept|dismiss   { edits?: { text } }                                brain.decide
 //   PUT  /v2/gtm-brain/file                { path, text, note? }   brain.write (an agent writes its person's own instructions too)
 //   POST /v2/gtm-brain/file/move           { from, to }   brain.write: every link to it is rewritten
@@ -74,6 +76,13 @@ gtmBrainV2Router.get('/proposals', wrap('GET /v2/gtm-brain/proposals', async (re
 
 gtmBrainV2Router.post('/proposals', requireAction('brain.propose'), wrap('POST /v2/gtm-brain/proposals', async (req, res, supabase) => {
   const b = req.body ?? {};
+  // Archive, never delete (GET-1744): the person accepts it in the app, and restores it from the changelog.
+  if (b.kind === 'archive') {
+    const paths = Array.isArray(b.paths) ? b.paths : b.path ? [b.path] : [];
+    const r = await gtmBrain.proposeArchive(supabase, req.workspaceId, { paths, reason: b.reason ?? null }, actorOf(req));
+    if (r.skipped) return res.json({ skipped: r.skipped, left_out: r.left_out });
+    return res.status(201).json({ proposal: proposalOut(r.proposal), left_out: r.left_out });
+  }
   // A proposal made for a setup step counts on that step (brain { action: "setup" }). Setup research is
   // written into the file directly, a version noted "From setup research": the person asked for it (GET-1425).
   const step = b.step && gtmBrain.stepOf(b.step) ? b.step : null;

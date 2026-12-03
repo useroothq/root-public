@@ -323,6 +323,35 @@ test('a file deleted in the repo is archived in the brain, and is not pushed bac
   assert.equal(gh.puts.filter(p => p.path === 'brain/competitors/attio.md').length, 0, 'never recreated in the repo');
 });
 
+// GET-1744: archive never deletes. In the repo the file moves to brain/_archive/, and a restore moves it back.
+test('an archived file moves to brain/_archive/ in the repo, and a restore moves it back', async () => {
+  const ws = 'ws-archive';
+  const { db, gh, f } = await syncedFile(ws, 'brain/competitors/attio.md', '# Attio\n\nA CRM.\n');
+  await gtmBrain.archiveFile(db, ws, 'brain/competitors/attio.md', bennet, { note: 'Archived: not a competitor' });
+  await brainSyncIdle(ws);
+  assert.ok(gh.files['brain/_archive/competitors/attio.md'], 'moved into the archive folder');
+  assert.equal(gh.files['brain/competitors/attio.md'], undefined, 'gone from its old place');
+  assert.equal(f.repo_path, 'brain/_archive/competitors/attio.md');
+  await gtmBrain.restoreFile(db, ws, 'brain/competitors/attio.md', bennet);
+  await brainSyncIdle(ws);
+  assert.ok(gh.files['brain/competitors/attio.md'], 'back in its place');
+  assert.equal(gh.files['brain/_archive/competitors/attio.md'], undefined);
+  assert.equal(f.repo_path, 'brain/competitors/attio.md');
+});
+
+test('a file moved to brain/_archive/ in the repo is archived in the brain; the archive folder is never read in as files', async () => {
+  const ws = 'ws-archive-repo';
+  const { db, f, cfg } = await syncedFile(ws, 'brain/competitors/attio.md', '# Attio\n\nA CRM.\n');
+  const gh = github({ 'brain/_archive/competitors/attio.md': { sha: 'arch1', text: '# Attio\n\nA CRM.\n' }, 'brain/_archive/personas/old.md': { sha: 'arch2', text: '# Old' } }, {});
+  const r = await pullContextRepo(db, cfg, { via: 'manual' });
+  assert.equal(r.brain.removed, 1);
+  assert.equal(gtmBrain.parseFile(f.body).meta.status, 'archived');
+  assert.equal(f.repo_path, 'brain/_archive/competitors/attio.md');
+  assert.ok(!db.tables.workspace_context_files.some(x => String(x.path).includes('_archive') || x.path === 'brain/personas/old.md'), 'nothing under _archive becomes a brain file');
+  assert.equal(brainRepoPath('brain/_archive/personas/old.md'), false);
+  assert.equal(gh.puts.length, 0, 'nothing pushed back');
+});
+
 test('deleted in the repo but changed in the brain since: the brain wins and goes back', async () => {
   const ws = 'ws-deleted-changed';
   const { db, f, cfg } = await syncedFile(ws, 'brain/competitors/attio.md', '# Attio\n\nA CRM.\n');

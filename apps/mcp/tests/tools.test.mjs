@@ -850,6 +850,19 @@ test('brain reads BRAIN.md and the folders, opens a file with its links and back
   assert.equal(bad.isError, true);
 });
 
+// GET-1744: archive is a suggestion the person accepts; what could not be included is said.
+test('brain archive suggests taking files out, with the reason, and names what it left out', async () => {
+  const PROP = '66666666-6666-4666-8666-666666666666';
+  const r = await callTool('brain', { action: 'archive', paths: ['brain/personas/fleet-manager.md', 'brain/BRAIN.md'], reason: 'Research on another company' }, {
+    'POST /v2/gtm-brain/proposals': (c) => [201, { proposal: { id: PROP, archive: { paths: c.body.paths.slice(0, 1) } }, left_out: [{ path: 'brain/BRAIN.md', why: 'fixed_file' }] }],
+  });
+  assert.deepEqual(r.calls[0].body, { kind: 'archive', paths: ['brain/personas/fleet-manager.md', 'brain/BRAIN.md'], reason: 'Research on another company' });
+  assert.ok(r.text.startsWith('Suggested archiving 1 file. The user accepts it in the GTM Brain'));
+  assert.ok(r.text.includes('- not included: brain/BRAIN.md (fixed file)'));
+  const bad = await callTool('brain', { action: 'archive', paths: ['brain/personas/fleet-manager.md'] }, {});
+  assert.equal(bad.isError, true, 'a reason is required');
+});
+
 // GET-1400 PR 2: the research setup for the user's own agent.
 test('brain setup hands the agent the plan, proposals carry their step, steps are marked', async () => {
   const plan = await callTool('brain', { action: 'setup' }, { 'POST /v2/gtm-brain/setup': () => [200, { run_id: 'r1', steps: [{ id: 'company', status: 'pending' }], text: 'Set up the GTM Brain for Harborline' }] });

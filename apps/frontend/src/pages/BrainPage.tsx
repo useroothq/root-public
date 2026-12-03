@@ -26,7 +26,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, ChevronRight, Clock, FileText, Folder, GitCommitHorizontal, Link2, MoreHorizontal, PanelLeftOpen, PanelRightClose, PanelRightOpen, Search, User, X } from "lucide-react";
+import { Archive, Check, ChevronRight, Clock, FileText, Folder, GitCommitHorizontal, Link2, MoreHorizontal, PanelLeftOpen, PanelRightClose, PanelRightOpen, RotateCcw, Search, User, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -46,7 +46,7 @@ import { graphFooter, type BrainNode } from "@/lib/brainGraph";
 import { brainRepoLink, workspaceRepoKey, type WorkspaceRepo, type WorkspaceRepoState } from "@/lib/workspaceRepo";
 import { joinFrontMatter, splitFrontMatter } from "@/lib/markdownDoc";
 import {
-  BRAIN_CHANGELOG, brainFileHref, brainLinkTarget, brainUpdatesLine, brainFolderHref, brainVersionHref, byDay, cleanBrainHref, changeStat, changeWhat, changeWhere, changeWho, evidenceChips, folderOfPath, linkedTo, proposalsFor, splitDraft, versionDiff, viewOf,
+  BRAIN_CHANGELOG, canArchivePath, brainFileHref, brainLinkTarget, brainUpdatesLine, brainFolderHref, brainVersionHref, byDay, cleanBrainHref, changeStat, changeWhat, changeWhere, changeWho, evidenceChips, folderOfPath, linkedTo, proposalsFor, splitDraft, versionDiff, viewOf,
   type BrainFile, type BrainFileRow, type BrainFolder, type BrainLogEntry, type BrainOverview, type BrainProposal,
 } from "@/lib/brain";
 
@@ -108,6 +108,7 @@ export default function BrainPage() {
   const refresh = () => Promise.all([
     cache.invalidateQueries({ queryKey: ["brain", ws] }),
     cache.invalidateQueries({ queryKey: ["brain-file", ws] }),
+    cache.invalidateQueries({ queryKey: ["brain-changelog", ws] }),
   ]);
   const decide = async (p: BrainProposal, decision: "accept" | "dismiss") => {
     try {
@@ -163,7 +164,7 @@ export default function BrainPage() {
         <main className="min-h-0 flex-1 overflow-hidden">
           {overview.isLoading ? <p className="px-8 py-8 text-[13px] text-muted-foreground">Loading…</p>
             : overview.error || !overview.data ? <p className="px-8 py-8 text-[13px] text-muted-foreground">Could not load the brain.</p>
-            : view.kind === "changelog" ? <BrainChangelog folders={folders} />
+            : view.kind === "changelog" ? <BrainChangelog folders={folders} proposals={overview.data.proposals} canDecide={rights.decide} canWrite={rights.write} onDecide={decide} onOpen={openFile} />
             : view.kind === "file" ? <FileView key={view.path} path={view.path} version={params.get("version")} canWrite={rights.write} canPropose={rights.propose} canDecide={rights.decide} onDecide={decide} onOpen={openFile} onSaved={() => cache.invalidateQueries({ queryKey: ["brain", ws] })} />
             : view.kind === "folder" && folder ? <FolderView key={folder.key} label={folder.label} files={folder.files} onOpen={openFile} proposals={proposalsFor(overview.data.proposals, { folder: folder.key })} canDecide={rights.decide} onDecide={decide} />
             : view.kind === "search" ? <SearchView q={view.q} onOpen={openFile} />
@@ -386,7 +387,21 @@ function FileView({ path, version = null, canWrite, canPropose, canDecide, onDec
     try { await navigator.clipboard.writeText(`${window.location.origin}${brainFileHref(path)}`); toast("Link copied"); } catch { toast.error("Couldn't copy the link"); }
   };
   const toggleSide = () => { setSide((s) => { store(SIDE_KEY, s ? "closed" : "open"); return !s; }); };
-  const editable = !!file && (canWrite || canPropose || file.personal);
+  // Archive, never delete (GET-1744): out of the map, search and context, versions kept, restorable.
+  const archived = file?.status === "archived";
+  const reload = async () => { await Promise.all([q.refetch(), onSaved(), cache.invalidateQueries({ queryKey: ["brain-changelog", ws] })]); };
+  const restore = async () => {
+    try { await call("/api/brain/file/restore", { method: "POST", body: JSON.stringify({ path }) }); toast("Restored"); await reload(); }
+    catch { toast.error("Couldn't restore"); }
+  };
+  const archive = async () => {
+    try {
+      await call(`/api/brain/file?path=${encodeURIComponent(path)}`, { method: "DELETE" });
+      toast("Archived", { action: { label: "Undo", onClick: () => { void restore(); } } });
+      await reload();
+    } catch { toast.error("Couldn't archive"); }
+  };
+  const editable = !!file && !archived && (canWrite || canPropose || file.personal);
   const stateLabel = state === "saving" ? "Saving…" : state === "suggested" ? "Sent as a suggestion" : state === "error" ? "Not saved" : editable ? "Saved" : "Read only";
 
   if (q.isLoading) return <p className="px-8 py-8 text-[13px] text-muted-foreground">Loading…</p>;
@@ -412,6 +427,12 @@ function FileView({ path, version = null, canWrite, canPropose, canDecide, onDec
           <span aria-live="polite" className={cn("inline-flex items-center gap-1 px-2 text-[12px]", state === "error" ? "text-red-600" : "text-muted-foreground")}>
             {state === "saved" || (state === "idle" && editable) ? <Check className="size-3.5" /> : null}{stateLabel}
           </span>
+          {canWrite && !archived && canArchivePath(file.path) && (
+            <button type="button" onClick={archive} title="Take it out of the Brain. Its versions are kept and you can restore it."
+              className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-[12.5px] text-muted-foreground transition-colors hover:bg-hover hover:text-foreground">
+              <Archive className="size-3.5" />Archive
+            </button>
+          )}
           <button type="button" onClick={share} className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border/70 px-2.5 text-[12.5px] text-foreground transition-colors hover:bg-hover">
             <Link2 className="size-3.5" />Share
           </button>
@@ -421,6 +442,15 @@ function FileView({ path, version = null, canWrite, canPropose, canDecide, onDec
           </button>
         </div>, actions)}
       <div className="min-w-0 flex-1 overflow-y-auto">
+        {archived && (
+          <div className="border-b border-hairline px-6 py-3">
+            <div className="mx-auto flex max-w-[840px] items-center gap-3">
+              <Archive className="size-4 flex-shrink-0 text-muted-foreground" />
+              <p className="flex-1 text-[13px] text-ink-2">Archived. It is out of the map, search and context. Its versions are kept.</p>
+              {canWrite && <Button size="sm" variant="outline" onClick={restore}><RotateCcw className="size-3.5" />Restore</Button>}
+            </div>
+          </div>
+        )}
         {open.length > 0 && (
           <div className="border-b border-hairline px-6 py-4">
             <div className="mx-auto max-w-[840px]">{open.map((p) => <ProposalCard key={p.id} p={p} canDecide={canDecide} onDecide={onDecide} />)}</div>

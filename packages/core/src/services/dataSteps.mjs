@@ -19,6 +19,7 @@
 import { createMessage, messageText, recordModelUsage } from '../llm/modelDoor.mjs';
 import { jev, jevKey } from '../llm/jev.mjs';
 import { dataStepModel } from './playModels.mjs';
+import { parseFile } from '../brain/markdown.mjs';
 import { brainSignals, brainSearchPhrases, brainSection, brainCompetitorNames, brainPersonaTitles, brainSegments } from '../brain/read.mjs';
 
 // A test shows 10 rows (GET-1556): enough to judge a Play by before a real run is paid for. Tests charge no data credits.
@@ -254,7 +255,7 @@ const stripFront = (md) => String(md ?? '').replace(/^---\n[\s\S]*?\n---\n?/, ''
 export async function brainIcpText(supabase, ws) {
   const { data, error } = await supabase.from('workspace_context_files').select('path, body').eq('workspace_id', ws).like('path', 'brain/icp/%').limit(20);
   if (error) return null;
-  const files = (data ?? []).filter((f) => stripFront(f.body)).sort((a, b) => (a.path === 'brain/icp/core.md' ? -1 : b.path === 'brain/icp/core.md' ? 1 : a.path.localeCompare(b.path)));
+  const files = (data ?? []).filter((f) => stripFront(f.body) && parseFile(f.body ?? '').meta.status !== 'archived').sort((a, b) => (a.path === 'brain/icp/core.md' ? -1 : b.path === 'brain/icp/core.md' ? 1 : a.path.localeCompare(b.path)));
   return files.length ? files.map((f) => stripFront(f.body)).join('\n\n').slice(0, 6000) : null;
 }
 
