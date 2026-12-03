@@ -160,7 +160,12 @@ export async function runnerPoll(supabase, workspaceId, userId, runner, { limit,
   // poll is held as long as an idle one, so a runner from before this keeps its usual pace.
   const [removing, off] = await Promise.all([removeRequested(supabase, workspaceId, userId, runner.host), readingOffFor(supabase, workspaceId, userId)]);
   if (removing || off) {
-    if (!removing && limit !== 0) await sleep(Math.min(Math.max(0, Number(waitMs) || 0), MAX_WAIT_MS));
+    // Reading off still answers the calls the workspace's AI waits on when it runs on Codex (GET-1740).
+    if (!removing && limit !== 0) {
+      const ai = await leasePersonCalls(supabase, workspaceId, userId, { limit, now, onlyAi: true }).catch(() => []);
+      if (ai.length) return { calls: ai, needs_backfill: false, reading: null, reading_off: true };
+      await sleep(Math.min(Math.max(0, Number(waitMs) || 0), MAX_WAIT_MS));
+    }
     return { calls: [], needs_backfill: false, reading: null, ...(removing ? { uninstall: true } : { reading_off: true }) };
   }
   await adopt(supabase, workspaceId).catch((err) => console.warn('[RUNNER] switching to own-plan reading failed:', err?.message || err));

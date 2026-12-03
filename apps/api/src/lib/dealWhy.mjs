@@ -113,7 +113,7 @@ export async function analyzeClosedDeals(sb, ws, { cursor = null, limit = PER_PA
         repReason: record?.rep_reason ?? null, events: (record?.events ?? []).slice(-12),
         notes: await notesFor(sb, ws, d), said: saidLines(await ourSideOn(sb, ws, [d.entity_id], ['pitch_line', 'our_commitment'])), company,
       });
-      const msg = await model({ meter: false, feature: 'deal-why', tier: 'writing', model: writingModel(), max_tokens: 600, temperature: 0, accept: (t) => parseDealWhy(t) !== null, messages: [{ role: 'user', content: prompt }] });
+      const msg = await model({ meter: false, workspaceId: ws, feature: 'deal-why', tier: 'writing', model: writingModel(), max_tokens: 600, temperature: 0, accept: (t) => parseDealWhy(t) !== null, messages: [{ role: 'user', content: prompt }] });
       // Usage is metered beside the work and never fails it.
       Promise.resolve().then(() => trackLlmUsage(sb, { workspaceId: ws, feature: 'deal-why', model: msg?.model, usage: msg?.usage })).catch(() => {});
       const why = parseDealWhy(messageText(msg));

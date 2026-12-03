@@ -462,7 +462,7 @@ async function requestOps({ sb, ws, spec, key, model, prompt, doc, prepare = (op
   let calls = 0;
   const ask = async () => {
     calls++;
-    const msg = await model({ meter: false, feature: spec.feature, tier: 'writing', model: writingModel(), max_tokens: 6000, temperature: 0.1, accept: (t) => !parseOps(t).errors, messages: [...messages] });
+    const msg = await model({ meter: false, workspaceId: ws, feature: spec.feature, tier: 'writing', model: writingModel(), max_tokens: 6000, temperature: 0.1, accept: (t) => !parseOps(t).errors, messages: [...messages] });
     Promise.resolve(trackLlmUsage(sb, { workspaceId: ws, feature: spec.feature, model: msg?.model, usage: msg?.usage })).catch(() => {});
     const text = messageText(msg);
     messages.push({ role: 'assistant', content: text || '(empty)' });
@@ -500,7 +500,7 @@ const saveDoc = (sb, ws, key, doc) => Promise.resolve(sb.from('workspace_living_
  */
 export async function fullRebuild(sb, { ws, spec, model, file, items, company, prior }) {
   const msg = await model({
-    meter: false, feature: spec.feature, tier: 'writing', model: writingModel(), max_tokens: 8000, temperature: 0.2,
+    meter: false, workspaceId: ws, feature: spec.feature, tier: 'writing', model: writingModel(), max_tokens: 8000, temperature: 0.2,
     accept: (t) => parseWinLoss(t) !== null,
     messages: [{ role: 'user', content: spec.prompt({ current: file.body ?? '', items, company }) }],
   });
@@ -652,7 +652,7 @@ async function retractionPass({ sb, ws, spec, key, model, doc, cited, sources, c
   const supportedIds = [...new Set(affected.flatMap(a => a.supported))];
   const retired = [...cited.retracted.entries()].map(([id, x]) => ({ id, label: x.label ?? sources[id]?.label ?? null, why: x.why }));
   const prompt = buildRetractionPrompt({ topic: EDIT[key].topic(company), doc, retired, affected, supported: supportedIds.map(id => ({ id, label: sources[id].label ?? id })) });
-  const msg = await model({ meter: false, feature: spec.feature, tier: 'writing', model: writingModel(), max_tokens: 3000, temperature: 0, accept: (t) => !parseOps(t).errors, messages: [{ role: 'user', content: prompt }] });
+  const msg = await model({ meter: false, workspaceId: ws, feature: spec.feature, tier: 'writing', model: writingModel(), max_tokens: 3000, temperature: 0, accept: (t) => !parseOps(t).errors, messages: [{ role: 'user', content: prompt }] });
   Promise.resolve(trackLlmUsage(sb, { workspaceId: ws, feature: spec.feature, model: msg?.model, usage: msg?.usage })).catch(() => {});
   const reply = parseOps(messageText(msg));
   if (reply.errors) return { ok: false };

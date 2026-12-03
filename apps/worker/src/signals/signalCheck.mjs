@@ -176,7 +176,7 @@ export function applyVerdicts(signals, verdicts, { log = () => {} } = {}) {
  * The facts of one conversation with their deal signals checked. `text` is what they were read from,
  * `brief` the account brief, `offer` what we sell. `onCall` meters the call. Never throws.
  */
-export async function checkSignals(facts, { text, brief = '', offer = '', onCall = null, model = null, label = 'signal-check' } = {}) {
+export async function checkSignals(facts, { text, brief = '', offer = '', onCall = null, model = null, label = 'signal-check', workspaceId = null } = {}) {
   const all = (facts ?? []).map((f, i) => (CHECKED.has(f?.category) ? i : -1)).filter(i => i >= 0);
   if (!all.length) return facts;
   if (all.length > MAX_SIGNALS) console.warn(`[SIGNAL_CHECK] ${label}: ${all.length} deal signals, the last ${all.length - MAX_SIGNALS} go unchecked`);
@@ -185,6 +185,7 @@ export async function checkSignals(facts, { text, brief = '', offer = '', onCall
   try {
     const msg = await createMessage({
       meter: false,
+      workspaceId,
       feature: 'signal-check',
       model: model || insightBoardModel(),
       max_tokens: 3000,

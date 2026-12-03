@@ -61,7 +61,7 @@ export async function read({
   let msg;
   try {
     msg = await createMessage({
-      meter: false,
+      meter: false, workspaceId,
       feature,
       tier,
       model: model ?? (tier === 'extraction' ? pipelineModel() : undefined),

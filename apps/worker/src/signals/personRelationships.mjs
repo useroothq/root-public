@@ -31,7 +31,7 @@ const nameOf = (c) => [c?.first_name, c?.last_name].filter(Boolean).join(' ') ||
 export function defaultAsk(supabase, workspaceId) {
   return async (prompt) => {
     const msg = await createMessage({
-      meter: false, feature: 'person-relationship', model: pipelineModel(), max_tokens: 300,
+      meter: false, workspaceId, feature: 'person-relationship', model: pipelineModel(), max_tokens: 300,
       messages: [{ role: 'user', content: prompt }],
     });
     await meterLLM(supabase, workspaceId, 'person-relationship', msg);

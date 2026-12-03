@@ -942,6 +942,7 @@ const selfhostOptions = (cmd) => cmd
   .option("--mcp-domain <host>", "the MCP server's hostname (default mcp.<domain>)")
   .option("--openrouter-key <key>", "OpenRouter API key (or set OPENROUTER_API_KEY)")
   .option("--anthropic-key <key>", "Anthropic API key, instead of OpenRouter (or set ANTHROPIC_API_KEY)")
+  .option("--codex", "no model key: run all AI on your ChatGPT plan through a Codex runner")
   .option("--dir <path>", "where the stack goes (default ./root)")
   .option("--source", "clone the repo and build on this machine instead of pulling images")
   .option("--repo <url>", "the repo --source clones (default https://github.com/useroothq/root-public.git, the open-source edition)")

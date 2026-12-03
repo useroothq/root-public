@@ -2,6 +2,12 @@
 
 The CLI was published as `root` up to 0.20.0.
 
+## 0.24.0
+
+- `selfhost` no longer needs a model key: press Enter at the key prompt (or pass `--codex`) to run all
+  of Root's AI on your ChatGPT plan through a Codex runner. It writes `ROOT_AI_RUNS_ON=codex` to
+  root.env (GET-1740).
+
 ## 0.23.1
 
 - The stack files match Root 0.4.1: the api image carries its own release number, so the sidebar

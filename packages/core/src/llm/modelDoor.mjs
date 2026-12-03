@@ -82,6 +82,29 @@ export function ownModelOwner() {
   return ownModelRun.getStore()?.ownerUserId ?? null;
 }
 
+// ── A workspace's AI on its Codex subscription (GET-1740) ────────────────────────
+// Each app registers a router at boot (codexRouter in runnerRoute.mjs): (workspaceId) -> null to use
+// our models, or an `ask` that queues the call for the workspace's Codex runner and waits. Which
+// workspace a call is for: its `workspaceId`, else `meter.workspaceId`, else the one set around the
+// work with withWorkspace(). A call that names no workspace runs on our models.
+const workspaceScope = new AsyncLocalStorage();
+let workspaceRouter = null;
+
+/** Register the router that sends a workspace's calls to its Codex runner. Null turns it off. */
+export function registerWorkspaceRouter(router) {
+  workspaceRouter = router;
+}
+
+/** Run `work` with every door call inside it counted as this workspace's (unless the call names another). */
+export function withWorkspace(workspaceId, work) {
+  return workspaceScope.run({ workspaceId }, work);
+}
+
+/** The workspace set around the current work, or null. */
+export function currentWorkspace() {
+  return workspaceScope.getStore()?.workspaceId ?? null;
+}
+
 // The states a person's backfill is open in. While one is open its history is its own to read:
 // the hourly reader leaves those threads alone, so they never land on our model bill.
 export const OWN_BACKFILL_OPEN = ['own_model_pending', 'own_model_running', 'paused_own_model'];
@@ -328,12 +351,21 @@ export class ModelUnavailableError extends Error {
  */
 export async function createMessage({
   feature, tier = 'extraction', model, max_tokens, system, messages,
-  accept = null, fallback = undefined, temperature, meter,
+  accept = null, fallback = undefined, temperature, meter, workspaceId = null,
 }) {
   refuseInSyncOnly(feature);
   const own = ownModelRun.getStore();
   if (own) {
     const msg = await callOwnModel(own, { feature, max_tokens, system, messages, temperature });
+    recordUsage(msg, feature, meter);
+    return msg;
+  }
+  // The workspace runs its AI on Codex (GET-1740): its runner answers, never our models.
+  const ws = workspaceId ?? (meter && typeof meter === 'object' ? meter.workspaceId : null) ?? currentWorkspace();
+  const ask = workspaceRouter && ws ? await workspaceRouter(ws) : null;
+  if (ask) {
+    const msg = await callOwnModel({ ask }, { feature, max_tokens, system, messages, temperature });
+    msg.provider = 'codex-runner';
     recordUsage(msg, feature, meter);
     return msg;
   }

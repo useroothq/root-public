@@ -105,7 +105,7 @@ const DATASET_SHAPE_SYSTEM = 'You turn a write-up into one row of a table. Use o
 async function shapeForDataset(supabase, workspaceId, { dataset, text, runId = null, step = null }) {
   try {
     const msg = await createMessage({
-      meter: false,
+      meter: false, workspaceId,
       feature: 'automation-handoff', tier: 'writing', max_tokens: 1500,
       system: `${DATASET_SHAPE_SYSTEM}\n\n${datasetRowInstruction(dataset)}`,
       messages: [{ role: 'user', content: `Today: ${new Date().toISOString().slice(0, 10)}\n\n${String(text).slice(0, 20_000)}` }],

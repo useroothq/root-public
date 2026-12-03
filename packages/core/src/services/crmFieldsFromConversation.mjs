@@ -26,7 +26,7 @@ const FIELD_HELP = {
 };
 
 /** The prompt. Pure. */
-export function buildFieldsPrompt({ object, fields, call = null, signal = null, written = null }) {
+export function buildFieldsPrompt({ object, fields, call = null, signal = null, written = null, workspaceId = null }) {
   const record = object === 'update_deal' ? 'deal' : object === 'update_contact' ? 'contact' : 'company';
   const said = [
     call?.title ? `Call: ${call.title}${call.occurredAt ? ` (${String(call.occurredAt).slice(0, 10)})` : ''}` : null,
@@ -74,6 +74,7 @@ export async function crmFieldsFromConversation({ object, fields, call = null, s
   try {
     const msg = await createMessage({
       meter: false,   // automationRun meters it from the returned usage
+      workspaceId,
       feature: 'automation-handoff', tier: 'extraction', max_tokens: 800,
       system: p.system, messages: [{ role: 'user', content: p.user }],
     });

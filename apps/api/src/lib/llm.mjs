@@ -7,7 +7,7 @@
 // provider's tool protocol.
 
 import Anthropic from 'useleak';
-import { registerAnthropicClient, registerUsageSink, claudeClientOptions, getSupabaseClient } from '@useroothq/core';
+import { registerAnthropicClient, registerUsageSink, registerWorkspaceRouter, codexRouter, claudeClientOptions, getSupabaseClient } from '@useroothq/core';
 
 // Claude goes through OpenRouter when OPENROUTER_API_KEY is set, else Anthropic direct (GET-885).
 const claude = claudeClientOptions();
@@ -26,3 +26,12 @@ export {
   pipelineModel, pipelineFallbackModel, writingModel, writingFallbackModel, tierModels,
   modelEndpoint, modelRoute, modelSetupStatus,
 } from '@useroothq/core';
+
+// A workspace that runs all its AI on Codex (GET-1740): the door sends its calls to the Codex runner.
+// Built on first use, so importing this file never needs the database.
+let codex = null;
+// No database client (a test, a box without Supabase settings): nothing to look up, our models.
+registerWorkspaceRouter((workspaceId) => {
+  try { codex ??= codexRouter(getSupabaseClient()); } catch { return null; }
+  return codex(workspaceId);
+});

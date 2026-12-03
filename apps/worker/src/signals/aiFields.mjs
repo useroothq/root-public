@@ -92,7 +92,7 @@ export async function fillAiFields({ supabase, workspaceId, participants = [], t
     const { system, user } = buildAiFieldsPrompt({ records, fields, transcript, title, occurredAt });
     const text = await (deps.ask ?? (async () => {
       const msg = await createMessage({
-        meter: false, feature: 'ai-fields-extract', model: pipelineModel(), max_tokens: 1500,
+        meter: false, workspaceId, feature: 'ai-fields-extract', model: pipelineModel(), max_tokens: 1500,
         system, messages: [{ role: 'user', content: user }],
       });
       await meterLLM(supabase, workspaceId, 'ai-fields-extract', msg);

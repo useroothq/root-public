@@ -940,7 +940,7 @@ async function draftOne(supabase, workspaceId, firing, ctx) {
   const shown = intel?.text ? intelligenceRefs(intel.text) : [];
   ctx.onSpend?.();
   const resp = await deps.createMessage({
-    meter: false,
+    meter: false, workspaceId,
     feature: DRAFT_FEATURE, tier: 'writing', max_tokens: 1000,
     system: draftSystem({ memberBlock, voice: voiceFor(firing, ctx.voices), intelligence: !!intel?.text }),
     messages: [{ role: 'user', content: draftRequest(firing, { recipient, context, intelligence: intel?.text ?? null }) }],
@@ -1097,7 +1097,7 @@ async function draftNudge(supabase, workspaceId, rec, first, deps, voices) {
   const profile = await deps.loadMemberProfile(supabase, workspaceId, first.user_id);
   const memberBlock = deps.buildMemberBlock(profile, { includePrefs: false });
   const resp = await deps.createMessage({
-    meter: false,
+    meter: false, workspaceId,
     feature: DRAFT_FEATURE, tier: 'writing', max_tokens: 600,
     system: draftSystem({ memberBlock, voice: voiceFor({ automation: rec.rec_key.replace(/^automation\./, '') }, voices) }),
     messages: [{ role: 'user', content: nudgeRequest(first) }],

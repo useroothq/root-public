@@ -149,7 +149,7 @@ export async function leasePersonCalls(supabase, workspaceId, ownerUserId, opts 
   return leaseCalls(supabase, (q) => q.eq('workspace_id', workspaceId).eq('owner_user_id', ownerUserId), opts);
 }
 
-async function leaseCalls(supabase, scope, { limit = MAX_CALLS, now = Date.now } = {}) {
+async function leaseCalls(supabase, scope, { limit = MAX_CALLS, now = Date.now, onlyAi = false } = {}) {
   const at = new Date(now()).toISOString();
   const open = () => scope(supabase.from('own_model_calls').select('id, status, feature, request'))
     .in('status', ['pending', 'leased']).or(`leased_until.is.null,leased_until.lt.${at}`);
@@ -157,13 +157,26 @@ async function leaseCalls(supabase, scope, { limit = MAX_CALLS, now = Date.now }
   // A workflow's call first (GET-1374): a run is waiting on it, and a history read can queue
   // thousands. Before the migration there is no such column: the read fails and nothing goes first.
   let ahead = [];
+  // A call the door is waiting on for a workspace that runs on Codex (GET-1740) goes first of all:
+  // someone or something is holding for the answer right now.
   try {
-    const { data: first, error: firstErr } = await open().not('automation_run_id', 'is', null)
+    const { data: live } = await open().like('feature', 'ai:%').order('created_at', { ascending: true }).limit(max);
+    ahead = live ?? [];
+  } catch { /* none */ }
+  // Reading off (GET-1356) still answers the door's calls when the workspace runs on Codex: nothing else
+  // would. Only those, then.
+  if (onlyAi) return lease(supabase, ahead.slice(0, max), now);
+  try {
+    const { data: first, error: firstErr } = ahead.length >= max ? { data: [], error: null } : await open().not('automation_run_id', 'is', null)
       .order('created_at', { ascending: true }).limit(max);
-    if (!firstErr) ahead = first ?? [];
+    if (!firstErr) ahead = [...ahead, ...(first ?? []).filter(r => !ahead.some(a => a.id === r.id))];
   } catch { /* no workflow calls to put first */ }
   const { data: rest } = ahead.length >= max ? { data: [] } : await open().order('created_at', { ascending: true }).limit(max);
   const rows = [...ahead, ...(rest ?? []).filter(r => !ahead.some(a => a.id === r.id))].slice(0, max);
+  return lease(supabase, rows, now);
+}
+
+async function lease(supabase, rows, now) {
   const calls = [];
   for (const row of rows) {
     const { data: got } = await supabase.from('own_model_calls')

@@ -1195,6 +1195,8 @@ export async function extractFactsFromText({
   // against, read as a calendar date in `timeZone` (the workspace's). No anchor reads as today, as
   // persistFacts files an undated source under now (resolveSaidAt).
   anchor = null, timeZone = undefined,
+  // Whose AI this is (GET-1740): a workspace that runs its AI on Codex sends these reads to its runner.
+  workspaceId = null,
 }) {
   const anchorIso = isoDateIn(resolveSaidAt(anchor), timeZone);
   const { context, parts } = splitForExtraction(text);
@@ -1221,6 +1223,7 @@ export async function extractFactsFromText({
     const { reply, msg } = await readWithRepair({
       ask: ({ system: sys, messages }) => createMessage({
         meter: false,   // the caller meters it, through onCall — the repair turn too
+        workspaceId,
         feature: 'activity-signals-extract',
         model: model || pipelineModel(),
         fallback,
@@ -1290,7 +1293,7 @@ export async function extractFactsFromText({
       out.offered += offered;
       out.grounded += grounded;
       const { claims: found, aboutUs } = splitAboutUs(theirs);
-      const forThem = check ? await checkSignals(found, { text: shown, brief: accountBrief, offer: ourSide?.offer, onCall, label: type }) : found;
+      const forThem = check ? await checkSignals(found, { text: shown, brief: accountBrief, offer: ourSide?.offer, onCall, label: type, workspaceId }) : found;
       out.facts.push(...forThem);
       out.aboutUs.push(...aboutUs);
       await onPart?.(forThem, { index, total: parts.length, model: out.calls[out.calls.length - 1]?.model });
@@ -1340,6 +1343,7 @@ export async function extractActivitySignals({ supabase, activityId, sourceActiv
     // the links between them are written once, after the last write.
     const causes = new CauseLedger();
     const read = await extractFactsFromText({
+      workspaceId,
       contactName: contact.name, company: contact.company, type, text: summary, maxFactsOverride, ourSide, strict, positionsOnFile, ourNames, accountBrief,
       evidenceMessages, evidenceContactId: contactId,
       anchor: occurredAt, timeZone: await getWorkspaceTimezone(supabase, workspaceId).catch(() => undefined),   // GET-1051
@@ -2063,7 +2067,7 @@ export async function extractMeetingSignals({
       const tag = `meeting part ${label.index + 1}/${label.total}`;
       const { reply, msg } = await readWithRepair({
         ask: ({ system: sys, messages }) => createMessage({
-          meter: false,
+          meter: false, workspaceId,
           feature: 'meeting-signals-extract',
           model: pipelineModel(),
           max_tokens: Math.min(5000, Math.max(1500, budget * 200)) + ABOUT_US_TOKENS,   // room to think, see buildActivitySignalsPrompt
@@ -2131,7 +2135,7 @@ export async function extractMeetingSignals({
       if (theirs.length < grounded.length) console.log(`[GROUNDING] meeting-signals-extract: dropped ${grounded.length - theirs.length} fact(s) quoting our own side`);
       const { claims: found, aboutUs: forUs } = splitAboutUs(theirs);
       heardAboutUs.push(...forUs);
-      const forThem = await checkSignals(found, { text: shown, brief: accountBrief, offer: ourSide?.offer, label: 'meeting',
+      const forThem = await checkSignals(found, { text: shown, brief: accountBrief, offer: ourSide?.offer, label: 'meeting', workspaceId,
         onCall: (msg) => meterLLM(supabase, workspaceId, 'signal-check', msg) });
       if (!forThem.length) continue;
       saved.push(...await persistFacts(supabase, workspaceId, forThem, { type: 'meeting_held', source, dryRun, sourceRef, sourceHash, occurredAt, links: causes }));

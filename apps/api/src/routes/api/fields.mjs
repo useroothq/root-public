@@ -108,7 +108,7 @@ const FILL_JOBS = new Map();
 /** The model asked for one field on one record, billed to the workspace's credits as work a person asked for. */
 const defaultAsk = (ws, userId = null) => async ({ system, user }) => {
   const msg = await createMessage({
-    meter: false, feature: 'ai-fields-fill', model: pipelineModel(), max_tokens: 500, temperature: 0,
+    meter: false, workspaceId: ws, feature: 'ai-fields-fill', model: pipelineModel(), max_tokens: 500, temperature: 0,
     system, messages: [{ role: 'user', content: user }],
   });
   Promise.resolve().then(() => trackLlmUsage(getSupabaseClient(), { workspaceId: ws, userId, feature: 'ai-fields-fill', model: msg?.model, usage: msg?.usage })).catch(() => {});
@@ -118,7 +118,7 @@ const defaultAsk = (ws, userId = null) => async ({ system, user }) => {
 /** The model that drafts a data model change (GET-1175): the writing tier, billed as work a person asked for. */
 const defaultDesigner = (ws, userId = null) => async ({ system, user }) => {
   const msg = await createMessage({
-    meter: false, feature: 'data-model-propose', model: writingModel(), max_tokens: 3000, temperature: 0,
+    meter: false, workspaceId: ws, feature: 'data-model-propose', model: writingModel(), max_tokens: 3000, temperature: 0,
     system, messages: [{ role: 'user', content: user }],
   });
   Promise.resolve().then(() => trackLlmUsage(getSupabaseClient(), { workspaceId: ws, userId, feature: 'data-model-propose', model: msg?.model, usage: msg?.usage })).catch(() => {});

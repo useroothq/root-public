@@ -7,8 +7,10 @@
 //   PUT    /api/reading/me                    { off } reading on your plan off or on (GET-1356)
 //   PUT    /api/reading/workflows             { ai_source: 'own_plan' | 'credits' }   admins only (GET-1374):
 //                                             who pays for workflow AI steps. Own plan is the default.
+//   PUT    /api/reading/ai                    { ai_runs_on: 'ours' | 'codex' }   admins only (GET-1740): all of the
+//                                             workspace's AI on a Codex runner. Codex needs a Codex runner seen first.
 import { Router } from 'express';
-import { getSupabaseClient, readingOf, READING_MODES, workflowAiSource, AI_SOURCES } from '@useroothq/core';
+import { getSupabaseClient, readingOf, READING_MODES, workflowAiSource, AI_SOURCES, aiRunsOnOf, instanceAiRunsOn, AI_RUNS_ON } from '@useroothq/core';
 import { readingStatus, removeRunner, setReadingOff } from '../../lib/runner.mjs';
 
 export const readingRouter = Router();
@@ -18,8 +20,15 @@ const isAdmin = (req) => req.workspaceRole === 'owner' || req.workspaceRole === 
 readingRouter.get('/', async (req, res, next) => {
   try {
     const supabase = getSupabaseClient();
-    const [status, aiSource] = await Promise.all([readingStatus(supabase, req.workspaceId, req.internalUserId), workflowAiSource(supabase, req.workspaceId)]);
-    res.json({ ...status, workflow_ai_source: aiSource, is_admin: isAdmin(req) });
+    const [status, aiSource, ws] = await Promise.all([
+      readingStatus(supabase, req.workspaceId, req.internalUserId),
+      workflowAiSource(supabase, req.workspaceId),
+      // Before the migration there is no column: ours.
+      supabase.from('workspaces').select('ai_runs_on').eq('id', req.workspaceId).maybeSingle().then(r => r, () => ({ data: null })),
+    ]);
+        // Set for the whole instance in root.env (no model key): on, and not the workspace's to turn off.
+    const instance = instanceAiRunsOn() === 'codex';
+    res.json({ ...status, workflow_ai_source: aiSource, ai_runs_on: instance ? 'codex' : aiRunsOnOf(ws?.data?.ai_runs_on), ai_runs_on_instance: instance, is_admin: isAdmin(req) });
   } catch (err) { next(err); }
 });
 
@@ -58,6 +67,23 @@ readingRouter.put('/workflows', async (req, res, next) => {
     const { error } = await getSupabaseClient().from('workspaces').update({ workflow_ai_source: source }).eq('id', req.workspaceId);
     if (error) throw error;
     res.json({ workflow_ai_source: source });
+  } catch (err) { next(err); }
+});
+
+readingRouter.put('/ai', async (req, res, next) => {
+  try {
+    if (!isAdmin(req)) return res.status(403).json({ error: 'admin_required' });
+    const to = req.body?.ai_runs_on;
+    if (!AI_RUNS_ON.includes(to)) return res.status(400).json({ error: 'invalid_ai_runs_on' });
+    if (instanceAiRunsOn() === 'codex') return res.status(409).json({ error: 'set_by_instance', message: 'This server runs all AI on Codex (ROOT_AI_RUNS_ON in root.env).' });
+    const supabase = getSupabaseClient();
+    if (to === 'codex') {
+      const { data: seen } = await supabase.from('own_model_runners').select('id').eq('workspace_id', req.workspaceId).eq('agent', 'codex').limit(1);
+      if (!seen?.length) return res.status(409).json({ error: 'no_codex_runner', message: 'Connect a Codex runner first.' });
+    }
+    const { error } = await supabase.from('workspaces').update({ ai_runs_on: to }).eq('id', req.workspaceId);
+    if (error) throw error;
+    res.json({ ai_runs_on: to });
   } catch (err) { next(err); }
 });
 

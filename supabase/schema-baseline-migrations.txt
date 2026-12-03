@@ -396,6 +396,7 @@
 2026_12_02_gtm_audit_roadmap.sql
 2026_12_02_gtm_audit_snapshots.sql
 2026_12_02_pillar_touch_outcomes.sql
+2026_12_03_ai_runs_on.sql
 agent_actions.sql
 backfill_credit_control.sql
 campaign_stats.sql

@@ -33,6 +33,7 @@ npx @useroothq/cli selfhost --domain root.acme.com --openrouter-key sk-or-... --
 | `--local` | Run it on this machine at `https://localhost`. The same as `--domain localhost`. |
 | `--domain <domain>` | Uses `app.`, `api.` and `mcp.` under it. Or set each with `--app-domain`, `--api-domain`, `--mcp-domain`. |
 | `--openrouter-key`, `--anthropic-key` | Your AI key. `OPENROUTER_API_KEY` or `ANTHROPIC_API_KEY` in the environment work too. |
+| `--codex` | No key: run all AI on your ChatGPT plan through a Codex runner (Settings → AI → Connect Codex). |
 | `--dir <path>` | Where the stack goes. Default `./root`. |
 | `--version <x.y.z>` | The image release to run. Default `latest`. |
 | `--source` | Clone the open-source repo (`useroothq/root-public`) and build on this machine instead of pulling images. `--repo <url>` clones another. |

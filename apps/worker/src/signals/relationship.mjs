@@ -55,7 +55,7 @@ async function verdictOnFile(supabase, workspaceId, sourceRef, count) {
 export async function classifyCall({ supabase, workspaceId, participants = [], ourNames = [], transcript, title = null, occurredAt = null, sourceRef = null, dryRun = false, ownerUserId = null }, deps = {}) {
   const ask = deps.ask ?? (async (prompt) => {
     const msg = await createMessage({
-      meter: false, feature: 'call-relationship', model: pipelineModel(), max_tokens: 400,
+      meter: false, workspaceId, feature: 'call-relationship', model: pipelineModel(), max_tokens: 400,
       messages: [{ role: 'user', content: prompt }],
     });
     await meterLLM(supabase, workspaceId, 'call-relationship', msg);

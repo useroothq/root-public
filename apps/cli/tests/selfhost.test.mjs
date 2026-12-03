@@ -553,3 +553,22 @@ test("closing notes on a domain explain a stale DNS answer; localhost does not",
   assert.match(notes, /\/etc\/hosts:\s+<server IP>\s+app\.acme\.test api\.acme\.test mcp\.acme\.test/);
   assert.doesNotMatch(closingNotes("/srv/root", true, "mcp.localhost", { appDomain: "app.localhost" }), /dig \+short/);
 });
+
+// GET-1740: no model key, all AI on Codex.
+test("Enter at the key prompt runs all AI on Codex", async () => {
+  const s = await collectSettings({ local: true, telemetry: false }, {
+    ask: async () => "", askSecret: async () => "", env: {}, existing: "",
+  });
+  assert.equal(s.codex, true);
+  assert.equal(s.openrouterKey, "");
+  const env = envEdit({ ...s, mode: "release" })("");
+  assert.equal(getEnv(env, "ROOT_AI_RUNS_ON"), "codex");
+});
+
+test("--codex with --yes needs no key, and a key given wins over it", async () => {
+  const a = await collectSettings({ local: true, yes: true, codex: true }, { env: {} });
+  assert.equal(a.codex, true);
+  const b = await collectSettings({ local: true, yes: true, codex: true, openrouterKey: "sk-or-x" }, { env: {} });
+  assert.equal(b.codex, false);
+  await assert.rejects(collectSettings({ local: true, yes: true }, { env: {} }), /--codex/);
+});

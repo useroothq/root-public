@@ -1,6 +1,6 @@
 {
   "name": "@useroothq/cli",
-  "version": "0.23.1",
+  "version": "0.24.0",
   "description": "Root CLI: self-host Root in one command, connect it to your coding agent, and read on your own AI plan",
   "type": "module",
   "bin": {

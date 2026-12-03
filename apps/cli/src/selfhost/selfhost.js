@@ -127,7 +127,7 @@ export function resolveDir(dir, cwd = process.cwd()) {
 }
 
 /** The values this command puts into root.env, as an edit for writeSelfhostEnv. Pure. */
-export function envEdit({ domains, openrouterKey, anthropicKey, version, mode, telemetry, deploymentId, providerKeys = {}, google = {} }) {
+export function envEdit({ domains, openrouterKey, anthropicKey, codex = false, version, mode, telemetry, deploymentId, providerKeys = {}, google = {} }) {
   return (text) => {
     let t = text;
     // Written either way, so the answer is a fact in the file rather than a default nobody chose.
@@ -138,6 +138,8 @@ export function envEdit({ domains, openrouterKey, anthropicKey, version, mode, t
     if (domains?.mcp) t = setEnv(t, "MCP_DOMAIN", domains.mcp);
     if (openrouterKey) t = setEnv(t, "OPENROUTER_API_KEY", openrouterKey);
     if (anthropicKey) t = setEnv(t, "ANTHROPIC_API_KEY", anthropicKey);
+    // No model key: every AI call waits for a Codex runner on someone's ChatGPT plan (GET-1740).
+    if (codex) t = setEnv(t, "ROOT_AI_RUNS_ON", "codex");
     for (const d of DATA_PROVIDERS) if (providerKeys[d.opt]) t = setEnv(t, d.env, providerKeys[d.opt]);
     if (google.clientId && google.clientSecret) {
       t = setEnv(t, GOOGLE_OAUTH.idEnv, google.clientId);
@@ -392,8 +394,20 @@ export const AI_NOTE = [
   "",
   "Root reads your calls and email with a model you pay for directly, on your own",
   "OpenRouter or Anthropic account. What that costs follows how much history you import",
-  "and how much arrives each day. Settings, then Instance setup, shows what runs where.",
-  `No key yet? ${OPENROUTER_SIGNUP}`,
+  "and how much arrives each day. No key yet? " + OPENROUTER_SIGNUP,
+  "",
+  "Or press Enter to run all AI on your ChatGPT plan through Codex instead: no key, no",
+  "per-call cost. After you sign in, Settings → AI → Connect Codex gives you one command",
+  "to run on a computer with Codex. Keep it running: the AI waits for it.",
+].join("\n");
+
+/** What the operator hears after choosing Codex (GET-1740). */
+export const CODEX_NOTE = [
+  "",
+  "All AI runs on Codex. Once you've signed in, open Settings → AI → Connect Codex and run",
+  "the command it shows on a computer that's always on (this server works:",
+  "`npm i -g @openai/codex && codex login --device-auth`, then the command).",
+  "The in-app chat still needs a model key; your own agent over MCP works without one.",
 ].join("\n");
 
 /** Ask for what flags didn't give. --yes asks nothing and stops on what's missing. */
@@ -408,8 +422,9 @@ export async function collectSettings(opts, { ask, askSecret, env = process.env,
   domains = { app: domains.app || have("APP_DOMAIN"), api: domains.api || have("API_DOMAIN"), mcp: domains.mcp || have("MCP_DOMAIN") };
   let openrouterKey = opts.openrouterKey || "";
   let anthropicKey = opts.anthropicKey || "";
+  let codex = opts.codex === true || getEnv(existing, "ROOT_AI_RUNS_ON") === "codex";
   const keyOnFile = have("OPENROUTER_API_KEY") || have("ANTHROPIC_API_KEY");
-  if (!openrouterKey && !anthropicKey && !keyOnFile) {
+  if (!openrouterKey && !anthropicKey && !keyOnFile && !codex) {
     openrouterKey = env.OPENROUTER_API_KEY || "";
     anthropicKey = openrouterKey ? "" : (env.ANTHROPIC_API_KEY || "");
   }
@@ -425,10 +440,11 @@ export async function collectSettings(opts, { ask, askSecret, env = process.env,
       const d = domainsFrom({ domain: root });
       domains = { app: domains.app || d.app, api: domains.api || d.api, mcp: domains.mcp || d.mcp };
     }
-    if (!openrouterKey && !anthropicKey && !keyOnFile) {
+    if (!openrouterKey && !anthropicKey && !keyOnFile && !codex) {
       log(AI_NOTE);
-      const k = (await askSecret("OpenRouter API key (or an Anthropic key, sk-ant-...), kept only in root.env: ")).trim();
-      if (k.startsWith("sk-ant-")) anthropicKey = k; else openrouterKey = k;
+      const k = (await askSecret("OpenRouter API key (or an Anthropic key, sk-ant-...), or Enter for Codex: ")).trim();
+      if (!k) codex = true;
+      else if (k.startsWith("sk-ant-")) anthropicKey = k; else openrouterKey = k;
     }
     // Optional, and skippable as a block: nobody should have to open three accounts before they
     // can look at the product. What each one costs you to skip is said plainly instead.
@@ -469,13 +485,15 @@ export async function collectSettings(opts, { ask, askSecret, env = process.env,
   if (!domains.mcp) missing.push("--mcp-domain (or --domain)");
   if (missing.length) throw new Stop(`Missing ${missing.join(", ")}.`);
   for (const d of Object.values(domains)) if (!validDomain(d)) throw new Stop(`"${d}" isn't a domain name. Give a hostname like app.acme.com, no https:// or path.`);
-  if (!openrouterKey && !anthropicKey && !keyOnFile) {
-    throw new Stop("Root needs an AI key. Pass --openrouter-key or --anthropic-key (or set OPENROUTER_API_KEY).");
+  if (!openrouterKey && !anthropicKey && !keyOnFile && !codex) {
+    throw new Stop("Root needs an AI key, or --codex to run all AI on your ChatGPT plan. Pass --openrouter-key or --anthropic-key (or set OPENROUTER_API_KEY).");
   }
   if (Boolean(google.clientId) !== Boolean(google.clientSecret)) {
     throw new Stop("A Google OAuth client needs both --google-client-id and --google-client-secret.");
   }
-  return { domains, openrouterKey, anthropicKey, telemetry: telemetry === true, providerKeys, google };
+  // A key given now wins: Codex only when there is no other model.
+  if (openrouterKey || anthropicKey) codex = false;
+  return { domains, openrouterKey, anthropicKey, codex, telemetry: telemetry === true, providerKeys, google };
 }
 
 function googleFromOpts(opts) {
@@ -599,7 +617,7 @@ export async function runSelfhost(opts, deps) {
   say("selfhost_started");
   const { domains } = settings;
   log(`   App https://${domains.app}  API https://${domains.api}  MCP https://${domains.mcp}`);
-  log(`   AI: ${settings.openrouterKey ? "OpenRouter key" : settings.anthropicKey ? "Anthropic key" : "the key already in root.env"}`);
+  log(`   AI: ${settings.openrouterKey ? "OpenRouter key" : settings.anthropicKey ? "Anthropic key" : settings.codex ? "Codex, on your ChatGPT plan" : "the key already in root.env"}`);
 
   if (!opts.skipDns) {
     step(3, "Checking DNS");
@@ -716,6 +734,7 @@ export async function runSelfhost(opts, deps) {
   else log(ownerBox(link));
   log(`\nLater: npx @useroothq/cli@latest selfhost status --dir ${dir}   ·   npx @useroothq/cli@latest update --dir ${dir}`);
   if (!dry) log(closingNotes(dir, isLocalDomain(domains.app), domains.mcp, { appDomain: domains.app, apiDomain: domains.api }));
+  if (!dry && settings.codex) log(CODEX_NOTE);
   say("selfhost_finished");
   return { dir, mode, link, envPath, started: !dry };
 }

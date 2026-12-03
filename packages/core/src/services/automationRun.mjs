@@ -1079,7 +1079,7 @@ async function makeArtifact(supabase, workspaceId, { artifact, entityId, dealId 
   if (format === 'email' && !materialOnly) {
     try {
       const msg = await ask({
-        meter: false,
+        meter: false, workspaceId,
         feature: 'automation-handoff', tier: 'writing', max_tokens: 1200,
         system: [EMAIL_DRAFT_SYSTEM, rule, prompt ? `---\n\nThe person who set this automation up asked for this specifically:\n\n${prompt}` : null].filter(Boolean).join('\n\n'),
         messages: [{ role: 'user', content: JSON.stringify(materialObject) }],
@@ -1103,7 +1103,7 @@ async function makeArtifact(supabase, workspaceId, { artifact, entityId, dealId 
   }
   try {
     const msg = await ask({
-      meter: false,
+      meter: false, workspaceId,
       feature: 'automation-handoff',
       tier: 'writing',
       // Enough room to finish. At 2000 the answer was being cut mid-JSON on an account
@@ -1924,7 +1924,7 @@ async function writeDigest(supabase, workspaceId, { prompt, data, runId, agentSt
   const rowShape = !brain && !shape && row?.instruction ? row.instruction : null;
   try {
     const msg = await ask({
-      meter: false,
+      meter: false, workspaceId,
       // A step Root memory feeds (GET-1376) writes a page or a list of rows: room for it.
       feature: 'automation-handoff', tier: 'writing', max_tokens: long || brain ? 6000 : shape || rowShape ? 1800 : 900,
       system: [shape ? `${DIGEST_SYSTEM}\n\n${shape}` : rowShape ? `${DIGEST_SYSTEM}\n\n${rowShape}` : slack ? `${DIGEST_SYSTEM}\n\n${DIGEST_SLACK}` : DIGEST_SYSTEM,
@@ -2021,7 +2021,7 @@ async function shapeForSlack(supabase, workspaceId, { format, source = null, tex
   if (!words) return null;
   try {
     const msg = await createMessage({
-      meter: false,
+      meter: false, workspaceId,
       feature: 'automation-handoff', tier: 'writing', max_tokens: 1800,
       system: `${SLACK_SHAPE_SYSTEM}\n\n${slackFormatInstruction(format)}`,
       messages: [{ role: 'user', content: words.slice(0, 20_000) }],
@@ -2063,7 +2063,7 @@ export async function keepDocumentCurrent(supabase, workspaceId, { fileId, how, 
     fileId, source,
     rewrite: async (file) => {
       const { system, user } = keepCurrentPrompt({ title: file.title, body: String(file.body ?? ''), how, rank, event });
-      const msg = await generate({ meter: false, feature: 'automation-handoff', tier: 'writing', max_tokens: 8000, system, messages: [{ role: 'user', content: user }] });
+      const msg = await generate({ meter: false, workspaceId, feature: 'automation-handoff', tier: 'writing', max_tokens: 8000, system, messages: [{ role: 'user', content: user }] });
       Promise.resolve(STEP_HANDLERS.meter?.({ supabase, workspaceId, feature: 'automation-handoff', model: msg?.model ?? null, usage: msg?.usage ?? null, requestId: runId ? `automation-run:${runId}:document` : null })).catch(() => {});
       const parsed = parseRewrite(messageText(msg));
       if (parsed.nothing) return null;
@@ -2376,7 +2376,7 @@ async function writeWinLoss(supabase, workspaceId, { job, extra = '', mem = null
         problems: [], results: [] };
     }
     const material = [`Today: ${new Date().toISOString().slice(0, 10)}`, `Deals to decide (${deals.length}):`, ...deals.map(dealFactText), m.primer ? `What memory holds:\n${m.primer}` : ''].filter(Boolean).join('\n\n');
-    const msg = await ask({ meter: false, feature: 'win-loss', tier: 'writing', max_tokens: Math.min(16_000, 1500 + deals.length * 900),
+    const msg = await ask({ meter: false, workspaceId, feature: 'win-loss', tier: 'writing', max_tokens: Math.min(16_000, 1500 + deals.length * 900),
       system: `${REASON_SYSTEM}${toolsNote}${asked}`, messages: [{ role: 'user', content: material }] });
     meter(msg);
     const { rows, problems } = parseReasonAnswer(messageText(msg), { deals });
@@ -2403,7 +2403,7 @@ async function writeWinLoss(supabase, workspaceId, { job, extra = '', mem = null
       : stats.closed_deals ? `${stats.closed_deals} closed, none read yet` : 'No closed deals: mark deals won or lost in your CRM';
   } else {
     const material = [`Period: ${label}`, statsText(stats), 'Rows:', ...(m.rows ?? []).map(rowText), m.primer && !m.rows ? m.primer : ''].filter(Boolean).join('\n\n');
-    const msg = await ask({ meter: false, feature: 'win-loss', tier: 'writing', max_tokens: 4000, system: `${REPORT_SYSTEM}${toolsNote}${asked}`, messages: [{ role: 'user', content: material }] });
+    const msg = await ask({ meter: false, workspaceId, feature: 'win-loss', tier: 'writing', max_tokens: 4000, system: `${REPORT_SYSTEM}${toolsNote}${asked}`, messages: [{ role: 'user', content: material }] });
     meter(msg);
     page = parseReportAnswer(messageText(msg));
     if (!page.sections.length) page = { headline: null, sections: [{ label: 'Summary', body: statsText(stats) }] };
@@ -2636,7 +2636,7 @@ async function runStepsAs(automation, firstDoc, { stage = null, at = null, ctx =
     if (aiFields.has(idx)) return aiFields.get(idx);
     const r = await crmFieldsFromConversation({
       object: st.config.action, fields: (st.config.ai_fields ?? []).filter(Boolean),
-      call: ctx?.call ?? null, signal: ctx?.signal ?? null, written: documentText(doc),
+      call: ctx?.call ?? null, signal: ctx?.signal ?? null, written: documentText(doc), workspaceId,
     });
     if (r.model && r.usage) {
       Promise.resolve(STEP_HANDLERS.meter?.({ supabase, workspaceId, feature: 'automation-handoff', model: r.model, usage: r.usage,

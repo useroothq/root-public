@@ -40,6 +40,10 @@ type Status = {
   /** You turned reading on your plan off (GET-1356). */
   reading_off?: boolean;
   workflow_ai_source?: "own_plan" | "credits";
+  /** All of the workspace's AI on a Codex runner (GET-1740). */
+  ai_runs_on?: "ours" | "codex";
+  /** Set for the whole server in root.env (no model key): on, and not switchable here. */
+  ai_runs_on_instance?: boolean;
   runners: Runner[];
   unread: { email_thread: number; meeting: number };
   last_read_at: string | null;
@@ -119,6 +123,15 @@ export function AiSettings() {
       qc.invalidateQueries({ queryKey: key });
       qc.invalidateQueries({ queryKey: ["billing-state", ws] });
     },
+  });
+
+  // All AI on Codex (GET-1740): every model call the workspace makes waits for a Codex runner.
+  const allOnCodex = useMutation({
+    mutationFn: (on: boolean) => call(q("/api/reading/ai"), { method: "PUT", body: JSON.stringify({ ai_runs_on: on ? "codex" : "ours" }) }),
+    onMutate: (on) => qc.setQueryData<Status>(key, (d) => (d ? { ...d, ai_runs_on: on ? "codex" : "ours" } : d)),
+    onSuccess: (_d, on) => toast.success(on ? t("settings.ai.allOnCodexOn") : t("settings.ai.allOnCodexOff")),
+    onError: (e: Error & { code?: string }) => toast.error(e.code === "no_codex_runner" ? t("settings.ai.allOnCodexNeedsRunner") : t("settings.ai.failed")),
+    onSettled: () => qc.invalidateQueries({ queryKey: key }),
   });
 
   // Once a runner checks in after "A connected subscription" was picked, save the switch.
@@ -217,6 +230,18 @@ export function AiSettings() {
           </div>
         )}
       </section>
+
+      {(s.is_admin || s.ai_runs_on_instance) && (
+        <SettingsGroup title={t("settings.ai.allOnCodex")} description={t("settings.ai.allOnCodexHint")}>
+          <SettingsRow icon={<img src={LOGO.codex} alt="" className="h-4 w-4 rounded-[3px]" />} label={t("settings.ai.allOnCodex")}
+            hint={!s.runners.some((r) => r.agent === "codex") ? t("settings.ai.allOnCodexNeedsRunner")
+              : s.ai_runs_on_instance ? t("settings.ai.allOnCodexInstance") : undefined} htmlFor="all-on-codex">
+            <Switch id="all-on-codex" className={smallSwitchCls} checked={s.ai_runs_on === "codex"}
+              disabled={allOnCodex.isPending || !!s.ai_runs_on_instance || (s.ai_runs_on !== "codex" && !s.runners.some((r) => r.agent === "codex"))}
+              onCheckedChange={(on) => allOnCodex.mutate(on)} />
+          </SettingsRow>
+        </SettingsGroup>
+      )}
 
       {s.runners.length > 0 && (
         <SettingsGroup title={t("settings.yourPlan.runners")} description={t("settings.ai.runnersHint")} bodyClassName="overflow-x-auto">

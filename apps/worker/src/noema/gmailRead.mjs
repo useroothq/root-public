@@ -494,6 +494,7 @@ export async function readGmailThread({ supabase, workspaceId, thread, dryRun = 
 
   // Claims. The model reads the whole thread; a claim may only rest on their side of it.
   const out = commitmentsOnly || unread ? { facts: [], offered: 0, grounded: 0 } : await extractFactsFromText({
+    workspaceId,
     // Held to who they are (GET-1147); no group reads everything, as before.
     group, decisions: !!plan?.decisions, criteria: group ? groupCriteria(group, { decisions: !!plan?.decisions }) : '',
     contactName: contact.name,
