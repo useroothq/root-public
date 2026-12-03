@@ -160,8 +160,10 @@ export function inferPeriodFromTitle(title: string, writtenAt: string): { start:
 }
 
 // A skill is the most reliable signal of WHICH recurring document a report is. Keyed by the
-// skill names in plugin-skills.json.
+// RevOps skill slugs (apps/api/src/systemSkills), plus the retired plugin names that
+// documents written before GET-1668 still carry.
 const SERIES_BY_SKILL: Record<string, string> = {
+  'pipeline-review': 'pipeline',
   'revenue-report': 'pipeline',
   'review-pipeline': 'pipeline',
   'forecast': 'forecast',
