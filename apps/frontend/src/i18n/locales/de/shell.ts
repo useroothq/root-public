@@ -25,7 +25,7 @@ export const shell: Strings<typeof En> = {
   rename: "Umbenennen",
   connectAgent: "Agent verbinden",
   bookSetup: "Call buchen",
-  star: "Stern",
+  bookSetupHint: "Sprich mit uns. Wir helfen dir, Root einzurichten, und beantworten deine Fragen.",
   starOnGitHub: "Root auf GitHub einen Stern geben",
   starHint: "Root ist Open Source. Wenn es dir hilft, hilft ein Stern auf GitHub anderen Teams, es zu finden.",
   mcpServer: "MCP-Server",

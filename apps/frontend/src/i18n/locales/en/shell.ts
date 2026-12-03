@@ -24,7 +24,7 @@ export const shell = {
   rename: "Rename",
   connectAgent: "Connect agent",
   bookSetup: "Book a call",
-  star: "Star",
+  bookSetupHint: "Talk to us. We help you set Root up and answer your questions.",
   starOnGitHub: "Star Root on GitHub",
   starHint: "Root is open source. If it helps you, a star on GitHub helps other teams find it.",
   mcpServer: "MCP server",
