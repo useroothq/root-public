@@ -118,9 +118,20 @@ async function loadGraph(supabase, workspaceId, entityIds, { internalIds }) {
   const ids = [...new Set(entityIds.filter(Boolean))];
   const people = new Map(), companies = new Set(), worksAt = new Map();
   for (const part of chunks(ids)) {
-    for (const e of must(await supabase.from('entities').select('id, type, name').eq('workspace_id', workspaceId).in('id', part)) ?? []) {
+    for (const e of must(await supabase.from('entities').select('id, type').eq('workspace_id', workspaceId).in('id', part)) ?? []) {
       if (e.type === 'company') companies.add(e.id);
-      else people.set(e.id, e);
+      else people.set(e.id, { name: null });
+    }
+    // A name is a claim, not a column: `name`, else first and last.
+    const parts = new Map();
+    for (const c of must(await supabase.from('claims').select('entity_id, property, value').eq('workspace_id', workspaceId)
+      .in('entity_id', part).in('property', ['name', 'first_name', 'last_name']).is('invalid_at', null)) ?? []) {
+      parts.set(c.entity_id, { ...(parts.get(c.entity_id) ?? {}), [c.property]: c.value });
+    }
+    for (const [id, m] of parts) {
+      if (!people.has(id)) continue;
+      const name = m.name ? String(m.name) : [m.first_name, m.last_name].filter(Boolean).join(' ');
+      people.set(id, { name: name || null });
     }
     for (const r of must(await supabase.from('relationships').select('from_entity_id, to_entity_id')
       .eq('workspace_id', workspaceId).eq('type', 'works_at').in('from_entity_id', part).is('valid_to', null)) ?? []) {

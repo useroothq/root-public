@@ -54,9 +54,9 @@ test('a filed call becomes one unread card from its notes documents, and its tra
 function seed() {
   return memDb({
     entities: [
-      { id: 'me', workspace_id: WS, type: 'person', name: 'Ada Rep' },
-      { id: 'mia', workspace_id: WS, type: 'person', name: 'Mia Lane' },
-      { id: 'harborline', workspace_id: WS, type: 'company', name: 'Harborline' },
+      { id: 'me', workspace_id: WS, type: 'person' },
+      { id: 'mia', workspace_id: WS, type: 'person' },
+      { id: 'harborline', workspace_id: WS, type: 'company' },
     ],
     relationships: [{ workspace_id: WS, from_entity_id: 'mia', to_entity_id: 'harborline', type: 'works_at', valid_to: null }],
     observations: [
@@ -66,6 +66,10 @@ function seed() {
       { id: 'o4', workspace_id: WS, entity_id: 'mia', source: 'google_calendar', property: 'interaction.meeting_held', external_id: 'gcal_x', observed_at: '2026-11-18T15:00:00Z' },
     ],
     claims: [
+      // Names are claims (entities has no name column).
+      { entity_id: 'me', workspace_id: WS, property: 'name', value: 'Ada Rep', invalid_at: null },
+      { entity_id: 'mia', workspace_id: WS, property: 'first_name', value: 'Mia', invalid_at: null },
+      { entity_id: 'mia', workspace_id: WS, property: 'last_name', value: 'Lane', invalid_at: null },
       { entity_id: 'mia', workspace_id: WS, property: 'note.transcript.1', invalid_at: null, value: { content: 'Mia: what about SSO', metadata: { source_ref: 'source://fireflies/m1', doc_type: 'transcript', title: 'Harborline demo', date: '2026-11-18T15:00:00Z' } } },
     ],
     conversations: [
@@ -89,6 +93,7 @@ test('filing cards: an unread card per new conversation, a read card left alone,
   const byRef = Object.fromEntries(db.tables.conversations.map((c) => [c.ref, c]));
   assert.equal(byRef['source://gmail/t1'].read_status, 'unread');
   assert.equal(byRef['source://gmail/t1'].account_id, 'harborline');
+  assert.deepEqual(byRef['source://gmail/t1'].participants, [{ entity_id: 'mia', name: 'Mia Lane', side: 'them' }]);
   assert.equal(byRef['source://gmail/t2'].summary, 'They asked for the SOC 2 report.', 'the read card is untouched');
   assert.equal(byRef['source://fireflies/m1'].title, 'Harborline demo');
   assert.deepEqual(indexed, [['source://fireflies/m1', 'Mia: what about SSO']]);
