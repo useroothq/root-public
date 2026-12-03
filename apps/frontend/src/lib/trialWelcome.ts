@@ -43,8 +43,8 @@ export function welcomeView(i: WelcomeInput): WelcomeView | null {
   const created = Date.parse(i.accountCreatedAt ?? "");
   const isNew = Number.isFinite(created) && +(i.now ?? Date.now()) - created < NEW_ACCOUNT_DAYS * 86_400_000;
   if (!i.armed && !isNew) return null;
-  // Self-host bills nothing and has no trial: show straight away, no trial lines.
-  if (i.selfHosted) return { trial: null };
+  // Self-host has no trial, so no welcome (GET-1742): it is the Cloud trial's pop-up.
+  if (i.selfHosted) return null;
   // Hosted: wait for the billing state, so the trial lines never appear after the pop-up has opened.
   if (i.billing === undefined) return null;
   if (!i.billing || billingOff(i.billing)) return { trial: null };

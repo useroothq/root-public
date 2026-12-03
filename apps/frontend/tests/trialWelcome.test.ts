@@ -40,17 +40,10 @@ test("no trial (a level, billing off, an unreadable state, an ended trial): show
   assert.deepEqual(welcomeView({ ...base, billing: onTrial(-1, false) }), { trial: null });
 });
 
-test("self-host: shows without the trial lines and without waiting for billing", () => {
-  assert.deepEqual(welcomeView({ ...base, selfHosted: true, billing: undefined }), { trial: null });
-  assert.deepEqual(welcomeView({ ...base, selfHosted: true, billing: onTrial(7) }), { trial: null });
-});
-
-test("self-host has no /welcome to arm it: a new account (under 7 days old) counts as armed, an old one never", () => {
-  const sh = { ...base, selfHosted: true, armed: false, billing: undefined };
-  assert.deepEqual(welcomeView({ ...sh, accountCreatedAt: new Date(NOW - 2 * DAY).toISOString() }), { trial: null });
-  assert.equal(welcomeView({ ...sh, accountCreatedAt: new Date(NOW - 30 * DAY).toISOString() }), null);
-  assert.equal(welcomeView({ ...sh, accountCreatedAt: null }), null);
-  assert.equal(welcomeView({ ...sh, accountCreatedAt: new Date(NOW - DAY).toISOString(), dismissed: true }), null);
+test("self-host never shows it: the welcome is the Cloud trial's (GET-1742)", () => {
+  assert.equal(welcomeView({ ...base, selfHosted: true, billing: undefined }), null);
+  assert.equal(welcomeView({ ...base, selfHosted: true, billing: onTrial(7) }), null);
+  assert.equal(welcomeView({ ...base, selfHosted: true, armed: false, billing: undefined, accountCreatedAt: new Date(NOW - 2 * DAY).toISOString() }), null);
 });
 
 test("the flags are per person", () => {

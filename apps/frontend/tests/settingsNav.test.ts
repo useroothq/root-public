@@ -139,11 +139,11 @@ test("every row opens inside Settings; Review is the Logs drawer's, not a Settin
   assert.ok(!nav.some((r) => r.id === "review"));
 });
 
-test("self-host admin: Integrations, Instance setup first in Workspace, AI but no Billing, Usage or API keys", () => {
+test("self-host admin: Integrations, API keys (GET-1742), Instance setup first in Workspace, AI but no Billing or Usage", () => {
   const nav = settingsNav({ isWorkspaceAdmin: true, isOwner: false, selfHosted: true });
-  assert.deepEqual(rail(nav), ["profile", "integrations", "instance", "general", "data-model", "members", "repository", "inference"]);
+  assert.deepEqual(rail(nav), ["profile", "integrations", "api-keys", "instance", "general", "data-model", "members", "repository", "inference"]);
   assert.equal(resolveSection("notifications", nav), "profile", "a hidden section lands on Preferences");
-  assert.equal(resolveSection("developers", nav), "profile");
+  assert.equal(resolveSection("developers", nav), "api-keys");
 });
 
 test("self-host member: no Instance setup", () => {

@@ -76,7 +76,8 @@ export function settingsNav(input: SettingsNavInput, extra: ExtraSettingsRow[] =
     { id: "webhooks",        label: "Webhooks",              group: "Account", page: "integrations", unlisted: true },
     // API keys (GET-1412, was Workspace › Developers): the person's keys, then, for admins, when the
     // workspace's API and MCP were called (GET-898). Old ?section=developers links land here.
-    { id: "api-keys",        label: "API keys",              group: "Account", show: !selfHosted },
+    // On every install since GET-1742: a self-hosted agent needs a key too.
+    { id: "api-keys",        label: "API keys",              group: "Account" },
     // Hidden since 2026-11-19 (Bennet): the page and its code stay; flip `show` to bring the tab back.
     { id: "activity-log",    label: "Agent activity",        group: "Account", page: "api-keys", unlisted: true, show: false },
     // Intelligence — Signals & extraction is the Workspace layer's (cloud/settings/navRows). Company
