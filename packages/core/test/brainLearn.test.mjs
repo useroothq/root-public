@@ -7,7 +7,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { competitorProposals, objectionProposals, personaProposals, personaFor, marketProposals, icpProposals, dismissedLately, overlap,
+import { competitorProposals, objectionProposals, personaProposals, personaFor, marketProposals, icpProposals, icpCriteria, dismissedLately, overlap,
   learnFromMemory, listProposals, saveItem, proposalOut } from '../dist/brain/index.mjs';
 import { memDb } from './helpers/memDb.mjs';
 
@@ -84,13 +84,49 @@ test("market: what's shifting needs two accounts", () => {
   assert.equal(out[0].title, 'Overview');
 });
 
-test('icp: strong learned signals the ICP does not say yet, from enough closed deals', () => {
-  const icp = { id: 'icp1', body: '# ICP\nSales-led SaaS on HubSpot.' };
-  const signals = [{ label: 'Has a RevOps owner', lift: 2.4, fires: 9 }, { label: 'On HubSpot', lift: 1.8, fires: 12 }, { label: 'Agency', lift: 0.4, fires: 6 }, { label: 'Rare thing', lift: 3, fires: 2 }];
+test('icp: the deals judge each criterion; the proposal replaces its own section and keeps the learned block last', () => {
+  const icp = { id: 'icp1', body: '# ICP\nSales-led SaaS on HubSpot.\n\n## From closed deals\n\n- an old list\n\n<!-- root:icp start -->\nlearned\n<!-- root:icp end -->' };
+  const signals = [
+    { label: 'Sales-led SaaS', weight: 20, fires: 10, hits: 2, lift: 0.5 },                   // in the ICP, contradicted
+    { label: 'On HubSpot', weight: 10, fires: 12, hits: 8, lift: 1.8 },                       // in the ICP, confirmed
+    { label: 'Has a RevOps owner', weight: 15, fires: 9, hits: 7, lift: 2.4, added_in: 'v3' }, // learned, new
+    { label: 'Agency', weight: -10, fires: 6, hits: 1, lift: 0.4, added_in: 'v3' },           // learned, bad fit
+    { label: 'Rare thing', weight: 5, fires: 2, hits: 2, lift: 3, added_in: 'v3' },           // too few, left out
+  ];
   const out = icpProposals({ icp, signals, outcomes: { won: 8, lost: 6 } });
   assert.equal(out.length, 1);
-  assert.match(out[0].body, /## From closed deals\n\n- Agency: wins 0.4x as often, a warning sign \(6 deals\)\n- Has a RevOps owner: wins 2.4x as often \(9 deals\)$/);
-  assert.equal(icpProposals({ icp, signals, outcomes: { won: 2, lost: 1 } }).length, 0);
+  const b = out[0].body;
+  assert.match(b, /## What closed deals say\n\nFrom 14 closed deals/);
+  assert.match(b, /### The deals disagree\n\n- \*\*Sales-led SaaS\*\* \(Drop or lower it\): won 2 of 10 decided deals\. The ICP rewards it, but it wins only 0\.5x/);
+  assert.match(b, /### Not in the ICP yet\n\n- \*\*Has a RevOps owner\*\* \(Must have\)[^\n]*\n- \*\*Agency\*\* \(Exclude\)/);
+  assert.match(b, /### Confirmed\n\n- \*\*On HubSpot\*\* \(Must have\)/);
+  assert.doesNotMatch(b, /Rare thing|From closed deals|an old list/, 'the old section is replaced, thin signals stay out');
+  assert.ok(b.indexOf('## What closed deals say') < b.indexOf('<!-- root:icp start -->'), 'the learned block stays last');
+  assert.match(out[0].reason, /^1 criterion the deals contradict and 2 criteria the ICP does not name yet, from 14 closed deals$/);
+  assert.equal(icpProposals({ icp, signals, outcomes: { won: 2, lost: 1 } }).length, 0, 'too few closed deals');
+  assert.equal(icpProposals({ icp, signals: signals.filter(x => x.label === 'On HubSpot'), outcomes: { won: 8, lost: 6 } }).length, 0, 'nothing to change, nothing proposed');
+});
+
+test('icpCriteria: each criterion confirmed, holds, contradicted, new or too few, with its call', () => {
+  const rows = icpCriteria([
+    { label: 'Vertical SaaS', weight: 20, fires: 10, hits: 7, lift: 2 },
+    { label: '5-20 employees', weight: 20, fires: 10, hits: 4, lift: 1.1 },
+    { label: 'Fintech', weight: 0, rule: { disqualify: true }, fires: 6, hits: 4, lift: 1.4 },
+    { label: 'B2C', weight: 0, rule: { disqualify: true }, fires: 6, hits: 0, lift: 0 },
+    { label: 'Canada', weight: 10, fires: 3, hits: 1, lift: null },
+    { label: 'Uses a sequencer', weight: 5, fires: 8, hits: 4, lift: 1.2, added_in: 'v2' },
+    { label: 'Typed by hand', weight: 5, fires: 7, hits: 5, lift: 1.6, manual: true },
+  ]);
+  const by = Object.fromEntries(rows.map(r => [r.label, r]));
+  assert.deepEqual([by['Vertical SaaS'].verdict, by['Vertical SaaS'].call], ['confirmed', 'must_have']);
+  assert.deepEqual([by['5-20 employees'].verdict, by['5-20 employees'].call], ['holds', 'nice_to_have']);
+  assert.deepEqual([by.Fintech.verdict, by.Fintech.call], ['contradicted', 'drop'], 'an excluded kind of company that wins');
+  assert.deepEqual([by.B2C.verdict, by.B2C.call], ['confirmed', 'exclude']);
+  assert.deepEqual([by.Canada.verdict, by.Canada.call], ['too_few', 'hypothesis']);
+  assert.equal(by['Uses a sequencer'], undefined, 'a learned signal with no clear lift is not a criterion');
+  assert.equal(by['Typed by hand'].origin, 'manual');
+  assert.equal(by['Vertical SaaS'].lost, 3);
+  assert.equal(rows[0].label, 'Fintech', 'contradicted first');
 });
 
 test('dismissed in the last 30 days with as much evidence: not proposed again', () => {

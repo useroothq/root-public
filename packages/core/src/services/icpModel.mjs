@@ -133,6 +133,9 @@ export async function computeIcpModel(supabase, workspaceId) {
       label: s.label || s.key,
       weight: s.weight,
       rule: s.rule,
+      // Where it came from (GET-1680): the written ICP (added_in null), the learning loop, or a person.
+      added_in: s.added_in ?? null,
+      manual: Boolean(s.manual),
       fires: st.fires,
       hits: st.hits,
       lift: liftOf(st.fires, st.hits),

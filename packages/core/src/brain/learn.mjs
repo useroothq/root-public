@@ -34,6 +34,7 @@ import { buyerVerdict, buyerContext, companiesOf, loadObjectionPoints, groupObje
 import { asWorkflowReader, workflowReadRules } from '../services/workflowReader.mjs';
 import { isBrandName, nameKey } from '../context/selfPages.mjs';
 import { computeIcpModel } from '../services/icpModel.mjs';
+import { icpCriteria, icpCallText, ICP_MIN_DEALS } from './icpCriteria.mjs';
 import { readDeals, dealProposals } from './learnDeals.mjs';
 import { readLeadVerdicts, leadRulePrompt, parseLeadRules, leadProposals, LEAD_RULES, LEAD_SECTION } from './learnLeads.mjs';
 import { splitSections, joinSections } from './markdown.mjs';
@@ -77,6 +78,7 @@ export function overlap(a, b) {
 }
 const clip = (s, n) => { const t = String(s ?? '').replace(/\s+/g, ' ').trim(); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
 const plural = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
+const criteria = (n) => `${n} ${n === 1 ? 'criterion' : 'criteria'}`;
 const EXPLICIT = /\b(vs\.?|versus|compared?|comparing|instead of|alternative|switch(ed|ing)? (from|to)|cheaper than|better than|also looking at|evaluating|replace|replacing)\b/i;
 const SHIFT = /\b(market|everyone|industry|trend|shift|shifting|moving (to|away)|budgets?|no longer|these days|this year|next year|consolidat|cutting|freeze|spend)\b/i;
 
@@ -293,21 +295,39 @@ export function marketProposals({ facts = [], overview = null, accountOf = () =>
 
 // ── ICP ─────────────────────────────────────────────────────────────────────
 
+/** The section the loop keeps in the ICP; an older loop wrote "From closed deals". */
+export const ICP_EVIDENCE_HEADING = 'What closed deals say';
+const OLD_EVIDENCE = /\n+## (?:What closed deals say|From closed deals)\n[\s\S]*?(?=\n## |\n<!-- root:icp start -->|$)/g;
+
 /**
- * An ICP proposal from what closed deals taught the scoring model (its learned signals, with lift):
- * strong signals the ICP text does not mention yet, as a section added to the ICP. Pure.
- * `signals`: [{ label, lift, fires }], `outcomes`: { won, lost }.
+ * An ICP proposal from what closed deals say about each criterion (icpCriteria.mjs, GET-1680): the
+ * criteria the deals contradict (lower or drop them), the ones the ICP does not name yet (add them, or
+ * add them to the disqualifiers), and the ones confirmed, as one section of the ICP that each proposal
+ * replaces. Nothing to change, nothing proposed. Pure.
+ * `signals`: computeIcpModel's signals, `outcomes`: { won, lost }.
  */
 export function icpProposals({ icp = null, signals = [], outcomes = { won: 0, lost: 0 } } = {}) {
   if (!icp?.body) return [];
-  const strong = signals.filter(s => s?.label && Number(s.fires) >= 5 && (Number(s.lift) >= 1.5 || (Number(s.lift) > 0 && Number(s.lift) <= 0.6)))
-    .filter(s => overlap(s.label, icp.body) < 0.6)
-    .sort((a, b) => Math.abs(Math.log(b.lift)) - Math.abs(Math.log(a.lift))).slice(0, 5);
-  if (!strong.length || (outcomes.won ?? 0) + (outcomes.lost ?? 0) < 5) return [];
-  const lines = strong.map(s => `- ${s.label}: ${Number(s.lift) >= 1 ? `wins ${s.lift}x as often` : `wins ${s.lift}x as often, a warning sign`} (${plural(s.fires, 'deal')})`);
-  return [{ section: 'market', title: 'Ideal customer profile', item_id: icp.id, path: icp.path ?? null, body: `${icp.body.trim()}\n\n## From closed deals\n\n${lines.join('\n')}`,
-    evidence: cleanEvidence({ counts: { won: outcomes.won ?? 0, lost: outcomes.lost ?? 0 }, note: 'From the ICP model trained on closed deals' }),
-    reason: `${plural(strong.length, 'signal')} from ${plural((outcomes.won ?? 0) + (outcomes.lost ?? 0), 'closed deal')} the ICP does not say yet` }];
+  const decided = (outcomes.won ?? 0) + (outcomes.lost ?? 0);
+  if (decided < ICP_MIN_DEALS) return [];
+  const rows = icpCriteria(signals, { inText: (label) => overlap(label, icp.body) >= 0.6 });
+  const contradicted = rows.filter(r => r.verdict === 'contradicted').slice(0, 5);
+  const fresh = rows.filter(r => r.verdict === 'new').slice(0, 5);
+  if (!contradicted.length && !fresh.length) return [];
+  const confirmed = rows.filter(r => r.verdict === 'confirmed').slice(0, 5);
+  const line = (r) => `- **${r.label}** (${icpCallText(r.call)}): won ${r.won} of ${plural(r.deals, 'decided deal')}. ${r.why}`;
+  const parts = [];
+  if (contradicted.length) parts.push(`### The deals disagree\n\n${contradicted.map(line).join('\n')}`);
+  if (fresh.length) parts.push(`### Not in the ICP yet\n\n${fresh.map(line).join('\n')}`);
+  if (confirmed.length) parts.push(`### Confirmed\n\n${confirmed.map(line).join('\n')}`);
+  const section = `## ${ICP_EVIDENCE_HEADING}\n\nFrom ${plural(decided, 'closed deal')}, judged one criterion at a time. Change the criteria above to match, then remove this section.\n\n${parts.join('\n\n')}`;
+  const kept = icp.body.replace(OLD_EVIDENCE, '').trim();
+  const marker = kept.indexOf('<!-- root:icp start -->');
+  const body = marker >= 0 ? `${kept.slice(0, marker).trim()}\n\n${section}\n\n${kept.slice(marker)}` : `${kept}\n\n${section}`;
+  const what = [contradicted.length ? `${criteria(contradicted.length)} the deals contradict` : null, fresh.length ? `${criteria(fresh.length)} the ICP does not name yet` : null].filter(Boolean).join(' and ');
+  return [{ section: 'market', title: 'Ideal customer profile', item_id: icp.id, path: icp.path ?? null, body,
+    evidence: cleanEvidence({ counts: { won: outcomes.won ?? 0, lost: outcomes.lost ?? 0 }, note: 'From the ICP model trained on closed deals, one criterion at a time' }),
+    reason: `${what}, from ${plural(decided, 'closed deal')}` }];
 }
 
 /** The brain file a proposal lands in. Pure. */

@@ -43,7 +43,7 @@ note-taker connected.
 ## How to think about it
 
 - **Start from what Root learned, not from scratch.** Never mine every deal by hand: the scorer has
-  already learned from them. Your job is to read its results, test the written ICP against them and
+  already learned from them, and the audit returns its verdict on every criterion. Your job is to read its results, test the written ICP against them and
   write the decision down.
 - **One line per criterion.** Each criterion in the ICP is Must have, Nice to have or Exclude, with its
   evidence as a count from a query ("B2B SaaS: Must have, 41 of 52 won deals"). A criterion with no
@@ -79,11 +79,15 @@ the readout is yours to write in your own host (an artifact, a canvas or markdow
    tier exists (ICP-01), won deals outside the ICP (ICP-02), win rate inside against outside (ICP-03),
    companies with an open deal and no score (ICP-05) and open deals outside the ICP (ICP-06), each with
    its rate, colour and samples. A check marked `not_assessed` was not checked: say so and why.
-3. **Evidence per criterion.** For each criterion in the ICP and each learned signal, one `sql` query
-   over `root_sql.deals` joined to `root_sql.accounts` (on `account_entity_id`), counting won and lost
-   deals with and without it, for example
-   `select a.industry, d.stage, count(*) from root_sql.deals d join root_sql.accounts a on a.entity_id = d.account_entity_id where d.stage in ('closed_won', 'closed_lost') group by 1, 2`.
-   Use the counts as they come; a rate you need and cannot query, leave out.
+3. **Evidence per criterion.** The same read returns `icp_criteria`: every criterion as the scorer reads
+   it, judged by the decided deals it fired on, with its counts (deals, won, lost), its lift, a `verdict`
+   (confirmed, holds, contradicted, new, too_few) and a `call` (must_have, nice_to_have, exclude, drop,
+   hypothesis). Read its `definition` before you explain a number, and use the counts as they come.
+   `new` rows are what Root learned that the ICP does not say yet. When it says `not_assessed`, or the
+   ICP names a criterion the list does not have, count that one criterion with one `sql` query over
+   `root_sql.deals` joined to `root_sql.accounts` (on `account_entity_id`), for example
+   `select a.industry, d.stage, count(*) from root_sql.deals d join root_sql.accounts a on a.entity_id = d.account_entity_id where d.stage in ('closed_won', 'closed_lost') group by 1, 2`,
+   and say that count is your own query. A rate you cannot get either way, leave out.
 4. **The why, only where a criterion changes.** For a criterion you add, drop or move to Exclude, read
    two or three of the deals behind it: `context { focus: "<account id>", intent: "account_review" }` and
    `conversations { account: "<account id>" }`. `search` finds a pattern across calls ("too small",

@@ -6,6 +6,7 @@ export * from './setup.mjs';
 export * from './setupRun.mjs';
 export * from './ownSources.mjs';
 export * from './learn.mjs';
+export * from './icpCriteria.mjs';
 export * from './workflow.mjs';
 export * from './learnDeals.mjs';
 export * from './learnLeads.mjs';
