@@ -2,6 +2,12 @@
 
 The CLI was published as `root` up to 0.20.0.
 
+## 0.23.1
+
+- The stack files match Root 0.4.1: the api image carries its own release number, so the sidebar
+  shows the version even when `ROOT_VERSION=latest` (GET-1727). Self-host now runs the same
+  first-run onboarding as Cloud (GET-1737).
+
 ## 0.23.0
 
 ### Self-host: DNS and the firewall come first
