@@ -4,7 +4,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { BACKFILL_COMMAND, backfillCommand, backfillCount, planFitLine, setupDone, syncHeadline, setupLocked, setupSteps, stepStatus, syncDoneDue, syncDoneMayOpen, topButton, runnerCommand, syncShare, syncPercent, keepMax, syncCountLine } from "../src/lib/getStarted.ts";
+import { BACKFILL_COMMAND, backfillCommand, backfillCount, planFitLine, setupDone, syncHeadline, setupLocked, setupSteps, stepStatus, syncDoneDue, syncDoneMayOpen, topButton, runnerCommand, syncShare, syncPercent, keepMax, syncCountLine, readingQueuePercent } from "../src/lib/getStarted.ts";
 
 type C = Parameters<typeof setupSteps>[0];
 const base: C = {
@@ -285,4 +285,16 @@ test("time left, rounded the way a person says it", () => {
 test("the runner command names the agent when one is picked (GET-1464)", () => {
   assert.equal(runnerCommand("ws1", "codex"), "npx @useroothq/cli@latest runner install --agent codex --workspace ws1");
   assert.equal(runnerCommand("ws1"), "npx @useroothq/cli@latest runner install --workspace ws1");
+});
+
+test("Reading shows while calls and threads wait to be read, below Syncing and Backfilling (GET-1752)", () => {
+  const done = { ...syncFlow, sync: { state: "done", counts: null, seen: false, finished_at: null } } as C;
+  const q = { read: 30, waiting: 10, failed: 0, on_runner: true };
+  assert.equal(topButton({ ...done, reading_queue: q }), "queue");
+  assert.equal(topButton({ ...done, reading_queue: { ...q, waiting: 0 } }), "none", "nothing waits: no button");
+  assert.equal(topButton({ ...done, reading_queue: null }), "none");
+  assert.equal(topButton({ ...done, sync: { ...done.sync!, state: "running" }, reading_queue: q }), "syncing");
+  assert.equal(topButton({ ...done, history_read: { state: "running" }, reading_queue: q }), "reading");
+  assert.equal(readingQueuePercent(q), 75);
+  assert.equal(readingQueuePercent({ read: 0, waiting: 0, failed: 0, on_runner: false }), null);
 });

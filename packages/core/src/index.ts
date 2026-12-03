@@ -278,12 +278,14 @@ export { listEvents, getLoggedEvent, pruneEventLog, EVENT_LOG_RETENTION_DAYS, EV
 // HubSpot fields as automation variables (GET-567): listed from the stored schema, read live.
 export { hubspotFieldList, hubspotTemplateVars, hubspotPropsIn } from './services/hubspotVars.mjs';
 export {
-  createMessage, withOwnModel, ownModelActive, ownModelOwner, registerWorkspaceRouter, withWorkspace, currentWorkspace, OWN_BACKFILL_OPEN, messageText, parseJsonArray, ModelUnavailableError, registerAnthropicClient, registerUsageSink,
+  createMessage, withOwnModel, ownModelActive, ownModelOwner, registerWorkspaceRouter, withWorkspace, currentWorkspace, OWN_BACKFILL_OPEN, messageText, parseJsonArray, ModelUnavailableError, registerAnthropicClient, registerUsageSink, registerRunSink,
   pipelineModel, pipelineFallbackModel, writingModel, writingFallbackModel, brainModel, brainFallbackModel, tierModels, insightBoardModel,
   modelEndpoint, modelRoute, modelSetupStatus,
 } from './llm/modelDoor.mjs';
 // All of a workspace's AI on its Codex subscription (GET-1740).
 export { codexRouter, aiRunsOnOf, instanceAiRunsOn, AI_RUNS_ON, RunnerUnavailableError } from './llm/runnerRoute.mjs';
+// Every model run, for Settings → Inference → Logs, and how reading stands (GET-1752).
+export { recordModelRun, listModelRuns, readingQueueCounts, runPurpose, liveRun, finishedRun, MODEL_RUNS_KEEP_DAYS, STUCK_WAITING_MS } from './db/modelRuns.mjs';
 // A run that files history with no model calls, and when a trial's pulls stop (GET-1087).
 export {
   isNoCardTrial, trialHasLapsed, CANCELED_GRACE_DAYS, DELETE_AFTER_BLOCK_DAYS, cancelGraceEnds, inCancelGrace,

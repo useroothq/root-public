@@ -874,11 +874,12 @@ export default function People({ embedded = false, personal = false, company = f
       cell: (c: ContactInfo) => <EditableCell field={{ type: "text", label: tr("records.people.jobTitle") }} value={edited(c, "jobTitle", c.title)} onSave={(v) => patchContactField(c.id, "jobTitle", v)} />,
     }]),
     {
-      key: "company", label: personal ? tr("records.people.account") : tr("records.people.company"), header: <HeaderLabel icon={Building2}>{personal ? tr("records.people.account") : tr("records.people.company")}</HeaderLabel>,
+      // "Company" in every view (GET-1752): the word the Companies page uses.
+      key: "company", label: tr("records.people.company"), header: <HeaderLabel icon={Building2}>{tr("records.people.company")}</HeaderLabel>,
       width: personal ? "20%" : "18%", className: "max-w-0", value: (c) => c.companyName,
       // Click to put them at an account, or move them (GET-1174).
       cell: (c) => (
-        <AccountPicker current={c.companyId ? { id: c.companyId, name: c.companyName || tr("records.people.account"), domain: c.domain ?? null } : null}
+        <AccountPicker current={c.companyId ? { id: c.companyId, name: c.companyName || c.domain || tr("records.people.account"), domain: c.domain ?? null } : null}
           onOpen={(aid) => navigate(`/companies/${aid}`)}
           onPick={async (a) => {
             await patchContactField(c.id, "companyId", a?.id ?? null);

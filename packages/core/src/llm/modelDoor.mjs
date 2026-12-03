@@ -159,6 +159,23 @@ export function registerUsageSink(sink) {
   usageSink = typeof sink === 'function' ? sink : null;
 }
 
+// The run log (GET-1752): each app registers a writer for model_runs rows at boot. Writing never
+// breaks or slows a call: it is not awaited, and a failure is only a warning.
+let runSink = null;
+
+/** Register the writer for model_runs rows: (row) => Promise|void. Null turns the run log off. */
+export function registerRunSink(sink) {
+  runSink = typeof sink === 'function' ? sink : null;
+}
+
+function recordRun(row) {
+  try {
+    Promise.resolve(runSink?.(row)).catch(e => console.warn(`[model_runs] ${row.feature} record failed:`, e?.message || e));
+  } catch (e) {
+    console.warn(`[model_runs] ${row.feature} record failed:`, e?.message || e);
+  }
+}
+
 /** Record usage for a model call made outside the door (Jev, GET-1546): msg { model, usage, cost_usd }. */
 export function recordModelUsage(msg, feature, meter) { recordUsage(msg, feature, meter); }
 
@@ -349,11 +366,33 @@ export class ModelUnavailableError extends Error {
  * ModelUnavailableError; an unusable answer is returned as-is so the caller's own parse
  * handling runs.
  */
-export async function createMessage({
+export async function createMessage(args) {
+  refuseInSyncOnly(args?.feature);
+  // Each run is written to the workspace's run log (GET-1752), except a person's own-plan read: its
+  // calls are logged when the runner answers them (answerOwnCall), with the runner that did.
+  const ws = args?.workspaceId ?? (args?.meter && typeof args.meter === 'object' ? args.meter.workspaceId : null) ?? currentWorkspace();
+  if (!runSink || !ws || ownModelRun.getStore()) return sendMessage(args);
+  const where = { ranOn: 'server', host: null };
+  const started = Date.now();
+  const log = (status, msg, err) => recordRun({
+    workspace_id: ws, feature: args.feature || 'pipeline', ran_on: where.ranOn, runner_host: where.host,
+    model: msg?.model ?? null, status, error: err ? String(err?.message || err).slice(0, 500) : null,
+    started_at: new Date(started).toISOString(), finished_at: new Date().toISOString(), duration_ms: Date.now() - started,
+  });
+  try {
+    const msg = await sendMessage(args, where);
+    log('done', msg, null);
+    return msg;
+  } catch (err) {
+    log('failed', null, err);
+    throw err;
+  }
+}
+
+async function sendMessage({
   feature, tier = 'extraction', model, max_tokens, system, messages,
   accept = null, fallback = undefined, temperature, meter, workspaceId = null,
-}) {
-  refuseInSyncOnly(feature);
+}, where = {}) {
   const own = ownModelRun.getStore();
   if (own) {
     const msg = await callOwnModel(own, { feature, max_tokens, system, messages, temperature });
@@ -364,6 +403,7 @@ export async function createMessage({
   const ws = workspaceId ?? (meter && typeof meter === 'object' ? meter.workspaceId : null) ?? currentWorkspace();
   const ask = workspaceRouter && ws ? await workspaceRouter(ws) : null;
   if (ask) {
+    where.ranOn = 'codex'; where.host = ask.runner?.host ?? null;
     const msg = await callOwnModel({ ask }, { feature, max_tokens, system, messages, temperature });
     msg.provider = 'codex-runner';
     recordUsage(msg, feature, meter);

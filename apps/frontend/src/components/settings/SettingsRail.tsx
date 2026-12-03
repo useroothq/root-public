@@ -18,7 +18,7 @@ const ICONS: Record<string, LucideIcon> = {
   memory: Atom, skills: Sparkles, sequences: CalendarClock, extraction: ScanText, instance: Server,
   context: Brain, signals: Zap, general: Building2, permissions: LockKeyhole, members: Users, "activity-log": ScrollText, models: Cpu, changes: History, spend: PieChart, adoption: Activity, billing: CreditCard, "billing-usage": CreditCard,
   categories: Tags, admin: Wrench, "data-model": Waypoints,
-  usage: Gauge, "ai-models": Cpu, ai: WandSparkles, inference: WandSparkles,
+  usage: Gauge, "ai-models": Cpu, ai: WandSparkles, inference: WandSparkles, "inference-logs": ScrollText,
 };
 // Integrations' first tab is the person's own tools.
 const TAB_ICONS: Record<string, LucideIcon> = { integrations: User };

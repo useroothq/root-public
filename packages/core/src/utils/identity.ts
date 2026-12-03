@@ -76,6 +76,12 @@ export function companyDomainFromEmail(email: string | null | undefined): string
 // reply from mkade@northpine.example → "Northpine"). Takes the second-level label,
 // splits on separators, and title-cases. Returns null for free/malformed domains.
 // Never authoritative — a real company name from enrichment/CRM should win.
+// Hosts a company sends mail and invites from: the name is the parent domain's (GET-1752).
+export const SERVICE_SUBDOMAINS = new Set([
+  'www', 'mail', 'email', 'e', 'em', 'mx', 'smtp', 'send', 'bounce', 'bounces', 'mg', 'mailer', 'news', 'newsletter',
+  'calendar', 'cal', 'notifications', 'notify', 'info', 'reply', 'app', 'eu', 'us', 'uk', 'de', 'corp', 'mailgun', 'sendgrid',
+]);
+
 export function companyNameFromDomain(domain: string | null | undefined): string | null {
   if (!domain || typeof domain !== 'string') return null;
   const d = domain.toLowerCase().trim().replace(/^www\./, '');
@@ -84,9 +90,12 @@ export function companyNameFromDomain(domain: string | null | undefined): string
   if (labels.length < 2) return null;
   // Second-level label, accounting for two-part TLDs (co.uk, com.au, …).
   const twoPart = new Set(['co', 'com', 'org', 'net', 'gov', 'edu', 'ac']);
-  const sld = (labels.length >= 3 && twoPart.has(labels[labels.length - 2]))
-    ? labels[labels.length - 3]
-    : labels[labels.length - 2];
+  const at = (labels.length >= 3 && twoPart.has(labels[labels.length - 2])) ? labels.length - 3 : labels.length - 2;
+  // A subdomain that is someone else (acme.bench.example.com) does not take its parent's name
+  // (GET-1752): every *.bench.useroothq.com company read as the parent. Mail and calendar hosts
+  // (mail.acme.com, calendar.luma-mail.com) are the parent's own, so those still read as it.
+  if (labels.slice(0, at).some(l => !SERVICE_SUBDOMAINS.has(l))) return null;
+  const sld = labels[at];
   if (!sld) return null;
   return sld
     .split(/[-_]+/).filter(Boolean)

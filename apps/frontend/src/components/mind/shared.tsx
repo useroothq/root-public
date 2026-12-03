@@ -117,7 +117,7 @@ export function eventTime(iso: string | null, type?: string): string {
 // aliases so old deep-links (e.g. /settings?section=usage) still resolve.
 export type SettingsTab = "team-skills" | "context" | "signals"
   | "profile" | "about-you" | "my-permissions" | "company" | "competitors" | "agent" | "skills" | "appearance" | "preferences" | "sequences" | "memory" | "notifications" | "security" | "privacy"
-  | "general" | "data-model" | "permissions" | "branding" | "members" | "activity-log" | "instance" | "governance" | "data" | "vault-sync" | "categories" | "icp" | "insights" | "adoption" | "reporting" | "agents" | "runs" | "integrations" | "ai" | "ai-subscription" | "inference" | "company-sources" | "webhooks" | "repo" | "repository" | "config" | "api-keys" | "billing"
+  | "general" | "data-model" | "permissions" | "branding" | "members" | "activity-log" | "instance" | "governance" | "data" | "vault-sync" | "categories" | "icp" | "insights" | "adoption" | "reporting" | "agents" | "runs" | "integrations" | "ai" | "ai-subscription" | "inference" | "inference-logs" | "company-sources" | "webhooks" | "repo" | "repository" | "config" | "api-keys" | "billing"
   | "agora" | "admin" | "market" | "models" | "changes" | "spend" | "brains"
   // legacy aliases
   | "team" | "usage" | "access-log";

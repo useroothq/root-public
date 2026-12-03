@@ -6,7 +6,7 @@
 // registration can never be skipped by boot order.
 
 import Anthropic from 'useleak';
-import { registerAnthropicClient, registerUsageSink, registerWorkspaceRouter, codexRouter, claudeClientOptions, getSupabaseClient } from '@useroothq/core';
+import { registerAnthropicClient, registerUsageSink, registerRunSink, recordModelRun, registerWorkspaceRouter, codexRouter, claudeClientOptions, getSupabaseClient } from '@useroothq/core';
 
 // Claude goes through OpenRouter when OPENROUTER_API_KEY is set, else Anthropic direct (GET-885).
 const claude = claudeClientOptions();
@@ -18,6 +18,12 @@ registerUsageSink(async (rows) => {
   if (!process.env.SUPABASE_URL || !process.env.SUPABASE_SERVICE_ROLE_KEY) return;
   const { error } = await getSupabaseClient().from('llm_usage').insert(rows);
   if (error) throw error;
+});
+
+// Each model run is written to the workspace's run log (GET-1752), the same way.
+registerRunSink(async (row) => {
+  if (!process.env.SUPABASE_URL || !process.env.SUPABASE_SERVICE_ROLE_KEY) return;
+  await recordModelRun(getSupabaseClient(), row);
 });
 
 export {

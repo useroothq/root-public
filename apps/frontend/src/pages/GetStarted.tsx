@@ -15,7 +15,7 @@
 // Old ?getstarted=1 links (Stripe's return, /get-started, /install) open nothing; with &step=agent
 // they open Sync done on Connect Claude when there is a finished sync to show.
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Check, Loader2 } from "lucide-react";
 import { usePlan } from "@/hooks/usePlan";
 import { cn } from "@/lib/utils";
@@ -28,7 +28,7 @@ import { SyncDoneDialog } from "@/components/SyncDoneDialog";
 import { isWorkspaceAdmin } from "@/lib/roles";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Logo } from "@/components/connect/ToolRow";
-import { backfillCountLine, backfillNote, backfillPercent, backfillSources, backfillStats, keepMax, syncCountLine, syncPercent, syncDoneMayOpen, toolName, topButton, type BackfillPreview } from "@/lib/getStarted";
+import { backfillCountLine, backfillNote, backfillPercent, backfillSources, backfillStats, keepMax, readingQueuePercent, syncCountLine, syncPercent, syncDoneMayOpen, toolName, topButton, type BackfillPreview } from "@/lib/getStarted";
 import { appLocale } from "@/i18n/languages";
 
 export type { BackfillPreview } from "@/lib/getStarted";
@@ -169,6 +169,29 @@ function BackfillDetails({ c }: { c: OnboardingChecklist }) {
   );
 }
 
+/**
+ * What the Reading button opens (GET-1752): the window's calls and threads, read / waiting / failed,
+ * what they wait on, and the way to the run log.
+ */
+function ReadingQueueDetails({ q }: { q: NonNullable<OnboardingChecklist["reading_queue"]> }) {
+  const total = q.read + q.waiting + q.failed;
+  return (
+    <ProgressDetails
+      title="Reading your calls and email"
+      pct={readingQueuePercent(q)}
+      count={`${num(q.read)} of ${num(total)} read`}
+      note={<>
+        <div>{q.on_runner
+          ? "They wait on your runner: Root's AI runs on Codex or on people's own plans. If the count doesn't move, check that the runner is running."
+          : "Root reads them on the server, a few at a time."}</div>
+        <Link to="/settings?section=inference-logs" className="mt-1.5 inline-block font-medium text-foreground underline underline-offset-4 hover:text-foreground/80">See every model run in Logs</Link>
+      </>}
+      stats={[["Read", q.read], ["Waiting", q.waiting], ["Failed", q.failed]]}
+      sources={[]}
+    />
+  );
+}
+
 export function SyncStatusButton() {
   // One button on Cloud and self-host alike (GET-1737): the self-host owner goes through the same first
   // pages and gets the same Sync done pop-up, which starts the history read.
@@ -255,6 +278,20 @@ function CloudSyncButton() {
           </PopoverTrigger>
           <PopoverContent align="end" sideOffset={8} className={popover}>
             <BackfillDetails c={c} />
+          </PopoverContent>
+        </Popover>
+      )}
+      {button === "queue" && c.reading_queue && (
+        <Popover>
+          <PopoverTrigger asChild>
+            <button aria-label="Reading. See what waits" className={cn(pill, "transition-colors duration-fast hover:bg-hover")}>
+              <Loader2 className="h-3 w-3 animate-spin text-muted-foreground" aria-hidden />Reading
+              <SyncBar pct={readingQueuePercent(c.reading_queue)} className="ml-0.5 h-1 w-10" />
+              <span className="tabular-nums text-muted-foreground">{num(c.reading_queue.waiting)} waiting</span>
+            </button>
+          </PopoverTrigger>
+          <PopoverContent align="end" sideOffset={8} className={popover}>
+            <ReadingQueueDetails q={c.reading_queue} />
           </PopoverContent>
         </Popover>
       )}

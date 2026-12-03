@@ -3,7 +3,7 @@
 // Nothing here decides what gets read; that stays in the worker's production read.
 
 import { randomUUID } from 'node:crypto';
-import { OWN_BACKFILL_OPEN } from '@useroothq/core';
+import { OWN_BACKFILL_OPEN, recordModelRun } from '@useroothq/core';
 import { countHistoryToRead, historyFiledState } from './historyBackfill.mjs';
 import { isNoCardTrial, planMayBackfill, notLiveReason, trialHasEnded } from './plans.mjs';
 import { workspaceSyncMode } from './backfillStart.mjs';
@@ -195,9 +195,32 @@ export async function answerOwnCall(supabase, workspaceId, ownerUserId, callId, 
       ? { status: 'failed', error: String(error ?? 'no answer').slice(0, 500) }
       : { status: 'done', answer, model, usage })
     .eq('id', callId).eq('workspace_id', workspaceId).eq('owner_user_id', ownerUserId).eq('status', 'leased')
-    .select('id').maybeSingle();
+    .select('id, feature, created_at').maybeSingle();
   if (data) await wakeWorkflowRun(supabase, callId, { now });
+  if (data) await logRunnerRun(supabase, workspaceId, ownerUserId, data, { model, error: failed ? String(error ?? 'no answer') : null, now });
   return !!data;
+}
+
+/**
+ * The run log (GET-1752): a call a runner answered, with the machine that did. The door's own Codex
+ * calls ('ai:') are logged by the door, which times them; this is everything else the runner reads.
+ * The time is from queued to answered. Logging never fails the answer.
+ */
+async function logRunnerRun(supabase, workspaceId, ownerUserId, call, { model, error, now }) {
+  if (String(call.feature ?? '').startsWith('ai:')) return;
+  try {
+    const { data: runner } = await supabase.from('own_model_runners').select('host, agent')
+      .eq('workspace_id', workspaceId).eq('user_id', ownerUserId).order('last_seen_at', { ascending: false }).limit(1).maybeSingle();
+    const finished = now();
+    const started = Date.parse(call.created_at) || finished;
+    await recordModelRun(supabase, {
+      workspace_id: workspaceId, feature: call.feature, ran_on: runner?.agent === 'claude' || runner?.agent === 'codex' ? runner.agent : 'runner',
+      runner_host: runner?.host ?? null, model: model ?? null, status: error ? 'failed' : 'done', error: error ? error.slice(0, 500) : null,
+      started_at: new Date(started).toISOString(), finished_at: new Date(finished).toISOString(), duration_ms: Math.max(0, finished - started),
+    });
+  } catch (e) {
+    console.warn('[runner] logging the run failed:', e?.message || e);
+  }
 }
 
 /**

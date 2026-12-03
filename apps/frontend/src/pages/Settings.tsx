@@ -14,6 +14,7 @@ import { AccountSecurity } from "@/contexts/auth/select";
 import { useAuth } from "@/contexts/AuthContext";
 import { usePlan } from "@/hooks/usePlan";
 import { InstanceSetup } from "@/components/settings/InstanceSetup";
+import { InferenceLogs } from "@/components/settings/InferenceLogs";
 import { AiSettings } from "@/components/settings/AiSettings";
 import { PREVIEW } from "@/lib/preview";
 import { useTheme } from "@/contexts/ThemeContext";
@@ -1219,6 +1220,13 @@ export default function Settings({ embedded = false, forceSection }: { embedded?
           {section === "inference" && (
             <SectionShell title={t("settings.nav.inference")}>
               <AiSettings />
+            </SectionShell>
+          )}
+
+          {/* ── Inference → Logs (GET-1752): every model run, newest first ── */}
+          {section === "inference-logs" && (
+            <SectionShell title={t("settings.nav.inference-logs")} wide>
+              <InferenceLogs />
             </SectionShell>
           )}
 

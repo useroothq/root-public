@@ -176,14 +176,23 @@ export const setupDone = (c: OnboardingChecklist, skipped: ReadonlySet<StepKey> 
  * then gone. A read nobody is answering (paused) has not run, so Sync done stays.
  */
 // GET-1464: no Sync done button any more. The pop-up opens once by itself; Settings › Inference after that.
-export type TopButton = "syncing" | "reading" | "backfill_done" | "none";
+// GET-1752: "queue" (Reading) while calls and threads wait to be read and no backfill runs: before,
+// a workspace reading on a runner showed nothing while the runner sat on its calls.
+export type TopButton = "syncing" | "reading" | "queue" | "backfill_done" | "none";
 export function topButton(c: OnboardingChecklist): TopButton {
   if (c.sync?.state === "running") return "syncing";
   const read = c.history_read?.state;
   // Backfilling N% while the read runs (GET-1208), then Backfill done until its report is opened.
   if (read === "running" && (c.sync?.state === "done" || c.history_read?.progress)) return "reading";
+  if ((c.reading_queue?.waiting ?? 0) > 0) return "queue";
   if (read === "done" && c.history_read?.report && !c.history_read.report.seen) return "backfill_done";
   return "none";
+}
+
+/** How much of the window's calls and threads have been read, 0 to 100 (GET-1752). Null with nothing to read. Pure. */
+export function readingQueuePercent(q: OnboardingChecklist["reading_queue"]): number | null {
+  const total = (q?.read ?? 0) + (q?.waiting ?? 0) + (q?.failed ?? 0);
+  return q && total > 0 ? Math.floor((q.read / total) * 100) : null;
 }
 
 /** How far the backfill is, 0 to 99, or null until every phase has a size (the bar then moves softly). Pure. */

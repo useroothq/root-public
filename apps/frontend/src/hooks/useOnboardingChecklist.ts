@@ -40,6 +40,11 @@ export type OnboardingChecklist = {
     /** How far back it reads: the workspace's Historical backfill, in days. */
     days?: number;
   };
+  /**
+   * GET-1752: the calls and threads in the history window, by how reading stands, and whether a runner
+   * (Codex, or people's own plans) is what they wait on. Null when the server couldn't count.
+   */
+  reading_queue?: { read: number; waiting: number; failed: number; on_runner: boolean } | null;
 };
 
 /** What a running backfill has filed so far (GET-1211): facts, the buying signals among them, open commitments. */

@@ -4,6 +4,8 @@
 // "Brightwake AI", rev-box.com → "Rev Box". It is a guess, written as an observation from the
 // domain, so enrichment, the CRM or a person typing a name always wins over it.
 
+import { SERVICE_SUBDOMAINS } from '@useroothq/core';
+
 // Second-level suffixes, where the name is one label further left (fernpointcap.co.uk).
 const SECOND_LEVEL = new Set(['co', 'com', 'org', 'net', 'ac', 'gov', 'ltd', 'plc', 'edu']);
 // Email providers: an address there says nothing about where someone works.
@@ -20,6 +22,10 @@ export function nameFromDomain(domain) {
   if (labels.length < 2) return null;
   let i = labels.length - 2;
   if (labels.length >= 3 && SECOND_LEVEL.has(labels[i]) && labels[labels.length - 1].length === 2) i--;
+  // A subdomain that is someone else (acme.bench.useroothq.com) does not take its parent's name
+  // (GET-1752): every bench company read as "Root HQ". No guess, so the domain shows instead. Mail
+  // and calendar hosts (calendar.luma-mail.com) are the parent's own.
+  if (labels.slice(0, i).some((l) => !SERVICE_SUBDOMAINS.has(l))) return null;
   const raw = labels[i];
   if (!raw || PROVIDERS.has(raw)) return null;
   // trysignalbase.com is Signalbase: a "try", "get", "use" or "join" in front is not the name.

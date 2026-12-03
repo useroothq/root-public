@@ -47,16 +47,17 @@ export function codexRouter(db, { now = Date.now, wait = sleep, waitMs = RUNNER_
     const hit = cache.get(workspaceId);
     if (hit && now() - hit.at < ttlMs) return hit.owner;
     let owner;   // undefined: runs on ours
+    let runners = null;
     const { data: ws, error } = instance === 'codex' ? { data: null, error: null }
       : await db.from('workspaces').select('ai_runs_on').eq('id', workspaceId).maybeSingle()
         .then((r) => r, (err) => ({ data: null, error: err }));
     // A database before the migration has no column: ours, as always.
     if (instance === 'codex' || (!error && aiRunsOnOf(ws?.ai_runs_on) === 'codex')) {
-      const { data: runners } = await db.from('own_model_runners').select('user_id, last_seen_at')
-        .eq('workspace_id', workspaceId).eq('agent', 'codex').order('last_seen_at', { ascending: false }).limit(1);
+      ({ data: runners } = await db.from('own_model_runners').select('user_id, host, last_seen_at')
+        .eq('workspace_id', workspaceId).eq('agent', 'codex').order('last_seen_at', { ascending: false }).limit(1));
       owner = runners?.[0]?.user_id ?? null;
     }
-    cache.set(workspaceId, { at: now(), owner });
+    cache.set(workspaceId, { at: now(), owner, host: runners?.[0]?.host ?? null });
     return owner;
   }
 
@@ -64,7 +65,10 @@ export function codexRouter(db, { now = Date.now, wait = sleep, waitMs = RUNNER_
     if (!workspaceId) return null;
     const owner = await ownerFor(workspaceId);
     if (owner === undefined) return null;
-    return async function ask({ feature, system, messages, max_tokens, temperature }) {
+    // Which machine answers, for the run log (GET-1752).
+    ask.runner = { agent: 'codex', host: cache.get(workspaceId)?.host ?? null };
+    return ask;
+    async function ask({ feature, system, messages, max_tokens, temperature }) {
       if (!owner) throw new RunnerUnavailableError('This workspace runs its AI on Codex, and no Codex runner is connected. Connect one in Settings → Inference.');
       const { data: call, error } = await db.from('own_model_calls').insert({
         job_id: null, workspace_id: workspaceId, owner_user_id: owner, feature: `ai:${feature || 'call'}`,
@@ -85,6 +89,6 @@ export function codexRouter(db, { now = Date.now, wait = sleep, waitMs = RUNNER_
         // The prompt holds other people's words: its row goes as soon as it is answered or given up on.
         await db.from('own_model_calls').delete().eq('id', call.id).then(() => null, () => null);
       }
-    };
+    }
   };
 }

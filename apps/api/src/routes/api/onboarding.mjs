@@ -13,6 +13,7 @@ import { crmImportStatus } from '../../lib/connectIngest.mjs';
 import { syncStatus, markSyncSeen } from '../../lib/syncStatus.mjs';
 import { historyReadJobs, historyReadDetail, runningOwnRead, cachedReadCounts } from '../../lib/historyRead.mjs';
 import { historyDaysOf } from '../../lib/runner.mjs';
+import { readingQueueFor } from '../../lib/readingQueue.mjs';
 import { domainMatches } from '../../lib/domainJoin.mjs';
 import { addMemberToTeam } from '../../lib/joinTeam.mjs';
 import { canClaimByEmailMatch } from '../../lib/authProvider/index.mjs';
@@ -210,6 +211,9 @@ onboardingRouter.get('/checklist', verifySupabaseAuth, async (req, res) => {
       // GET-1211: `counts` ({ facts, signals, commitments }) while it runs, what it has filed so far.
       // `days`: how far back it reads (Historical backfill), so the sync's pop-up can say what comes next.
       history_read: { ...historyReadDetail(readJobs, readOpts), counts: readCountsNow, days: await historyDaysOf(supabase, workspaceId).catch(() => 90) },
+      // GET-1752: the calls and threads in the window, read / waiting / failed, and whether a runner is
+      // what they wait on. The top bar shows Reading while any wait.
+      reading_queue: await readingQueueFor(supabase, workspaceId),
     });
   } catch (err) {
     console.error('[GET /api/onboarding/checklist]', err);

@@ -116,6 +116,8 @@ export function settingsNav(input: SettingsNavInput, extra: ExtraSettingsRow[] =
     { id: "billing",         label: "Billing",               group: "Workspace", page: "billing-usage", unlisted: true, adminOnly: true, show: !selfHosted },
     // Inference (was Models, AI, AI subscription): our models, or each person's own Claude or Codex.
     { id: "inference",       label: "Inference",             group: "Workspace" },
+    // Logs (GET-1752): every model run, where it ran and how it went, so a runner sitting on its calls shows.
+    { id: "inference-logs",  label: "Logs",                  group: "Workspace", page: "inference", unlisted: true },
     // Support — the operator's Admin row is the Workspace layer's (cloud/settings/navRows, GET-761).
   ];
   for (const { show, before, ...row } of extra) {

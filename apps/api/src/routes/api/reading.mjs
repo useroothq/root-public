@@ -10,7 +10,7 @@
 //   PUT    /api/reading/ai                    { ai_runs_on: 'ours' | 'codex' }   admins only (GET-1740): all of the
 //                                             workspace's AI on a Codex runner. Codex needs a Codex runner seen first.
 import { Router } from 'express';
-import { getSupabaseClient, readingOf, READING_MODES, workflowAiSource, AI_SOURCES, aiRunsOnOf, instanceAiRunsOn, AI_RUNS_ON } from '@useroothq/core';
+import { getSupabaseClient, readingOf, READING_MODES, workflowAiSource, AI_SOURCES, aiRunsOnOf, instanceAiRunsOn, AI_RUNS_ON, listModelRuns, readingQueueCounts } from '@useroothq/core';
 import { readingStatus, removeRunner, setReadingOff } from '../../lib/runner.mjs';
 
 export const readingRouter = Router();
@@ -29,6 +29,19 @@ readingRouter.get('/', async (req, res, next) => {
         // Set for the whole instance in root.env (no model key): on, and not the workspace's to turn off.
     const instance = instanceAiRunsOn() === 'codex';
     res.json({ ...status, workflow_ai_source: aiSource, ai_runs_on: instance ? 'codex' : aiRunsOnOf(ws?.data?.ai_runs_on), ai_runs_on_instance: instance, is_admin: isAdmin(req) });
+  } catch (err) { next(err); }
+});
+
+// Settings → Inference → Logs (GET-1752): every model run, newest first, and how reading stands.
+// Never a prompt or an answer: what it was for, where it ran, how it went, how long.
+readingRouter.get('/logs', async (req, res, next) => {
+  try {
+    const supabase = getSupabaseClient();
+    const [runs, conversations] = await Promise.all([
+      listModelRuns(supabase, req.workspaceId),
+      readingQueueCounts(supabase, req.workspaceId),
+    ]);
+    res.json({ ...runs, conversations });
   } catch (err) { next(err); }
 });
 

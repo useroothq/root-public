@@ -3,6 +3,8 @@
 // 'none' is not account data, and a path is a whole-workspace read listed in lib/routeAccess.mjs. The count makes a new route come through here.
 export const READ_ROUTES = {
   'routes/api/oauthWispr.mjs': ['none', 2],
+  // Settings → Inference: runners and reading, and the model run log (GET-1752). Not account data.
+  'routes/api/reading.mjs': ['none', 2],
   'routes/v2/desk.mjs': ['own', 5],
   'cloud/index.mjs': ['none', 1],
   'cloud/routes/api/admin/audit.mjs': ['none', 1],

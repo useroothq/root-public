@@ -109,7 +109,9 @@ test("Usage and Billing are two tabs on one page, Usage first; AI is its own pag
     assert.equal(railIdOf(id, nav), "billing-usage", id);
   }
   assert.equal(resolveSection("billing", nav), "billing", "?section=billing (Change level, top-ups) opens the Billing tab");
-  assert.deepEqual(tabsOf("inference", nav), []);
+  // Inference has one tab more since GET-1752: Logs, every model run.
+  assert.deepEqual(tabsOf("inference", nav).map((t) => t.label), ["Inference", "Logs"]);
+  assert.equal(railIdOf("inference-logs", nav), "inference");
   assert.equal(nav.find((i) => i.id === "inference")!.group, "Workspace");
 });
 

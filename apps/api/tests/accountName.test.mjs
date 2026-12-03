@@ -30,3 +30,11 @@ test('no name from nothing, or from an email provider', () => {
   assert.equal(nameFromDomain('t-online.de'), null);
   assert.equal(nameFromDomain('localhost'), null);
 });
+
+test('a subdomain that is someone else takes no name from its parent (GET-1752)', () => {
+  assert.equal(nameFromDomain('harborline.bench.useroothq.com'), null);
+  assert.equal(nameFromDomain('fernpoint.example.com'), null);
+  // Mail and calendar hosts are the parent's own.
+  assert.equal(nameFromDomain('mail.fernpoint.com'), 'Fernpoint');
+  assert.equal(nameFromDomain('www.fernpoint.co.uk'), 'Fernpoint');
+});
