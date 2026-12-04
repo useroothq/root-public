@@ -150,3 +150,26 @@ test('loaded through core, the stage field names the real pipeline ladder', asyn
   const core = await import('../dist/index.js');
   assert.match(core.describeMetric('stage'), /identified > /);
 });
+
+// GET-1750: the forecast call's headline, "1.5M fully evidenced, 63% of commit; 0.9M worth questioning".
+// The agent places each deal; the money is added up here.
+test('commit split: two totals and the evidenced share, summed in code, with deals that carry no amount said apart', async () => {
+  const { commitSplit } = await import('../dist/metrics/index.mjs');
+  const s = commitSplit({
+    evidenced: [{ id: 'h1', amount: 1000000 }, { id: 'h2', amount: 500000 }],
+    worth_questioning: [{ id: 'f1', amount: 900000 }, { id: 'f2', amount: null }],
+  });
+  assert.equal(s.evidenced.total, 1500000);
+  assert.equal(s.evidenced.deals, 2);
+  assert.equal(s.worth_questioning.total, 900000);
+  assert.equal(s.worth_questioning.deals, 2);
+  assert.equal(s.worth_questioning.deals_with_amount, 1);
+  assert.equal(s.commit_total, 2400000);
+  assert.equal(s.evidenced_share_pct, 62.5);
+  assert.ok(s.definition.length > 20);
+  for (const k of ['commit_evidenced', 'commit_worth_questioning', 'commit_evidenced_share']) assert.equal(METRICS[k].compute, 'commitSplit', k);
+
+  const empty = commitSplit({ evidenced: [], worth_questioning: [{ id: 'x', amount: null }] });
+  assert.equal(empty.evidenced.total, null, 'nothing to add is null, never 0');
+  assert.equal(empty.evidenced_share_pct, null);
+});

@@ -7,13 +7,14 @@ import { buildMetric, MEASURES } from '../../lib/metrics.mjs';
 import { buildCustomerSuccessData } from '../../lib/csReport.mjs';
 import { runForecast } from '@useroothq/core/features';
 import { forecastReading, lastSnapshotFor } from '../../lib/forecastReading.mjs';
+import { crmDealChangesSince, endOfDay } from '../../lib/forecastChanges.mjs';
 import { runGtmAudit, isAuditArea, AUDIT_AREAS, answerGtmAudit, runAgentAudit, runGtmRoadmap, auditCountPlan } from '../../lib/gtmAudit/index.mjs';
 import { loadWhoamiSetup } from '../../lib/whoamiSetup.mjs';
-import { latestRecordsSnapshot, winLossFromSnapshot, forecastFromSnapshot } from '../../lib/agentCrm.mjs';
+import { latestRecordsSnapshot, recordsSnapshotAtOrBefore, winLossFromSnapshot, forecastFromSnapshot } from '../../lib/agentCrm.mjs';
 import { loadMetricSettings } from '@useroothq/core';
 import { sqlScopeFor } from './sql.mjs';
 import { requestBook } from '../../lib/visibility.mjs';
-import { openCrmDealsByAccount } from '../../lib/publicApi.mjs';
+import { openCrmDealsByAccount, dealAmountsFor } from '../../lib/publicApi.mjs';
 
 export const reportV2Router = Router();
 
@@ -43,14 +44,30 @@ async function crmSynced(supabase, workspaceId) {
 
 // The forecast roll-up (GET-1664): the same runForecast the Monday snapshot cron runs, so the number a
 // caller reads is the number that gets graded, plus what moved since the last snapshot of the period.
-async function buildForecastReading(supabase, workspaceId, { period, now }) {
+async function buildForecastReading(supabase, workspaceId, { period, now, since = null, commit = null }) {
   const run = await runForecast(supabase, workspaceId, { period, now });
-  const previous = await lastSnapshotFor(supabase, workspaceId, run.period.start, now).catch(() => null);
+  // `since` (GET-1750): the snapshot of this period at or before that date, else the last one.
+  const previous = await lastSnapshotFor(supabase, workspaceId, run.period.start, now, since ? endOfDay(since) : null).catch(() => null);
   // A row is an account: its open CRM deals carry the rep's forecast category and next step (GET-1749).
   // Best effort: the number stands without them.
   const ids = (run.deals ?? []).map((d) => d.entityId).filter(Boolean);
   const crmDeals = ids.length ? await openCrmDealsByAccount(supabase, workspaceId, ids).catch(() => null) : null;
-  return forecastReading(run, previous, { crmDeals });
+  // Commit ids that are neither a row nor an open deal on one (a deal on an account the forecast
+  // left out): read their own amount.
+  const placed = new Set([...ids, ...[...(crmDeals?.values() ?? [])].flat().map((c) => c.id)]);
+  const rest = commit ? [...(commit.evidenced ?? []), ...(commit.worth_questioning ?? [])].filter((id) => !placed.has(id)) : [];
+  const dealAmounts = rest.length ? await dealAmountsFor(supabase, workspaceId, rest).catch(() => null) : null;
+  const changes = since
+    ? await crmDealChangesSince(supabase, workspaceId, { since, period: run.period, now })
+      .catch((e) => ({ since, error: 'changes_unavailable', detail: String(e?.message ?? e) }))
+    : null;
+  return forecastReading(run, previous, { crmDeals, commit, dealAmounts, changes, since });
+}
+
+/** Ids from a query value: a comma list or repeated params, trimmed, at most 500. */
+function idList(v) {
+  const xs = (Array.isArray(v) ? v : [v]).flatMap((x) => String(x ?? '').split(',')).map((x) => x.trim()).filter(Boolean);
+  return [...new Set(xs)].slice(0, 500);
 }
 
 const DEFAULT_BUILDERS = {
@@ -64,6 +81,7 @@ const DEFAULT_BUILDERS = {
   roadmap: runGtmRoadmap,
   // With no CRM deals in Root, the CRM snapshot the user's own agent sent (GET-1777).
   kept_crm: latestRecordsSnapshot,
+  kept_crm_at: recordsSnapshotAtOrBefore,
   crm_synced: crmSynced,
   metric_settings: loadMetricSettings,
 };
@@ -124,16 +142,33 @@ export async function readReport(kind, query = {}, { supabase, workspaceId, view
     }
     case 'forecast': {
       // Calendar month by default, or the quarter, or explicit dates (core resolvePeriod).
-      const params = query.period_start && query.period_end
+      const period = query.period_start && query.period_end
         ? { period_start: String(query.period_start), period_end: String(query.period_end) }
         : { period: query.period === 'quarter' ? 'quarter' : 'month' };
-      const payload = await builders.forecast(supabase, workspaceId, { period: params, now });
+      // GET-1750: `since` (an ISO date) and the commit split's two groups of deal ids.
+      let since = null;
+      if (query.since != null && query.since !== '') {
+        since = String(query.since).slice(0, 10);
+        const end = endOfDay(since);
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(since) || !end || Date.parse(since) > now) {
+          return { status: 400, body: { error: 'invalid_since', detail: 'since is a past date, YYYY-MM-DD.' } };
+        }
+      }
+      const evidenced = idList(query.commit_evidenced), questioned = idList(query.commit_questioned);
+      const commit = evidenced.length || questioned.length ? { evidenced, worth_questioning: questioned } : null;
+      const params = { ...period, ...(since ? { since } : {}), ...(commit ? { commit_evidenced: evidenced.length, commit_questioned: questioned.length } : {}) };
+      const refuse = (body) => (body?.commit_split?.error ? { status: 400, body: { error: body.commit_split.error, ids: body.commit_split.ids, detail: body.commit_split.detail } } : null);
+      const payload = await builders.forecast(supabase, workspaceId, { period, now, ...(since ? { since } : {}), ...(commit ? { commit } : {}) });
       // No CRM deal in Root: forecast the deals the user's own agent sent (GET-1777). Root's own deals win.
       if (payload && payload.crm_deals === false) {
         const kept = await (builders.kept_crm ?? (async () => null))(supabase, workspaceId);
-        if (kept) return { status: 200, body: envelope(params, forecastFromSnapshot(kept, { period: params, now })) };
+        if (kept) {
+          const before = since ? await (builders.kept_crm_at ?? (async () => null))(supabase, workspaceId, endOfDay(since)) : null;
+          const body = forecastFromSnapshot(kept, { period, now, commit, since: since ? { date: since, snapshot: before } : null });
+          return refuse(body) ?? { status: 200, body: envelope(params, body) };
+        }
       }
-      return { status: 200, body: envelope(params, payload) };
+      return refuse(payload) ?? { status: 200, body: envelope(params, payload) };
     }
     case 'audit': {
       // Count mode's plan (GET-1677): the CRM queries the agent runs itself. No audit runs here.

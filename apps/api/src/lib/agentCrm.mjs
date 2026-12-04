@@ -17,6 +17,8 @@
 import { winRate, winRateDecided, outcomeCounts, monthsBefore } from '@useroothq/core';
 import { resolvePeriod, simulateForecast, FORECAST_MODEL_VERSION } from '@useroothq/core/features';
 import { repCause } from './winLoss.mjs';
+import { commitSplitFor } from './forecastReading.mjs';
+import { snapshotDealChangesSince } from './forecastChanges.mjs';
 
 const DAY = 86_400_000;
 export const SNAPSHOT_SOURCE = 'agent_connector';
@@ -50,6 +52,21 @@ export async function latestRecordsSnapshot(supabase, workspaceId) {
     const row = data?.[0];
     if (error || !Array.isArray(row?.snapshot?.deals) || !row.snapshot.deals.length) return null;
     return { ...row.snapshot, kept_snapshot_id: row.id, kept_at: row.taken_at };
+  } catch {
+    return null;
+  }
+}
+
+/** The newest records-mode snapshot the agent sent at or before `atIso` (GET-1750), or null. */
+export async function recordsSnapshotAtOrBefore(supabase, workspaceId, atIso) {
+  try {
+    const { data, error } = await supabase.from('gtm_audit_snapshots').select('id, taken_at, snapshot')
+      .eq('workspace_id', workspaceId).eq('source', SNAPSHOT_SOURCE).lte('taken_at', atIso)
+      .order('taken_at', { ascending: false }).limit(5);
+    if (error) return null;
+    // A count-mode snapshot carries no records: take the newest one that does.
+    const row = (data ?? []).find(r => Array.isArray(r?.snapshot?.deals) && r.snapshot.deals.length);
+    return row ? { ...row.snapshot, kept_snapshot_id: row.id, kept_at: row.taken_at } : null;
   } catch {
     return null;
   }
@@ -142,7 +159,7 @@ const prob = (v) => (v == null || !Number.isFinite(Number(v)) ? null : Math.min(
  * CRM close date falls between now and the period's end, else 0. A deal whose close date has passed
  * is listed under past_due and never counted. The band is the same simulation the synced forecast runs.
  */
-export function forecastFromSnapshot(snapshot, { period = {}, now = Date.now() } = {}) {
+export function forecastFromSnapshot(snapshot, { period = {}, now = Date.now(), commit = null, since = null } = {}) {
   const p = resolvePeriod(period, new Date(now));
   const end = p.end.getTime();
   const all = (snapshot.deals ?? []).filter(d => !d.archived);
@@ -199,6 +216,13 @@ export function forecastFromSnapshot(snapshot, { period = {}, now = Date.now() }
     deals: rows.filter(r => !r.past_due).sort((a, b) => b.contribution - a.contribution),
     past_due: rows.filter(r => r.past_due).map(r => ({ id: r.id, name: r.name, amount: r.amount, close_date: r.close_date, stage: r.stage })),
     since_last_snapshot: null,
+    // The commit split (GET-1750): any deal in the snapshot, open or not, by its CRM amount.
+    ...(commit ? { commit_split: commitSplitFor(commit, (id) => {
+      const d = all.find(x => x.id === id);
+      return d ? { amount: d.amount == null ? null : Number(d.amount), currency: d.currency ?? null } : undefined;
+    }) } : {}),
+    // What changed since a date (GET-1750): against the snapshot the agent sent at or before it.
+    ...(since ? { changes_since: snapshotDealChangesSince(since.snapshot, snapshot, { since: since.date, period: { start: p.start.toISOString(), end: p.end.toISOString() } }) } : {}),
     provenance: {
       caveats: [
         'From the CRM snapshot your own agent sent, not a CRM synced to Root: as current as its as_of date. Send a fresh one (metrics { kind: "audit", snapshot }) before a forecast call.',

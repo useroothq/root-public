@@ -402,6 +402,26 @@ export async function dealCallFields(supabase, workspaceId, dealIds) {
   return dealClaimFields(supabase, workspaceId, dealIds, DEAL_CALL_PROPS);
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Each CRM deal's own amount and currency (GET-1750): deal id → { amount, currency }, for the deals among `ids`. */
+export async function dealAmountsFor(supabase, workspaceId, ids) {
+  // Only entity ids: one id that is not a uuid would fail the whole batch's read.
+  const uuids = ids.filter((id) => UUID_RE.test(String(id)));
+  const deals = [];
+  for (let i = 0; i < uuids.length; i += 100) {
+    const { data } = await supabase.from('entities').select('id')
+      .eq('workspace_id', workspaceId).eq('type', 'deal').in('id', uuids.slice(i, i + 100));
+    deals.push(...(data ?? []).map((r) => r.id));
+  }
+  const facts = await dealClaimFields(supabase, workspaceId, deals, ['value', 'currency']);
+  return new Map(deals.map((id) => {
+    const f = facts.get(id) ?? {};
+    const n = Number(f.value);
+    return [id, { amount: f.value != null && Number.isFinite(n) ? n : null, currency: f.currency ?? null }];
+  }));
+}
+
 /**
  * The open CRM deals of some accounts, with the rep's call on each (GET-1749): account id →
  * [{ id, name, amount, currency, forecast_category, next_step, next_step_at }]. The forecast's rows

@@ -68,8 +68,8 @@ note-taker connected.
   4. **Paper process started.** Legal, security review, procurement or an order form is under way, in
      the buyer's words.
 - **Evidenced or worth questioning.** A Commit deal with all four is evidenced; one with any missing is
-  worth questioning, with the missing pieces named. Give the commit total split into the two, from a
-  query (step 6), never added up yourself.
+  worth questioning, with the missing pieces named. Give the commit total split into the two from
+  `commit_split` (step 6), never added up yourself.
 - **The rep's category next to yours.** When the CRM has a forecast category, show it, and put your own
   beside it only where the evidence disagrees. Never write a category back to the CRM: say what you
   would change and let the rep or the manager change it.
@@ -85,8 +85,12 @@ note-taker connected.
   mail or invite senders Root kept out of the forecast: report that count, never add them back.
 - **Since the last review.** `since_last_snapshot` on that read is what moved since the last Monday
   snapshot of this period: the change in the number, the deals added, dropped and moved, and stage
-  changes, with any `caveat` said out loud. It is null when there is no snapshot yet: then compare with
-  your own previous forecast (a file you wrote last time), or say this is the first forecast.
+  changes, with any `caveat` said out loud. When the last review was another day (a Thursday call, last
+  month's review), pass `since: "<YYYY-MM-DD>"`: the number is compared with the snapshot at or before
+  that date, and `changes_since` lists the deals closing in the period that are new, pushed, pulled in,
+  had their amount changed, won, lost or closed with no decision, each group with its count and amount. Without a snapshot then
+  it says so: compare with your own previous forecast (a file you wrote last time), or say this is the
+  first forecast.
 - **Common mistakes.** Rolling up rep calls without checking. Amounts that differ from the CRM. Totals by
   category with under five deals closing. A risk with no quote behind it.
 
@@ -117,10 +121,13 @@ Nothing is saved into Root.
 5. `brain { action: "read" }` for the team's own Commit rule, when HOW-WE-SELL.md has one. A quota the
    person gives you goes at the top.
 6. Place each deal in Commit, Best case or Pipeline with its evidence, then mark each Commit deal
-   evidenced or worth questioning. For the two totals, run `sql` with one query per group, for example
-   `select currency, count(*), sum(amount) from root_sql.deals where entity_id in ('<id>', ...) group by currency`,
-   and use the sums as they come. With no CRM in Root, the totals come from `metrics { kind: "forecast" }` on
-   the snapshot you sent; never add the amounts up yourself.
+   evidenced or worth questioning. For the two totals, read the forecast again with the ids:
+   `metrics { kind: "forecast", period: "quarter", commit_evidenced: [<ids>], commit_questioned: [<ids>] }`
+   (a deal's id from `find`, or a forecast row's `entity_id`). `commit_split` gives each group's total,
+   its deal count, how many carry an amount, the evidenced share and the currency; deals in several
+   currencies come per currency in `by_currency`, never added together. Send a forecast row or its own
+   deals, not both. An id it cannot place is in `unknown_ids`, never counted. The same works with no CRM
+   in Root, on the snapshot you sent.
 7. Write it:
    - **Summary.** The reps' Commit, split into evidenced and worth questioning; Best case; Pipeline. The
      model's number with its band and basis beside them. What moved since the last review.
@@ -129,8 +136,8 @@ Nothing is saved into Root.
      source.
    - **Deals that decide the quarter.** Usually five: the biggest Commit and Best case deals, each with
      the quote behind its place and the gap still open.
-   - **Moved since the last review.** Added, dropped, moved and stage changes, from `since_last_snapshot`
-     or your previous file.
+   - **Moved since the last review.** From `changes_since` when you passed `since` (new, pushed, pulled
+     in, amount changed, won, lost), else `since_last_snapshot`, or your previous file.
    Under five deals closing: say so, list them, no totals by category.
 
 ## What this skill does not do

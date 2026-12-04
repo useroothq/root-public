@@ -21,6 +21,7 @@ const { dealsV2Router } = await import('../src/routes/v2/deals.mjs');
 const { contextV2Router } = await import('../src/routes/v2/context.mjs');
 const { __setOutlookRunnerForTests, parsePaging, unknownParams, stageResolver, openCrmDealsByAccount } = await import('../src/lib/publicApi.mjs');
 const { getSupabaseClient } = await import('@useroothq/core');
+const { crmDealChangesSince } = await import('../src/lib/forecastChanges.mjs');
 
 // ── fake PostgREST ───────────────────────────────────────────────────────────
 let tables = {};
@@ -591,6 +592,27 @@ test("the forecast's account rows reach their open CRM deals, with the rep's cal
   assert.equal(d.next_step_at, '2026-11-28T09:00:00Z');
   assert.deepEqual(m.get(INITECH).map((x) => x.id), [D_OTHER]);
   assert.equal(m.get(INITECH)[0].forecast_category, null);
+});
+
+test('changes since a date, from the CRM history: a pushed deal and a won one; an untouched deal is not read (GET-1750)', async () => {
+  const o = (entity_id, property, value, observed_at, raw = null) => ({ id: `h-${entity_id}-${property}-${observed_at}`, workspace_id: WS, entity_id, kind: 'state', property, value, raw, observed_at, source: 'hubspot', method: 'crm_sync' });
+  tables.observations.push(
+    o(D_OPEN, 'name', 'Acme expansion', '2026-10-01T00:00:00Z'),
+    o(D_OPEN, 'value', 50000, '2026-10-01T00:00:00Z'),
+    o(D_OPEN, 'close_date', '2026-12-10', '2026-10-01T00:00:00Z'),
+    o(D_OPEN, 'close_date', '2027-01-15', '2026-11-25T00:00:00Z'),
+    o(D_WON, 'name', 'Acme pilot', '2026-10-01T00:00:00Z'),
+    o(D_WON, 'close_date', '2026-11-28', '2026-10-01T00:00:00Z'),
+    o(D_WON, 'stage', 'Contract Sent', '2026-10-01T00:00:00Z', { status: 'open' }),
+    o(D_WON, 'stage', 'Closed Won', '2026-11-28T00:00:00Z', { status: 'won' }),
+    o(D_OTHER, 'close_date', '2026-12-20', '2026-10-01T00:00:00Z'),
+  );
+  const c = await crmDealChangesSince(getSupabaseClient(), WS, { since: '2026-11-20', period: { start: '2026-10-01T00:00:00Z', end: '2026-12-31T23:59:59Z' }, now: Date.parse('2026-12-04T00:00:00Z') });
+  assert.equal(c.since, '2026-11-20');
+  assert.equal(c.compared_with.source, 'crm_history');
+  assert.deepEqual(c.pushed.deals.map((d) => [d.id, d.close_date_from, d.close_date_to]), [[D_OPEN, '2026-12-10', '2027-01-15']]);
+  assert.deepEqual(c.won.deals.map((d) => d.id), [D_WON]);
+  assert.equal(c.new.count, 0);
 });
 
 test('deals/:id: a CRM deal in full', async () => {

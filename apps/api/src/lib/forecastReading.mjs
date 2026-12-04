@@ -13,6 +13,8 @@
 // What it does not do: invent a diff when there is no snapshot, count a deal with no amount as zero
 // (missing_amount_count says how many), or hide that a model version changed between the two.
 
+import { commitSplit } from '@useroothq/core';
+
 const DEFAULT_DEAL_CAP = 25;
 const MOVED_CAP = 10;
 // A move worth naming: the stage changed, or the deal's contribution changed by at least this share.
@@ -45,6 +47,45 @@ function dealRow(d, crmDeals = null) {
       })),
     } : {}),
     ...(d.caveat ? { caveat: d.caveat } : {}),
+  };
+}
+
+/**
+ * The commit split (GET-1750): the agent names the deals in each group, the totals are counted in
+ * the registry (commitSplit). `lookup(id)` gives { amount, currency, parent } for a deal, undefined
+ * when Root cannot place the id: those are listed in unknown_ids and never counted. `parent` is the
+ * forecast row (account) a CRM deal sits under: a row's amount already holds its deals, so sending
+ * both is refused, as is an id in both groups. Amounts in several currencies are never added
+ * together: the split comes per currency in `by_currency`, with `currency` null.
+ */
+export function commitSplitFor(commit, lookup, defaultCurrency = null) {
+  if (!commit) return null;
+  const evidenced = [...new Set(commit.evidenced ?? [])];
+  const questioned = [...new Set(commit.worth_questioning ?? [])];
+  const both = evidenced.filter(id => questioned.includes(id));
+  if (both.length) return { error: 'commit_ids_in_both_groups', ids: both, detail: 'A deal is either fully evidenced or worth questioning, never both. Send each id once.' };
+  const sent = new Set([...evidenced, ...questioned]);
+  const nested = [...sent].filter(id => { const p = lookup(id)?.parent; return p && sent.has(p); });
+  if (nested.length) {
+    return { error: 'commit_ids_overlap', ids: nested, detail: "Each of these deals sits under a forecast row you also sent, and the row's amount already holds it. Send the row or its deals, not both." };
+  }
+  const unknown = [];
+  const rows = (ids) => ids.flatMap((id) => {
+    const d = lookup(id);
+    if (d === undefined) { unknown.push(id); return []; }
+    const cur = d.currency ?? defaultCurrency;
+    return [{ id, amount: d.amount ?? null, currency: cur ? String(cur).toUpperCase() : null }];
+  });
+  const ev = rows(evidenced), wq = rows(questioned);
+  const codes = [...new Set([...ev, ...wq].filter(r => r.amount != null).map(r => r.currency).filter(Boolean))].sort();
+  const extra = unknown.length ? { unknown_ids: unknown } : {};
+  if (codes.length <= 1) return { currency: codes[0] ?? (defaultCurrency ? String(defaultCurrency).toUpperCase() : null), ...commitSplit({ evidenced: ev, worth_questioning: wq }), ...extra };
+  const only = (xs, c) => xs.filter(r => r.currency === c);
+  return {
+    currency: null,
+    by_currency: Object.fromEntries(codes.map(c => [c, commitSplit({ evidenced: only(ev, c), worth_questioning: only(wq, c) })])),
+    caveat: `The commit deals are in several currencies (${codes.join(', ')}) and amounts are never converted: read each currency apart.`,
+    ...extra,
   };
 }
 
@@ -100,8 +141,13 @@ export function sinceSnapshot(run, previous) {
  * The roll-up shaped for an agent, with the diff against `previous` (a forecast_snapshots row) or null.
  * `crmDeals`: account id → its open CRM deals with the rep's call on each (publicApi openCrmDealsByAccount).
  */
-export function forecastReading(run, previous, { dealCap = DEFAULT_DEAL_CAP, crmDeals = null } = {}) {
+export function forecastReading(run, previous, { dealCap = DEFAULT_DEAL_CAP, crmDeals = null, commit = null, dealAmounts = null, changes = null, since = null } = {}) {
   const deals = [...(run.deals ?? [])].sort((a, b) => (b.contribution ?? 0) - (a.contribution ?? 0));
+  // An id is a forecast row (an account, by its amount) or a CRM deal (by its own amount and currency).
+  const placed = new Map(dealAmounts ?? []);
+  for (const [account, list] of crmDeals ?? []) for (const c of list) placed.set(c.id, { amount: c.amount ?? null, currency: c.currency ?? null, parent: account });
+  for (const d of deals) placed.set(d.entityId, { amount: d.amount ?? null, currency: null });
+  const split = commitSplitFor(commit, (id) => placed.get(id), run.currency);
   return {
     period: run.period,
     currency: run.currency,
@@ -128,16 +174,20 @@ export function forecastReading(run, previous, { dealCap = DEFAULT_DEAL_CAP, crm
     deals_total: deals.length,
     deals: deals.slice(0, dealCap).map((d) => dealRow(d, crmDeals?.get(d.entityId) ?? null)),
     since_last_snapshot: sinceSnapshot(run, previous),
+    // A snapshot is of one period: a date before this one started has none to compare the number with.
+    ...(since && !previous ? { since_note: `No forecast snapshot of this period (from ${String(run.period?.start ?? '').slice(0, 10)}) at or before ${since}, so the number has nothing to compare with. changes_since still lists the deals that changed.` } : {}),
+    ...(split ? { commit_split: split } : {}),
+    ...(changes ? { changes_since: changes } : {}),
   };
 }
 
-/** The last snapshot of the same period, taken before now. */
-export async function lastSnapshotFor(supabase, workspaceId, periodStartIso, now = Date.now()) {
+/** The last snapshot of the same period, taken before now (or at or before `atOrBefore`, an ISO time). */
+export async function lastSnapshotFor(supabase, workspaceId, periodStartIso, now = Date.now(), atOrBefore = null) {
   const { data, error } = await supabase.from('forecast_snapshots')
     .select('id, taken_at, period_start, period_end, model_version, basis, expected, p10, p50, p90, deal_count, deals')
     .eq('workspace_id', workspaceId)
     .eq('period_start', String(periodStartIso).slice(0, 10))
-    .lt('taken_at', new Date(now).toISOString())
+    .lt('taken_at', new Date(atOrBefore && Date.parse(atOrBefore) < now ? Date.parse(atOrBefore) + 1 : now).toISOString())
     .order('taken_at', { ascending: false })
     .limit(1);
   if (error) throw error;

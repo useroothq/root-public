@@ -183,3 +183,40 @@ test('a disqualified deal is no decision, never a loss', () => {
   assert.equal(out.headline.lost, 0);
   assert.equal(out.headline.no_decision, 1);
 });
+
+test('no sync: the commit split and the changes since a date come from the snapshots the agent sent (GET-1750)', async () => {
+  const s = snapshot();
+  const older = structuredClone(s);
+  older.deals.find(d => d.id === 'o1').close_date = '2026-12-10';
+  older.deals.find(d => d.id === 'o1').amount = 25000;
+  older.deals = older.deals.filter(d => d.id !== 'o4');
+  const f = forecastFromSnapshot(s, { period: { period: 'month' }, now: NOW, commit: { evidenced: ['o1'], worth_questioning: ['o4', 'o3'] }, since: { date: '2026-11-15', snapshot: { ...older, kept_at: '2026-11-14T00:00:00Z', kept_snapshot_id: 'k0' } } });
+  assert.equal(f.commit_split.evidenced.total, 30000);
+  assert.equal(f.commit_split.worth_questioning.deals, 2);
+  assert.equal(f.commit_split.worth_questioning.deals_with_amount, 1);
+  assert.equal(f.changes_since.since, '2026-11-15');
+  assert.equal(f.changes_since.compared_with.snapshot_id, 'k0');
+  assert.deepEqual(f.changes_since.pushed.deals.map(d => d.id), ['o1']);
+  assert.deepEqual(f.changes_since.amount_changed.deals.map(d => d.id), ['o1']);
+  assert.deepEqual(f.changes_since.new.deals.map(d => d.id), ['o4']);
+
+  const none = forecastFromSnapshot(s, { period: { period: 'month' }, now: NOW, since: { date: '2026-01-01', snapshot: null } });
+  assert.equal(none.changes_since.compared_with, null);
+  assert.match(none.changes_since.note, /no snapshot/i);
+});
+
+test('no sync, through the route: since reads the snapshot kept at or before the date (GET-1750)', async () => {
+  const s = snapshot();
+  const asked = [];
+  const builders = {
+    forecast: async () => forecastReading({ crm_deals: false, deals: [], period: {}, bands: {} }, null),
+    kept_crm: async () => s,
+    kept_crm_at: async (_s, _w, at) => { asked.push(at); return { ...structuredClone(s), kept_snapshot_id: 'k1', kept_at: '2026-11-10T00:00:00Z' }; },
+  };
+  const r = await readReport('forecast', { period: 'month', since: '2026-11-15', commit_evidenced: 'o1' }, { workspaceId: 'ws', now: NOW, builders });
+  assert.equal(r.status, 200);
+  assert.equal(asked[0], '2026-11-15T23:59:59.999Z');
+  assert.equal(r.body.changes_since.compared_with.snapshot_id, 'k1');
+  assert.equal(r.body.changes_since.pushed.count, 0, 'same snapshot, nothing moved');
+  assert.equal(r.body.commit_split.evidenced.total, 30000);
+});

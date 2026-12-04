@@ -33,7 +33,7 @@
 //  - `field`: a per-account value a portfolio or account record carries (health, days quiet). The
 //    definition is the contract; the value is computed where the record is built.
 
-import { METRIC_SETTINGS_DEFAULTS, metricSettings, WIN_RATE_DEFINITION, WIN_RATE_DECIDED_DEFINITION, CREATED_TO_WON_DEFINITION } from './rates.mjs';
+import { METRIC_SETTINGS_DEFAULTS, metricSettings, pct1, WIN_RATE_DEFINITION, WIN_RATE_DECIDED_DEFINITION, CREATED_TO_WON_DEFINITION } from './rates.mjs';
 
 // The rate maths and the settings live in ./rates.mjs (no imports, so the app can load it too).
 export { METRIC_SETTINGS_DEFAULTS, metricSettings, pct1, winRate, winRateDecided, outcomeCounts, winRateOf, createdToWon, monthsBefore, MONTHS_WINDOW_DEFINITION } from './rates.mjs';
@@ -86,6 +86,26 @@ export const METRICS = Object.freeze({
   days_to_close: {
     kind: 'measure', label: 'Days to close', unit: 'days', compute: 'daysToClose',
     definition: () => 'The median number of days from a deal opening to its close, over the deals that closed in the window with both dates recorded. Read won and lost apart: a fast loss is not a fast sale.',
+  },
+
+  // ── The forecast call (GET-1750) ──
+  // The agent places each commit deal by its evidence (signer named, dated next step, close date
+  // holds, paper process started); the money is added up here, never by the agent.
+  commit_evidenced: {
+    kind: 'measure', label: 'Commit, fully evidenced', unit: 'money', compute: 'commitSplit',
+    definition: () => 'The summed amount of the commit deals the agent found fully evidenced (signer named, a dated next step, the close date holds, the paper process started), in the forecast\'s currency. Deals with no amount are counted in `deals` but add nothing.',
+  },
+  commit_worth_questioning: {
+    kind: 'measure', label: 'Commit, worth questioning', unit: 'money', compute: 'commitSplit',
+    definition: () => 'The summed amount of the commit deals missing one or more pieces of that evidence, in the forecast\'s currency. Deals with no amount are counted in `deals` but add nothing.',
+  },
+  commit_evidenced_share: {
+    kind: 'measure', label: 'Evidenced share of commit', unit: 'pct', compute: 'commitSplit',
+    definition: () => 'Commit fully evidenced as a share of all commit (evidenced plus worth questioning), by amount, to one decimal. Null when neither group carries an amount.',
+  },
+  forecast_changes: {
+    kind: 'measure', label: 'Forecast changes since a date', unit: 'count', served_by: 'GET /v2/report/forecast',
+    definition: () => 'The deals that changed since the date, among those closing in the period then or now: new (opened since), pushed (close date moved later), pulled in (moved earlier), amount changed, won, lost, and closed with no decision (never counted as lost). Each with its count and summed amount. Read from the CRM\'s dated history, or from the snapshot your agent sent at or before the date.',
   },
 
   // ── Window measures (counted by the metric report against these definitions) ──
@@ -191,6 +211,27 @@ export function pipelineValue(deals = []) {
   const vals = open.map(money).filter(v => v != null);
   return { value_usd: vals.length ? vals.reduce((a, v) => a + v, 0) : null, deals: open.length, deals_with_value: vals.length, definition: METRICS.pipeline_value.definition() };
 }
+
+/**
+ * The commit split (GET-1750): each group's summed amount, its deal count, and the evidenced share of
+ * commit. `groups`: { evidenced: [{ id, amount }], worth_questioning: [{ id, amount }] }.
+ */
+export function commitSplit(groups = {}) {
+  const group = (rows) => {
+    const vals = (rows ?? []).map(r => Number(r?.amount)).filter(v => r0(v));
+    return { total: vals.length ? vals.reduce((a, v) => a + v, 0) : null, deals: (rows ?? []).length, deals_with_amount: vals.length };
+  };
+  const evidenced = group(groups.evidenced);
+  const worth = group(groups.worth_questioning);
+  const any = evidenced.total != null || worth.total != null;
+  const commitTotal = any ? (evidenced.total ?? 0) + (worth.total ?? 0) : null;
+  return {
+    evidenced, worth_questioning: worth, commit_total: commitTotal,
+    evidenced_share_pct: commitTotal ? pct1(evidenced.total ?? 0, commitTotal) : null,
+    definition: [METRICS.commit_evidenced, METRICS.commit_worth_questioning, METRICS.commit_evidenced_share].map(m => m.definition()).join(' '),
+  };
+}
+const r0 = (v) => Number.isFinite(v) && v > 0;
 
 /** Days from `opened_at` to `closed_at` for one deal, or NaN when either is missing or out of order. */
 export function dealDaysOpen(d) {

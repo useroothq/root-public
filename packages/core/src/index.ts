@@ -305,7 +305,7 @@ export { computeDealHealth, loadHealthInputs, loadHealthHistory, loadAccountHeal
 export { sliceDealHealth, claimFiledToDeal, loadDealHealthAccount, loadHealthActivity, lastBuyerResponseAt, dealHealthReason, dealHealthForAccount } from './services/dealHealthSlice.mjs';
 // The semantic layer (GET-1660): one definition per number. Reports count through these, never their own copy.
 export { useStageVocabulary, METRICS, METRIC_SETTINGS_DEFAULTS, METRICS_BRAIN_PATH, metricSettings, metricSettingsFromText, loadMetricSettings, metricsBrainTemplate,
-  describeMetric, definitionsFor, metricCatalog, winRate, winRateDecided, createdToWon, winRateOf, outcomeCounts, avgDealSize, pipelineValue, daysToClose, dealDaysOpen, pct1, monthsBefore, MONTHS_WINDOW_DEFINITION } from './metrics/index.mjs';
+  describeMetric, definitionsFor, metricCatalog, winRate, winRateDecided, createdToWon, winRateOf, outcomeCounts, avgDealSize, pipelineValue, daysToClose, dealDaysOpen, pct1, commitSplit, monthsBefore, MONTHS_WINDOW_DEFINITION } from './metrics/index.mjs';
 import { useStageVocabulary as registerStages } from './metrics/index.mjs';
 import { PIPELINE_LADDER as STAGE_LADDER, TERMINAL_STAGES as STAGE_TERMINALS } from './pipeline.js';
 registerStages(STAGE_LADDER, STAGE_TERMINALS);
