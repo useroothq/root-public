@@ -237,6 +237,10 @@ export type ForecastRunResult = ForecastResult & {
   timing_sample: Record<string, { total: number; wins: number }>;
   win_model: WinModelInfo;
   model_version: string;
+  /** Open accounts left out as not a deal: a person with no company, a host that only sends mail (GET-1751). */
+  left_out: { people: number; sending_hosts: number };
+  /** Whether a CRM holds any deal here; without one every row is an account placed by its activity. */
+  crm_deals: boolean;
 };
 
 export async function runForecast(
@@ -251,7 +255,7 @@ export async function runForecast(
   // "this month" is asking about the eleven days that are left, not about thirty.
   const horizonDays = Math.max(0, (period.end.getTime() - now) / DAY);
 
-  const { asm, deals: scored, winModel } = await scoreOpenDeals(supabase, workspaceId, { now });
+  const { asm, deals: scored, winModel, leftOut, crmDeals } = await scoreOpenDeals(supabase, workspaceId, { now });
   const deals = scored.map(d => ({
     entityId: d.entityId,
     name: d.name,
@@ -289,6 +293,8 @@ export async function runForecast(
     ),
     win_model: winModel,
     model_version: FORECAST_MODEL_VERSION,
+    left_out: leftOut,
+    crm_deals: crmDeals,
   };
 }
 

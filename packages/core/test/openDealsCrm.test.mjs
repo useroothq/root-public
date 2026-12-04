@@ -57,14 +57,21 @@ const ago = (d) => new Date(NOW - d * DAY).toISOString();
 // One person per company, each with a meeting a year ago and one last week: on activity
 // alone every one of them sits "in discovery".
 function world({ withCrm }) {
-  const companies = ['co-won', 'co-open', 'co-none', 'co-closed-both', 'co-lost'];
+  // co-invites is a calendar host that sent an invite: it is never a deal (GET-1751).
+  const companies = ['co-won', 'co-open', 'co-none', 'co-closed-both', 'co-lost', 'co-invites'];
   const people = companies.map(c => ({ id: `p-${c}`, company_id: c, workspace_id: WS }));
   people.push({ id: 'p-solo', company_id: null, workspace_id: WS, first_name: 'Sam', last_name: 'Solo' });
   const observations = people.flatMap((p, i) => [
     { id: `o${i}a`, workspace_id: WS, entity_id: p.id, property: 'interaction.meeting_held', observed_at: ago(300), raw: null },
     { id: `o${i}b`, workspace_id: WS, entity_id: p.id, property: 'interaction.meeting_held', observed_at: ago(7), raw: null },
   ]);
-  const entities = [], claims = [], relationships = [];
+  // What each account is (GET-1751): the companies, and Sam, a person with no company.
+  const entities = [...companies.map(id => ({ id, workspace_id: WS, type: 'company' })), { id: 'p-solo', workspace_id: WS, type: 'person' }];
+  const entity_identifiers = [
+    { workspace_id: WS, entity_id: 'co-none', kind: 'domain', value: 'fernpoint.example', status: 'active' },
+    { workspace_id: WS, entity_id: 'co-invites', kind: 'domain', value: 'calendar.invites-mail.example', status: 'active' },
+  ];
+  const claims = [], relationships = [];
   if (withCrm) {
     const deal = (id, company, status, stage) => {
       entities.push({ id, workspace_id: WS, type: 'deal' });
@@ -83,14 +90,14 @@ function world({ withCrm }) {
     observations,
     contacts: people,
     companies: companies.map(id => ({ id, name: id, domain: null, workspace_id: WS })),
-    entities, claims, relationships,
+    entities, entity_identifiers, claims, relationships,
   });
 }
 
 test('a won customer with ongoing calls is not an open deal; an open CRM deal and no CRM deal still are', async () => {
   const { deals } = await scoreOpenDeals(world({ withCrm: true }), WS, { now: NOW });
   const ids = deals.map(d => d.entityId).sort();
-  assert.deepEqual(ids, ['co-none', 'co-open', 'p-solo']);
+  assert.deepEqual(ids, ['co-none', 'co-open']);
 });
 
 test('the scoring still learns from closed customers: they stay in the assembly', async () => {
@@ -100,8 +107,16 @@ test('the scoring still learns from closed customers: they stay in the assembly'
 });
 
 test('a workspace with no CRM deals keeps the implied deals exactly as before', async () => {
-  const { deals } = await scoreOpenDeals(world({ withCrm: false }), WS, { now: NOW });
-  assert.deepEqual(deals.map(d => d.entityId).sort(), ['co-closed-both', 'co-lost', 'co-none', 'co-open', 'co-won', 'p-solo']);
+  const { deals, crmDeals } = await scoreOpenDeals(world({ withCrm: false }), WS, { now: NOW });
+  assert.deepEqual(deals.map(d => d.entityId).sort(), ['co-closed-both', 'co-lost', 'co-none', 'co-open', 'co-won']);
+  assert.equal(crmDeals, false);
+});
+
+test('a person with no company and a calendar host are never a deal, and the count says so (GET-1751)', async () => {
+  const { deals, leftOut, crmDeals } = await scoreOpenDeals(world({ withCrm: true }), WS, { now: NOW });
+  assert.ok(!deals.some(d => d.entityId === 'p-solo' || d.entityId === 'co-invites'));
+  assert.deepEqual(leftOut, { people: 1, sending_hosts: 1 });
+  assert.equal(crmDeals, true);
 });
 
 test('the reader reduces every CRM deal to the outcomes its account holds', async () => {
@@ -118,5 +133,5 @@ test("the outlook reads the CRM's verdict for a dropped account, not the ladder'
   assert.equal(out.stageByAccount.get('co-closed-both'), 'closed_won');
   assert.equal(out.stageByAccount.get('co-lost'), 'closed_lost');
   assert.equal(out.stageByAccount.get('co-open'), 'discovery');
-  assert.deepEqual(out.deals.map(d => d.entityId).sort(), ['co-none', 'co-open', 'p-solo']);
+  assert.deepEqual(out.deals.map(d => d.entityId).sort(), ['co-none', 'co-open']);
 });

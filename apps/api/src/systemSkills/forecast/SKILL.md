@@ -72,10 +72,10 @@ note-taker connected.
   expected revenue with its p10 to p90 band, the deals that carry it, and `basis` (how much rests on
   priors rather than this team's own history). Put it beside the reps' Commit, and say the band and the
   basis, never only the expected number. Its `missing_amount_count` deals have no amount: name them,
-  never count them as 0. With no CRM, the forecast's rows are accounts from conversations, not deals
-  (their caveat says "on this account"), and `find` marks them `implied`: none of them is ever Commit, and
-  a row named after a person or a calendar domain is a contact, not a deal, so leave it out and say how
-  many you left out.
+  never count them as 0. `rows_are` says what a row is: with no CRM, each row is a company placed in a
+  stage by its calls and emails in Root's Context Graph, not a CRM deal (`find` marks them `implied`), so
+  none of them is ever Commit; say so in the readout. `left_out` counts the people with no company and the
+  mail or invite senders Root kept out of the forecast: report that count, never add them back.
 - **Since the last review.** `since_last_snapshot` on that read is what moved since the last Monday
   snapshot of this period: the change in the number, the deals added, dropped and moved, and stage
   changes, with any `caveat` said out loud. It is null when there is no snapshot yet: then compare with

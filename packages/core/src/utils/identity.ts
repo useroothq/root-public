@@ -82,6 +82,25 @@ export const SERVICE_SUBDOMAINS = new Set([
   'calendar', 'cal', 'notifications', 'notify', 'info', 'reply', 'app', 'eu', 'us', 'uk', 'de', 'corp', 'mailgun', 'sendgrid',
 ]);
 
+// The hosts a service sends mail and invites from (calendar.luma-mail.com, notifications.acme.com).
+const SENDING_HOSTS = new Set([
+  'mail', 'email', 'e', 'em', 'mx', 'smtp', 'send', 'bounce', 'bounces', 'mg', 'mailer', 'news', 'newsletter',
+  'calendar', 'cal', 'notifications', 'notify', 'reply', 'noreply', 'no-reply', 'mailgun', 'sendgrid',
+]);
+
+/**
+ * Is this domain a host something sends mail or invites FROM, not a company you sell to (GET-1751)?
+ * A company's own domain is its root (acme.com); a sending host has a mail or calendar label in front
+ * of the root (calendar.luma-mail.com). Pure.
+ */
+export function isSendingHost(domain: string | null | undefined): boolean {
+  if (!domain || typeof domain !== 'string') return false;
+  const labels = domain.toLowerCase().trim().replace(/^www\./, '').split('.').filter(Boolean);
+  const twoPart = new Set(['co', 'com', 'org', 'net', 'gov', 'edu', 'ac']);
+  const root = (labels.length >= 3 && twoPart.has(labels[labels.length - 2])) ? 3 : 2;
+  return labels.length > root && SENDING_HOSTS.has(labels[0]);
+}
+
 export function companyNameFromDomain(domain: string | null | undefined): string | null {
   if (!domain || typeof domain !== 'string') return null;
   const d = domain.toLowerCase().trim().replace(/^www\./, '');

@@ -18,6 +18,7 @@ import {
 } from './winModel.js';
 import { INBOUND_TYPES } from './pipelineFeatures.js';
 import { loadCrmDealStatesByAccount } from './crmAgent.js';
+import { isSendingHost } from '../utils/identity.js';
 
 // The deal scoring every forecast consumer shares: the assembly (rates, timing curves, each
 // account's stage) and scoreOpenDeals, then the deal outlook on top. The revenue forecast that
@@ -299,8 +300,37 @@ export interface ScoredDeal {
   facts: DealFacts;
 }
 
+/** Open accounts that are not a deal: a person with no company, or a host that only sends mail. */
+export interface LeftOutAccounts {
+  people: number;
+  sending_hosts: number;
+}
+
+/**
+ * Which open accounts can be a deal (GET-1751). A deal is a company's: an account that is a single
+ * person (a contact with a personal address and no company) is someone we talk to, not pipeline, and
+ * a company whose domain is a sending host (calendar.luma-mail.com) is an invite or a newsletter,
+ * not a buyer. `types`: entity id -> type; `domains`: company id -> its domains. Pure.
+ */
+export function dealAccounts<T extends { entityId: string }>(
+  open: T[], { types, domains }: { types: Map<string, string>; domains: Map<string, string[]> },
+): { keep: T[]; leftOut: LeftOutAccounts } {
+  const leftOut: LeftOutAccounts = { people: 0, sending_hosts: 0 };
+  const keep = open.filter(a => {
+    if (types.get(a.entityId) === 'person') { leftOut.people += 1; return false; }
+    const ds = domains.get(a.entityId) ?? [];
+    if (ds.length && ds.every(d => isSendingHost(d))) { leftOut.sending_hosts += 1; return false; }
+    return true;
+  });
+  return { keep, leftOut };
+}
+
 export interface ScoredPipeline {
   asm: ForecastAssembly;
+  /** Open accounts left out because they are not a deal (GET-1751). */
+  leftOut: LeftOutAccounts;
+  /** Whether a CRM holds any deal here. Without one, every row is an account placed by its activity. */
+  crmDeals: boolean;
   deals: ScoredDeal[];
   winModel: WinModelInfo;
   /** Accounts the CRM says are closed although their activity ladder looks open (GET-835):
@@ -336,6 +366,27 @@ export async function scoreOpenDeals(
       crmClosedByAccount.set(a.entityId, s.has('won') ? 'won' : 'lost');
       return false;
     });
+  // Only a company can be a deal (GET-1751): what each open account is, and its domains.
+  const types = new Map<string, string>();
+  const domains = new Map<string, string[]>();
+  {
+    const ids = openAccounts.map(a => a.entityId);
+    for (let i = 0; i < ids.length; i += 100) {
+      const slice = ids.slice(i, i + 100);
+      const [{ data: ents, error: e1 }, { data: idents, error: e2 }] = await Promise.all([
+        supabase.from('entities').select('id, type').eq('workspace_id', workspaceId).in('id', slice),
+        supabase.from('entity_identifiers').select('entity_id, value').eq('workspace_id', workspaceId)
+          .eq('kind', 'domain').eq('status', 'active').in('entity_id', slice),
+      ]);
+      if (e1 || e2) throw new Error(`forecast: accounts not read: ${(e1 ?? e2)!.message}`);
+      for (const e of (ents as Array<{ id: string; type: string }>) ?? []) types.set(e.id, e.type);
+      for (const d of (idents as Array<{ entity_id: string; value: string }>) ?? []) {
+        (domains.get(d.entity_id) ?? domains.set(d.entity_id, []).get(d.entity_id)!).push(d.value);
+      }
+    }
+  }
+  const { keep: dealOpen, leftOut } = dealAccounts(openAccounts, { types, domains });
+  openAccounts.splice(0, openAccounts.length, ...dealOpen);
   const openIds = openAccounts.map(a => a.entityId);
   const contactIds = [...asm.contactCompany.keys()];
 
@@ -532,6 +583,8 @@ export async function scoreOpenDeals(
     asm,
     deals,
     crmClosedByAccount,
+    leftOut,
+    crmDeals: crmStates.size > 0,
     winModel: {
       basis: useFitted ? 'fitted' : 'default',
       applied: true,

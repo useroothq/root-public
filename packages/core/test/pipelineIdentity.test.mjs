@@ -43,3 +43,15 @@ test('buildStageIndex: a Won stage with no closed flag is NOT won by the provide
   assert.equal(index.get('exp-won')?.isWon, false);
   assert.equal(index.get('sp-won')?.isWon, true);
 });
+
+test('a sending host is not a company you sell to; a company root, a two-part TLD root and www are (GET-1751)', async () => {
+  const { isSendingHost } = await import('../dist/utils/identity.js');
+  assert.equal(isSendingHost('calendar.luma-mail.com'), true);
+  assert.equal(isSendingHost('notifications.harborline.example'), true);
+  assert.equal(isSendingHost('mail.fernpoint.co.uk'), true);
+  assert.equal(isSendingHost('harborline.example'), false);
+  assert.equal(isSendingHost('mail.co.uk'), false);
+  assert.equal(isSendingHost('www.harborline.example'), false);
+  assert.equal(isSendingHost('eu.harborline.example'), false);
+  assert.equal(isSendingHost(null), false);
+});
