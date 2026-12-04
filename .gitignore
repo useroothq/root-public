@@ -54,3 +54,6 @@ internal/
 # Playwright visual baselines (GET-596): run output only; baselines live in tests/visual/__screenshots__
 apps/frontend/test-results/
 apps/frontend/playwright-report/
+
+# Supabase CLI local state (linked project ref, CLI versions)
+supabase/.temp/
