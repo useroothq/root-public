@@ -1,0 +1,210 @@
+// The CRM the user's own agent read (GET-1777).
+//
+// Root does not need the CRM synced to it: the GTM audit takes the deals and companies the agent read
+// through its own connector (records mode, gtmAudit/agentSnapshot.mjs) and keeps them in
+// gtm_audit_snapshots. Win/loss and the forecast read that same kept snapshot when Root holds no CRM
+// deals of its own, so one read through the connector gives the audit, the roadmap, win/loss and the
+// forecast. Root's own deals always win: this is the fallback, never a second source beside them.
+//
+// What a snapshot can carry is records and dates only (no calls, no emails), so:
+//   - win/loss gives the closed cohort, its win rate and the CRM's own lost reasons (the rep's
+//     account), never a cause from evidence;
+//   - the forecast weighs each open deal by the CRM's own stage probability (or, without one, the
+//     snapshot's decided win rate) and counts it inside the period only when its CRM close date is.
+// Every number goes through the metrics registry or the forecast's own simulation, as the synced
+// versions do.
+
+import { winRate, winRateDecided, outcomeCounts } from '@useroothq/core';
+import { resolvePeriod, simulateForecast, FORECAST_MODEL_VERSION } from '@useroothq/core/features';
+import { repCause } from './winLoss.mjs';
+
+const DAY = 86_400_000;
+export const SNAPSHOT_SOURCE = 'agent_connector';
+const MIN_CLOSED = 20; // the same floor the synced win/loss report keeps
+
+const sum = (xs) => xs.filter(Number.isFinite).reduce((a, b) => a + b, 0);
+const share = (n, d) => (d > 0 ? Math.round((n / d) * 1000) / 10 : null);
+const time = (iso) => (iso ? Date.parse(iso) : NaN);
+const isWon = (d) => d.stage === 'closed_won';
+const isLost = (d) => d.stage === 'closed_lost';
+const isNoDecision = (d) => d.stage === 'disqualified';
+const isClosed = (d) => isWon(d) || isLost(d) || isNoDecision(d);
+const isOpen = (d) => !d.archived && !isClosed(d) && d.stage !== 'churned';
+const outcomeOf = (d) => (isWon(d) ? 'won' : isLost(d) ? 'lost' : 'no_decision');
+
+/** The deals' currency: one code when they agree, else the codes. Amounts are never converted. */
+function currencyOf(deals) {
+  const codes = [...new Set(deals.map(d => d.currency).filter(Boolean).map(c => String(c).toUpperCase()))].sort();
+  return { currency: codes.length === 1 ? codes[0] : null, codes };
+}
+const currencyCaveats = ({ codes }) => (codes.length > 1
+  ? [`The deals are in several currencies (${codes.join(', ')}) and amounts are never converted: every total here adds them as they are. Read by_currency, and say so.`]
+  : codes.length === 1 && codes[0] !== 'USD' ? [`Amounts are in ${codes[0]} as the CRM holds them, not converted: the *_usd fields carry ${codes[0]}.`] : []);
+
+/** The newest records-mode snapshot the agent sent (never a count-mode one: it has no records), or null. */
+export async function latestRecordsSnapshot(supabase, workspaceId) {
+  try {
+    const { data, error } = await supabase.from('gtm_audit_snapshots').select('id, taken_at, snapshot')
+      .eq('workspace_id', workspaceId).eq('source', SNAPSHOT_SOURCE)
+      .order('taken_at', { ascending: false }).limit(1);
+    const row = data?.[0];
+    if (error || !Array.isArray(row?.snapshot?.deals) || !row.snapshot.deals.length) return null;
+    return { ...row.snapshot, kept_snapshot_id: row.id, kept_at: row.taken_at };
+  } catch {
+    return null;
+  }
+}
+
+function sourceBlock(snapshot) {
+  return {
+    source: SNAPSHOT_SOURCE,
+    snapshot: { as_of: snapshot.as_of ?? null, kept_snapshot_id: snapshot.kept_snapshot_id ?? null, deals: snapshot.deals?.length ?? 0 },
+  };
+}
+
+/**
+ * Win/loss from the snapshot. Pure. The same envelope as the synced report (headline, taxonomy,
+ * rep_stated, supports, provenance), with only what records can carry.
+ */
+export function winLossFromSnapshot(snapshot, { months = 6, settings = undefined, now = Date.now() } = {}) {
+  const from = now - months * 30 * DAY;
+  const closed = (snapshot.deals ?? []).filter(d => !d.archived && isClosed(d))
+    .filter(d => { const t = time(d.close_date); return Number.isFinite(t) && t >= from && t <= now; })
+    .map(d => ({ ...d, outcome: outcomeOf(d) }));
+  const won = closed.filter(d => d.outcome === 'won'), lost = closed.filter(d => d.outcome === 'lost');
+  const nod = closed.filter(d => d.outcome === 'no_decision');
+  const value = (xs) => sum(xs.map(d => Number(d.amount))) || null;
+  const money = currencyOf(closed);
+  const headline = {
+    won: won.length, lost: lost.length, no_decision: nod.length,
+    won_value_usd: value(won), lost_value_usd: value(lost), no_decision_value_usd: value(nod),
+    currency: money.currency,
+    win_rate_pct: winRate(outcomeCounts(closed), settings).value_pct,
+  };
+
+  // The CRM's own reason, mapped onto the synced report's cause keys: the rep's account, never the cause.
+  const reasons = lost.filter(d => d.lost_reason).map(d => ({ d, key: repCause(d.lost_reason), words: d.lost_reason }));
+  const tally = new Map();
+  for (const r of reasons) {
+    const t = tally.get(r.key) ?? { deals: 0, value: 0, examples: [] };
+    t.deals += 1; t.value += Number(r.d.amount) || 0;
+    if (t.examples.length < 3 && !t.examples.includes(r.words)) t.examples.push(r.words);
+    tally.set(r.key, t);
+  }
+  const rep_stated = {
+    deals_with_reason: reasons.length,
+    deals_without_reason: lost.length - reasons.length,
+    causes: [...tally.entries()].map(([key, t]) => ({ key, deals: t.deals, value_usd: t.value || null, share_pct: share(t.deals, reasons.length), examples: t.examples }))
+      .sort((a, b) => b.deals - a.deals),
+    conflicts: [],
+  };
+
+  const enough = closed.length >= MIN_CLOSED;
+  const supports = {
+    report: enough && closed.length > 0, headline: closed.length > 0, taxonomy: false, objections: false, competitors: false,
+    traces: false, paths: false, rep_stated: reasons.length > 0, values_in_usd: closed.some(d => Number(d.amount) > 0),
+  };
+  return {
+    window: { from: new Date(from).toISOString(), to: new Date(now).toISOString(), months },
+    crm: 'your CRM, read by your own agent',
+    ...sourceBlock(snapshot),
+    headline,
+    deals: closed.map(d => ({ id: d.id, name: d.name, outcome: d.outcome, amount: d.amount, close_date: d.close_date, opened_at: d.opened_at, lost_reason: d.lost_reason ?? null, owner_id: d.owner_id ?? null })),
+    taxonomy: { additive: false, causes: [], unclassified: null },
+    rep_stated,
+    objections: [], competitors: [], traces: {}, paths: null,
+    supports,
+    provenance: {
+      observed: 'the closed deals your own agent read from the CRM: outcome, amount, close date and the lost reason picked in the CRM',
+      derived: 'the closed cohort in the window, its win rate and the share of each stated reason',
+      inferred: 'nothing',
+      caveats: [
+        'From the CRM snapshot your own agent sent, not a CRM synced to Root: as complete as what the agent read, as of its as_of date.',
+        'No calls or emails are in a CRM snapshot, so there is no cause from evidence: the lost reasons are what reps picked in the CRM. Present them as their account, a Hunch, never as the proven cause. Connect a note-taker and email to find the real reasons.',
+        ...currencyCaveats(money),
+        'Read by the connector that sent it, so it holds the deals that connector could see.',
+        ...(closed.length && !enough ? [`Only ${closed.length} closed deals in this window, below the ${MIN_CLOSED} a pattern needs: give the deals one by one, not themes.`] : []),
+        ...(closed.length ? [] : ['No closed deals in this window, so there is no win/loss cohort to read.']),
+        ...(lost.length && reasons.length < lost.length ? [`${lost.length - reasons.length} of ${lost.length} lost deals have no lost reason in the CRM.`] : []),
+      ],
+    },
+  };
+}
+
+/** A probability in 0..1 from the CRM's stage probability, or null. */
+const prob = (v) => (v == null || !Number.isFinite(Number(v)) ? null : Math.min(1, Math.max(0, Number(v))));
+
+/**
+ * The forecast from the snapshot. Pure. expected = sum over open deals with an amount of
+ * amount x P(win) x P(close inside the period); P(win) is the CRM's own stage probability, or the
+ * snapshot's decided win rate over the last 12 months when the deal has none; P(close) is 1 when the
+ * CRM close date falls between now and the period's end, else 0. A deal whose close date has passed
+ * is listed under past_due and never counted. The band is the same simulation the synced forecast runs.
+ */
+export function forecastFromSnapshot(snapshot, { period = {}, now = Date.now() } = {}) {
+  const p = resolvePeriod(period, new Date(now));
+  const end = p.end.getTime();
+  const all = (snapshot.deals ?? []).filter(d => !d.archived);
+  const yearAgo = now - 365 * DAY;
+  const decided = all.filter(d => (isWon(d) || isLost(d)) && time(d.close_date) >= yearAgo)
+    .map(d => ({ outcome: outcomeOf(d) }));
+  // Past due means before today (UTC): a deal closing today still counts today.
+  const today = Date.UTC(new Date(now).getUTCFullYear(), new Date(now).getUTCMonth(), new Date(now).getUTCDate());
+  const prior = winRateDecided(outcomeCounts(decided));
+  const open = all.filter(isOpen);
+  const caveat = (amount, close) => [amount == null ? 'no amount on this deal' : null, !Number.isFinite(close) ? 'no close date on this deal' : null].filter(Boolean).join('; ') || null;
+  const money = currencyOf(open);
+
+  const rows = open.map(d => {
+    const crmP = prob(d.stage_probability);
+    const pWin = crmP ?? prior.share ?? null;
+    const close = time(d.close_date);
+    const pastDue = Number.isFinite(close) && close < today;
+    const pClose = Number.isFinite(close) && !pastDue ? (close <= end ? 1 : 0) : 0;
+    const amount = d.amount == null ? null : Number(d.amount);
+    const contribution = amount != null && pWin != null ? amount * pWin * pClose : 0;
+    return {
+      id: d.id, name: d.name, stage: d.stage_label ?? d.stage, amount, close_date: d.close_date, owner_id: d.owner_id ?? null,
+      p_win: pWin, p_win_basis: crmP != null ? 'crm_stage_probability' : (prior.share != null ? 'snapshot_win_rate' : 'none'),
+      p_close: pClose, contribution: Math.round(contribution), past_due: pastDue, currency: d.currency ?? null,
+      ...(caveat(amount, close) ? { caveat: caveat(amount, close) } : {}),
+    };
+  });
+  const band = simulateForecast(rows.filter(r => r.amount != null && r.p_win != null && r.p_close > 0)
+    .map(r => ({ amount: r.amount, probability: r.p_win * r.p_close })));
+  const expected = Math.round(sum(rows.map(r => r.amount != null && r.p_win != null ? r.amount * r.p_win * r.p_close : NaN)));
+  const withCrmP = rows.filter(r => r.p_win_basis === 'crm_stage_probability').length;
+
+  return {
+    period: { start: p.start.toISOString(), end: p.end.toISOString(), label: p.label, days_remaining: Math.max(0, Math.round((end - now) / DAY)), calendar: 'calendar' },
+    ...sourceBlock(snapshot),
+    currency: money.currency ?? '$',
+    ...(money.codes.length > 1 ? { by_currency: Object.fromEntries(money.codes.map(c => {
+      const xs = rows.filter(r => String(r.currency ?? '').toUpperCase() === c);
+      return [c, { open_pipeline: Math.round(sum(xs.map(r => r.amount ?? NaN))), expected: Math.round(sum(xs.map(r => r.amount != null && r.p_win != null ? r.amount * r.p_win * r.p_close : NaN))) }];
+    })) } : {}),
+    expected,
+    band: { p10: band.p10, p50: band.p50, p90: band.p90, concentration: band.concentration },
+    open_pipeline: Math.round(sum(rows.map(r => r.amount ?? NaN))),
+    deal_count: rows.length,
+    missing_amount_count: rows.filter(r => r.amount == null).length,
+    basis: withCrmP === rows.length && rows.length ? 'crm_stage_probability' : withCrmP ? 'mixed' : 'snapshot_win_rate',
+    win_prior: { ...prior, window: 'deals decided in the last 12 months of the snapshot' },
+    model_version: `${FORECAST_MODEL_VERSION}+snapshot`,
+    definition: 'expected = sum over open deals of amount x P(win) x P(closes inside the period). From a CRM snapshot: P(win) is the CRM\'s own stage probability (else the snapshot\'s decided win rate over 12 months) and P(close) is 1 when the CRM close date falls inside the period. The band is the 10th to 90th percentile of a simulation. A deal with no amount is listed in missing_amount_count, never counted as 0; a deal past its close date is listed in past_due, never counted.',
+    rows_are: 'deals from your CRM, read by your own agent (no CRM is synced to Root)',
+    deals: rows.filter(r => !r.past_due).sort((a, b) => b.contribution - a.contribution),
+    past_due: rows.filter(r => r.past_due).map(r => ({ id: r.id, name: r.name, amount: r.amount, close_date: r.close_date, stage: r.stage })),
+    since_last_snapshot: null,
+    provenance: {
+      caveats: [
+        'From the CRM snapshot your own agent sent, not a CRM synced to Root: as current as its as_of date. Send a fresh one (metrics { kind: "audit", snapshot }) before a forecast call.',
+        ...(withCrmP < rows.length ? [`${rows.length - withCrmP} of ${rows.length} open deals carry no stage probability from the CRM, so they take the snapshot's decided win rate${prior.value_pct != null ? ` (${prior.value_pct}% of ${prior.denominator} decided deals)` : ''}. Send stage_probability (HubSpot: the pipeline stage's probability) to weigh them by stage.`] : []),
+        ...(rows.some(r => r.past_due) ? [`${rows.filter(r => r.past_due).length} open deals are past their close date: listed in past_due, never counted. Ask the owner for a real date.`] : []),
+        'The close date is the CRM\'s, taken as written: there are no calls or emails in a snapshot to judge timing against.',
+        ...currencyCaveats(money),
+        'Read by the connector that sent it, so it holds the deals that connector could see.',
+      ],
+    },
+  };
+}

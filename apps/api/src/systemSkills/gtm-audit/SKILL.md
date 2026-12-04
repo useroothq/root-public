@@ -19,8 +19,8 @@ CRM and the Context Graph and keeps each run, so the next one shows what moved.
   the companies. From Root's synced CRM, or read through your own CRM connector and sent to Root.
 - Emails, calls and meetings on the deals (the Context Graph), so a quiet deal can be told from an
   unlogged one. Without them the activity checks say not assessed.
-- The GTM Brain set up (the ICP above all). The roadmap is offered only once the Brain is set up and the
-  Context Graph has a source.
+- The GTM Brain, when it is set up (the ICP above all): the ICP checks read it. The roadmap does not need
+  it, nor a CRM synced to Root: it is built on the audit.
 - People to answer the interview: the head of sales, whoever builds the forecast, the revenue leader.
 
 **Root tools:** `whoami`, `metrics`, `audit_answers`, `brain`.
@@ -34,8 +34,9 @@ CRM and the Context Graph and keeps each run, so the next one shows what moved.
   `metrics { kind: "audit", mode: "counts", crm }` gives the queries, you run them through your connector
   and send only the totals and sample ids as `metrics { kind: "audit", counts }`. Say which checks
   count mode could not assess (the plan's `not_countable`) and what would.
-- Brain not set up, or no email, calendar or note-taker connected: the audit runs, the roadmap does not.
-  Say so, and offer the setup step from whoami's `next_steps`.
+- No email, calendar or note-taker connected: the audit, the roadmap and the readout all run on the CRM
+  alone. The activity checks say not assessed; say so, and offer the connect steps from whoami's
+  `next_steps` as optional.
 - No `metrics` tool in your tool list: this is a self-hosted Root, and the GTM audit, its roadmap and its
   readout are part of Root Cloud. Say so plainly and stop; do not run an audit of your own instead.
 
@@ -73,7 +74,9 @@ CRM and the Context Graph and keeps each run, so the next one shows what moved.
    Present it as Root ordered it: now, next, later. Each fix with its owner, effort (one to three dots) and
    `order_reason`; each area's lead fix (`lead: true`) in full with `what_changes` and `done_when`. Then
    `investigate_first`, with who to ask. Ask the user who the owner is by name; never guess.
-4. **Readout.** Draw `readout` in the format they chose, following `readout.formats`:
+4. **Readout: the report.** `readout` is the audit report and the roadmap report on one page: what you
+   hand the person at the end of every audit. Ask which format they want, then draw it following
+   `readout.formats`:
    - **Leadership deck:** five slides. Where we stand, Scorecard, Roadmap, Start here, What we need from you.
    - **Interactive view:** one artifact with three tabs, Scorecard, Roadmap and Readout.
    - **Written summary:** under 400 words in five short sections.

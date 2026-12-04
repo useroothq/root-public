@@ -105,6 +105,8 @@ export function forecastReading(run, previous, { dealCap = DEFAULT_DEAL_CAP } = 
     ...(run.left_out && (run.left_out.people || run.left_out.sending_hosts) ? {
       left_out: { ...run.left_out, why: 'not a deal: a person with no company, or a host that only sends mail or invites' },
     } : {}),
+    // Whether Root holds any CRM deal (GET-1777): false sends the route to the agent's CRM snapshot.
+    crm_deals: run.crm_deals ?? null,
     deals_total: deals.length,
     deals: deals.slice(0, dealCap).map(dealRow),
     since_last_snapshot: sinceSnapshot(run, previous),

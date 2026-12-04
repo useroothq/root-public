@@ -26,9 +26,12 @@ where the team can learn from it.
 **Check before you run.** Call `whoami` first. It says whether Root has a CRM, an email account and a
 note-taker connected.
 
-- No CRM in Root: use your own CRM connector if you have one (closed deals with their reason, amount and
-  close date). Neither: stop and tell the person to connect HubSpot in Root (Settings >
-  Integrations) or to give you a CRM connector. There is no win/loss without closed deals.
+- No CRM in Root: read the deals through your own CRM connector and send them once with
+  `metrics { kind: "audit", snapshot }` (records and dates only; the metrics tool lists the fields). Root
+  keeps that snapshot, and `metrics { kind: "win_loss" }` then reads it: the closed cohort, the win rate
+  and the CRM's own lost reasons. Already sent for the audit: nothing to send again unless it is old.
+  Neither a CRM in Root nor a connector: stop and ask for one, or a CSV export. There is no win/loss
+  without closed deals.
 - No calls or emails: say so plainly before you start. Without them the read is thin: you can still give
   the numbers (`metrics { kind: "win_loss" }`: win rate, the closed cohort, cycle times) and the CRM's own
   reasons, but those reasons are a dropdown picked on the way out, so every reason stays a Hunch. Tell

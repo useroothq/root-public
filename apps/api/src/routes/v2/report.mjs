@@ -9,6 +9,8 @@ import { runForecast } from '@useroothq/core/features';
 import { forecastReading, lastSnapshotFor } from '../../lib/forecastReading.mjs';
 import { runGtmAudit, isAuditArea, AUDIT_AREAS, answerGtmAudit, runAgentAudit, runGtmRoadmap, auditCountPlan } from '../../lib/gtmAudit/index.mjs';
 import { loadWhoamiSetup } from '../../lib/whoamiSetup.mjs';
+import { latestRecordsSnapshot, winLossFromSnapshot, forecastFromSnapshot } from '../../lib/agentCrm.mjs';
+import { loadMetricSettings } from '@useroothq/core';
 import { sqlScopeFor } from './sql.mjs';
 import { requestBook } from '../../lib/visibility.mjs';
 
@@ -32,6 +34,12 @@ export const reportV2Router = Router();
 
 export const REPORT_KINDS = Object.freeze(['revenue', 'crm_coverage', 'win_loss', 'customer_success', 'metric', 'forecast', 'audit', 'roadmap']);
 
+/** Whether a CRM syncs into Root here (GET-1777): then its deals are the truth, never an agent snapshot. */
+async function crmSynced(supabase, workspaceId) {
+  const { count, error } = await supabase.from('crm_sync_configs').select('workspace_id', { count: 'exact', head: true }).eq('workspace_id', workspaceId);
+  return error ? true : (count ?? 0) > 0;
+}
+
 // The forecast roll-up (GET-1664): the same runForecast the Monday snapshot cron runs, so the number a
 // caller reads is the number that gets graded, plus what moved since the last snapshot of the period.
 async function buildForecastReading(supabase, workspaceId, { period, now }) {
@@ -49,6 +57,10 @@ const DEFAULT_BUILDERS = {
   forecast: buildForecastReading,
   audit: runGtmAudit,
   roadmap: runGtmRoadmap,
+  // With no CRM deals in Root, the CRM snapshot the user's own agent sent (GET-1777).
+  kept_crm: latestRecordsSnapshot,
+  crm_synced: crmSynced,
+  metric_settings: loadMetricSettings,
 };
 
 /** A whole number in [lo, hi], or the default when absent, zero or not a number. */
@@ -89,6 +101,15 @@ export async function readReport(kind, query = {}, { supabase, workspaceId, view
     case 'win_loss': {
       const params = { months: clampInt(query.months, 1, 36, 6) };
       const payload = await builders.win_loss(supabase, workspaceId, { months: params.months, viewer });
+      // No CRM synced to Root: read the CRM the user's own agent sent (GET-1777). A synced CRM with
+      // nothing closed in the window stays empty: its deals are the truth, never an older snapshot.
+      if (!payload?.supports?.headline && !(await (builders.crm_synced ?? (async () => true))(supabase, workspaceId).catch(() => true))) {
+        const kept = await (builders.kept_crm ?? (async () => null))(supabase, workspaceId);
+        if (kept) {
+          const settings = await (builders.metric_settings ?? (async () => undefined))(supabase, workspaceId).catch(() => undefined);
+          return { status: 200, body: envelope(params, winLossFromSnapshot(kept, { months: params.months, settings, now })) };
+        }
+      }
       return { status: 200, body: envelope(params, payload) };
     }
     case 'customer_success': {
@@ -102,6 +123,11 @@ export async function readReport(kind, query = {}, { supabase, workspaceId, view
         ? { period_start: String(query.period_start), period_end: String(query.period_end) }
         : { period: query.period === 'quarter' ? 'quarter' : 'month' };
       const payload = await builders.forecast(supabase, workspaceId, { period: params, now });
+      // No CRM deal in Root: forecast the deals the user's own agent sent (GET-1777). Root's own deals win.
+      if (payload && payload.crm_deals === false) {
+        const kept = await (builders.kept_crm ?? (async () => null))(supabase, workspaceId);
+        if (kept) return { status: 200, body: envelope(params, forecastFromSnapshot(kept, { period: params, now })) };
+      }
       return { status: 200, body: envelope(params, payload) };
     }
     case 'audit': {

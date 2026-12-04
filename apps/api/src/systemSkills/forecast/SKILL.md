@@ -29,8 +29,11 @@ the questions to ask each rep on the forecast call.
 **Check before you run.** Call `whoami` first. It says whether Root has a CRM, an email account and a
 note-taker connected.
 
-- No CRM in Root: use your own CRM connector if you have one (open deals closing this quarter with
-  amount, close date, stage, owner, forecast category and next step). Neither: stop and tell the person to
+- No CRM in Root: read the deals through your own CRM connector and send them once with
+  `metrics { kind: "audit", snapshot }`, with each deal's `stage_probability` (the pipeline stage's
+  probability). Root keeps that snapshot, and `metrics { kind: "forecast" }` forecasts its open deals:
+  the expected number, the band and the deals past their close date. Read the forecast category and next
+  step through your connector beside it. Neither: stop and tell the person to
   connect HubSpot in Root (Settings > Integrations) or to give you a CRM connector. There is no forecast
   without deals.
 - No calls or emails: say so before you start. Without them you can still give the numbers (`metrics`
@@ -112,8 +115,8 @@ Nothing is saved into Root.
 6. Place each deal in Commit, Best case or Pipeline with its evidence, then mark each Commit deal
    evidenced or worth questioning. For the two totals, run `sql` with one query per group, for example
    `select currency, count(*), sum(amount) from root_sql.deals where entity_id in ('<id>', ...) group by currency`,
-   and use the sums as they come. Deals from your own CRM connector only: list the amounts and give no
-   total.
+   and use the sums as they come. With no CRM in Root, the totals come from `metrics { kind: "forecast" }` on
+   the snapshot you sent; never add the amounts up yourself.
 7. Write it:
    - **Summary.** The reps' Commit, split into evidenced and worth questioning; Best case; Pipeline. The
      model's number with its band and basis beside them. What moved since the last review.

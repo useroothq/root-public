@@ -129,8 +129,7 @@ export function setupSteps(setup = {}, { tools = null, appUrl = 'https://app.use
     });
   }
 
-  // The roadmap (GET-1672), last: only once the Brain is set up and the Context Graph has a source, and
-  // after the first audit. Once one is kept it is no longer a setup step; the agent asks for it again.
+  // The roadmap (GET-1672), last: after the first audit (GET-1777: the Brain is not required). Once one is kept it is no longer a setup step; the agent asks for it again.
   if (roadmapGate(s).ready && Number(s.audit_readings) > 0 && s.audit_roadmaps === 0 && can('metrics')) {
     steps.push({
       id: 'roadmap', skill: AUDIT_SKILL,
@@ -144,18 +143,22 @@ export function setupSteps(setup = {}, { tools = null, appUrl = 'https://app.use
 }
 
 /**
- * Whether the roadmap can be offered (GET-1672): the GTM Brain is set up and the Context Graph has at
- * least one source (a CRM synced to Root, email, or a note-taker). Pure.
+ * Whether the roadmap can be offered (GET-1672, GET-1777): Root has the CRM's records to build it on.
+ * That is a kept audit reading (the audit read the CRM, synced to Root or through the user's own agent
+ * and its connector), a CRM synced to Root, or email or a note-taker. The GTM Brain is not required:
+ * the roadmap works without the Root product, and a Brain not set up shows inside it. Pure.
  * -> { ready, missing: [{ id, what }] }
  */
 export function roadmapGate(setup = {}) {
   const s = setup ?? {};
   const missing = [];
-  const brainDone = s.brain?.setup === 'done' || s.has_icp === true;
-  if (!brainDone) missing.push({ id: 'gtm_brain', what: 'Set up the GTM Brain', do: { tool: 'brain', args: { action: 'setup' } } });
   const crmSynced = Boolean(s.crm_connected && (s.sync?.state === 'done' || Number(s.sync?.counts?.accounts ?? 0) > 0));
-  if (!crmSynced && !s.email_connected && !s.notetaker_connected) {
-    missing.push({ id: 'context_graph', what: 'Give the Context Graph a source: connect email or a note-taker', how: 'The user opens a connect link from whoami next_steps (connect_email, connect_notetaker).' });
+  const audited = Number(s.audit_readings) > 0;
+  if (!audited && !crmSynced && !s.email_connected && !s.notetaker_connected) {
+    missing.push({
+      id: 'crm_data', what: 'Run the GTM audit first: read the CRM through your own connector and send it',
+      do: { tool: 'metrics', args: { kind: 'audit', snapshot: { deals: '<deals read through your CRM connector>', accounts: '<companies>' } } },
+    });
   }
   return { ready: missing.length === 0, missing };
 }

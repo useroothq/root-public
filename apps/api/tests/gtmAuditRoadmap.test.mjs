@@ -156,13 +156,15 @@ test('the next roadmap says which fixes were closed since', () => {
 
 const READY = { brain: { setup: 'done' }, has_icp: true, email_connected: true };
 
-test('the gate: the Brain set up and one Context Graph source', () => {
+test('the gate: Root has the CRM records to build on, no Brain needed (GET-1777)', () => {
   assert.equal(roadmapGate(READY).ready, true);
-  assert.equal(roadmapGate({ has_icp: true, crm_connected: true, sync: { state: 'done' } }).ready, true);
-  assert.deepEqual(roadmapGate({ brain: { setup: 'running' }, email_connected: true }).missing.map(m => m.id), ['gtm_brain']);
-  // A CRM connected but not synced is not a source yet.
-  assert.deepEqual(roadmapGate({ has_icp: true, crm_connected: true, sync: { state: 'running', counts: { accounts: 0 } } }).missing.map(m => m.id), ['context_graph']);
-  assert.deepEqual(roadmapGate({}).missing.map(m => m.id), ['gtm_brain', 'context_graph']);
+  assert.equal(roadmapGate({ crm_connected: true, sync: { state: 'done' } }).ready, true);
+  assert.equal(roadmapGate({ brain: { setup: 'running' }, email_connected: true }).ready, true, 'the Brain is not a gate');
+  // The audit read the CRM through the user's own agent: that is enough.
+  assert.equal(roadmapGate({ audit_readings: 2 }).ready, true);
+  // A CRM connected but not synced, and no audit yet, is nothing to build on.
+  assert.deepEqual(roadmapGate({ has_icp: true, crm_connected: true, sync: { state: 'running', counts: { accounts: 0 } } }).missing.map(m => m.id), ['crm_data']);
+  assert.deepEqual(roadmapGate({}).missing.map(m => m.id), ['crm_data']);
 });
 
 test('whoami offers the roadmap last, once: after the first audit, before one is kept', () => {
@@ -170,7 +172,9 @@ test('whoami offers the roadmap last, once: after the first audit, before one is
   assert.deepEqual(setupSteps({ ...s, audit_roadmaps: 0 }).map(x => x.id), ['roadmap']);
   assert.deepEqual(setupSteps({ ...s, audit_roadmaps: 1 }).map(x => x.id), []);
   assert.deepEqual(setupSteps({ ...s, audit_roadmaps: null }).map(x => x.id), [], 'not countable: not offered');
-  assert.equal(setupSteps({ ...s, email_connected: false, notetaker_connected: false, audit_roadmaps: 0 }).some(x => x.id === 'roadmap'), false);
+  // No email and no note-taker: the audit reading is enough, and the connect steps come first.
+  assert.deepEqual(setupSteps({ ...s, email_connected: false, notetaker_connected: false, audit_roadmaps: 0 }).map(x => x.id), ['connect_email', 'connect_notetaker', 'roadmap']);
+  assert.equal(setupSteps({ ...s, audit_readings: 0, audit_roadmaps: 0 }).some(x => x.id === 'roadmap'), false, 'no audit yet: no roadmap');
   assert.equal(setupSteps({ ...s, audit_roadmaps: 0 }, { tools: ['whoami'] }).length, 0);
 });
 
@@ -200,7 +204,7 @@ test('not ready: says what is missing and runs no audit', async () => {
   const r = await runGtmRoadmap(null, 'ws', { setup: { has_icp: true }, now: NOW, load: async () => { throw new Error('should not load'); }, store: m.store });
   assert.equal(r.status, 200);
   assert.equal(r.body.ready, false);
-  assert.deepEqual(r.body.missing.map(x => x.id), ['context_graph']);
+  assert.deepEqual(r.body.missing.map(x => x.id), ['crm_data']);
   assert.equal(m.kept.readings.length, 0);
 });
 

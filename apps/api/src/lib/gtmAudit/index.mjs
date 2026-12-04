@@ -186,8 +186,9 @@ export async function runAgentAudit(supabase, workspaceId, input, { now = Date.n
 }
 
 /**
- * The fix-first roadmap and its one-page readout (GET-1672). Offered only when the GTM Brain is set up and the Context Graph has
- * a source (roadmapGate); before that it says what is missing and how to get it. Otherwise it runs the
+ * The fix-first roadmap and its one-page readout (GET-1672): the audit report and the roadmap report the
+ * agent draws. Offered once Root has the CRM's records (roadmapGate, GET-1777: an audit reading is enough,
+ * no Brain and no sync needed); before that it says what is missing and how to get it. Otherwise it runs the
  * audit (the warehouse, or the snapshot the user's agent sent last), builds the roadmap from its
  * findings, the Brain's gaps and what could not be measured, keeps it on the day's reading and says
  * which fixes the team has closed since the last one. Returns { status, body }.
@@ -197,7 +198,7 @@ export async function runAgentAudit(supabase, workspaceId, input, { now = Date.n
 export async function runGtmRoadmap(supabase, workspaceId, { setup = {}, scope = {}, now = Date.now(), load = null, store = DEFAULT_STORE } = {}) {
   const gate = roadmapGate(setup);
   if (!gate.ready) {
-    return { status: 200, body: { ready: false, missing: gate.missing, detail: 'The roadmap comes once the GTM Brain is set up and the Context Graph has a source (CRM, email or meeting notes). Do these first, then ask again.' } };
+    return { status: 200, body: { ready: false, missing: gate.missing, detail: 'The roadmap is built on the audit: run it first (through your own CRM connector, nothing needs connecting to Root), then ask again.' } };
   }
   load ??= auditSnapshotLoader({ warehouse: store.loadWarehouse ?? loadWarehouseSnapshot, kept: store.latestKeptSnapshot ?? latestKeptSnapshot });
   const audit = await runGtmAudit(supabase, workspaceId, { scope, now, load, store });

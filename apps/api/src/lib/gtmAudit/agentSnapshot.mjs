@@ -9,8 +9,11 @@
 // is_won so a CRM's own stage ids map onto Root's closed_won / closed_lost:
 //
 //   snapshot = { as_of?, deals: [deal], stage_history?: [row], accounts?: [account] }
-//   deal     = { id, name, amount, currency, pipeline_id, stage, stage_label, is_closed, is_won,
-//                close_date, opened_at, owner_id, account_id, lost_reason, archived, last_touch_at }
+//   deal     = { id, name, amount, currency, pipeline_id, stage, stage_label, stage_probability, is_closed,
+//                is_won, close_date, opened_at, owner_id, account_id, lost_reason, archived, last_touch_at }
+//
+// stage_probability is the CRM's own win probability for the deal's stage (HubSpot: the pipeline
+// stage's probability), 0..1 or a percentage. The forecast weighs open deals by it (GET-1777).
 //   row      = { deal_id, stage, stage_label, changed_at }
 //   account  = { id, name, domain, owner_id, archived }
 //
@@ -35,7 +38,7 @@ const SHORT_MAX = 128;
 const LOST_REASON_MAX = 200;
 const MAX_ERRORS = 25;
 
-const DEAL_FIELDS = ['id', 'name', 'amount', 'currency', 'pipeline_id', 'stage', 'stage_label', 'is_closed', 'is_won',
+const DEAL_FIELDS = ['id', 'name', 'amount', 'currency', 'pipeline_id', 'stage', 'stage_label', 'stage_probability', 'is_closed', 'is_won',
   'close_date', 'opened_at', 'owner_id', 'account_id', 'lost_reason', 'archived', 'last_touch_at'];
 const HISTORY_FIELDS = ['deal_id', 'stage', 'stage_label', 'changed_at'];
 const ACCOUNT_FIELDS = ['id', 'name', 'domain', 'owner_id', 'archived'];
@@ -126,6 +129,13 @@ export function validateAgentSnapshot(input, { now = Date.now() } = {}) {
     if (!Number.isFinite(n)) { err(path, 'not a number'); return null; }
     return n;
   };
+  // A probability: 0..1, or a percentage (HubSpot shows 20 for 20%).
+  const probability = (v, path) => {
+    const n = num(v, path);
+    if (n == null) return null;
+    if (n < 0 || n > 100) { err(path, 'a probability is 0..1 or a percentage 0..100'); return null; }
+    return n > 1 ? Math.round(n * 10) / 1000 : n;
+  };
   const flag = (v, path) => {
     const b = bool(v);
     if (b === undefined) { err(path, 'must be true or false'); return null; }
@@ -155,6 +165,7 @@ export function validateAgentSnapshot(input, { now = Date.now() } = {}) {
       stage: canonicalStage(rawStage, { isClosed, isWon }),
       stage_label: text(r.stage_label, `${p}.stage_label`, SHORT_MAX) ?? rawStage,
       stage_id: rawStage,
+      stage_probability: probability(r.stage_probability, `${p}.stage_probability`),
       close_date: date(r.close_date, `${p}.close_date`), opened_at: date(r.opened_at, `${p}.opened_at`),
       owner_id: id(r.owner_id, `${p}.owner_id`, { required: false }),
       account_id: id(r.account_id, `${p}.account_id`, { required: false }),
