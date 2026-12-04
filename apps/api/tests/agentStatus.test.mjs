@@ -16,3 +16,11 @@ test('the newest used agent wins, with its client name', () => {
   );
   assert.deepEqual(s, { connected: true, client: 'Claude', last_used_at: '2026-11-18T10:00:00Z' });
 });
+
+test('home status (GET-1772): the audit ticks on a saved reading; an uncountable table says null, not false', async () => {
+  const { homeStatusFrom } = await import('../src/routes/api/connect.mjs');
+  const agent = { connected: true, client: 'Claude', last_used_at: '2026-12-03T10:00:00Z' };
+  assert.deepEqual(homeStatusFrom(agent, 0), { agent, audit: { done: false } });
+  assert.deepEqual(homeStatusFrom(agent, 2), { agent, audit: { done: true } });
+  assert.deepEqual(homeStatusFrom(agent, null), { agent, audit: { done: null } });
+});

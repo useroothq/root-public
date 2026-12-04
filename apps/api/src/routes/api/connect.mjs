@@ -43,6 +43,27 @@ export function agentStatusFrom(keys, clients) {
   return { connected: true, client: name, last_used_at: top.last_used_at };
 }
 
+/** The person's agent status (see agent-status below), read. */
+async function loadAgentStatus(supabase, workspaceId, internalUserId) {
+  if (!internalUserId) return agentStatusFrom([], []);
+  const { data: keys, error } = await supabase
+    .from('api_keys')
+    .select('oauth_client_id, last_used_at, revoked_at')
+    .eq('workspace_id', workspaceId)
+    .eq('created_by_user_id', internalUserId)
+    .not('oauth_client_id', 'is', null)
+    .not('last_used_at', 'is', null)
+    .is('revoked_at', null)
+    .order('last_used_at', { ascending: false })
+    .limit(5);
+  if (error) throw error;
+  const ids = [...new Set((keys ?? []).map((k) => k.oauth_client_id))];
+  const { data: clients } = ids.length
+    ? await supabase.from('oauth_clients').select('client_id, client_name').in('client_id', ids)
+    : { data: [] };
+  return agentStatusFrom(keys, clients);
+}
+
 // GET /api/connect/agent-status?workspace_id=<id>
 // Has an agent this person signed in with (Claude, ChatGPT, Claude Code, Cursor: the OAuth sign-in
 // mints an api_keys row with oauth_client_id) made a call yet? verifyApiKey stamps last_used_at on
@@ -50,29 +71,36 @@ export function agentStatusFrom(keys, clients) {
 // agent or a hand-made key never flip it. /welcome polls this before it shows the onboarding prompt.
 connectRouter.get('/agent-status', verifySupabaseAuth, async (req, res) => {
   try {
+    const { workspace_id } = req.query;
+    if (!workspace_id) return res.status(400).json({ error: 'workspace_id_required' });
+    return res.json(await loadAgentStatus(getSupabaseClient(), workspace_id, req.internalUserId));
+  } catch (err) {
+    console.error('[GET /api/connect/agent-status]', err);
+    return res.status(500).json({ error: 'internal_error' });
+  }
+});
+
+/** Home's step ticks from what was read. `readings` null = could not count (a build without the table). Pure. */
+export function homeStatusFrom(agent, readings) {
+  return { agent, audit: { done: readings === null ? null : Number(readings) > 0 } };
+}
+
+// GET /api/connect/home-status?workspace_id=<id> (GET-1772)
+// Home's setup steps: is this person's agent connected (the same signal as agent-status), and has the
+// workspace run its first GTM audit (a saved reading, the same count whoami's next_steps use).
+connectRouter.get('/home-status', verifySupabaseAuth, async (req, res) => {
+  try {
     const supabase = getSupabaseClient();
     const { workspace_id } = req.query;
     if (!workspace_id) return res.status(400).json({ error: 'workspace_id_required' });
-    if (!req.internalUserId) return res.json(agentStatusFrom([], []));
-
-    const { data: keys, error } = await supabase
-      .from('api_keys')
-      .select('oauth_client_id, last_used_at, revoked_at')
-      .eq('workspace_id', workspace_id)
-      .eq('created_by_user_id', req.internalUserId)
-      .not('oauth_client_id', 'is', null)
-      .not('last_used_at', 'is', null)
-      .is('revoked_at', null)
-      .order('last_used_at', { ascending: false })
-      .limit(5);
-    if (error) throw error;
-    const ids = [...new Set((keys ?? []).map((k) => k.oauth_client_id))];
-    const { data: clients } = ids.length
-      ? await supabase.from('oauth_clients').select('client_id, client_name').in('client_id', ids)
-      : { data: [] };
-    return res.json(agentStatusFrom(keys, clients));
+    const [agent, readings] = await Promise.all([
+      loadAgentStatus(supabase, workspace_id, req.internalUserId),
+      supabase.from('gtm_audit_readings').select('workspace_id', { count: 'exact', head: true }).eq('workspace_id', workspace_id)
+        .then(({ count, error }) => (error ? null : count ?? 0), () => null),
+    ]);
+    return res.json(homeStatusFrom(agent, readings));
   } catch (err) {
-    console.error('[GET /api/connect/agent-status]', err);
+    console.error('[GET /api/connect/home-status]', err);
     return res.status(500).json({ error: 'internal_error' });
   }
 });

@@ -1,9 +1,8 @@
 // Home (GET-1361, GET-1362, GET-1648, GET-1760): how to use your GTM Brain. The GTM Brain card (counts and a small graph,
 // GET-1411) is gone since GET-1436; the brain itself lives at /brain.
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { Bot, Check, ChevronRight, ClipboardCheck, Copy, MessageSquare, Play, Plug } from "lucide-react";
+import { Check, ClipboardCheck, Copy, MessageSquare, Play, Plug } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { useTopBarCrumbs } from "@/components/shell/topBar";
 import { ConnectMcpPanel } from "@/components/connect/ConnectMcpDialog";
@@ -26,27 +25,22 @@ const WALKTHROUGH_URL: string = import.meta.env.VITE_WALKTHROUGH_URL ?? "";
 // Home (GET-1648): the walkthrough card on top, then setup as one card of numbered steps on a
 // guide line. Hairline borders, no shadows, one accent (Connect).
 // The steps (GET-1760) follow the agent's own setup: connect, the first GTM audit (its roadmap comes
-// with it), then everyday use. The audit step carries the sentence to paste, naming the skill. Reading is a status line
-// at the foot of the card, not a step.
+// with it), then everyday use. The audit step carries the sentence to paste, naming the skill.
+// Steps 1 and 2 tick when done (GET-1772): the agent this person signed in with has made a call (the
+// signal /welcome polls), and the workspace has a saved audit reading.
 export default function HomeLanding() {
   const t = useT();
   const { userData } = useAuth();
   const ws = userData?.workspace?.id ?? "";
-  const navigate = useNavigate();
   useTopBarCrumbs([{ label: t("shell.homePage.title") }]);
   const q = encodeURIComponent(ws);
 
-  const reading = useQuery({ queryKey: ["reading", ws], enabled: !!ws,
-    queryFn: () => get<{ reading_off?: boolean; runners: { mine: boolean; online: boolean }[] }>(`/api/reading?workspaceId=${q}`) });
-
-  const mineOnline = (reading.data?.runners ?? []).some((r) => r.mine && r.online);
-  const readingState = reading.data?.reading_off ? t("shell.homePage.readingOff") : mineOnline ? t("shell.homePage.readingOn") : t("shell.homePage.readingNone");
-  const openBtn = (to: string) => (
-    <button type="button" onClick={() => navigate(to)}
-      className="inline-flex h-7 flex-shrink-0 items-center gap-1 rounded-md border border-border bg-card px-2.5 text-[12px] font-medium text-ink-2 transition-colors duration-fast hover:bg-hover hover:text-foreground">
-      {t("shell.homePage.open")}<ChevronRight className="h-3.5 w-3.5" />
-    </button>
-  );
+  const status = useQuery({ queryKey: ["home-status", ws], enabled: !!ws, refetchInterval: 30_000,
+    queryFn: () => get<{ agent: { connected: boolean; client: string | null }; audit: { done: boolean | null } }>(`/api/connect/home-status?workspace_id=${q}`) });
+  const agent = status.data?.agent;
+  const connectHint = agent?.connected
+    ? (agent.client ? t("shell.homePage.connectedWith", { client: agent.client }) : t("shell.homePage.connected"))
+    : t("shell.homePage.connectHint");
 
   return (
     <div className="flex min-h-full w-full justify-center px-4 pb-16 pt-[8vh] sm:px-8">
@@ -61,19 +55,12 @@ export default function HomeLanding() {
             <p className="mt-0.5 text-[12.5px] text-muted-foreground">{t("shell.homePage.setupHint")}</p>
           </div>
           <ol className="px-5 py-2">
-            <Step n={1} icon={<Plug />} title={t("shell.homePage.connect")} hint={t("shell.homePage.connectHint")} action={<ConnectAgent />} />
-            <Step n={2} icon={<ClipboardCheck />} title={t("shell.homePage.audit")} hint={t("shell.homePage.auditHint")}>
+            <Step n={1} icon={<Plug />} title={t("shell.homePage.connect")} hint={connectHint} done={!!agent?.connected} action={<ConnectAgent quiet={!!agent?.connected} />} />
+            <Step n={2} icon={<ClipboardCheck />} title={t("shell.homePage.audit")} hint={t("shell.homePage.auditHint")} done={status.data?.audit.done === true}>
               <PromptLine text={t("shell.homePage.auditPrompt")} />
             </Step>
             <Step n={3} icon={<MessageSquare />} title={t("shell.homePage.work")} hint={t("shell.homePage.workHint")} last />
           </ol>
-          <div className="flex items-center gap-3 border-t border-hairline px-5 py-3">
-            <span className={mineOnline && !reading.data?.reading_off ? "text-positive" : "text-muted-foreground"}><Bot className="h-[14px] w-[14px]" /></span>
-            <span className="min-w-0 flex-1 text-[12.5px] text-muted-foreground">
-              <span className="font-medium text-foreground">{t("shell.homePage.reading")}</span> · {readingState}
-            </span>
-            {openBtn("/settings?section=inference")}
-          </div>
         </div>
       </section>
     </div>
@@ -172,12 +159,15 @@ function PromptLine({ text }: { text: string }) {
   );
 }
 
-function ConnectAgent() {
+/** Connect, in the accent until an agent is connected; then a plain button, to add another. */
+function ConnectAgent({ quiet = false }: { quiet?: boolean }) {
   const t = useT();
   const [open, setOpen] = useState(false);
   return (
     <>
-      <button type="button" onClick={() => setOpen(true)} className="h-7 flex-shrink-0 rounded-md bg-brand px-2.5 text-[12px] font-medium text-brand-foreground transition-opacity duration-fast hover:opacity-90">{t("shell.homePage.connectButton")}</button>
+      <button type="button" onClick={() => setOpen(true)} className={quiet
+        ? "h-7 flex-shrink-0 rounded-md border border-border bg-card px-2.5 text-[12px] font-medium text-ink-2 transition-colors duration-fast hover:bg-hover hover:text-foreground"
+        : "h-7 flex-shrink-0 rounded-md bg-brand px-2.5 text-[12px] font-medium text-brand-foreground transition-opacity duration-fast hover:opacity-90"}>{t("shell.homePage.connectButton")}</button>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="max-w-[560px] overflow-hidden p-0">
           <DialogTitle className="sr-only">{t("shell.homePage.connect")}</DialogTitle>
