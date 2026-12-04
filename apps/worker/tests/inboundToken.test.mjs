@@ -16,11 +16,11 @@ const req = (token) => ({ query: token === undefined ? {} : { token } });
 beforeEach(() => { delete process.env.INBOUND_TOKEN_GRACE; });
 
 test('a token is bound to its provider and workspace', () => {
-  const t = inboundToken('instantly', WS);
-  assert.equal(inboundTokenValid('instantly', WS, t), true);
-  assert.equal(inboundTokenValid('heyreach', WS, t), false);
-  assert.equal(inboundTokenValid('instantly', OTHER, t), false);
-  assert.equal(inboundTokenValid('instantly', WS, [t]), false);
+  const t = inboundToken('fathom', WS);
+  assert.equal(inboundTokenValid('fathom', WS, t), true);
+  assert.equal(inboundTokenValid('granola', WS, t), false);
+  assert.equal(inboundTokenValid('fathom', OTHER, t), false);
+  assert.equal(inboundTokenValid('fathom', WS, [t]), false);
 });
 
 test('a provider off the grace list needs its token', () => {
@@ -30,16 +30,16 @@ test('a provider off the grace list needs its token', () => {
 });
 
 test('the grace list lets a tokenless delivery through, for that provider only', () => {
-  process.env.INBOUND_TOKEN_GRACE = 'instantly, fireflies';
-  assert.equal(inboundAllowed(req(), 'instantly', WS), true);
+  process.env.INBOUND_TOKEN_GRACE = 'fathom, fireflies';
+  assert.equal(inboundAllowed(req(), 'fathom', WS), true);
   assert.equal(inboundAllowed(req(), 'fireflies', WS), true);
   assert.equal(inboundAllowed(req(), 'rb2b', WS), false);
-  assert.equal(inboundTrusted(req(), 'instantly', WS), false);
+  assert.equal(inboundTrusted(req(), 'fathom', WS), false);
 });
 
 test('a wrong token is refused even on the grace list: no old sender sends one', () => {
-  process.env.INBOUND_TOKEN_GRACE = 'instantly';
-  assert.equal(inboundAllowed(req('forged'), 'instantly', WS), false);
+  process.env.INBOUND_TOKEN_GRACE = 'fathom';
+  assert.equal(inboundAllowed(req('forged'), 'fathom', WS), false);
 });
 
 test('a refused delivery leaves a trace', () => {

@@ -75,13 +75,11 @@ import { attentionV2Router } from './routes/v2/attention.mjs';
 import { metricsV2Router } from './routes/v2/metrics.mjs';
 import { inboxV2Router } from './routes/v2/inbox.mjs';
 import { gtmBrainV2Router } from './routes/v2/gtmBrain.mjs';
-import { campaignPerformanceV2Router } from './routes/v2/campaignPerformance.mjs';
 import { pipelineIntelligenceV2Router } from './routes/v2/pipelineIntelligence.mjs';
 import { dealsV2Router } from './routes/v2/deals.mjs';
 import { pipelinesV2Router } from './routes/v2/pipelines.mjs';
 import { auditV2Router } from './routes/v2/audit.mjs';
 import { verifyV2Router } from './routes/v2/verify.mjs';
-import { dedupV2Router } from './routes/v2/dedup.mjs';
 import { workspaceFactsV2Router } from './routes/v2/workspaceFacts.mjs';
 import { workspaceStatusV2Router } from './routes/v2/workspaceStatus.mjs';
 import { foundationsV2Router } from './routes/v2/foundations.mjs';
@@ -94,8 +92,6 @@ import { companyDocumentsV2Router } from './routes/v2/companyDocuments.mjs';
 import { deskV2Router, assignmentsV2Router, changesV2Router } from './routes/v2/desk.mjs';
 import { signalsV2Router } from './routes/v2/signals.mjs';
 import { peopleV2Router } from './routes/v2/people.mjs';
-import { leadsV2Router } from './routes/v2/leads.mjs';
-import { leadListsV2Router } from './routes/v2/leadLists.mjs';
 import { actionItemsV2Router } from './routes/v2/actionItems.mjs';
 import { rulesV2Router } from './routes/v2/rules.mjs';
 import { unresolvedV2Router } from './routes/v2/unresolved.mjs';
@@ -431,9 +427,8 @@ app.use('/v2/intelligence',    verifyApiKey,     logV2Op, intelligenceV2Router);
 // Reporting reads — reachable by API key (agents/MCP, unchanged) AND by a browser
 // session (the in-app reporting surfaces). verifyAuthEither routes key-shaped auth
 // through verifyApiKey and everything else through verifySupabaseAuth — the same
-// dual-client pattern /v2/dedup already uses. Browser calls log as source='api'
+// dual-client pattern /v2/rules uses. Browser calls log as source='api'
 // (no X-Root-Client header), so Adoption's usage numbers are untouched.
-app.use('/v2/campaigns',       verifyAuthEither, logV2Op, campaignPerformanceV2Router);
 app.use('/v2/pipeline',        verifyAuthEither, logV2Op, pipelineIntelligenceV2Router);
 // Deal outlook — health + how likely each deal is to close, and why. Same auth as /v2/pipeline:
 // it backs the agent's `deals` tool (key) and can back an in-app surface (session).
@@ -443,7 +438,6 @@ app.use('/v2/sql',             verifyAuthEither, logV2Op, sqlV2Router());
 app.use('/v2/pipelines',       verifyApiKey,     logV2Op, pipelinesV2Router);
 app.use('/v2/audit',           verifyApiKey,     logV2Op, auditV2Router);
 app.use('/v2/verify',          verifyApiKey,     logV2Op, verifyV2Router);
-app.use('/v2/dedup',           verifyAuthEither, logV2Op, dedupV2Router);
 app.use('/v2/workspace/facts', verifyApiKey,     logV2Op, workspaceFactsV2Router);
 // Mounted AFTER /v2/workspace/facts so the more specific facts route wins; this
 // handles /v2/workspace/status (GET) and /v2/workspace/onboarding (POST).
@@ -463,7 +457,6 @@ app.use('/v2/rules',           verifyAuthEither, logV2Op, rulesV2Router);
 // workspace dropping it would lose the label permanently while the action stayed real.
 // Same reasoning as inbound ingest — captured signal is never lost to billing state.
 app.use('/v2/decisions',       verifyAuthEither, logV2Op, decisionsV2Router);
-app.use('/v2/lead-lists',      verifyApiKey,     leadListsV2Router);
 app.use('/v2/notes',           verifyApiKey,     logV2Op, notesV2Router);
 app.use('/v2/documents',       verifyAuthEither, logV2Op, documentsV2Router);
 // Conversation cards and one source's words, behind the Permissions settings (GET-1271).
@@ -479,7 +472,6 @@ app.use('/v2/assignments',     verifyAuthEither, logV2Op, assignmentsV2Router);
 app.use('/v2/changes',         verifyAuthEither, logV2Op, changesV2Router);
 app.use('/v2/signals',         verifyApiKey,     logV2Op, signalsV2Router);
 app.use('/v2/people',          verifyApiKey,     logV2Op, peopleV2Router);
-app.use('/v2/leads',           verifyApiKey,     logV2Op, requireFeature('leadLists'), leadsV2Router);
 app.use('/v2/action-items',    verifyApiKey,     logV2Op, actionItemsV2Router);
 app.use('/v2/unresolved',      verifyApiKey,     logV2Op, unresolvedV2Router);
 app.use('/v2/crm-agent',       verifyApiKey,     logV2Op, crmAgentV2Router);

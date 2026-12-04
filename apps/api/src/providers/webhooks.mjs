@@ -166,187 +166,6 @@ async function unsubscribeCalCom(pat, creds) {
   }
 }
 
-// ── HeyReach ────────────────────────────────────────────────────────────────
-//
-// HeyReach has no "all events" webhook — one subscription per event type, so we create
-// eight and keep every id. If any single create fails we roll back the ones already
-// made, because a half-subscribed account delivers a confusing subset of the timeline
-// and looks like a bug in us rather than a failed setup.
-//
-// No signing secret in their API, so the URL carries the inbound token (GET-1088).
-const HEYREACH_EVENTS = [
-  { type: 'CONNECTION_REQUEST_SENT', name: 'Root · CR Sent' },
-  { type: 'MESSAGE_SENT',            name: 'Root · Msg Sent' },
-  { type: 'INMAIL_SENT',             name: 'Root · InMail Sent' },
-  { type: 'FOLLOW_SENT',             name: 'Root · Follow' },
-  { type: 'LIKED_POST',              name: 'Root · Liked Post' },
-  { type: 'VIEWED_PROFILE',          name: 'Root · Viewed Profile' },
-  { type: 'CAMPAIGN_COMPLETED',      name: 'Root · Campaign Done' },
-  { type: 'LEAD_TAG_UPDATED',        name: 'Root · Tag Updated' },
-];
-
-async function subscribeHeyReach(apiKey, workspaceId) {
-  const url = inboundUrl('heyreach', workspaceId);
-  const created = [];
-  for (const { type, name } of HEYREACH_EVENTS) {
-    try {
-      const res = await fetch('https://api.heyreach.io/api/public/webhooks/CreateWebhook', {
-        method: 'POST',
-        headers: { 'X-API-KEY': apiKey, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          webhookName: name,
-          webhookUrl:  url,
-          eventType:   type,
-          campaignIds: [],   // required by HeyReach; [] means "every campaign"
-        }),
-      });
-      if (!res.ok) {
-        const detail = await res.text().catch(() => '');
-        for (const id of created) await deleteHeyReachWebhook(apiKey, id);
-        return { error: `heyreach_subscribe_failed_${res.status}`, detail, eventType: type };
-      }
-      const body = await res.json().catch(() => ({}));
-      const id = body?.id ?? body?.webhookId ?? body?.data?.id;
-      if (id != null) created.push(String(id));
-    } catch (err) {
-      for (const id of created) await deleteHeyReachWebhook(apiKey, id);
-      return { error: 'heyreach_subscribe_exception', message: err.message, eventType: type };
-    }
-  }
-  // An array, not a JSON string — encrypted_credentials is JSONB and `plain` values are
-  // stored as-is, so the disconnect path can Array.isArray() this back out.
-  return { plain: { webhook_ids: created } };
-}
-
-async function deleteHeyReachWebhook(apiKey, webhookId) {
-  if (!webhookId) return;
-  try {
-    await fetch(`https://api.heyreach.io/api/public/webhooks/DeleteWebhook?webhookId=${encodeURIComponent(webhookId)}`, {
-      method: 'DELETE',
-      headers: { 'X-API-KEY': apiKey },
-    });
-  } catch (err) {
-    console.warn('[WEBHOOK/heyreach] unsubscribe:', err.message);
-  }
-}
-
-async function unsubscribeHeyReach(apiKey, creds) {
-  if (!apiKey) return;
-  const ids = creds?.webhook_ids;
-  for (const id of Array.isArray(ids) ? ids : []) await deleteHeyReachWebhook(apiKey, id);
-}
-
-// ── Lemlist ─────────────────────────────────────────────────────────────────
-//
-// POST /api/hooks takes an optional `type`. Omit it and Lemlist sends every event on
-// the one webhook, so unlike HeyReach a single subscription covers the account.
-// Lemlist echoes our secret back in body.secret on each delivery; the worker checks it.
-function lemlistAuth(apiKey) {
-  return `Basic ${Buffer.from(`:${apiKey}`).toString('base64')}`;
-}
-
-async function subscribeLemlist(apiKey, workspaceId) {
-  const secret = crypto.randomBytes(32).toString('hex');
-  try {
-    const res = await fetch('https://api.lemlist.com/api/hooks', {
-      method: 'POST',
-      headers: { Authorization: lemlistAuth(apiKey), 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        targetUrl: inboundUrl('lemlist', workspaceId),
-        secret,
-        // `type` omitted on purpose — that is what makes this one hook catch everything.
-      }),
-    });
-    if (!res.ok) {
-      const detail = await res.text().catch(() => '');
-      return { error: `lemlist_subscribe_failed_${res.status}`, detail };
-    }
-    const body = await res.json().catch(() => ({}));
-    const id = body?._id ?? body?.id ?? null;
-    if (!id) return { error: 'lemlist_webhook_id_missing', detail: body };
-    return {
-      plain:  { webhook_id: String(id) },
-      secret: { webhook_secret: secret },
-    };
-  } catch (err) {
-    return { error: 'lemlist_subscribe_exception', message: err.message };
-  }
-}
-
-async function unsubscribeLemlist(apiKey, creds) {
-  const id = creds?.webhook_id;
-  if (!apiKey || !id) return;
-  try {
-    await fetch(`https://api.lemlist.com/api/hooks/${encodeURIComponent(id)}`, {
-      method: 'DELETE',
-      headers: { Authorization: lemlistAuth(apiKey) },
-    });
-  } catch (err) {
-    console.warn('[WEBHOOK/lemlist] unsubscribe:', err.message);
-  }
-}
-
-// ── Instantly ───────────────────────────────────────────────────────────────
-//
-// Instantly's v2 API creates webhooks with nothing but the user's key, so the manual
-// paste we were asking for was never necessary. This is the one people set up most, and
-// it was the most annoying.
-//
-// `event_type` is a scalar, not an array — one webhook per event, or 'all_events' for
-// the lot. We take the lot: every one of those events is a fact the graph wants, and one
-// subscription is one thing to clean up.
-//
-// `campaign: null` means account-level, which is what we want. The alternative binds the
-// webhook to one campaign and silently misses every campaign made afterwards.
-//
-// The key must carry a webhooks scope. A narrow key connects fine and then 403s here,
-// which we surface as a note rather than swallow — see webhookNote in the catalogue.
-//
-// Auth: Instantly can't sign, so the URL carries the inbound token (GET-1088).
-async function subscribeInstantly(apiKey, workspaceId) {
-  try {
-    const res = await fetch('https://api.instantly.ai/api/v2/webhooks', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        name:            'Root',
-        target_hook_url: inboundUrl('instantly', workspaceId),
-        event_type:      'all_events',
-        campaign:        null,
-      }),
-    });
-    if (!res.ok) {
-      const detail = await res.text().catch(() => '');
-      return {
-        error:  `instantly_subscribe_failed_${res.status}`,
-        detail,
-        note: res.status === 403
-          ? 'Connected, but your Instantly key is not allowed to create webhooks. Recreate it with webhook access and reconnect, or replies will not flow in.'
-          : null,
-      };
-    }
-    const body = await res.json().catch(() => ({}));
-    const id = body?.id ?? null;
-    if (!id) return { error: 'instantly_webhook_id_missing', detail: body };
-    return { plain: { webhook_id: String(id) } };
-  } catch (err) {
-    return { error: 'instantly_subscribe_exception', message: err.message };
-  }
-}
-
-async function unsubscribeInstantly(apiKey, creds) {
-  const id = creds?.webhook_id;
-  if (!apiKey || !id) return;
-  try {
-    await fetch(`https://api.instantly.ai/api/v2/webhooks/${encodeURIComponent(id)}`, {
-      method:  'DELETE',
-      headers: { Authorization: `Bearer ${apiKey}` },
-    });
-  } catch (err) {
-    console.warn('[WEBHOOK/instantly] unsubscribe:', err.message);
-  }
-}
-
 // ── Fathom ──────────────────────────────────────────────────────────────────
 //
 // No auto-subscribe. Fathom's webhook-create API (POST /external/v1/webhooks) did not
@@ -636,12 +455,12 @@ async function unsubscribePostHog(apiKey, creds) {
  * The registry. A provider here is `webhook: 'auto'` in the catalogue; the two must
  * agree, and assertCatalogueIsSane() fails the boot if they don't.
  *
- * Deliberately NOT here, though their APIs would allow it: pipedrive, attio and apify.
+ * Deliberately NOT here, though their APIs would allow it: pipedrive and attio.
  * The worker serves no /inbound route for any of them, so registering would point a
  * live webhook at a 404 and call it success. Add the handler first, then the entry.
  *
- * Cannot be here, because the provider offers no working way: fireflies, hubspot and
- * millionverifier have no webhook-creation API at all, and fathom's create API did not
+ * Cannot be here, because the provider offers no working way: fireflies and hubspot
+ * have no webhook-creation API at all, and fathom's create API did not
  * reliably register a destination (see the Fathom note above). Those are webhook:
  * 'manual' in the catalogue, and the connect form shows the URL to paste and a link to
  * the page to paste it on. That is the ceiling, not an oversight.
@@ -649,9 +468,6 @@ async function unsubscribePostHog(apiKey, creds) {
 export const WEBHOOK_HANDLERS = {
   calendly:  { subscribe: subscribeCalendly,  unsubscribe: unsubscribeCalendly  },
   cal_com:   { subscribe: subscribeCalCom,    unsubscribe: unsubscribeCalCom    },
-  heyreach:  { subscribe: subscribeHeyReach,  unsubscribe: unsubscribeHeyReach  },
-  lemlist:   { subscribe: subscribeLemlist,   unsubscribe: unsubscribeLemlist   },
-  instantly: { subscribe: subscribeInstantly, unsubscribe: unsubscribeInstantly },
   granola:   { subscribe: subscribeGranola,   unsubscribe: unsubscribeGranola   },
   fellow:    { subscribe: subscribeFellow,    unsubscribe: unsubscribeFellow    },
   posthog:   { subscribe: subscribePostHog,   unsubscribe: unsubscribePostHog   },

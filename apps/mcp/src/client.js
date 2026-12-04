@@ -144,11 +144,10 @@ async function request(method, path, { body, query } = {}) {
     // non-alarming message so the agent stops reaching for it and explains why.
     if (res.status === 403 && err.error === "cloud_only_feature") {
       const feat = err.feature === "crmSync" ? "CRM sync"
-        : err.feature === "leadLists" ? "lead lists"
         : err.feature || "this";
       throw new Error(
         `This is a Root Cloud feature (${feat}) and isn't available on a self-hosted ` +
-        `workspace. CRM sync and lead lists are the cloud-only team layer — everything ` +
+        `workspace. CRM sync is the cloud-only team layer — everything ` +
         `else (context, accounts, ICP scoring, notes, integrations) works on self-host. ` +
         `Don't retry; tell the user this needs Root Cloud.`
       );

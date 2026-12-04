@@ -19,23 +19,6 @@ export const REPLY_SIGNALS = [
 
 export type ReplySignal = (typeof REPLY_SIGNALS)[number];
 
-// Signals that carry learning value (a real human disposition). neutral /
-// auto_reply / bounce are noise and must never pollute the evidence set.
-export const LEARNABLE_REPLY_SIGNALS: readonly ReplySignal[] = [
-  'positive',
-  'negative',
-  'objection',
-  'unsubscribe',
-  'do_not_contact',
-];
-
-// Signals that should suppress the address from future contact.
-export const SUPPRESSING_REPLY_SIGNALS: readonly ReplySignal[] = [
-  'unsubscribe',
-  'do_not_contact',
-  'bounce',
-];
-
 // Replies the CRM create-gate may promote — preserves today's behaviour
 // ("only genuine hand-raisers reach the CRM"): positive intent, plus neutral
 // (auto-reply/ambiguous) which is left to downstream judgement, never the

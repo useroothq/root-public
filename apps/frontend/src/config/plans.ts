@@ -33,12 +33,10 @@ export interface PlanFeatures {
   contextualization: boolean;
   icpScoring: boolean;
   forecasting: boolean;
-  linkedinEngagement: boolean;
   publicSignalExtraction: boolean;
   foundations: boolean;
   adoption: boolean;
   insights: boolean;
-  leadLists: boolean;
   crmSync: boolean;
   tasks: boolean;
   automations: boolean;
@@ -71,8 +69,8 @@ export interface Plan {
 const EVERYTHING: PlanFeatures = {
   activities: true, accounts: true, dashboards: true, icp: true, graph: true, integrations: true,
   install: true, webhooks: true, contextualization: true, icpScoring: true, forecasting: true,
-  linkedinEngagement: true, publicSignalExtraction: true, foundations: true, adoption: true,
-  insights: true, leadLists: true, crmSync: true, tasks: true, automations: true, knowledge: true,
+  publicSignalExtraction: true, foundations: true, adoption: true,
+  insights: true, crmSync: true, tasks: true, automations: true, knowledge: true,
   revboxes: true, inAppAgent: true, skills: true, workflows: true, ownPostgres: true, slack: true,
   slackReading: true, supportTier: "priority",
 };

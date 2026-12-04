@@ -32,7 +32,6 @@ const PATH_LABELS = {
   'POST /v2/query':           'v2.query',
   'GET /v2/attention':        'v2.attention',
   'POST /v2/verify':          'v2.verify',
-  'POST /v2/dedup':           'v2.dedup',
   'GET /v2/workspace/facts':  'v2.workspace.facts',
   'GET /v2/workspace/status': 'v2.workspace.status',
   'POST /v2/workspace/onboarding': 'v2.workspace.onboarding',
@@ -168,14 +167,6 @@ function describeCall(req) {
     }
     case 'POST /v2/verify': {
       return `verify · ${trunc(body.focus)}.${body.property || '?'}`;
-    }
-    case 'POST /v2/dedup': {
-      const e  = Array.isArray(body.emails)        ? body.emails.length        : 0;
-      const li = Array.isArray(body.linkedin_urls) ? body.linkedin_urls.length : 0;
-      const parts = [];
-      if (e)  parts.push(`${e} emails`);
-      if (li) parts.push(`${li} linkedin`);
-      return `dedup · ${parts.join(' + ') || '0 identifiers'}`;
     }
     case 'GET /v2/workspace/facts': {
       return `workspace_facts${q.categories ? ` · ${q.categories}` : ''}`;

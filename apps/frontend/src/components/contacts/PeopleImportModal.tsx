@@ -77,7 +77,7 @@ export function detectImportMappings(headers: string[]): Record<string, string> 
 
 export const SOURCE_LABELS: Record<string, string> = {
   gmail: "Gmail", google_calendar: "Google Calendar", smtp: "Email (SMTP)", linkedin: "LinkedIn",
-  instantly: "Instantly", slack: "Slack",
+  slack: "Slack",
   fireflies: "Fireflies", fathom: "Fathom", calendly: "Calendly", cal_com: "Cal.com",
 };
 
@@ -87,7 +87,6 @@ export const SOURCE_LOGOS: Record<string, string> = {
   google_calendar: "/provider-logos/google-calendar.svg",
   smtp: "/provider-logos/smtp.svg",
   linkedin: "/provider-logos/linkedin.png",
-  instantly: "/provider-logos/instantly.svg",
   slack: "/provider-logos/slack.svg",
   fireflies: "/provider-logos/fireflies.svg",
   fathom: "/provider-logos/fathom.svg",

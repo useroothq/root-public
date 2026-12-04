@@ -137,8 +137,7 @@ workspaceStatusV2Router.get('/status', async (req, res) => {
     // ── Plan + feature availability (so the agent doesn't push paid features) ──
     const plan = await safe(async () => (await resolveTeamAndPlan(req)).plan, null);
     const crmSyncAvailable  = isSelfHosted() || (!!plan && hasFeature(plan.id, 'crmSync'));
-    const leadListsAvailable = isSelfHosted() || (!!plan && hasFeature(plan.id, 'leadLists'));
-    // CRM sync and lead lists are open on self-host (GET-576); on cloud they are plan-gated.
+    // CRM sync is open on self-host (GET-576); on cloud it is plan-gated.
     // ICP scoring is too, where the build has the learned scorer: it is Root Cloud's model
     // (GET-754 slice 8), so an open-source build reports it unavailable and scores accounts
     // with the workspace's own model (POST /v2/scores). Mirrors requireFeature('icpScoring').
@@ -487,7 +486,6 @@ workspaceStatusV2Router.get('/status', async (req, res) => {
         id: plan?.id || 'api',
         name: plan?.name || plan?.id || 'api',
         crm_sync: crmSyncAvailable,
-        lead_lists: leadListsAvailable,
         icp_scoring: icpScoringAvailable,
       },
       self_hosted: selfHosted,

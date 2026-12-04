@@ -2,10 +2,9 @@
 // All worker webhook handlers import logActivity from here, not from @useroothq/core directly.
 
 import { activityText } from '../signals/extractionText.mjs';
-import { logActivity as _logActivity, isSyncOnly, addSuppression, recordVerificationObservation, replySignalToSentiment, closeActionItemsForActivity, isSharedToolActivity, shareFromSharedTool, attributeRelationship } from '@useroothq/core';
+import { logActivity as _logActivity, isSyncOnly, recordVerificationObservation, replySignalToSentiment, closeActionItemsForActivity, isSharedToolActivity, shareFromSharedTool, attributeRelationship } from '@useroothq/core';
 import { extractAfterActivity, meetingAlreadyRead } from '../signals/index.mjs';
 import { classifyReplySignal } from '../signals/replySentiment.mjs';
-import { resolveReplyAttribution } from './replyAttribution.mjs';
 
 // Activities that can DISCHARGE an open commitment the moment they land: a meeting
 // closes "schedule a chat", an outbound send closes "I'll follow up / send X". We
@@ -30,52 +29,26 @@ const REPLY_TYPES = new Set([
   'linkedin_message', 'linkedin_replied', 'linkedin_reply',
 ]);
 
-// A hard bounce or a provider unsubscribe both arrive as 'email_bounced' (see
-// each webhook handler's EVENT_TYPE_MAP). Two things must happen, neither of
-// which did before: (1) a real bounce must mark the address undeliverable so the
-// lead list's STATUS + EMAIL STATUS reflect it; (2) the address must be
-// suppressed so it can't be re-imported or re-contacted (until now only an
-// LLM-classified unsubscribe REPLY suppressed).
-//
-// Caveat: providers that fire email_bounced on SOFT bounces would over-suppress;
-// the reason string records the original event_type for auditability.
+// A hard bounce or a provider unsubscribe both arrive as 'email_bounced'. A real
+// bounce marks the address undeliverable; an unsubscribe leaves it deliverable.
 async function handleBounceOrUnsub(supabase, params) {
   if (!params.contactId) return;
   const evt = String(params.rawData?.event_type || 'bounce');
   const isUnsub = /unsub/i.test(evt);
 
   // Real bounce → mark undeliverable. A newer verification observation wins in
-  // the claim engine, so this upgrades the email_status shown on the lead. An
-  // unsubscribe leaves the address deliverable — don't mark it bounced.
+  // the claim engine. An unsubscribe leaves the address deliverable.
   if (!isUnsub) {
     await recordVerificationObservation(
       supabase, params.workspaceId, params.contactId, params.source || 'webhook', 'bounced',
     ).catch(() => {});
   }
-
-  // Suppress either way: a bounce is dead, an unsubscribe opted out.
-  const { data } = await supabase
-    .from('contacts')
-    .select('email')
-    .eq('id', params.contactId)
-    .maybeSingle();
-  const email = data?.email;
-  if (email) {
-    await addSuppression(supabase, params.workspaceId, email, `${evt} via ${params.source || 'webhook'}`);
-  }
 }
-
-// Opt-out reply signals suppress the address — an unsubscribe or a do-not-contact
-// that arrives as a REPLY body (not a provider unsubscribe event). Until now only
-// an email_bounced event suppressed, so an opt-out typed into a reply stayed
-// contactable AND (via the null-signal path) climbed the pipeline.
-const SUPPRESSING_REPLY_SIGNAL = new Set(['unsubscribe', 'do_not_contact', 'bounce']);
 
 // Stake the latest inbound reply disposition as a `reply_signal` claim (one per
 // entity, newest wins) so the record can render a "Reply" chip next to Intent —
 // positive / objection / neutral / negative / unsubscribe / out-of-office. Same
-// direct-write shape as the intent_band claim the intent worker stakes. Also acts
-// on opt-outs: suppresses the address so it can't be re-contacted or re-imported.
+// direct-write shape as the intent_band claim the intent worker stakes.
 async function recordReplySignal(supabase, params, signal, observationId = null) {
   const entityId = params.entityId ?? params.contactId;
   const atIso = params.occurredAt || new Date().toISOString();
@@ -86,14 +59,6 @@ async function recordReplySignal(supabase, params, signal, observationId = null)
     valid_from: atIso, invalid_at: null, supporting_observation_ids: observationId ? [observationId] : [], observation_count: 0,
     last_observed_at: atIso, computed_at: new Date().toISOString(),
   }], { onConflict: 'workspace_id,entity_id,property' }).then(() => {}, () => {});
-
-  if (SUPPRESSING_REPLY_SIGNAL.has(signal) && params.contactId) {
-    const { data } = await supabase.from('contacts').select('email').eq('id', params.contactId).maybeSingle();
-    if (data?.email) {
-      await addSuppression(supabase, params.workspaceId, data.email, `${signal} reply via ${params.source || 'webhook'}`)
-        .catch(() => {});
-    }
-  }
 }
 
 /**
@@ -142,38 +107,6 @@ export async function logActivity(supabase, params) {
         ...(params.rawData || {}),
         reply_signal: signal,
         sentiment: replySignalToSentiment(signal),
-      };
-    }
-  }
-
-  // Attribute the reply to the exact sequence step/variant it answers. Cold-email
-  // providers only stamp step/variant on SENT events, so a reply arrives with them
-  // null — recover them from this contact's last send in the same campaign. This is
-  // what lets feedback loops say "variant B earned the positive reply", not just
-  // "someone in campaign X replied". Provider-generic; runs for every reply that
-  // carries a campaign_id but is missing its path. Best-effort.
-  if (
-    REPLY_TYPES.has(params.type) &&
-    params.contactId &&
-    params.rawData?.campaign_id &&
-    (params.rawData?.step == null || params.rawData?.variant == null)
-  ) {
-    const attr = await resolveReplyAttribution(supabase, {
-      workspaceId: params.workspaceId,
-      entityId:    params.entityId ?? params.contactId,
-      source:      params.source,
-      campaignId:  params.rawData.campaign_id,
-      before:      params.occurredAt,
-    });
-    if (attr && (attr.step != null || attr.variant != null)) {
-      params.rawData = {
-        ...(params.rawData || {}),
-        step:    params.rawData.step    ?? attr.step,
-        variant: params.rawData.variant ?? attr.variant,
-        subject: params.rawData.subject ?? attr.subject,
-        // Marks step/variant as joined from the sent email rather than present on
-        // the reply payload — lets us audit attribution quality later.
-        attribution_source: 'sent_join',
       };
     }
   }

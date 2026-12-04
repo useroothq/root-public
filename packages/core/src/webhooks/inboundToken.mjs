@@ -7,8 +7,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 
 /** The providers whose URL carries a token. The rest prove themselves with their own signature. */
 export const TOKENED_PROVIDERS = new Set([
-  'aiark', 'emailbison', 'fathom', 'fireflies', 'granola', 'heyreach', 'instantly', 'lemlist',
-  'linkedin', 'rb2b', 'smartlead', 'stripe', 'whatsapp',
+  'fathom', 'fireflies', 'granola', 'linkedin', 'rb2b', 'stripe', 'whatsapp',
 ]);
 
 export function inboundToken(provider, workspaceId) {

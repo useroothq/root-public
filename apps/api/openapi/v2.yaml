@@ -955,7 +955,6 @@ components:
             id: { type: string }
             name: { type: string }
             crm_sync: { type: boolean }
-            lead_lists: { type: boolean }
             icp_scoring: { type: boolean }
         self_hosted: { type: boolean }
         env_integrations:

@@ -13,19 +13,18 @@
 import { processClaimJobs } from './workers/claimEngine.mjs';
 import { processEmbeddings } from './workers/embeddings.mjs';
 import { resolveOutcomes } from './workers/mindOutcomes.mjs';
-import { processLeadReplies } from './workers/leadReplies.mjs';
 import { runCrmAutoSync } from './workers/crmSync.mjs';
 import { getSupabaseClient, logWorkerRun } from '@useroothq/core';
 import { loadCloud } from './lib/cloud.mjs';
 
-// Cloud's jobs, when this build has the Workspace layer (GET-754): linkedin_engagement, and the
+// Cloud's jobs, when this build has the Workspace layer (GET-754): the
 // learned ICP scorer's score_entities and scorecard_loop (slice 8), kept in their old places.
 const cloudJobs = (await loadCloud())?.jobs ?? {};
 const cloudJob = (name) => (cloudJobs[name] ? { [name]: cloudJobs[name] } : {});
 
 // Ordered the same way the cron would in a single nightly cycle:
 //   crm_sync → pipeline_decay → mind_outcomes → scorecard_loop, plus the
-//   continuous workers (claim_engine, score_entities, embeddings, lead_replies)
+//   continuous workers (claim_engine, score_entities, embeddings)
 //   for completeness.
 const WORKERS = {
   crm_sync:        runCrmAutoSync,
@@ -57,7 +56,6 @@ const WORKERS = {
   ...cloudJob('score_entities'),
   mind_outcomes:   resolveOutcomes,
   ...cloudJob('scorecard_loop'),
-  lead_replies:    processLeadReplies,
   ...cloudJobs,
 };
 

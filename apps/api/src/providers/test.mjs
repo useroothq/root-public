@@ -21,7 +21,7 @@ import { assertPublicUrl } from '../lib/ssrf.mjs';
 const CAL_COM_API_VERSION = '2026-05-01';
 
 // A key-based provider we can verify with a live call.
-export const TESTABLE_PROVIDERS = ['anthropic', 'openai', 'apollo', 'instantly', 'lemlist', 'emailbison', 'heyreach', 'smartlead', 'prospeo', 'findymail', 'millionverifier', 'neverbounce', 'hubspot', 'pipedrive', 'attio', 'calendly', 'fireflies', 'fathom', 'cal_com', 'apify', 'granola'];
+export const TESTABLE_PROVIDERS = ['anthropic', 'openai', 'apollo', 'prospeo', 'findymail', 'hubspot', 'pipedrive', 'attio', 'calendly', 'fireflies', 'fathom', 'cal_com', 'granola'];
 
 export async function testProviderCredentials(provider, rawCredentials) {
   // A pasted key often carries a trailing newline or a zero-width character. Strip it before
@@ -92,38 +92,6 @@ export async function testProviderCredentials(provider, rawCredentials) {
       if (r.ok) return { verified: true, message: 'Connected to Attio' };
       const e = await r.json().catch(() => ({}));
       return { verified: false, message: e.message || `Attio returned ${r.status}` };
-    }
-    if (p === 'instantly') {
-      if (!token) return { verified: false, message: 'No credentials provided' };
-      const r = await fetch('https://api.instantly.ai/api/v2/campaigns?limit=1', { headers: { Authorization: `Bearer ${token}` } });
-      if (r.ok) return { verified: true, message: 'Connected to Instantly' };
-      return { verified: false, message: `Instantly returned ${r.status} — check your API key` };
-    }
-    if (p === 'emailbison') {
-      if (!token) return { verified: false, message: 'No credentials provided' };
-      // /api/users is what the EmailBison docs call out as the sample connectivity test
-      const r = await fetch('https://dedi.emailbison.com/api/users', {
-        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      });
-      if (r.ok) return { verified: true, message: 'Connected to EmailBison' };
-      if (r.status === 401) return { verified: false, message: 'Invalid EmailBison API key' };
-      return { verified: false, message: `EmailBison returned ${r.status} — check your API key` };
-    }
-    if (p === 'heyreach') {
-      if (!token) return { verified: false, message: 'No credentials provided' };
-      const r = await fetch('https://api.heyreach.io/api/public/auth/CheckApiKey', {
-        headers: { 'X-API-KEY': token, Accept: 'text/plain' },
-      });
-      if (r.ok) return { verified: true, message: 'Connected to HeyReach' };
-      if (r.status === 401) return { verified: false, message: 'Invalid HeyReach API key' };
-      return { verified: false, message: `HeyReach returned ${r.status} — check your API key` };
-    }
-    if (p === 'smartlead') {
-      if (!token) return { verified: false, message: 'No credentials provided' };
-      const r = await fetch(`https://server.smartlead.ai/api/v1/campaigns/?api_key=${encodeURIComponent(token)}&limit=1`);
-      if (r.ok) return { verified: true, message: 'Connected to Smartlead' };
-      if (r.status === 401 || r.status === 403) return { verified: false, message: 'Invalid Smartlead API key' };
-      return { verified: false, message: `Smartlead returned ${r.status} — check your API key` };
     }
     if (p === 'fireflies') {
       if (!token) return { verified: false, message: 'No credentials provided' };
@@ -219,19 +187,12 @@ export async function testProviderCredentials(provider, rawCredentials) {
       if (r.status === 401 || r.status === 403) return { verified: false, message: 'Invalid Prospeo API key' };
       return { verified: false, message: `Prospeo returned ${r.status} — check your API key` };
     }
-    if (p === 'apify') {
-      if (!token) return { verified: false, message: 'No credentials provided' };
-      const r = await fetch(`https://api.apify.com/v2/users/me?token=${encodeURIComponent(token)}`);
-      if (r.ok) return { verified: true, message: 'Connected to Apify' };
-      if (r.status === 401 || r.status === 403) return { verified: false, message: 'Invalid Apify token' };
-      return { verified: false, message: `Apify returned ${r.status} — check your token` };
-    }
     if (!token) return { verified: false, message: 'No credentials provided' };
 
     // Anything key-based that didn't match above already has a live test in
     // testNamedProvider — that's the one the Integrations page calls. Delegate
     // rather than maintain a second, thinner copy of the same checks: this is
-    // how lemlist, findymail, millionverifier, neverbounce and cal_com went
+    // how findymail and cal_com went
     // untested on THIS path while being tested on the other one.
     if (TESTABLE_PROVIDERS.includes(p)) return await testNamedProvider(p, token);
 
@@ -265,48 +226,6 @@ export async function testNamedProvider(name, apiKey) {
     return { verified: true, message: 'Apollo API key verified' };
   }
 
-  if (name === 'instantly') {
-    const r = await fetch('https://api.instantly.ai/api/v2/campaigns?limit=1', {
-      headers: { Authorization: `Bearer ${apiKey}` },
-    });
-    if (r.ok) return { verified: true, message: 'Connected to Instantly' };
-    return { verified: false, message: `Instantly returned ${r.status} — check your API key` };
-  }
-
-  if (name === 'emailbison') {
-    // /api/users is what the EmailBison docs call out as the sample connectivity test
-    const r = await fetch('https://dedi.emailbison.com/api/users', {
-      headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-    });
-    if (r.ok) return { verified: true, message: 'Connected to EmailBison' };
-    if (r.status === 401) return { verified: false, message: 'Invalid EmailBison API key' };
-    return { verified: false, message: `EmailBison returned ${r.status} — check your API key` };
-  }
-
-  if (name === 'heyreach') {
-    const r = await fetch('https://api.heyreach.io/api/public/auth/CheckApiKey', {
-      headers: { 'X-API-KEY': apiKey, Accept: 'text/plain' },
-    });
-    if (r.ok) return { verified: true, message: 'Connected to HeyReach' };
-    if (r.status === 401) return { verified: false, message: 'Invalid HeyReach API key' };
-    return { verified: false, message: `HeyReach returned ${r.status} — check your API key` };
-  }
-
-  if (name === 'smartlead') {
-    const r = await fetch(`https://server.smartlead.ai/api/v1/campaigns/?api_key=${encodeURIComponent(apiKey)}&limit=1`);
-    if (r.ok) return { verified: true, message: 'Connected to Smartlead' };
-    if (r.status === 401 || r.status === 403) return { verified: false, message: 'Invalid Smartlead API key' };
-    return { verified: false, message: `Smartlead returned ${r.status} — check your API key` };
-  }
-
-  if (name === 'lemlist') {
-    const r = await fetch('https://api.lemlist.com/api/team', {
-      headers: { Authorization: `Basic ${Buffer.from(`:${apiKey}`).toString('base64')}` },
-    });
-    if (r.ok) return { verified: true, message: 'Connected to Lemlist' };
-    return { verified: false, message: `Lemlist returned ${r.status} — check your API key` };
-  }
-
   if (name === 'prospeo') {
     const r = await fetch('https://api.prospeo.io/domain-search', {
       method: 'POST',
@@ -326,23 +245,6 @@ export async function testNamedProvider(name, apiKey) {
     if (r.status === 401 || r.status === 403) return { verified: false, message: 'Invalid Findymail API key' };
     if (!r.ok) return { verified: false, message: `Findymail returned ${r.status} — check your API key` };
     return { verified: true, message: 'Findymail API key verified' };
-  }
-
-  if (name === 'millionverifier') {
-    // The credits endpoint is the lightest connectivity check (no email spent).
-    const r = await fetch(`https://api.millionverifier.com/api/v3/credits?api=${encodeURIComponent(apiKey)}`);
-    const d = await r.json().catch(() => ({}));
-    if (!r.ok || d.error) return { verified: false, message: d.error || 'Invalid MillionVerifier API key' };
-    const credits = d.credits?.total ?? d.credits ?? null;
-    return { verified: true, message: credits != null ? `Connected to MillionVerifier (${credits} credits)` : 'Connected to MillionVerifier' };
-  }
-
-  if (name === 'neverbounce') {
-    const r = await fetch(`https://api.neverbounce.com/v4/account/info?key=${encodeURIComponent(apiKey)}`);
-    const d = await r.json().catch(() => ({}));
-    if (d.status && d.status !== 'success') return { verified: false, message: d.message || 'Invalid NeverBounce API key' };
-    if (!r.ok) return { verified: false, message: `NeverBounce returned ${r.status} — check your API key` };
-    return { verified: true, message: 'Connected to NeverBounce' };
   }
 
   if (name === 'hubspot') {
@@ -419,18 +321,6 @@ export async function testNamedProvider(name, apiKey) {
       return { verified: true, message: `Connected as ${who}` };
     }
     return { verified: false, message: `Cal.com returned ${r.status} — check your API key` };
-  }
-
-  if (name === 'apify') {
-    // /v2/users/me is the lightest connectivity check (no actor run, no credits).
-    const r = await fetch(`https://api.apify.com/v2/users/me?token=${encodeURIComponent(apiKey)}`);
-    if (r.ok) {
-      const d = await r.json().catch(() => ({}));
-      const who = d.data?.username || d.data?.email || 'Apify account';
-      return { verified: true, message: `Connected to Apify (${who})` };
-    }
-    if (r.status === 401 || r.status === 403) return { verified: false, message: 'Invalid Apify token' };
-    return { verified: false, message: `Apify returned ${r.status} — check your token` };
   }
 
   if (name === 'granola') {

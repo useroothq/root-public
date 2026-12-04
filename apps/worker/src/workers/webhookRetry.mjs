@@ -17,11 +17,6 @@ import { reprocessFathom }    from '../webhooks/handlers/fathom.mjs';
 import { reprocessGranola }   from '../webhooks/handlers/granola.mjs';
 import { reprocessWispr }     from '../webhooks/handlers/wispr.mjs';
 import { reprocessFellow }    from '../webhooks/handlers/fellow.mjs';
-import { reprocessInstantly } from '../webhooks/handlers/instantly.mjs';
-import { reprocessEmailBison } from '../webhooks/handlers/emailbison.mjs';
-import { reprocessHeyReach } from '../webhooks/handlers/heyreach.mjs';
-import { reprocessSmartlead } from '../webhooks/handlers/smartlead.mjs';
-import { reprocessLemlist }   from '../webhooks/handlers/lemlist.mjs';
 import { reprocessRB2B }      from '../webhooks/handlers/rb2b.mjs';
 import { reprocessStripe }    from '../webhooks/handlers/stripe.mjs';
 import { reprocessPostHog }   from '../webhooks/handlers/posthog.mjs';
@@ -34,11 +29,6 @@ const HANDLERS = {
   granola:   reprocessGranola,
   wispr:     reprocessWispr,
   fellow:    reprocessFellow,
-  instantly: reprocessInstantly,
-  emailbison: reprocessEmailBison,
-  heyreach: reprocessHeyReach,
-  smartlead: reprocessSmartlead,
-  lemlist:   reprocessLemlist,
   rb2b:      reprocessRB2B,
   stripe:    reprocessStripe,
   posthog:   reprocessPostHog,

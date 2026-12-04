@@ -28,8 +28,7 @@ async function extractMeetingFacts(title, participants) {
   return `Meeting: ${title || 'Untitled'}${names ? ` — participants: ${names}` : ''}`;
 }
 
-// Pull the workspace's Fireflies API key (BYOK), mirroring getProviderApiKey in
-// utils/verifyLead.mjs. Returns null when Fireflies isn't connected here.
+// Pull the workspace's Fireflies API key (BYOK). Returns null when Fireflies isn't connected here.
 export async function getFirefliesApiKey(supabase, workspaceId) {
   const { data: provider } = await supabase
     .from('workflow_providers').select('id').eq('name', 'fireflies').maybeSingle();

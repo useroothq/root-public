@@ -581,38 +581,6 @@ export const GRAPH = {
   },
 };
 
-// ── Campaigns (/v2/campaigns/performance) ────────────────────────────────────
-export const CAMPAIGNS = {
-  campaigns: [
-    {
-      campaign_id: "camp1", provider: "instantly", campaign_name: "Q3 RevOps outbound",
-      provider_totals: { leads: 480, sent: 1240, contacted: 452, replies: 61, opportunities: 14, bounced: 18, unsubscribed: 6, status: "active", fetched_at: iso(0) },
-      provider_rates: { reply_rate: 0.135, opportunity_rate: 0.031 },
-      captured: { replies: 48, positive: 19, neutral: 21, negative: 8, positive_rate: 0.4 },
-      avg_icp_of_positive: 78, tier_of_positive: { tier_1: 9, tier_2: 7, tier_3: 3, not_icp: 0 },
-      conversions: 2, in_progress: 4, median_days_to_client: 34,
-      top_objections: ["Security review required before pilot", "Pricing above current budget cycle", "Already running Gong"],
-      steps: [
-        { step: 1, replies: 26, positive: 12, neutral: 10, negative: 4, positive_rate: 0.46, subject: "Your reps' Friday afternoons", body_preview: "Most RevOps teams we talk to lose a full day a week to CRM updates. We pull every call, email and thread into one account record automatically — so the pipeline review starts with facts, not archaeology…" },
-        { step: 2, replies: 14, positive: 5, neutral: 7, negative: 2, positive_rate: 0.36, subject: "Re: Your reps' Friday afternoons", body_preview: "Quick nudge — the teams that moved fastest started with one workflow: the pre-call brief. Two minutes before every call, everything the account ever said…" },
-        { step: 3, replies: 8, positive: 2, neutral: 4, negative: 2, positive_rate: 0.25, subject: "Closing the loop", body_preview: "Last note from me. If CRM hygiene isn't a problem worth solving this quarter, no hard feelings — but if the forecast call still runs on anecdotes…" },
-      ],
-    },
-    {
-      campaign_id: "camp2", provider: "heyreach", campaign_name: "LinkedIn — founder-led",
-      provider_totals: null, provider_rates: null,
-      captured: { replies: 22, positive: 11, neutral: 8, negative: 3, positive_rate: 0.5 },
-      avg_icp_of_positive: 82, tier_of_positive: { tier_1: 7, tier_2: 3, tier_3: 1, not_icp: 0 },
-      conversions: 1, in_progress: 3, median_days_to_client: 41,
-      top_objections: ["No internal AI policy yet", "Timing — revisit next quarter"],
-      steps: [
-        { step: 1, replies: 22, positive: 11, neutral: 8, negative: 3, positive_rate: 0.5, subject: null, body_preview: "Saw your post on forecast accuracy — we built the context layer that keeps the number honest. Worth a look at how Atlas Health runs it?" },
-      ],
-    },
-  ],
-  totals: { replies: 70, positive: 30, neutral: 29, negative: 11, conversions: 3, in_progress: 7, sent: 1240, provider_replies: 61, opportunities: 14, positive_rate: 0.43 },
-};
-
 // ── Per-company detail + per-person record builders ──────────────────────────
 const NOTE = (id, category, content, daysAgo, meta = {}) => ({
   id, source: "signal_extraction", category, label: null, content,

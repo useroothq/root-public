@@ -11,8 +11,8 @@
  * Six sources, no owner. They drifted, and every integration bug we have chased was that
  * drift: Salesforce shipped a working PKCE flow the catalogue filtered out; Gmail rendered
  * a paste-a-key form because one list said "gmail" while the provider is named
- * "gmail_oauth"; Slack's Connect button called a path its router never answered; aiark,
- * blitz and leadmagic 404'd on connect because they were missing from NAMED_PROVIDERS.
+ * "gmail_oauth"; Slack's Connect button called a path its router never answered; three
+ * enrichment providers 404'd on connect because they were missing from NAMED_PROVIDERS.
  *
  * So: this file is the truth, it is seeded into workflow_providers on every boot, and
  * every surface reads the database. No surface may branch on a provider's NAME again. If
@@ -21,7 +21,7 @@
  *
  * THE GOAL IT SERVES
  *
- * Connecting Instantly should be: click Connect, click "Get your API key" and land on the
+ * Connecting Granola should be: click Connect, click "Get your API key" and land on the
  * exact page where the key is, paste it, done — and the webhook registers itself off that
  * same key. Nobody should ever copy a URL out of our UI into someone else's settings page
  * unless that provider gives us no other choice.
@@ -55,7 +55,7 @@
  *
  *   scope     WHOSE tool this is, and therefore who connects it and what it produces.
  *
- *             'workspace'  One connection covers the company. A CRM, an outbound sequencer,
+ *             'workspace'  One connection covers the company. A CRM, a phone system,
  *                          Stripe: the founder or RevOps connects it once and every seat
  *                          reads the same pipeline. Backfilling one of these reconstructs
  *                          the whole book — which is what the revenue report and the
@@ -102,51 +102,6 @@ const POSTHOG_FIELDS = [
 ];
 
 export const CATALOGUE = {
-  // ── Outbound ──────────────────────────────────────────────────────────────
-  instantly: {
-    display: 'Instantly', category: 'outbound', auth: 'api_key',
-    keyUrl:  'https://app.instantly.ai/app/settings/integrations',
-    keyHint: 'Settings → Integrations → API Keys → Create API Key. Make a V2 key; V1 keys do not work.',
-    webhook: 'auto',
-    // The key needs a webhooks scope (webhooks:create / webhooks:all / all:*). A narrow
-    // key connects fine and then 403s on the webhook, which we report rather than hide.
-    webhookNote: 'If your API key was created with limited scopes, Instantly will refuse the webhook. Recreate the key with webhook access and reconnect.',
-  },
-  lemlist: {
-    display: 'lemlist', category: 'outbound', auth: 'api_key',
-    keyUrl:  null,   // Documented as a click-path only; no URL we can confirm.
-    keyHint: 'Profile picture (bottom left) → Settings → Integrations → Generate a new API key. It is shown once.',
-    webhook: 'auto',
-  },
-  heyreach: {
-    display: 'HeyReach', category: 'outbound', auth: 'api_key',
-    keyUrl:  null,
-    keyHint: 'Integrations (left sidebar) → Make → Connect Now → New API Key.',
-    webhook: 'auto',
-  },
-  smartlead: {
-    display: 'Smartlead', category: 'outbound', auth: 'api_key',
-    keyUrl:  null,
-    keyHint: 'Settings → Activate API → Generate API Key. If you do not see "Activate API", your plan does not include it.',
-    // Smartlead documents TWO different webhook endpoints with two different event
-    // vocabularies that contradict each other, and the account-level one is only in a
-    // guide, not the reference. Registering against the wrong one fails silently, which
-    // is the exact failure mode we are trying to end. Manual until a live key settles it.
-    webhook: 'manual',
-    webhookUrl: null,
-    webhookNote: 'Smartlead binds webhooks to a campaign, so add this URL to each campaign you want flowing into Root.',
-  },
-  emailbison: {
-    display: 'EmailBison', category: 'outbound', auth: 'api_key',
-    // EmailBison is white-labelled and self-hostable, so every customer is on their own
-    // host. There is no single URL that could be right for everyone.
-    keyUrl:  null,
-    keyHint: 'On your EmailBison instance: Settings → Developer API → New API Token. Choose an api-user token, not super-admin.',
-    webhook: 'manual',
-    webhookUrl: null,
-    webhookNote: 'On your instance: Settings → Webhooks → New Webhook URL.',
-  },
-
   // ── Meetings ──────────────────────────────────────────────────────────────
   calendly: {
     display: 'Calendly', category: 'meetings', auth: 'api_key',
@@ -294,52 +249,6 @@ export const CATALOGUE = {
     webhook: 'none',
     hidden: true, hiddenWhy: 'Not used — removed from the catalogue on request (2026-09-02). We do not run enrichment providers.',
   },
-  aiark: {
-    display: 'AI-Ark', category: 'enrichment', auth: 'api_key',
-    keyUrl:  null,
-    keyHint: 'AI-Ark dashboard → API.',
-    webhook: 'none',   // aiark posts back per-job; the worker's /inbound/aiark takes that.
-    hidden: true, hiddenWhy: 'Not used — removed from the catalogue on request (2026-09-02). We do not run enrichment providers.',
-  },
-  leadmagic: {
-    display: 'LeadMagic', category: 'enrichment', auth: 'api_key',
-    keyUrl:  null,
-    keyHint: 'LeadMagic dashboard → API key.',
-    webhook: 'none',
-    hidden: true, hiddenWhy: 'Not used — removed from the catalogue on request (2026-09-02). We do not run enrichment providers.',
-  },
-  blitz: {
-    display: 'Blitz', category: 'enrichment', auth: 'api_key',
-    keyUrl:  null,
-    keyHint: 'Blitz dashboard → API key.',
-    webhook: 'none',
-    hidden: true, hiddenWhy: 'Stub — no real integration wired (no API base URL, no key URL) and the brand is ambiguous. Removed from the catalogue until it is actually built.',
-  },
-
-  // ── Verification ──────────────────────────────────────────────────────────
-  millionverifier: {
-    display: 'MillionVerifier', category: 'verification', auth: 'api_key',
-    keyUrl:  'https://app.millionverifier.com/api',
-    keyHint: 'API → copy your API key.',
-    webhook: 'none',   // Their webhook is an account-level UI setting; we poll instead.
-    hidden: true, hiddenWhy: 'Not used — removed from the catalogue on request (2026-09-02).',
-  },
-  neverbounce: {
-    display: 'NeverBounce', category: 'verification', auth: 'api_key',
-    keyUrl:  'https://app.neverbounce.com/apps/custom-integration/new',
-    keyHint: 'Apps → Custom Integration → create, then copy the secret key.',
-    webhook: 'none',   // Per-job callback_url; nothing to register up front.
-    hidden: true, hiddenWhy: 'Not used — removed from the catalogue on request (2026-09-02).',
-  },
-
-  // ── Scraping ──────────────────────────────────────────────────────────────
-  apify: {
-    display: 'Apify', category: 'scraping', auth: 'api_key',
-    keyUrl:  'https://console.apify.com/settings/integrations',
-    keyHint: 'Settings → Integrations → copy your Personal API token.',
-    webhook: 'none',   // Apify can register webhooks, but no /inbound/apify route exists.
-    hidden: true, hiddenWhy: 'Not used — removed from the catalogue on request (2026-09-02).',
-  },
 
   // ── Communication ─────────────────────────────────────────────────────────
   gmail_oauth: {
@@ -443,10 +352,19 @@ export const CATALOGUE = {
   google:           { display: 'Gemini',            category: 'ai',            auth: 'api_key', webhook: 'none',
                       keyUrl: 'https://aistudio.google.com/apikey', keyHint: 'AI Studio → Get API key.',
                       hidden: true, hiddenWhy: 'ChatGPT and Claude first; Gemini later.' },
-  assetly:          { display: 'Assetly',           category: 'productivity',  auth: 'none',    webhook: 'none', hidden: true, hiddenWhy: 'Legacy, nothing to connect.' },
   rb2b:             { display: 'RB2B',              category: 'enrichment',    auth: 'none',    webhook: 'manual', webhookUrl: null, hidden: true, hiddenWhy: 'Webhook-only source, no key to connect. Its inbound URL is on the Webhooks page.' },
   signalbase:       { display: 'Signalbase',        category: 'enrichment',    auth: 'api_key', webhook: 'none', hidden: true, hiddenWhy: 'Internal.' },
 };
+
+/**
+ * Providers that used to be in this file and are gone (GET-1764: outbound sequencers, lead
+ * verification and scraping, the old lead-list sources). Their workflow_providers rows stay, with
+ * any old connection, so the sync switches them off rather than leaving them as they were.
+ */
+export const RETIRED_PROVIDERS = [
+  'instantly', 'lemlist', 'heyreach', 'smartlead', 'emailbison',
+  'aiark', 'leadmagic', 'blitz', 'millionverifier', 'neverbounce', 'apify', 'assetly',
+];
 
 /** Providers offered in the catalogue UI. */
 export function visibleProviders() {
@@ -502,11 +420,10 @@ export function assertCatalogueIsSane() {
 // provider gets the right answer by default and a wrong one has to be written down.
 //
 // A category is workspace-shared when ONE connection covers the company: the pipeline, the
-// sequencer, the payments, the enrichment credits. It is personal when the connection is a
+// payments, the enrichment credits. It is personal when the connection is a
 // person's own account and only ever sees what that person saw.
 const WORKSPACE_CATEGORIES = new Set([
-  'crm', 'outbound', 'payment', 'marketing', 'analytics', 'database', 'enrichment',
-  'verification', 'scraping', 'ai',
+  'crm', 'payment', 'marketing', 'analytics', 'database', 'enrichment', 'ai',
 ]);
 
 // The exceptions, each with its reason. These are the ones a category alone gets wrong.
@@ -549,15 +466,8 @@ const LOGO_EXCEPTIONS = {
   slack_personal: 'slack.svg',
   google_calendar: 'google-calendar.svg',
   cal_com: 'cal_com.svg',
-  aiark: 'aiark.png',
-  emailbison: 'emailbison.png',
-  heyreach: 'heyreach.png',
   fellow: 'fellow.png',
   wispr: 'wispr.png',
-  smartlead: 'smartlead.png',
-  leadmagic: 'leadmagic.png',
-  millionverifier: 'millionverifier.png',
-  neverbounce: 'neverbounce.png',
   linkedin: 'linkedin.png',
 };
 
@@ -616,6 +526,12 @@ export async function syncCatalogueToDb(supabase) {
 
   if (error) console.error('[CATALOGUE] sync failed:', error.message);
   else console.log(`[CATALOGUE] ${rows.length} providers synced`);
+
+  const { error: retireErr } = await supabase
+    .from('workflow_providers')
+    .update({ is_active: false })
+    .in('name', RETIRED_PROVIDERS);
+  if (retireErr) console.error('[CATALOGUE] retiring old providers failed:', retireErr.message);
 
   // A card's description and logo, for the providers that set them here. One update each: a bulk
   // upsert with these columns would blank every other provider's.

@@ -122,53 +122,6 @@ export interface UpdateContactParams {
   notes?: string;
 }
 
-// ── Lead Lists (Adaptive Lead Scoring) ───────────────────────────────────────
-
-export type LeadStatus = 'pending' | 'sent' | 'replied' | 'bounced';
-export type ReplyOutcome = 'interested' | 'objection' | 'wrong_fit' | 'unsubscribe';
-
-export interface LeadColumn {
-  key: string;
-  label: string;
-}
-
-export interface LeadList {
-  id: string;
-  workspace_id: string;
-  name: string;
-  source: string;            // 'linkedin' | 'instantly' | 'csv' | 'apollo' | …
-  columns: LeadColumn[];     // user-defined columns beyond the fixed ones
-  created_at: string;
-  updated_at: string;
-  lead_count?: number;       // populated by listLeadLists()
-}
-
-export interface Lead {
-  id: string;
-  lead_list_id: string;
-  workspace_id: string;
-  email: string | null;
-  name: string | null;
-  company: string | null;
-  linkedin_url: string | null;
-  sent_at: string | null;
-  send_variant: string | null;
-  is_repeat_contact: boolean;
-  features: Record<string, unknown>;
-  fields: Record<string, unknown>;   // values for the list's user-defined columns
-  scorecard_score: number | null;
-  reply_outcome: ReplyOutcome | null;
-  replied_at: string | null;
-  status: LeadStatus;
-  contact_id: string | null;
-  created_at: string;
-  updated_at: string;
-  domain: string | null;
-  email_status: string | null;
-  last_channel: string | null;
-  source: string | null;   // lead source, per-list (where this lead came from)
-}
-
 // ── The Scorecard (Adaptive Lead Scoring) ────────────────────────────────────
 
 export interface ScorecardSignalRule {

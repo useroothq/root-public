@@ -474,8 +474,8 @@ export async function confirmByAction(supabase, workspaceId, input = {}) {
 //
 // Every rate ships with its own n. At this volume most of them will not mean anything yet,
 // and a number that cannot support a conclusion should say so rather than be quietly styled
-// as if it could. `MIN_N` mirrors the discipline already in campaignPerformance.mjs, scaled
-// to per-decision rather than per-campaign counts.
+// as if it could. `MIN_N` is the floor below which a rate says it is too early, counted
+// per decision.
 const MIN_N = 20;
 
 const rate = (num, den) => (den > 0 ? Number((num / den).toFixed(4)) : null);

@@ -11,15 +11,9 @@ export const webhooksRouter = Router();
 const WEBHOOK_PATHS = {
   linkedin:   (b, w) => `${b}/inbound/linkedin?workspace_id=${w}`,
   rb2b:       (b, w) => `${b}/inbound/rb2b/${w}`,
-  instantly:  (b, w) => `${b}/inbound/instantly/${w}`,
-  emailbison: (b, w) => `${b}/inbound/emailbison/${w}`,
-  heyreach:   (b, w) => `${b}/inbound/heyreach/${w}`,
-  smartlead:  (b, w) => `${b}/inbound/smartlead/${w}`,
-  lemlist:    (b, w) => `${b}/inbound/lemlist/${w}`,
   fireflies:  (b, w) => `${b}/inbound/fireflies/${w}`,
   fathom:     (b, w) => `${b}/inbound/fathom/${w}`,
   stripe:     (b, w) => `${b}/inbound/stripe/${w}`,
-  aiark:      (b, w) => `${b}/inbound/aiark/${w}`,
   calendly:   (b, w) => `${b}/inbound/calendly/${w}`,
   cal_com:    (b, w) => `${b}/inbound/cal_com/${w}`,
   granola:    (b, w) => `${b}/inbound/granola/${w}`,
@@ -171,10 +165,6 @@ webhooksRouter.get('/urls', async (req, res) => {
       if (name) connected.add(name);
       if (name === 'calendly' && creds.webhook_subscription_uri) proven.add('calendly');
       if (name === 'cal_com'  && creds.webhook_id)               proven.add('cal_com');
-      if (name === 'heyreach' && Array.isArray(creds.webhook_ids) && creds.webhook_ids.length) {
-        proven.add('heyreach');
-      }
-      if (name === 'lemlist'  && creds.webhook_id)                proven.add('lemlist');
       if (name === 'granola'  && creds.webhook_id)                proven.add('granola');
       if (name === 'posthog'  && creds.hog_function_id)           proven.add('posthog');
     }

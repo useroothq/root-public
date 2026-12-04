@@ -22,7 +22,7 @@ import { existsSync } from "node:fs";
 import { setShared, isShared, accountInCrm, seesRecord } from "./shareState.mjs";
 import { listRevPlayTemplates } from "../../../packages/core/dist/services/revPlayTemplates.mjs";
 import {
-  WS, USERS, COMPANIES, CONTACTS, FLAGS, TASKS, PORTFOLIO, GRAPH, CAMPAIGNS,
+  WS, USERS, COMPANIES, CONTACTS, FLAGS, TASKS, PORTFOLIO, GRAPH,
   companyDetail, personRecord, icpRecord,
   SKILLS, NOTIFICATIONS, ACTIVITY_STATS,
   SYSTEM_LOG, SYSTEM_LOG_STATS, ADOPTION, INSIGHT_THEMES, INSIGHT_BOARD, HOME,
@@ -670,7 +670,6 @@ const routes = [
   // The Reports page (routes/api/reportsOverview.mjs): `sections=` as the page asks, over the
   // session's live follow-up and task copies.
   ["GET", /^\/api\/reports\/overview$/, (_m, q) => reportsOverview(q.get("sections"), followUps, taskState)],
-  ["GET", /^\/v2\/campaigns\/performance$/, () => CAMPAIGNS],
 
   ["GET", /^\/api\/mind\/substrate$/, () => SUBSTRATE],
   ["GET", /^\/api\/mind\/scorecard$/, () => SCORECARD],

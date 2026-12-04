@@ -73,21 +73,9 @@ function WebhookManualPanel({ displayName, url, settingsUrl, intro }: { displayN
 // signups/sub events flow into your Root workspace. Pinned to the top.
 const HARDCODED_PROVIDERS: AvailableProvider[] = [
   { id:"root",       name:"root",       display_name:"Root",       logo_url:"/root-mark.svg",                  category:"self"         },
-  { id:"instantly",  name:"instantly",  display_name:"Instantly",  logo_url:"/provider-logos/instantly.svg",  category:"outbound"     },
-  { id:"lemlist",    name:"lemlist",    display_name:"Lemlist",    logo_url:"/provider-logos/lemlist.svg",    category:"outbound"     },
-  { id:"emailbison", name:"emailbison", display_name:"EmailBison", logo_url:"/provider-logos/emailbison.png", category:"outbound"     },
-  { id:"heyreach",   name:"heyreach",   display_name:"HeyReach",   logo_url:"/provider-logos/heyreach.png",   category:"outbound"     },
-  { id:"smartlead",  name:"smartlead",  display_name:"Smartlead",  logo_url:"/provider-logos/smartlead.png",  category:"outbound"     },
   { id:"apollo",     name:"apollo",     display_name:"Apollo",     logo_url:"/provider-logos/apollo.svg",     category:"enrichment"   },
   { id:"prospeo",    name:"prospeo",    display_name:"Prospeo",    logo_url:"/provider-logos/prospeo.svg",    category:"enrichment"   },
   { id:"findymail",  name:"findymail",  display_name:"Findymail",  logo_url:"/provider-logos/findymail.svg",  category:"enrichment"   },
-  { id:"aiark",      name:"aiark",      display_name:"AI-Ark",     logo_url:"/provider-logos/aiark.png",      category:"enrichment"   },
-  { id:"blitz",      name:"blitz",      display_name:"Blitz",      logo_url:"/provider-logos/blitz.svg",      category:"enrichment"   },
-  { id:"leadmagic",  name:"leadmagic",  display_name:"LeadMagic",  logo_url:"/provider-logos/leadmagic.png",  category:"enrichment"   },
-  { id:"millionverifier", name:"millionverifier", display_name:"MillionVerifier", logo_url:"/provider-logos/millionverifier.png", category:"verification" },
-  { id:"neverbounce",     name:"neverbounce",     display_name:"NeverBounce",     logo_url:"/provider-logos/neverbounce.png",     category:"verification" },
-  // BYOK key for the LinkedIn engager scrape (weekly + on-demand "scrape engagers").
-  { id:"apify",     name:"apify",     display_name:"Apify",     logo_url:"/provider-logos/apify.svg",     category:"scraping"     },
   { id:"fireflies", name:"fireflies", display_name:"Fireflies.ai", logo_url:"/provider-logos/fireflies.svg", category:"meetings"     },
   { id:"fathom",    name:"fathom",    display_name:"Fathom",       logo_url:"/provider-logos/fathom.svg",    category:"meetings"     },
   { id:"cal_com",   name:"cal_com",   display_name:"Cal.com",      logo_url:"/provider-logos/cal_com.svg",   category:"meetings"     },
@@ -1482,7 +1470,7 @@ export default function Integrations({ embedded = false, connectProvider, chrome
             onAdd={isManager ? () => openCatalog("company") : undefined}
             addLabel="Add"
             empty={companyConns.length === 0}
-            emptyText={isManager ? "Connect your CRM, outbound tools and Slack once for everyone." : "Nothing shared yet. An owner or admin connects these."}
+            emptyText={isManager ? "Connect your CRM and Slack once for everyone." : "Nothing shared yet. An owner or admin connects these."}
           >
             {companyConns.map(renderConn)}
           </SourceSection>

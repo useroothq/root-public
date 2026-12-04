@@ -16,9 +16,9 @@ test('requireFeature: self-host is the Self-serve plan; only the Workspace layer
       await mw({}, res, () => { nexted = true; });
       return { status, body, nexted };
     };
-    // Self-serve surfaces pass on self-host: CRM sync (HubSpot, Salesforce), lead lists,
+    // Self-serve surfaces pass on self-host: CRM sync (HubSpot, Salesforce),
     // webhooks, automations, the ICP model, the open primitive.
-    for (const f of ['crmSync', 'leadLists', 'triggers', 'automations', 'icpScoring', 'contextualization']) {
+    for (const f of ['crmSync', 'triggers', 'automations', 'icpScoring', 'contextualization']) {
       assert.equal((await run(requireFeature(f))).nexted, true, `${f} must pass on self-host`);
       assert.equal((await run(blockOnSelfHost(f))).nexted, true, `${f} must not be blocked on self-host`);
     }
@@ -56,7 +56,7 @@ test('the catalogue: five levels on sale, White Glove and Enterprise set up with
 test('every plan carries the whole product', async () => {
   const { PLANS } = await import('../src/lib/plans.mjs');
   for (const p of Object.values(PLANS)) {
-    for (const f of ['insights', 'automations', 'crmSync', 'leadLists', 'webhooks', 'slack', 'slackReading', 'inAppAgent', 'skills', 'revboxes']) {
+    for (const f of ['insights', 'automations', 'crmSync', 'webhooks', 'slack', 'slackReading', 'inAppAgent', 'skills', 'revboxes']) {
       assert.equal(p.features[f], true, `${p.id} should have ${f}`);
     }
   }

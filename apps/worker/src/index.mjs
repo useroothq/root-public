@@ -40,11 +40,9 @@ import { deliverGithubDispatches } from './workers/githubDispatch.mjs';
 import { resolveOutcomes } from './workers/mindOutcomes.mjs';
 import { runActionItemClosure } from './workers/actionItemClosure.mjs';
 import { runCloseRecords } from './workers/closeRecords.mjs';
-import { processLeadReplies } from './workers/leadReplies.mjs';
 import { processClaimJobs } from './workers/claimEngine.mjs';
 import { writeHeartbeat } from './workers/heartbeat.mjs';
 import { processInvariants } from './workers/invariants.mjs';
-import { processBulkLeadJobs } from './workers/bulkLeadJobs.mjs';
 import { processContactEnrichmentJobs, processSyncJobs } from './workers/contactEnrichmentJobs.mjs';
 import { startOwnBackfills } from './workers/ownBackfillJobs.mjs';
 import { scoreIntentCron } from './intentScore.mjs';
@@ -55,7 +53,6 @@ import { runRoutingRereads } from './workers/routingRereads.mjs';
 import { matchUnresolvedByName } from './workers/unmatchedByName.mjs';
 import { runReadLedger } from './workers/readLedger.mjs';
 import { computeClaimPatternsCron } from './computeClaimPatterns.mjs';
-import { campaignStatsRefreshCron } from './campaignStatsRefresh.mjs';
 import { processEmbeddings } from './workers/embeddings.mjs';
 import { runCrmAutoSync, runCrmDealSync } from './workers/crmSync.mjs';
 import { runCrmHygieneSweep } from './workers/crmHygiene.mjs';
@@ -82,7 +79,7 @@ import { apiInternalBase } from './lib/apiInternal.mjs';
 initSentry('worker'); // no-op unless SENTRY_DSN is set
 
 // Wire webhook-driven activity logging → CRM push at module load.
-// Worker is where most logActivity() calls originate (Instantly/Lemlist replies,
+// Worker is where most logActivity() calls originate (Gmail replies,
 // Fireflies/Fathom meetings, LinkedIn messages, Calendly bookings, etc.)
 // CRM push is OFF — Root is read-only. We pull the CRM into the substrate and
 // never write back. Unregistered handler = notifyCrmPush() is a no-op, so every
@@ -676,19 +673,6 @@ cron.schedule('30 2 * * *', () => runReconcileSweep().catch(err =>
   console.error('[RECONCILE] sweep failed', err.message)), { timezone: 'UTC' });
 console.log('[WORKER] Current-state reconcile — daily at 02:30 UTC');
 
-// ── Lead reply classification — every 15 minutes ─────────────────────────────
-// Classifies inbound replies and graduates matched leads into People.
-// Decoupled from webhook ingestion. See docs/adaptive-lead-scoring.md.
-async function runLeadReplies() {
-  try {
-    await processLeadReplies();
-  } catch (err) {
-    console.error('[WORKER] Lead replies error:', err.message);
-  }
-}
-
-cron.schedule('13,28,43,58 * * * *', runLeadReplies);
-
 // ── Routing re-reads — every 15 minutes (GET-1157) ───────────────────────────
 // Calls queued from the Logs drawer's Routing tab: a person's relationship was set, so what was
 // filed from their calls follows it, or a read that failed is retried. Bounded per run.
@@ -697,7 +681,6 @@ cron.schedule('8,23,38,53 * * * *', () => runRoutingRereads().catch(err =>
 // Unmatched calls whose name is now exactly one contact (GET-1166): linked through the re-ingest.
 cron.schedule('11,26,41,56 * * * *', () => matchUnresolvedByName().catch(err =>
   console.error('[UNMATCHED_BY_NAME] failed:', err?.message || err)));
-console.log('[WORKER] Lead reply classification — every 15 minutes, offset');
 
 // ── Deal-health refresh — daily at 03:40 UTC ─────────────────────────────────
 // Health is a function of TIME as much as of evidence: a reply from three days ago becomes a
@@ -785,21 +768,6 @@ console.log('[WORKER] Claim-pattern graph (free, embedding-based) — daily at 0
 // Objection tag. Behaviors, learning, recommendations and decision traces are no longer scheduled.
 console.log('[WORKER] Revenue Intelligence Engine — retired (GET-1302)');
 
-// ── Campaign analytics refresh — daily at 05:00 UTC ──────────────────────────
-// Pulls each workspace's real campaign funnel (sent/opened/replied/opportunities)
-// from Instantly so campaign_performance has true denominators. The endpoint also
-// refreshes on read (24h TTL); this is the backstop for campaigns nobody queried.
-async function runCampaignStatsRefresh() {
-  try {
-    await campaignStatsRefreshCron();
-  } catch (err) {
-    console.error('[WORKER] Campaign stats refresh error:', err.message);
-  }
-}
-
-cron.schedule('0 5 * * *', runCampaignStatsRefresh, { timezone: 'UTC' });
-console.log('[WORKER] Campaign analytics refresh — daily at 05:00 UTC');
-
 // ── Webhook retry queue — every minute ───────────────────────────────────────
 // Picks up rows from webhook_inbox whose handlers failed (DB hiccup, Haiku
 // timeout, etc.) and reprocesses them with exponential backoff.
@@ -869,12 +837,6 @@ console.log('[WORKER] Claim-derivation engine — every minute');
 cron.schedule('* * * * *', writeHeartbeat);
 console.log('[WORKER] Heartbeat — every minute');
 writeHeartbeat();   // and once at boot, so a restart is visible immediately
-
-// ── Bulk enrich / verify jobs — every 20 seconds ─────────────────────────────
-// Drains lead_bulk_jobs (enqueued by the API for large enrich/verify selections)
-// in resumable chunks, advancing `processed` so the UI shows live progress.
-cron.schedule('*/20 * * * * *', processBulkLeadJobs);
-console.log('[WORKER] Bulk enrich/verify jobs — every 20 seconds');
 
 // ── Contact history backfill jobs — every 20 seconds ─────────────────────────
 // Drains contact_enrichment_jobs (enqueued by the API on CSV import). Runs the

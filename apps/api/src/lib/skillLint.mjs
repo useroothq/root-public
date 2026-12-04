@@ -16,7 +16,7 @@ const SCRIPTS_RE = /\bscripts\/[A-Za-z0-9_.-]+\.(?:py|sh|js|mjs|ts)\b/;
 // A file read by path in the vault/repo tree (not a bundled reference).
 const PATH_RE = /\b(?:people|context|content|references|research|strategy|marketing|assets)\/[A-Za-z0-9_.@$(){}\/-]*\.(?:md|py|sh|json|js|ya?ml|csv)\b/g;
 // The tools the tool-runtime actually offers (for the empty-allowed_tools heuristic).
-const TOOL_HINT_RE = /\b(?:get_icp|get_foundation|read_skill_reference|read_vault_file|search_vault|get_context|context|activity|priorities|insights|search|get_account|query|attention|verify|record|save_note|calendar|pipeline|campaign_performance|propose_[a-z_]+|ask_user|load_skill|remember_account)\b/;
+const TOOL_HINT_RE = /\b(?:get_icp|get_foundation|read_skill_reference|read_vault_file|search_vault|get_context|context|activity|priorities|insights|search|get_account|query|attention|verify|record|save_note|calendar|pipeline|propose_[a-z_]+|ask_user|load_skill|remember_account)\b/;
 
 /**
  * Lint one skill against the runtime it declares.

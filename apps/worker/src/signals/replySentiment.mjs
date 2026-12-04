@@ -1,9 +1,8 @@
 // Canonical reply classifier — ONE Haiku pass that maps an inbound reply to the
 // canonical reply-signal taxonomy (@useroothq/core replySignals). This replaces the
-// old 3-way sentiment classifier here AND the separate outcome classifier that
-// lived in workers/leadReplies: ingest classifies once, and both the CRM
-// create-gate (via the derived sentiment) and the lead-graduation cron read the
-// single result. A provider's native disposition (rawData.sentiment already set
+// old 3-way sentiment classifier here AND a separate outcome classifier: ingest
+// classifies once, and the CRM create-gate reads the result (via the derived
+// sentiment). A provider's native disposition (rawData.sentiment already set
 // by a webhook handler) preempts this call entirely.
 //
 // Best-effort: returns null when the text is empty or every model fails.

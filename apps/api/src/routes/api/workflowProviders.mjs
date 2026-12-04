@@ -555,8 +555,8 @@ workflowProvidersRouter.get('/slack/channels', verifySupabaseAuth, async (req, r
 // POST /api/workflow-providers/:name/test
 //
 // Gated on the catalogue, not on a list of names kept in this file. That list is why
-// aiark, blitz and leadmagic — real providers, wired into the leads pipeline — 404'd
-// when anyone clicked Connect on them: nobody remembered to add them to it.
+// three real enrichment providers 404'd when anyone clicked Connect on them: nobody
+// remembered to add them to it.
 workflowProvidersRouter.post('/:name/test', verifySupabaseAuth, async (req, res) => {
   const { name } = req.params;
   if (!isKeyProvider(name)) return res.status(404).json({ error: 'not_found' });

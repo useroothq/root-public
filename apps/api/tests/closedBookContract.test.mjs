@@ -509,10 +509,10 @@ test('whole-workspace reads take an admin on a closed workspace', async () => {
 test('auth refuses a whole-workspace read for a member of a closed workspace, for a session and a key', async () => {
   const session = await sessionHeaders();
   assert.equal((await call('GET', `/api/insights/board?workspaceId=${WS}`, null, session)).status, 403);
-  assert.equal((await call('GET', '/v2/leads', null, await keyHeaders())).status, 403);
+  assert.equal((await call('GET', '/v2/audit', null, await keyHeaders())).status, 403);
   db.tables.workspaces[0].open_account_visibility = null;
   assert.equal((await call('GET', `/api/insights/board?workspaceId=${WS}`, null, session)).status, 404);
-  assert.equal((await call('GET', '/v2/leads', null, await keyHeaders())).status, 404);
+  assert.equal((await call('GET', '/v2/audit', null, await keyHeaders())).status, 404);
 });
 
 test('a bad workspace id and a first request get the answers they always did', async () => {

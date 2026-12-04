@@ -15,8 +15,8 @@
 // and both exclusions were inert — a cold-calling agency scored 95 and went into
 // outreach alongside the real ICP.
 //
-// The producers were fixed (leadLists.mjs now persists all four; the lead-builder,
-// company-people and sales-nav skills now send them). This backfills the companies that
+// The producers were fixed (the import paths persisted all four; the lead-builder,
+// company-people and sales-nav skills sent them). This backfills the companies that
 // were already in the graph before that.
 //
 // It also fixes the graph. Companies bridge to each other through SHARED CLAIMS, and

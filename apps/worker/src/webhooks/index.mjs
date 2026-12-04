@@ -10,18 +10,11 @@ import { handleFathom } from './handlers/fathom.mjs';
 import { handleGranola } from './handlers/granola.mjs';
 import { handleFellow } from './handlers/fellow.mjs';
 import { handleRB2B } from './handlers/rb2b.mjs';
-import { handleInstantly } from './handlers/instantly.mjs';
-import { handleEmailBison } from './handlers/emailbison.mjs';
-import { handleHeyReach } from './handlers/heyreach.mjs';
-import { handleSmartlead } from './handlers/smartlead.mjs';
-import { handleLemlist } from './handlers/lemlist.mjs';
 import { handleCalendly } from './handlers/calendly.mjs';
 import { handleCalCom } from './handlers/calcom.mjs';
 import { handleStripe } from './handlers/stripe.mjs';
-import { handleAiArk } from './handlers/aiark.mjs';
 import { handleComposio } from './handlers/composio.mjs';
 import { handlePostHog } from './handlers/posthog.mjs';
-import { enqueueForRetry } from '../utils/webhookInbox.mjs';
 import { inboundAllowed, inboundTrusted, untrustedFirefliesBody, dropForLapsedTrial } from './inboundGate.mjs';
 
 // Ops metering note: each webhook handler writes its own workspace_system_log
@@ -124,92 +117,6 @@ webhookRouter.post('/rb2b/:workspaceId', (req, res) => {
   });
 });
 
-webhookRouter.post(['/instantly/:workspaceId', '/instantly'], (req, res) => {
-  const workspaceId = req.params.workspaceId || req.query.workspace_id;
-  if (!workspaceId) return res.status(400).json({ error: 'workspace_id_required' });
-  const secret = process.env.INSTANTLY_WEBHOOK_SECRET;
-  if (secret ? !verifyHmac(req, secret) : !inboundAllowed(req, 'instantly', workspaceId)) {
-    return res.status(401).json({ error: 'invalid_signature' });
-  }
-  handleInstantly(req, res, workspaceId).catch(err => {
-    console.error('[WEBHOOK/instantly]', err);
-    res.status(500).json({ error: 'internal_error' });
-  });
-});
-
-// Shared-secret query-param check used by providers that don't sign payloads, or the URL's token
-// when no shared secret is set.
-function checkQuerySecret(req, envSecret, provider, workspaceId) {
-  if (!envSecret) return inboundAllowed(req, provider, workspaceId);
-  const querySecret = (req.query.secret || '').toString();
-  try {
-    return querySecret.length === envSecret.length &&
-      crypto.timingSafeEqual(Buffer.from(querySecret), Buffer.from(envSecret));
-  } catch { return false; }
-}
-
-// EmailBison — webhooks registered manually in Settings → Webhooks (no API for
-// registration as of 2026-05). Auth is shared-secret via optional query param,
-// since EmailBison doesn't sign payloads. If EMAILBISON_WEBHOOK_SECRET is set,
-// users paste `/inbound/emailbison/<workspaceId>?secret=...` into EmailBison.
-webhookRouter.post(['/emailbison/:workspaceId', '/emailbison'], (req, res) => {
-  const workspaceId = req.params.workspaceId || req.query.workspace_id;
-  if (!workspaceId) return res.status(400).json({ error: 'workspace_id_required' });
-  if (!checkQuerySecret(req, process.env.EMAILBISON_WEBHOOK_SECRET, 'emailbison', workspaceId)) {
-    return res.status(401).json({ error: 'invalid_secret' });
-  }
-  handleEmailBison(req, res, workspaceId).catch(async err => {
-    console.error('[WEBHOOK/emailbison] handler threw, queuing for retry:', err.message);
-    await enqueueForRetry(getSupabaseClient(), { workspaceId, source: 'emailbison', req, err });
-    if (!res.headersSent) res.status(200).json({ ok: true, queued: true });
-  });
-});
-
-// HeyReach — webhooks auto-registered on connect via their API. No signing,
-// so we rely on the workspace-scoped URL plus an optional shared secret.
-webhookRouter.post(['/heyreach/:workspaceId', '/heyreach'], (req, res) => {
-  const workspaceId = req.params.workspaceId || req.query.workspace_id;
-  if (!workspaceId) return res.status(400).json({ error: 'workspace_id_required' });
-  if (!checkQuerySecret(req, process.env.HEYREACH_WEBHOOK_SECRET, 'heyreach', workspaceId)) {
-    return res.status(401).json({ error: 'invalid_secret' });
-  }
-  handleHeyReach(req, res, workspaceId).catch(async err => {
-    console.error('[WEBHOOK/heyreach] handler threw, queuing for retry:', err.message);
-    await enqueueForRetry(getSupabaseClient(), { workspaceId, source: 'heyreach', req, err });
-    if (!res.headersSent) res.status(200).json({ ok: true, queued: true });
-  });
-});
-
-// Smartlead — webhooks registered manually per-campaign in Smartlead's UI.
-// Optional shared secret via SMARTLEAD_WEBHOOK_SECRET.
-webhookRouter.post(['/smartlead/:workspaceId', '/smartlead'], (req, res) => {
-  const workspaceId = req.params.workspaceId || req.query.workspace_id;
-  if (!workspaceId) return res.status(400).json({ error: 'workspace_id_required' });
-  if (!checkQuerySecret(req, process.env.SMARTLEAD_WEBHOOK_SECRET, 'smartlead', workspaceId)) {
-    return res.status(401).json({ error: 'invalid_secret' });
-  }
-  handleSmartlead(req, res, workspaceId).catch(async err => {
-    console.error('[WEBHOOK/smartlead] handler threw, queuing for retry:', err.message);
-    await enqueueForRetry(getSupabaseClient(), { workspaceId, source: 'smartlead', req, err });
-    if (!res.headersSent) res.status(200).json({ ok: true, queued: true });
-  });
-});
-
-// Lemlist — webhook auto-registered on connect with a per-workspace secret.
-// Secret verification lives inside the handler because it needs DB access to
-// look up the right stored secret for this workspace. The legacy
-// LEMLIST_WEBHOOK_SECRET env var is honoured as a fallback for self-hosters
-// who set up webhooks manually instead of via auto-register.
-webhookRouter.post(['/lemlist/:workspaceId', '/lemlist'], (req, res) => {
-  const workspaceId = req.params.workspaceId || req.query.workspace_id;
-  if (!workspaceId) return res.status(400).json({ error: 'workspace_id_required' });
-  handleLemlist(req, res, workspaceId).catch(async err => {
-    console.error('[WEBHOOK/lemlist] handler threw, queuing for retry:', err.message);
-    await enqueueForRetry(getSupabaseClient(), { workspaceId, source: 'lemlist', req, err });
-    if (!res.headersSent) res.status(200).json({ ok: true, queued: true });
-  });
-});
-
 // Calendly uses its own signing format (Calendly-Webhook-Signature: t=<ts>,v1=<hmac>)
 // with a per-workspace signing key stored on the connection. Verification lives
 // in the handler so it has DB access to look up the right key.
@@ -242,23 +149,6 @@ webhookRouter.post(['/stripe/:workspaceId', '/stripe'], (req, res) => {
   handleStripe(req, res, workspaceId).catch(err => {
     console.error('[WEBHOOK/stripe]', err);
     res.status(500).json({ error: 'internal_error' });
-  });
-});
-
-// AI-Ark — the lookalike-builder skill points the email-finder webhook here with
-// the target lead list in the path: /inbound/aiark/:workspaceId/:leadListId.
-// AI-Ark doesn't sign payloads, so auth is an optional shared secret query param.
-webhookRouter.post(['/aiark/:workspaceId/:leadListId', '/aiark/:workspaceId', '/aiark'], (req, res) => {
-  const workspaceId = req.params.workspaceId || req.query.workspace_id;
-  const leadListId = req.params.leadListId || req.query.lead_list_id || null;
-  if (!workspaceId) return res.status(400).json({ error: 'workspace_id_required' });
-  if (!checkQuerySecret(req, process.env.AIARK_WEBHOOK_SECRET, 'aiark', workspaceId)) {
-    return res.status(401).json({ error: 'invalid_secret' });
-  }
-  handleAiArk(req, res, workspaceId, leadListId).catch(async err => {
-    console.error('[WEBHOOK/aiark] handler threw, queuing for retry:', err.message);
-    await enqueueForRetry(getSupabaseClient(), { workspaceId, source: 'aiark', req, err });
-    if (!res.headersSent) res.status(200).json({ ok: true, queued: true });
   });
 });
 

@@ -98,7 +98,7 @@ export const enrichmentJobs = new Map();
 // When a source connects we pull an account's PAST activity, but only as far back as
 // the plan allows: Starter 30 days, Growth 6 months, Enterprise 12 months. KEEP IN SYNC
 // with BACKFILL_WINDOW_DAYS in apps/api/src/lib/plans.mjs (the worker can't import the
-// API package, same pattern as linkedinEngagement.mjs). null window = unlimited.
+// API package). null window = unlimited.
 // Three months on every plan (GET-514) — see BACKFILL_WINDOW_DAYS in apps/api/src/lib/plans.mjs.
 const BACKFILL_WINDOW_DAYS = {
   starter: 90, growth: 90, enterprise: 90,
@@ -257,7 +257,7 @@ function _beforeBackfillCutoff(occurredAt) {
 
 async function logActivity(supabase, params) {
   // Universal per-plan backstop: every provider that funnels through this wrapper (Gmail,
-  // Calendar, IMAP, LinkedIn, Slack, Calendly, Cal.com, Instantly thin rows) is gated here,
+  // Calendar, IMAP, LinkedIn, Slack, Calendly, Cal.com thin rows) is gated here,
   // regardless of whether its fetch honored a server-side date filter.
   if (_beforeBackfillCutoff(params?.occurredAt)) return false;
   const result = await coreLogActivity(supabase, { ...params, skipStageAdvance: true });
@@ -1089,156 +1089,6 @@ async function scanLinkedIn(supabase, workspaceId, contact, accountId, attendeeM
   }
 }
 
-// ── Instantly ─────────────────────────────────────────────────────────────────
-
-// Fetch the lead's most-recent inbound reply from Instantly's emails API so a
-// backfilled reply carries the same richness as a live webhook: subject, the
-// actual reply text, campaign_id, step, and the interest disposition. Only called
-// when /leads/list says a reply exists — the emails endpoint is rate-limited to
-// 20/min, and repliers are a minority. Returns the mapped reply, or null on any
-// failure (caller falls back to the thin row).
-async function fetchInstantlyReply(apiKey, email) {
-  const url = `https://api.instantly.ai/api/v2/emails?email_type=received&lead=${encodeURIComponent(email)}&limit=5`;
-  const res = await fetch(url, { headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' } });
-  if (!res.ok) return null;
-  const data = await res.json();
-  const items = data?.items || (Array.isArray(data) ? data : []);
-  if (!items.length) return null;
-  // The reply we want to show is the newest genuine inbound — prefer a real reply
-  // over an out-of-office auto-reply when both exist.
-  const nonAuto = items.filter(e => e.is_auto_reply !== 1);
-  const pool = nonAuto.length ? nonAuto : items;
-  const e = pool.reduce((a, b) =>
-    new Date(b.timestamp_email || 0) > new Date(a.timestamp_email || 0) ? b : a);
-  return {
-    subject:     e.subject || null,
-    text:        e.body?.text || e.content_preview || null,
-    campaignId:  e.campaign_id || null,
-    step:        e.step ?? null,
-    variant:     e.variant ?? e.v ?? null,
-    iStatus:     typeof e.i_status === 'number' ? e.i_status : null,
-    isAutoReply: e.is_auto_reply === 1,
-    occurredAt:  e.timestamp_email || null,
-  };
-}
-
-// Instantly's numeric interest status → our canonical reply signal. Positive
-// codes (interested / meeting booked / completed / won) → positive; negative
-// codes (not interested / wrong person / lost) → negative. 0/null is ambiguous,
-// so we defer to the body classifier. Auto-replies short-circuit.
-function instantlyReplySignal({ iStatus, isAutoReply }) {
-  if (isAutoReply) return 'auto_reply';
-  if (iStatus == null || iStatus === 0) return null;
-  return iStatus > 0 ? 'positive' : 'negative';
-}
-
-async function scanInstantly(supabase, workspaceId, contact, apiKey) {
-  if (!contact.email) return 0;
-  try {
-    const res = await fetch('https://api.instantly.ai/api/v2/leads/list', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ contacts: [contact.email], limit: 1 }),
-    });
-    if (!res.ok) return 0;
-
-    const data = await res.json();
-    const lead = data.items?.[0];
-    if (!lead) return 0;
-
-    let logged = 0;
-    if (lead.timestamp_last_reply) {
-      // Pull the actual reply so the row renders like an email with its campaign
-      // and variant — the unit feedback loops read. Falls back to the thin row if
-      // the emails API is unavailable, so we never regress to logging nothing.
-      let reply = null;
-      try { reply = await fetchInstantlyReply(apiKey, contact.email); } catch { /* fall back */ }
-
-      if (reply) {
-        let signal = instantlyReplySignal(reply);
-        if (!signal && reply.text) {
-          // In a sync it answers from the deterministic opt-outs and never asks the model.
-          try { signal = await classifyReplySignal(reply.text, supabase, workspaceId); } catch { /* leave null */ }
-        }
-        const rawData = {
-          event_type:  'reply_received',
-          campaign_id: reply.campaignId,
-          campaign_name: lead.campaign_name || null,
-          step:        reply.step,
-          variant:     reply.variant,
-          subject:     reply.subject,
-          source_path: 'history_enricher',
-          ...(signal ? { provider_signal: signal, reply_signal: signal, sentiment: replySignalToSentiment(signal) } : {}),
-        };
-        // Per-plan backfill window: this path writes observations directly (not through
-        // logActivity), so gate it here too.
-        const instantlyOccurredAt = reply.occurredAt || (lead.timestamp_last_reply ? new Date(lead.timestamp_last_reply).toISOString() : null);
-        if (_beforeBackfillCutoff(instantlyOccurredAt)) return logged;
-        // Upsert (not insert) keyed on the stable external_id so a re-scan
-        // ENRICHES the earlier thin row in place rather than dedup-skipping it.
-        // owner_user_id is deliberately omitted so we never overwrite an existing
-        // row's ownership (the privacy/redaction model keys off it).
-        await supabase.from('entities').upsert(
-          { id: contact.id, workspace_id: workspaceId, type: 'person', status: 'active' },
-          { onConflict: 'id', ignoreDuplicates: true },
-        );
-        const { data: up, error } = await supabase.from('observations').upsert({
-          workspace_id: workspaceId,
-          entity_id:    contact.id,
-          kind:         'event',
-          property:     'interaction.email_received',
-          value:        { description: reply.subject || 'Replied to cold email sequence', summary: reply.text || null },
-          source:       'instantly',
-          method:       'connector',
-          observed_at:  instantlyOccurredAt,
-          external_id:  `instantly_reply_${contact.email}`,
-          raw:          rawData,
-        }, { onConflict: 'workspace_id,source,external_id', ignoreDuplicates: false }).select('id').maybeSingle();
-        if (!error) {
-          logged++;
-          // Mine Intel from the reply body — facts into categories, graph edges,
-          // action items — the same pipeline the live webhook runs via logActivity.
-          // Best-effort; never blocks the backfill.
-          if (up?.id && reply.text) {
-            extractAfterActivity(supabase, { id: up.id }, {
-              contactId: contact.id, workspaceId, type: 'email_received', source: 'instantly',
-              summary: reply.text, isOutbound: false,
-              occurredAt: reply.occurredAt || new Date(lead.timestamp_last_reply).toISOString(),
-            }).catch(() => {});
-          }
-        } else console.error(`[ENRICH_INSTANTLY] upsert ${contact.email}:`, error.message);
-      } else {
-        const r = await logActivity(supabase, {
-          workspaceId, contactId: contact.id, companyId: contact.company_id || null,
-          type: 'email_reply', source: 'instantly',
-          externalId:  `instantly_reply_${contact.email}`,
-          occurredAt:  new Date(lead.timestamp_last_reply).toISOString(),
-          description: 'Replied to cold email sequence',
-          summary:     lead.campaign_name || null,
-        });
-        if (r) logged++;
-      }
-    }
-    if (lead.timestamp_last_open) {
-      const r = await logActivity(supabase, {
-        workspaceId, contactId: contact.id, companyId: contact.company_id || null,
-        type: 'email_opened', source: 'instantly',
-        externalId:  `instantly_open_${contact.email}`,
-        occurredAt:  new Date(lead.timestamp_last_open).toISOString(),
-        description: 'Opened cold email sequence',
-        summary:     lead.campaign_name || null,
-      });
-      if (r) logged++;
-    }
-
-    console.log(`[ENRICH_INSTANTLY] ${maskEmail(contact.email)}: ${logged} logged`);
-    return logged;
-  } catch (e) {
-    console.error(`[ENRICH_INSTANTLY] ${maskEmail(contact.email)}:`, e.message);
-    return 0;
-  }
-}
-
 // ── Slack ─────────────────────────────────────────────────────────────────────
 // No Slack lane (GET-985). It searched Slack with the installer's own token, which reaches their
 // DMs, and filed every match for the whole team. A person's Slack DMs now come only through their
@@ -1599,7 +1449,6 @@ const LANES = {
   calendly:  3,
   cal_com:   3,
   fathom:    3,
-  instantly: 3,
   linkedin:  2,
 };
 
@@ -1770,8 +1619,6 @@ async function enrichOneRun(supabase, workspaceId, input, jobId, opts) {
   const gmailConns     = connections.gmail_mailboxes ?? [];
   const calendarConns  = onlyProvider && onlyProvider !== 'google_calendar' ? [] : await calendarConnections(supabase, workspaceId);
   const smtpConn       = connections.smtp        || null;
-  const instantlyKey   = connections.instantly?.encrypted_credentials?.api_key
-    ? decrypt(connections.instantly.encrypted_credentials.api_key) : null;
   const firefliesKey   = connections.fireflies?.encrypted_credentials?.api_key
     ? decrypt(connections.fireflies.encrypted_credentials.api_key) : null;
   const fathomKey      = connections.fathom?.encrypted_credentials?.api_key
@@ -1795,7 +1642,6 @@ async function enrichOneRun(supabase, workspaceId, input, jobId, opts) {
     google_calendar: calendarConns.length > 0,
     smtp:      !!smtpConn,
     linkedin:  !!connections.linkedin?.account_id,
-    instantly: !!instantlyKey,
     fireflies: !!firefliesKey,
     fathom:    !!fathomKey,
     granola:   !!connections.granola,
@@ -1896,17 +1742,13 @@ async function enrichOneRun(supabase, workspaceId, input, jobId, opts) {
     //
     //   1. CRM        the source of truth for who exists. Imported BEFORE this job was even
     //                 enqueued (lib/connectIngest.mjs awaits it), so the graph is seeded.
-    //   2. outbound   who we have been contacting.
-    //   3. mail +     threads and bookings attached to those people; also surfaces the
+    //   2. mail +     threads and bookings attached to those people; also surfaces the
     //      calendar   alternate addresses the last tier matches on.
-    //   4. meetings   the notetaker replay, LAST — it resolves a ROOM to people and CREATES
+    //   3. meetings   the notetaker replay, LAST — it resolves a ROOM to people and CREATES
     //                 anyone it cannot match, so running it earlier invents duplicates of
     //                 contacts the tiers above were about to establish properly.
     //
     // A tier with nothing connected is skipped, never waited on.
-    await runLane('instantly', !!instantlyKey, LANES.instantly,
-      c => scanInstantly(supabase, workspaceId, c, instantlyKey));
-    await guard('outbound');
 
     // A sync goes the other way round: the calendar names people, and the mail sweep looks for them.
     const scanCalendar = () => runBulk('google_calendar', calendarConns.length > 0, () => scanGoogleCalendarBulk(supabase, workspaceId, calendarConns,

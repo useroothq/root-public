@@ -18,7 +18,7 @@ const CATALOGUE = [
   P("fireflies", "Fireflies.ai", "meetings"),
   P("fellow", "Fellow", "meetings"),
   P("hubspot", "HubSpot", "crm"),
-  P("instantly", "Instantly", "outbound"),
+  P("posthog", "PostHog", "analytics"),
   P("linkedin", "LinkedIn", "communication"),
   P("slack", "Slack", "communication"),
   P("apollo", "Apollo", "enrichment"),
@@ -32,7 +32,7 @@ test("the real catalogue maps onto the rail", () => {
   assert.equal(catalogCategoryOf(CATALOGUE[2]), "mail");
   assert.equal(catalogCategoryOf(CATALOGUE[3]), "notes");
   assert.equal(catalogCategoryOf(CATALOGUE[5]), "crm");
-  assert.equal(catalogCategoryOf(CATALOGUE[6]), "outbound");
+  assert.equal(catalogCategoryOf(CATALOGUE[6]), "other");
   assert.equal(catalogCategoryOf(CATALOGUE[7]), "chat");
   assert.equal(catalogCategoryOf(CATALOGUE[8]), "chat");
   // Nothing falls off the rail: what fits none of the board's five sits under Other.
@@ -44,9 +44,9 @@ test("the real catalogue maps onto the rail", () => {
 test("counts add up, and every rail key has one", () => {
   const c = railCounts(CATALOGUE);
   assert.equal(c.all, CATALOGUE.length);
-  assert.equal(c.mail + c.notes + c.crm + c.outbound + c.chat + c.other, c.all);
+  assert.equal(c.mail + c.notes + c.crm + c.chat + c.other, c.all);
   for (const r of RAIL) assert.equal(typeof c[r.key], "number");
-  assert.deepEqual(c, { all: 11, mail: 3, notes: 2, crm: 1, outbound: 1, chat: 2, other: 2 });
+  assert.deepEqual(c, { all: 11, mail: 3, notes: 2, crm: 1, chat: 2, other: 3 });
 });
 
 test("search matches the name, the slug and the category", () => {

@@ -1064,7 +1064,6 @@ export interface components {
                 crm_sync?: boolean;
                 icp_scoring?: boolean;
                 id?: string;
-                lead_lists?: boolean;
                 name?: string;
             };
             self_hosted?: boolean;

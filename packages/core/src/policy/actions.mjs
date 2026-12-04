@@ -73,11 +73,11 @@ export const AGENT_TOOL_ACTIONS = {
 };
 export const AGENT_READ_TOOLS = new Set([
   'connect_sources', 'show_backfill', 'ask_user', 'get_icp', 'get_foundation', 'whoami',
-  'reporting', 'insights', 'crm_lookup', 'source_lookup', 'outbound_lookup', 'get_context', 'read_intelligence',
+  'reporting', 'insights', 'crm_lookup', 'source_lookup', 'get_context', 'read_intelligence',
   'get_account', 'query', 'attention', 'win_loss_data', 'metrics', 'present_answer', 'crm_coverage_data',
-  'customer_success_data', 'revenue_report_data', 'pipeline', 'deals', 'campaign_performance', 'recommendations',
+  'customer_success_data', 'revenue_report_data', 'pipeline', 'deals', 'recommendations',
   'list_documents', 'read_document', 'explain_identity', 'provenance', 'assess', 'search', 'calendar', 'load_skill',
-  'read_skill_reference', 'test_skill_triggers', 'read_brain', 'learn_preference', 'list_automations', 'classify',
+  'read_skill_reference', 'test_skill_triggers', 'read_brain', 'learn_preference', 'list_automations',
   'read_website', 'complete_onboarding', 'get_workspace_pipelines', 'icp_model_basis', 'get_workspace_stages', 'fetch_crm_stages',
 ]);
 

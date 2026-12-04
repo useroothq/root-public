@@ -7,7 +7,7 @@
 // (a deal is born in the CRM; Root never creates, edits or deletes one). Where nothing is
 // demonstrable the section is left out rather than filled with a promise.
 
-export type CatalogCategory = "mail" | "notes" | "crm" | "outbound" | "chat" | "other";
+export type CatalogCategory = "mail" | "notes" | "crm" | "chat" | "other";
 export type RailKey = "all" | CatalogCategory;
 
 export const RAIL: { key: RailKey; label: string }[] = [
@@ -15,7 +15,6 @@ export const RAIL: { key: RailKey; label: string }[] = [
   { key: "mail", label: "Email & calendar" },
   { key: "notes", label: "Meeting notes" },
   { key: "crm", label: "CRM" },
-  { key: "outbound", label: "Outbound" },
   { key: "chat", label: "Chat" },
   { key: "other", label: "Other" },
 ];
@@ -52,14 +51,13 @@ export function catalogCategoryOf(p: CatalogProvider): CatalogCategory {
   if (CHAT.has(name)) return "chat";
   if (cat === "meetings") return "notes";
   if (cat === "crm") return "crm";
-  if (cat === "outbound") return "outbound";
   if (cat === "communication") return "chat";
   return "other";
 }
 
 /** Counts per rail key; "all" is everything. Categories with nothing are 0, not missing. */
 export function railCounts(ps: CatalogProvider[]): Record<RailKey, number> {
-  const out = { all: ps.length, mail: 0, notes: 0, crm: 0, outbound: 0, chat: 0, other: 0 } as Record<RailKey, number>;
+  const out = { all: ps.length, mail: 0, notes: 0, crm: 0, chat: 0, other: 0 } as Record<RailKey, number>;
   for (const p of ps) out[catalogCategoryOf(p)] += 1;
   return out;
 }
@@ -94,7 +92,6 @@ export function readsFor(p: CatalogProvider): string[] {
   if (name === "root") return ["Signups and subscription events from your own product"];
   if (cat === "meetings") return ["Meeting transcripts and summaries"];
   if (cat === "crm") return ["Companies, contacts and deals"];
-  if (cat === "outbound") return ["Campaign replies and activity"];
   if (cat === "enrichment") return ["Contact data, looked up with your key when Root enriches"];
   if (cat === "verification") return ["Email validity, checked with your key"];
   return [];
