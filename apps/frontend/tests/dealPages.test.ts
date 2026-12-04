@@ -1,5 +1,5 @@
-// Deal pages are a Cloud-only surface (GET-1008), on every plan since 2026-11-05. In the open-source
-// build (no src/cloud/), an account still lists its deals, but a deal never opens.
+// Deal pages (GET-1008) are open source since GET-1722: every deal opens as its own page, on every
+// plan and on self-host, and the route is the public app's own.
 //
 // Run: node --test apps/frontend/tests/dealPages.test.ts
 
@@ -8,42 +8,24 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { dealPagesOn, dealRowHref, dealOrAccountPath } from "../src/lib/dealPages.ts";
+import { dealPagePath } from "../src/lib/dealPages.ts";
 
 const src = join(dirname(fileURLToPath(import.meta.url)), "../src");
 
-test("every plan on Cloud has deal pages, the API plan too (infra, 2026-11-05)", () => {
-  assert.equal(dealPagesOn({ cloudDealPages: true, plan: "api" }), true);
+test("a deal's page is its own address under Deals; an implied deal is addressed by its account", () => {
+  assert.equal(dealPagePath("acme-co", "d1"), "/deals/d1");
+  assert.equal(dealPagePath("acme-co", "account"), "/deals/acme-co");
 });
 
-test("the open-source build has no deal pages, on any plan", () => {
-  assert.equal(dealPagesOn({ cloudDealPages: undefined, plan: "custom" }), false);
-  assert.equal(dealPagesOn({ cloudDealPages: undefined, plan: "api" }), false);
-});
-
-test("a workspace plan on Cloud keeps its deal pages", () => {
-  assert.equal(dealPagesOn({ cloudDealPages: true, plan: "custom" }), true);
-  assert.equal(dealPagesOn({ cloudDealPages: true, plan: "workspace" }), true);
-});
-
-test("the account rail's deal row is plain without deal pages, a link with them", () => {
-  assert.equal(dealRowHref(false, "acme-co", "d1"), null);
-  assert.equal(dealRowHref(true, "acme-co", "d1"), "/deals/d1");
-});
-
-test("a deal elsewhere (palette, home, pipeline) falls back to its account without deal pages", () => {
-  assert.equal(dealOrAccountPath(false, "acme-co", "d1"), "/companies/acme-co");
-  assert.equal(dealOrAccountPath(true, "acme-co", "d1"), "/deals/d1");
-  // An implied deal is addressed by its account.
-  assert.equal(dealOrAccountPath(true, "acme-co", "account"), "/deals/acme-co");
-});
-
-test("the deal page's code is not in the public tree", () => {
+test("the deal page's code is in the public tree", () => {
   for (const f of ["pages/Deal.tsx", "components/deals/DealDetailView.tsx", "components/deals/DealOverviewCard.tsx", "components/deals/DealPane.tsx", "components/deals/stageChoices.ts"]) {
-    assert.equal(existsSync(join(src, f)), false, `${f} is public`);
+    assert.equal(existsSync(join(src, f)), true, `${f} is missing`);
   }
+});
+
+test("the public app routes the deal page itself, and the old address inside the account forwards to it", () => {
   const routes = readFileSync(join(src, "components/AppRoutes.tsx"), "utf8");
-  assert.doesNotMatch(routes, /pages\/Deal"/);
-  // The public app's only deal address is the redirect to the account, when Cloud is absent.
-  assert.match(routes, /\{!cloud\.dealPages && <Route path="\/accounts\/:id\/deals\/:dealId" element=\{<RedirectToAccount \/>\} \/>\}/);
+  assert.match(routes, /import\("@\/pages\/Deal"\)/);
+  assert.match(routes, /<Route path="\/deals\/:dealId" element=\{<RequiresFeature feature="accounts"><Suspense fallback=\{<MinimalLoader \/>\}><Deal \/><\/Suspense><\/RequiresFeature>\} \/>/);
+  assert.match(routes, /<Route path="\/accounts\/:id\/deals\/:dealId" element=\{<Suspense fallback=\{<MinimalLoader \/>\}><DealRedirect \/><\/Suspense>\} \/>/);
 });

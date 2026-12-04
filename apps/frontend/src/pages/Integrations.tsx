@@ -30,10 +30,11 @@ const COMPOSIO_PROVIDERS = new Set(["gmail_oauth", "google_calendar"]);
 const isComposio = (p: AvailableProvider | null) =>
   !!p && (COMPOSIO_PROVIDERS.has(p.name) || (p as any).managed_by === "composio");
 
-import { cloud } from "@/lib/cloud";
+import { lazyOr, SectionLoadFailed } from "@/lib/lazyChunk";
 import { appLocale } from "@/i18n/languages";
 
-const IntegrationSetup = cloud.integrationSetup;
+// Slack channel reading, below the Slack connection (lazy: only Slack rows need it).
+const IntegrationSetup = lazyOr(() => import("@/components/integrations/SlackReadingSetup").then(m => ({ default: m.SlackReadingSetup })), SectionLoadFailed);
 const apiUrl = import.meta.env.VITE_API_URL ?? "";
 
 // Shown for providers whose API can't create a webhook for us (Fireflies, HubSpot).
@@ -787,7 +788,7 @@ export default function Integrations({ embedded = false, connectProvider, chrome
           <div className="text-[13px] text-foreground">{conn.provider?.display_name??conn.name}</div>
           {sub && <div className="text-[12px] text-muted-foreground/70 truncate">{sub}</div>}
         </div>
-        {IntegrationSetup && conn.provider?.name === "slack" && <Suspense fallback={null}><IntegrationSetup provider="slack" token={token} workspaceId={workspaceId} canManage={canManage && isManager} /></Suspense>}
+        {conn.provider?.name === "slack" && <Suspense fallback={null}><IntegrationSetup provider="slack" token={token} workspaceId={workspaceId} canManage={canManage && isManager} /></Suspense>}
         <span className={`text-[11px] px-2 py-0.5 rounded-md border flex-shrink-0 ${conn.is_verified?"text-emerald-700 border-emerald-200 bg-emerald-50":"text-amber-700 border-amber-200 bg-amber-50"}`}>
           {conn.is_verified ? "Connected" : "Needs auth"}
         </span>
@@ -1290,7 +1291,7 @@ export default function Integrations({ embedded = false, connectProvider, chrome
           onBackfill={backfillLeft(conn.read_progress) ? () => void copyBackfill() : undefined}
           actions={actions}
           manageHint="Owners and admins manage shared integrations.">
-          {IntegrationSetup && conn.provider?.name === "slack" && <Suspense fallback={null}><IntegrationSetup provider="slack" token={token} workspaceId={workspaceId} canManage={canManage && isManager} /></Suspense>}
+          {conn.provider?.name === "slack" && <Suspense fallback={null}><IntegrationSetup provider="slack" token={token} workspaceId={workspaceId} canManage={canManage && isManager} /></Suspense>}
           {conn.provider?.name === "posthog" && posthogEventsFor === conn.id && (
             <PostHogEventsDialog connectionId={conn.id} token={token} open onOpenChange={(o) => { if (!o) setPosthogEventsFor(null); }} />
           )}

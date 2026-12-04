@@ -168,10 +168,9 @@ test("Workspace › General has two tabs, General and Permissions; both admins o
 });
 
 test("Endpoints and Apps are removed; their old links are in REMOVED_SECTIONS, so they land on the Settings home (GET-1412)", async () => {
-  const { navRows } = await import("../src/cloud/settings/navRows.ts");
   const { REMOVED_SECTIONS } = await import("../src/components/settings/settingsNav.ts");
   for (const can of [() => true, () => false]) {
-    const nav = settingsNav({ isWorkspaceAdmin: true, isOwner: false, can }, navRows);
+    const nav = settingsNav({ isWorkspaceAdmin: true, isOwner: false, can });
     for (const id of ["endpoints", "apps", "apps-installed", "meeting-bot", "developers"]) assert.ok(!ids(nav).includes(id), id);
   }
   for (const id of ["endpoints", "apps", "apps-installed", "meeting-bot"]) assert.ok(REMOVED_SECTIONS.has(id), id);

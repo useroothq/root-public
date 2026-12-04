@@ -48,7 +48,6 @@ const ROUTES: [pattern: string, meta: RouteMeta][] = [
   ["/companies",       { title: "Companies",         icon: Building2 }],
   ["/companies/:id",   { title: "Company",           icon: Building2, parent: { label: "Companies", href: "/companies" } }],
   ["/events",          { title: "Events",            icon: Radio }],
-  // The Workspace layer's page on this plan (GET-973); a build without it never routes here.
   ["/contacts",        { title: "Contacts",          icon: Users2 }],
   ["/contacts/:id",    { title: "Contact",           icon: Users2,    parent: { label: "Contacts", href: "/contacts" } }],
   ["/integrations",    { title: "Personal",          icon: Plug,      parent: INTEGRATIONS }],

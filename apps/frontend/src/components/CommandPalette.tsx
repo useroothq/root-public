@@ -4,8 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Search, Home, Building2, Brain, Settings as SettingsIcon, Workflow } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
-import { useDealPages } from "@/hooks/useDealPages";
-import { dealOrAccountPath } from "@/lib/dealPages";
+import { dealPagePath } from "@/lib/dealPages";
 import type { DealsPayload, PipelineDeal } from "@/components/pipeline/dealModel";
 import { fetchPipelineDeals, pipelineDealsKey, readRememberedCountry } from "@/components/pipeline/usePipelineData";
 import { faviconUrl } from "@/lib/externalImages";
@@ -91,8 +90,6 @@ export function CommandPalette() {
   const [companies, setCompanies] = useState<any[]>([]);
   const inputRef  = useRef<HTMLInputElement>(null);
   const searchRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  // A deal opens as its page on the workspace plans on Cloud; elsewhere its account (GET-1008).
-  const dealPages = useDealPages();
   const queryClient = useQueryClient();
   const workspaceId = userData?.workspace?.id ?? "";
   const token = session?.access_token ?? "";
@@ -173,7 +170,7 @@ export function CommandPalette() {
       sublabel: [d.company_name, d.status === "won" ? t("shell.palette.won") : d.status === "lost" ? t("shell.palette.lost") : d.stage?.trim()].filter(Boolean).join(" · ") || undefined,
       group: "deals", badge: (d.company_name || d.name || "?").charAt(0).toUpperCase(),
       domain: d.company_domain ?? null,
-      action: () => go(dealOrAccountPath(dealPages, d.company_id, d.id)),
+      action: () => go(dealPagePath(d.company_id, d.id)),
     }));
 
     const contactItems: Item[] = contacts.map((c: any) => ({
@@ -194,7 +191,7 @@ export function CommandPalette() {
     const all = [...companyItems, ...dealItems, ...contactItems, ...navItems];
     setResults(all);
     setIdx(0);
-  }, [navigate, companies, deals, dealPages, t]);
+  }, [navigate, companies, deals, t]);
 
   useEffect(() => {
     if (!open) return;

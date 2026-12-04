@@ -6,8 +6,7 @@
 import { useNavigate } from "react-router-dom";
 import { Check, Hourglass, Loader2, X } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { useDealPages } from "@/hooks/useDealPages";
-import { dealOrAccountPath } from "@/lib/dealPages";
+import { dealPagePath } from "@/lib/dealPages";
 import { LOGOS, ROW_WORD, type RunRow, type RunTable } from "@/lib/workflowView";
 
 function Status({ row }: { row: RunRow }) {
@@ -25,7 +24,6 @@ function Status({ row }: { row: RunRow }) {
 
 export function WorkflowRunTable({ table, crmLogo, crmName }: { table: RunTable; crmLogo: string | null; crmName: string }) {
   const navigate = useNavigate();
-  const dealPages = useDealPages();
   const logoOf = (source: string) => (source === "crm" ? crmLogo : LOGOS.root);
   return (
     <div className="flex flex-col gap-2">
@@ -54,7 +52,7 @@ export function WorkflowRunTable({ table, crmLogo, crmName }: { table: RunTable;
           </thead>
           <tbody>
             {table.rows.map(r => {
-              const href = r.dealId && r.accountId ? dealOrAccountPath(dealPages, r.accountId, r.dealId) : r.dealId && dealPages ? `/deals/${r.dealId}` : null;
+              const href = r.dealId && r.accountId ? dealPagePath(r.accountId, r.dealId) : r.dealId ? `/deals/${r.dealId}` : null;
               return (
                 <tr key={r.key} title={r.note ?? undefined} className={cn("border-t border-border/60 first:border-t-0", r.state === "running" && "bg-sky-500/[0.04]")}>
                   <td className="py-2 pl-3"><Status row={r} /></td>

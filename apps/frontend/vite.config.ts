@@ -3,9 +3,9 @@ import react from "@vitejs/plugin-react-swc";
 import path from "path";
 import fs from "fs";
 
-// Cloud's own edits to index.html (src/cloud/indexHtml.mjs, GET-761), applied after the public
-// transform. The open-source export has no src/cloud/, so a self-hosted build skips them.
-const CLOUD_HTML = path.resolve(__dirname, "src/cloud/indexHtml.mjs");
+// Cloud's own edits to index.html (src/hosted/indexHtml.mjs, GET-761), applied after the public
+// transform. The open-source export has no src/hosted/, so a self-hosted build skips them.
+const CLOUD_HTML = path.resolve(__dirname, "src/hosted/indexHtml.mjs");
 
 export default defineConfig(async ({ mode }) => {
   const gaId = process.env.VITE_GOOGLE_ANALYTICS_ID || '';

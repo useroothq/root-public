@@ -6,8 +6,8 @@
 // took the whole app down. These log the failure and render a local fallback instead, the way
 // the lazy pages (routeKit's lazyWithErrorBoundary) always have.
 //
-// Its own module with no app imports: the cloud registry uses it while lib/cloud.ts is still
-// evaluating, so it must not reach back into anything that imports lib/cloud.ts. Plain .ts
+// Its own module with no app imports: the hosted registry uses it while lib/hosted.ts is still
+// evaluating, so it must not reach back into anything that imports lib/hosted.ts. Plain .ts
 // (createElement, no JSX) so node --test can load it through lib/preloadable.ts.
 import { createElement as h, lazy, type ComponentType } from "react";
 

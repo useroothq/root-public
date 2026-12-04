@@ -18,7 +18,6 @@ import { playRoutes } from "./fixtures/plays.mjs";
 import { builtInLinks, builtInObjects, dataModelRoutes } from "./fixtures/dataModel.mjs";
 import { contextRepoRoutes } from "./fixtures/contextRepo.mjs";
 import { billingRoutes } from "./fixtures/billing.mjs";
-import { existsSync } from "node:fs";
 import { setShared, isShared, accountInCrm, seesRecord } from "./shareState.mjs";
 import { listRevPlayTemplates } from "../../../packages/core/dist/services/revPlayTemplates.mjs";
 import {
@@ -157,13 +156,15 @@ const readBody = (req) => new Promise((resolve) => {
   req.on("end", () => { try { resolve(raw ? JSON.parse(raw) : {}); } catch { resolve({}); } });
 });
 
-// Fixtures for Cloud-only surfaces (the revenue forecast and others, GET-843, GET-910) live in
-// preview/cloud/, which the open-source export leaves out; loaded only when the folder is here.
-const cloudPreview = existsSync(new URL("./cloud/index.mjs", import.meta.url)) ? await import("./cloud/index.mjs") : null;
-const cloudPreviewRoutes = cloudPreview?.routes ?? [];
-// The Slack layouts page (GET-858): /preview/slack-blocks, Cloud's renderer.
-const slackBlocksPreview = existsSync(new URL("./cloud/slackBlocks.mjs", import.meta.url))
-  ? (await import("./cloud/slackBlocks.mjs")).handleSlackBlocksPreview : null;
+// Fixtures for the Plays editor, Slack, meetings and the forecast (GET-843, GET-910). They drive the
+// API's real runtime (the Play runner, the Slack renderer), so a checkout where that runtime cannot
+// be imported still serves every other route.
+const optionalPreview = async (path) => {
+  try { return await import(path); } catch (e) { console.warn(`[preview] ${path} not loaded: ${e?.message ?? e}`); return null; }
+};
+const featureRoutes = (await optionalPreview("./featureRoutes.mjs"))?.routes ?? [];
+// The Slack layouts page (GET-858): /preview/slack-blocks.
+const slackBlocksPreview = (await optionalPreview("./slackBlocks.mjs"))?.handleSlackBlocksPreview ?? null;
 
 // ── Route table ──────────────────────────────────────────────────────────────
 // [method, regex, handler(match, query, req, res)]
@@ -239,7 +240,7 @@ const routes = [
   ...contextRepoRoutes,
   ["GET", /^\/api\/inbox\/signals$/, () => ({ items: INBOX_SIGNALS })],
   ["POST", /^\/api\/inbox\/signals\/[^/]+\/(done|dismiss|reopen)$/, () => ({ ok: true })],
-  ...cloudPreviewRoutes,
+  ...featureRoutes,
   // Settings > Agent activity (GET-898, GET-900): a seeded call log, on every plan.
   ...(await import("./fixtures/api-activity.mjs")).routes,
   // The Events page (GET-939): a live-looking feed, on every plan.

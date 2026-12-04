@@ -1,9 +1,9 @@
-// The pieces a route needs, shared by the public routes (AppRoutes) and the Workspace layer's
-// routes (src/cloud/routes.tsx, GET-754): the lazy-page loader, the two loaders a page shows
+// The pieces a route needs, shared by the public routes (AppRoutes) and the hosted layer's
+// routes (src/hosted/routes.tsx, GET-754): the lazy-page loader, the two loaders a page shows
 // while its chunk arrives, and the plan and role gates.
 //
-// Its own module, not exports of AppRoutes: the cloud registry is evaluated while AppRoutes is
-// still importing it (lib/cloud.ts loads it eagerly), so reaching back into AppRoutes from there
+// Its own module, not exports of AppRoutes: the hosted registry is evaluated while AppRoutes is
+// still importing it (lib/hosted.ts loads it eagerly), so reaching back into AppRoutes from there
 // would read its bindings before they exist.
 import React from "react";
 import { Navigate } from "react-router-dom";

@@ -8,7 +8,7 @@
 // popup does not burn it, then finish the connection here, with this member's own session. The
 // server saves only for the member and workspace that started the flow, so a consent link
 // forwarded to someone else connects nothing.
-import { HAS_CLOUD } from "@/lib/cloud";
+import { IS_HOSTED } from "@/lib/hosted";
 import { watchOAuthPopup } from "@/lib/oauthPopup";
 
 export type GoogleProduct = "gmail_oauth" | "google_calendar";
@@ -17,7 +17,7 @@ export const isGoogleProduct = (name: string | undefined | null): name is Google
 
 /** True when this workspace connects Google with the install's own OAuth app. */
 export async function fetchGoogleNative(apiUrl: string, token: string, workspaceId: string): Promise<boolean> {
-  if (HAS_CLOUD || !token || !workspaceId) return false;
+  if (IS_HOSTED || !token || !workspaceId) return false;
   try {
     const r = await fetch(`${apiUrl}/api/oauth/google/mode?workspace_id=${workspaceId}`, { headers: { Authorization: `Bearer ${token}` } });
     if (!r.ok) return false;

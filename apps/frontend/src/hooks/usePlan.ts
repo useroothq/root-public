@@ -11,7 +11,7 @@
 
 import { useEffect, useState } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
-import { getPlan, hasFeature, normalizePlanId, SELF_HOST_BLOCKED, SELF_HOST_EXTRA, type PlanFeatures, type PlanId, type Plan } from '@/config/plans';
+import { getPlan, hasFeature, normalizePlanId, type PlanFeatures, type PlanId, type Plan } from '@/config/plans';
 
 const apiUrl = import.meta.env.VITE_API_URL ?? '';
 
@@ -112,15 +112,9 @@ export function usePlan(): UsePlanResult {
     (userData as { self_hosted?: boolean } | null)?.self_hosted === true ||
     data?.selfHosted === true;
 
-  // Self-host is the graph, uncapped: Accounts, Activities, the ICP file, the Graph,
-  // the integrations, webhooks. Unmetered, because extraction runs on the operator's
-  // own model key and costs us nothing.
-  //
-  // It is NOT "everything unlocked", which is what this used to claim. Both the
-  // cloud managed layer (CRM sync, lead lists, the learned ICP model) and the agent
-  // team layer (Threads, Adoption, Foundations, Tasks, Skills) are held back — and
-  // showing a self-hoster a tab that 403s on the API is worse than not showing it at
-  // all. SELF_HOST_BLOCKED mirrors CLOUD_ONLY_FEATURES in access.mjs.
+  // Self-host is the whole product (GET-1722: everything is open source), unmetered,
+  // because it runs on the operator's own model keys. Only billing stays Cloud's, and
+  // the billing rows hide themselves on self-host (settingsNav).
   // Preview override — courtesy only, never a security boundary. Visit any page with
   // ?viewAs=api to see the app AS the API plan (persists); ?viewAs= clears it. Lets an
   // admin on a full plan sanity-check the control-plane layout without changing billing.
@@ -141,21 +135,14 @@ export function usePlan(): UsePlanResult {
     plan,
     loading,
     selfHosted,
-    can: (feature) =>
-      selfHosted
-        ? !SELF_HOST_BLOCKED.includes(feature) && (hasFeature('api', feature) || SELF_HOST_EXTRA.includes(feature))
-        : hasFeature(planId, feature),
+    can: (feature) => selfHosted || hasFeature(planId, feature),
     access: (feature) => {
       // Before the first /api/usage response, everything is open — the same rule `can`
       // uses. Locking first and unlocking later is the same flicker as hiding first,
       // except a Custom customer watches their own product get paywalled on the way.
       if (loading) return 'open';
-      // Self-host never says 'locked': there is no plan to move to.
-      if (selfHosted) {
-        return !SELF_HOST_BLOCKED.includes(feature) && (hasFeature('api', feature) || SELF_HOST_EXTRA.includes(feature))
-          ? 'open'
-          : 'hidden';
-      }
+      // Self-host has the whole product (GET-1722) and never says 'locked': there is no plan to move to.
+      if (selfHosted) return 'open';
       return hasFeature(planId, feature) ? 'open' : 'locked';
     },
   };

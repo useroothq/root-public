@@ -11,8 +11,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { cn } from "@/lib/utils";
-import { dealRowHref } from "@/lib/dealPages";
-import { useDealPages } from "@/hooks/useDealPages";
+import { dealPagePath } from "@/lib/dealPages";
 import { stageLabel } from "@/config/pipeline";
 import { type DealHealth, type Note, type IntelTopic } from "@/components/record/RecordParts";
 import { appLocale } from "@/i18n/languages";
@@ -145,7 +144,6 @@ export const pipelineText = (d: { pipeline?: string | null; pipeline_id?: string
  */
 export function DealsSection({ companyId }: { companyId: string }) {
   const navigate = useNavigate();
-  const dealPages = useDealPages();
   const { data, isPending } = useAccountDeals(companyId);
   const [showClosed, setShowClosed] = useState(false);
   const secLabel = "text-[11px] font-semibold uppercase tracking-wider text-muted-foreground/55";
@@ -158,8 +156,7 @@ export function DealsSection({ companyId }: { companyId: string }) {
     const st = STATUS_UI[d.status] ?? STATUS_UI.open;
     const close = shortDate(d.close_date);
     const overdue = d.status === "open" && !!d.close_date && Date.parse(d.close_date) < Date.now();
-    const href = dealRowHref(dealPages, companyId, d.id);
-    // No deal page on the API plan or in the open-source build (GET-1008): the row is plain.
+    const href = dealPagePath(companyId, d.id);
     const Tag = href ? "button" : "div";
     return (
       <Tag onClick={href ? () => navigate(href) : undefined}

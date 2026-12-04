@@ -37,11 +37,11 @@ export interface SettingsNavItem {
 export interface SettingsNavInput {
   /** Founder, or an owner/admin of the workspace. */
   isWorkspaceAdmin: boolean;
-  /** The operator account — the only one that sees the Workspace layer's Admin row. */
+  /** The operator account — the only one that sees Root Cloud's Admin row. */
   isOwner: boolean;
   /** A self-hosted install: its owner/admins get Instance setup (GET-837). */
   selfHosted?: boolean;
-  /** The plan's feature gate (usePlan's can): Knowledge, and rows the Workspace layer adds (GET-910). */
+  /** The plan's feature gate (usePlan's can): Knowledge, and rows the hosted layer adds (GET-910). */
   can?: (feature: string) => boolean;
 }
 
@@ -49,7 +49,7 @@ export const GROUP_ORDER: SettingsGroup[] = ["Account", "Intelligence", "Agent",
 
 type Row = SettingsNavItem & { show?: boolean };
 
-/** A row added from outside (the Workspace layer's, lib/cloud.ts): placed before the row `before`,
+/** A row added from outside (the hosted layer's, lib/hosted.ts): placed before the row `before`,
  *  or at the end of its group; `show` decides per viewer, absent = shown. */
 export type ExtraSettingsRow = SettingsNavItem & { before?: string; show?: (input: SettingsNavInput) => boolean };
 
@@ -104,7 +104,7 @@ export function settingsNav(input: SettingsNavInput, extra: ExtraSettingsRow[] =
     { id: "inference",       label: "Inference",             group: "Workspace" },
     // Logs (GET-1752): every model run, where it ran and how it went, so a runner sitting on its calls shows.
     { id: "inference-logs",  label: "Logs",                  group: "Workspace", page: "inference", unlisted: true },
-    // Support — the operator's Admin row is the Workspace layer's (cloud/settings/navRows, GET-761).
+    // Support — the operator's Admin row is Root Cloud's (hosted/settings/navRows, GET-761).
   ];
   for (const { show, before, ...row } of extra) {
     const at = before ? rows.findIndex((r) => r.id === before) : -1;

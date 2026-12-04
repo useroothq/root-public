@@ -10,7 +10,6 @@ import {
 import { PageTopBar, type Crumb } from "@/components/ui/page-top-bar";
 import { apiTopBarRoute } from "@/components/shell/ApiTopBar";
 import { railTintFor } from "@/components/shell/rail";
-import { useDealPages } from "@/hooks/useDealPages";
 import { shellLabel } from "@/components/shell/labels";
 
 type Override = { crumbs: Crumb[] } | null;
@@ -81,7 +80,6 @@ export function AppTopBar() {
   const ctx = useContext(TopBarContext);
   const { pathname } = useLocation();
   const [params] = useSearchParams();
-  const dealPages = useDealPages();
 
   const section = SECTIONS.find((s) => pathname === s.prefix || pathname.startsWith(s.prefix + "/"));
   const Icon = section?.icon ?? HomeIcon;
@@ -92,7 +90,7 @@ export function AppTopBar() {
   const fallback: Crumb[] = section
     ? pathname === section.prefix
       ? [{ label }]
-      : [{ label, href: section.prefix }, { label: shellLabel(dealPages && pathname.includes("/deals/") ? "Deal" : "Details") }]
+      : [{ label, href: section.prefix }, { label: shellLabel(pathname.includes("/deals/") ? "Deal" : "Details") }]
     : [{ label: pathname === "/" ? shellLabel("Home") : "Root" }];
   const crumbs = ctx?.override?.crumbs ?? fallback;
   // The API plan's pages draw their own bar (ApiTopBar, GET-621) with the same title; two bars

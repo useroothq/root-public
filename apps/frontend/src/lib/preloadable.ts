@@ -1,4 +1,4 @@
-// Its own module, not part of lib/cloud.ts: the cloud registry calls it while lib/cloud.ts is
+// Its own module, not part of lib/hosted.ts: the hosted registry calls it while lib/hosted.ts is
 // still evaluating (that module loads the registry eagerly), so anything the registry needs at
 // load time must live outside it.
 import { createElement, lazy, useState, type ComponentType } from "react";

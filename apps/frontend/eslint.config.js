@@ -23,16 +23,16 @@ export default tseslint.config(
       "@typescript-eslint/no-unused-vars": "off",
     },
   },
-  // GET-754: public code never imports the Workspace (Cloud) layer; it reads it through
-  // src/lib/cloud.ts. scripts/check-cloud-imports.mjs is the CI gate; this is the editor hint.
+  // GET-754, GET-1722: public code never imports Root Cloud's private layer; it reads it through
+  // src/lib/hosted.ts. scripts/check-cloud-imports.mjs is the CI gate; this is the editor hint.
   {
     files: ["src/**/*.{ts,tsx}"],
-    ignores: ["src/cloud/**"],
+    ignores: ["src/hosted/**"],
     rules: {
       "no-restricted-imports": ["error", {
         patterns: [{
-          group: ["@/cloud", "@/cloud/*", "@clerk/*"],
-          message: "Cloud-only code (GET-754): read it through @/lib/cloud instead.",
+          group: ["@/hosted", "@/hosted/*", "@clerk/*"],
+          message: "Root Cloud's private code (GET-754): read it through @/lib/hosted instead.",
         }],
       }],
     },

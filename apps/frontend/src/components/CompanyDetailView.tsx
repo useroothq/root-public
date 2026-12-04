@@ -61,7 +61,6 @@ import { FollowUpReady, useAccountFollowUps } from "@/components/account/Account
 import { CommitteeCoverage } from "@/components/account/CommitteeCoverage";
 import { customerKind, num, type CsBag } from "@/components/account/parts";
 import { NewTaskDialog } from "@/components/tasks/NewTaskDialog";
-import { usePlan } from "@/hooks/usePlan";
 import { useT } from "@/i18n";
 
 const apiUrl = import.meta.env.VITE_API_URL ?? "";
@@ -204,13 +203,10 @@ export default function CompanyDetailView({
   const [tasksState, setTasksState] = useState<TaskListState>("loading");
   const [creatingTask, setCreatingTask] = useState(false);
   const toggleTask = useTaskToggle(setTasks);
-  // A record's own tasks are on every Cloud plan, the API plan included (GET-785): the Tasks tab and
-  // Add task live here, while the Tasks PAGE (the worklist) stays the Workspace plan's. Self-host has
-  // no tasks API (CLOUD_ONLY_FEATURES), so there is no tab rather than one that can only fail.
-  const { selfHosted } = usePlan();
-  const tasksOn = !selfHosted;
+  // A record's own tasks are on every plan and on self-host (GET-785, GET-1722): the Tasks tab and
+  // Add task live here.
   useEffect(() => {
-    if (!token || !wsId || !co.id || !tasksOn) return;
+    if (!token || !wsId || !co.id) return;
     let cancelled = false;
     setTasksState("loading");
     fetch(`${apiUrl}/api/tasks/account/${co.id}?workspaceId=${wsId}`, { headers: { Authorization: `Bearer ${token}` } })
@@ -218,13 +214,13 @@ export default function CompanyDetailView({
       .then(d => { if (cancelled) return; setTasks({ open: d.commitments ?? [], done: d.completed ?? [] }); setTasksState("ready"); })
       .catch(() => { if (!cancelled) setTasksState("error"); });
     return () => { cancelled = true; };
-  }, [token, wsId, co.id, tasksOn]);
+  }, [token, wsId, co.id]);
   // Upcoming meetings with anyone at the account (GET-1279): the worklist reads the calendar's next
   // two weeks, as the person page does. Best-effort: the card says so when there are none.
   type Meeting = { id?: string; title?: string | null; when?: string | null; status?: string | null; entity_id?: string | null; attendees?: { entity_id?: string | null }[] };
   const [meetings, setMeetings] = useState<Meeting[]>([]);
   useEffect(() => {
-    if (!token || !wsId || !co.id || !tasksOn) return;
+    if (!token || !wsId || !co.id) return;
     let cancelled = false;
     const people = new Set([co.id, ...(cd.stakeholders ?? []).map(s => s.id)]);
     fetch(`${apiUrl}/api/tasks?workspaceId=${wsId}`, { headers: { Authorization: `Bearer ${token}` } })
@@ -232,7 +228,7 @@ export default function CompanyDetailView({
       .then((d: { meetings?: Meeting[] } | null) => { if (!cancelled && d) setMeetings((d.meetings ?? []).filter(m => people.has(m.entity_id ?? "") || (m.attendees ?? []).some(a => people.has(a.entity_id ?? "")))); })
       .catch(() => {});
     return () => { cancelled = true; };
-  }, [token, wsId, co.id, tasksOn, cd.stakeholders]);
+  }, [token, wsId, co.id, cd.stakeholders]);
 
   // The account's deals, for when they became a customer. Each deal's own health is on its page.
   const dealsQ = useAccountDeals(co.id);
@@ -246,7 +242,7 @@ export default function CompanyDetailView({
     .sort()[0] ?? null;
 
   // Follow-ups are drafted by Cloud's engine; self-host has no /api/follow-ups.
-  const followUps = useAccountFollowUps(co.id, cd.stakeholders.map(s => s.id), !selfHosted);
+  const followUps = useAccountFollowUps(co.id, cd.stakeholders.map(s => s.id), true);
 
   // The agent's headings over this account's Intel (GET-1147), written when missing or stale.
   const writeSections = async (): Promise<WrittenSections | null> => {
@@ -299,7 +295,7 @@ export default function CompanyDetailView({
     { id: "activity", label: tr("recordPage.activity.activity"), count: feed.length },
     { id: "intel", label: tr("recordPage.profile.profile") },
     { id: "memory", label: tr("recordPage.memory.memory") },
-    ...(tasksOn ? [{ id: "tasks" as const, label: tr("recordPage.tasks.tasks"), count: tasksState === "ready" ? tasks.open.length : undefined }] : []),
+    { id: "tasks" as const, label: tr("recordPage.tasks.tasks"), count: tasksState === "ready" ? tasks.open.length : undefined },
     { id: "orgchart", label: tr("recordPage.company.orgChart"), count: cd.stakeholders.length || undefined },
   ];
 
@@ -388,8 +384,8 @@ export default function CompanyDetailView({
             {/* One summary, three to five sentences (GET-792, GET-797). */}
             <AiOverviewCard summary={summaryText} at={summaryAt} state={summaryState} onRefresh={refreshSummary} />
             {/* What is still to do, and what is coming up (GET-1279). */}
-            {tasksOn && <OverviewWork name={name} tasks={tasks.open} meetings={meetings} onAllTasks={() => setTab("tasks")}
-              onAddTask={token && wsId ? () => { setTab("tasks"); setCreatingTask(true); } : undefined} />}
+            <OverviewWork name={name} tasks={tasks.open} meetings={meetings} onAllTasks={() => setTab("tasks")}
+              onAddTask={token && wsId ? () => { setTab("tasks"); setCreatingTask(true); } : undefined} />
             {/* The records around it (GET-1358): each deal opens its page, each person theirs. */}
             {co.id && !network && <DealsCard companyId={co.id} accountName={name} />}
             {cd.stakeholders.length > 0 && <PeopleCard people={cd.stakeholders} onOpen={onOpenPerson} />}

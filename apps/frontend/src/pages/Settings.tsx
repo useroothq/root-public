@@ -32,7 +32,7 @@ import Webhooks from "@/pages/Webhooks";
 import { RepositoriesPane } from "@/components/settings/RepoPane";
 import { TeamMember } from "@/components/settings/TeamMember";
 import { activeTeam } from "@/lib/activeTeam";
-import { cloud } from "@/lib/cloud";
+import { hosted } from "@/lib/hosted";
 import { cn } from "@/lib/utils";
 import { suggestedDomain } from "@/lib/ownDomain";
 import { PageTopBar } from "@/components/ui/page-top-bar";
@@ -215,10 +215,10 @@ export default function Settings({ embedded = false, forceSection }: { embedded?
   const { userData, session, refreshUserData, signOut } = useAuth();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  // The operator account. Cloud's Admin row and section (cloud/settings) are for it alone; which
-  // account that is, the Workspace layer decides (GET-761). Server-side, the /admin/* routes and
+  // The operator account. Cloud's Admin row and section (hosted/settings) are for it alone; which
+  // account that is, the hosted layer decides (GET-761). Server-side, the /admin/* routes and
   // APIs are still gated on is_admin (ADMIN_EMAILS). An open-source build has no operator.
-  const isOwner = cloud.settings?.isOwner?.(userData?.user?.email ?? "") ?? false;
+  const isOwner = hosted.settings?.isOwner?.(userData?.user?.email ?? "") ?? false;
   // Workspace admin = the founder or anyone with an owner/admin role in the workspace.
   // /me already reports both, so this is known on first paint (no fetch, no flash).
   const myWsRole = String(userData?.workspace_role ?? "").toLowerCase();
@@ -233,7 +233,7 @@ export default function Settings({ embedded = false, forceSection }: { embedded?
   // tested without React: admin gating, self-host, the hidden sections staying hidden.
   const { selfHosted, can: canForNav } = usePlan();
   const SECTIONS = useMemo(
-    () => translateNav(t, settingsNav({ isWorkspaceAdmin, isOwner, selfHosted, can: canForNav }, cloud.settings?.navRows)),
+    () => translateNav(t, settingsNav({ isWorkspaceAdmin, isOwner, selfHosted, can: canForNav }, hosted.settings?.navRows)),
     [t, isWorkspaceAdmin, isOwner, selfHosted, canForNav],
   );
 
@@ -256,8 +256,8 @@ export default function Settings({ embedded = false, forceSection }: { embedded?
   const resolvedItem = inScope.find(s => s.id === resolved);
   const blocked: "admins" | "soon" | null = resolvedItem?.soon ? "soon" : resolvedItem?.adminOnly && !isWorkspaceAdmin ? "admins" : null;
   const section: SettingsTab = blocked ? ("__blocked" as SettingsTab) : resolved;
-  // The Workspace layer's sections (GET-754); "billing" is its Billing for the workspace plans.
-  const CloudSection = cloud.settings?.sections?.[section];
+  // Root Cloud's own sections (GET-754): Billing, Usage and the operator's Admin.
+  const HostedSection = hosted.settings?.sections?.[section];
   const goto = (id: SettingsTab) => navigate(`${basePath}?section=${id}`);
   const activeItem = resolvedItem;
   // The rail row it lights and the page's tabs (GET-1154): a tab lights its page.
@@ -1332,10 +1332,9 @@ export default function Settings({ embedded = false, forceSection }: { embedded?
           )}
           {/* Data model (GET-1113): the schema, fields and relationships of every table. Its own tabs and shell. */}
           {section === "data-model"   && <Suspense fallback={null}><DataModelSettings workspaceId={workspaceId} /></Suspense>}
-          {/* The Workspace layer's sections (memory, skills, config, models, changes, spend,
-              adoption, reporting, insights, categories, agents, runs), each with its own shell. */}
-          {CloudSection && (
-            <Suspense fallback={null}><CloudSection token={token ?? ""} workspaceId={workspaceId} /></Suspense>
+          {/* Root Cloud's own sections (billing, usage, the operator's admin), each with its own shell. */}
+          {HostedSection && (
+            <Suspense fallback={null}><HostedSection token={token ?? ""} workspaceId={workspaceId} /></Suspense>
           )}
           {/* API keys, and one key opened from the list (?key=), both inside Settings. */}
           {section === "api-keys"     && (

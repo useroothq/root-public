@@ -6,7 +6,6 @@ import { useEffect, useMemo, useState } from "react";
 import { Archive, MessageSquareText, Phone, Sparkles, User } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/contexts/AuthContext";
-import { usePlan } from "@/hooks/usePlan";
 import { useRecordCalls, useRecordHistory, useRecordNotes, type HistoryEntry, type RecordCall, type RecordNote } from "@/hooks/useRecords";
 import { RecordTasks } from "@/components/record/RecordTasks";
 import { taskSections, useTaskToggle, type TaskListState } from "@/components/record/RecordParts";
@@ -35,8 +34,7 @@ export function RecordActivity({ recordId, recordName, labelOf, fieldOf }: {
   const history = useRecordHistory(recordId);
   const notes = useRecordNotes(recordId);
   const calls = useRecordCalls(recordId);
-  const { selfHosted } = usePlan();
-  const tasks = useRecordTaskList(recordId, !selfHosted);
+  const tasks = useRecordTaskList(recordId, true);
   const t = useT();
 
   const items = useMemo<Item[]>(() => [
@@ -48,7 +46,7 @@ export function RecordActivity({ recordId, recordName, labelOf, fieldOf }: {
   const tabs: { id: Tab; label: string; n?: number }[] = [
     { id: "timeline", label: t("recordPage.activity.timeline") },
     { id: "notes", label: t("recordPage.activity.notes"), n: notes.notes.data?.length },
-    ...(!selfHosted ? [{ id: "tasks" as const, label: t("recordPage.tasks.tasks"), n: tasks.state === "ready" ? tasks.open.length : undefined }] : []),
+    { id: "tasks" as const, label: t("recordPage.tasks.tasks"), n: tasks.state === "ready" ? tasks.open.length : undefined },
   ];
 
   return (

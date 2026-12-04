@@ -1,18 +1,18 @@
 import { lazy, Suspense, type ReactNode } from "react";
 import { Navigate } from "react-router-dom";
 import { IS_CLERK } from "@/lib/authProvider";
-import { cloud, type Loader } from "@/lib/cloud";
+import { hosted, type Loader } from "@/lib/hosted";
 import type { SignInFormProps, SignUpFormProps, InviteSignUpProps, AccountSecurityProps } from "./slotTypes";
 
 // The ONE place the app picks between Clerk (Cloud) and Supabase Auth
 // (self-host) — GET-577. Everything provider-specific is loaded lazily, so:
 //   - a Supabase build never mounts ClerkProvider and never needs its key;
 //   - Cloud never downloads the Supabase auth code;
-//   - an open-source export drops Clerk by deleting src/cloud/.
-// The Clerk loaders come from the cloud registry (src/cloud/index.ts, GET-754), so this file
+//   - an open-source export drops Clerk by leaving out src/hosted/.
+// The Clerk loaders come from the hosted registry (src/hosted/index.ts, GET-754), so this file
 // has no import of ./clerk/* and builds without it. Clerk is used when the build asks for it
 // AND the registry carries it; otherwise Supabase.
-const clerk = IS_CLERK ? cloud.auth?.clerk : undefined;
+const clerk = IS_CLERK ? hosted.auth?.clerk : undefined;
 
 const pick = <P,>(clerkLoader: Loader<P> | undefined, supabase: Loader<P>) =>
   lazy(clerkLoader ?? supabase);

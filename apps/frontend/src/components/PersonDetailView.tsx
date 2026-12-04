@@ -42,7 +42,6 @@ import { OverviewWork } from "@/components/record/OverviewWork";
 import { TopicsProfile } from "@/components/record/TopicsProfile";
 import { EditPersonDialog } from "@/components/record/EditRecordDialog";
 import { NewTaskDialog } from "@/components/tasks/NewTaskDialog";
-import { usePlan } from "@/hooks/usePlan";
 import { PaneItem, PaneSection, RecordShell, RecordTabs, TabBody, type RecordTab } from "@/components/record/RecordLayout";
 import { Tile, TileStrip } from "@/components/record/OverviewParts";
 import { ListCard, ListEmpty, ListHeader, ListMeta, ListText, ListTile, listRowClass } from "@/components/ui/list";
@@ -149,15 +148,12 @@ export default function PersonDetailView({
   const [tasksState, setTasksState] = useState<TaskListState>("loading");
   const [creatingTask, setCreatingTask] = useState(false);
   const meId = (userData as any)?.user?.id ?? null;
-  // A record's own tasks are on every Cloud plan, the API plan included (GET-785): the Tasks tab and
-  // Add task live here, while the Tasks PAGE (the worklist) stays the Workspace plan's. Self-host has
-  // no tasks API (CLOUD_ONLY_FEATURES), so there is no tab rather than one that can only fail.
-  const { selfHosted } = usePlan();
-  const tasksOn = !selfHosted;
+  // A record's own tasks are on every plan and on self-host (GET-785, GET-1722): the Tasks tab and
+  // Add task live here.
   // The person's state also carries meetings; the toggle only moves rows between open and done.
   const toggleTask = useTaskToggle(f => setTasks(t => ({ ...t, ...f({ open: t.open, done: t.done }) })));
   useEffect(() => {
-    if (!token || !wsId || !c.id || !tasksOn) return;
+    if (!token || !wsId || !c.id) return;
     let cancelled = false;
     const headers = { Authorization: `Bearer ${token}` };
     // A task is this person's when it hangs on them OR is for them — "Avery to send Lena the
@@ -185,7 +181,7 @@ export default function PersonDetailView({
       })
       .catch(() => {});
     return () => { cancelled = true; };
-  }, [token, wsId, c.id, c.company_id, tasksOn]);
+  }, [token, wsId, c.id, c.company_id]);
 
   const patchContact = async (key: string, value: string) => {
     if (!token || !c.id) return;
@@ -240,7 +236,7 @@ export default function PersonDetailView({
     { id: "activity", label: tr("recordPage.activity.activity"), count: acts.length },
     { id: "intel", label: tr("recordPage.profile.profile") },
     { id: "memory", label: tr("recordPage.memory.memory") },
-    ...(tasksOn ? [{ id: "tasks" as const, label: tr("recordPage.tasks.tasks"), count: tasksState === "ready" ? tasks.open.length : undefined }] : []),
+    { id: "tasks" as const, label: tr("recordPage.tasks.tasks"), count: tasksState === "ready" ? tasks.open.length : undefined },
   ];
 
   // The record's two panes, as the account and the deal draw them (record/RecordLayout).
@@ -336,8 +332,8 @@ export default function PersonDetailView({
                   : <ListEmpty>{tr("recordPage.person.noSummary")}</ListEmpty>}
               </ListCard>
               {/* What is still to do with them, and what is coming up (GET-1279). */}
-              {tasksOn && <OverviewWork name={name} tasks={tasks.open} meetings={tasks.meetings ?? []} onAllTasks={() => setTab("tasks")}
-                onAddTask={token && wsId ? () => { setTab("tasks"); setCreatingTask(true); } : undefined} />}
+              <OverviewWork name={name} tasks={tasks.open} meetings={tasks.meetings ?? []} onAllTasks={() => setTab("tasks")}
+                onAddTask={token && wsId ? () => { setTab("tasks"); setCreatingTask(true); } : undefined} />
               <FeatureRequestsCard requests={data?.feature_requests} />
               <ListCard className="min-w-0 px-4 pb-4 pt-3">
                 <ActivityYear acts={acts} />

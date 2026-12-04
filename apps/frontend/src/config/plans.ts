@@ -6,8 +6,7 @@
  * level is changed in one place.
  *
  * Every level has the whole product and unlimited teammates. There is no feature gate by plan:
- * `hasFeature` is true everywhere, and a self-hosted server hides only what needs Cloud
- * (SELF_HOST_BLOCKED, the mirror of CLOUD_ONLY_FEATURES in apps/api/src/lib/access.mjs).
+ * `hasFeature` is true everywhere, and a self-hosted server has the whole product too (GET-1722).
  *
  * Prices are not public: nothing here, and nothing that reads it, prints a level's price.
  */
@@ -77,21 +76,6 @@ const EVERYTHING: PlanFeatures = {
 /** The integrations a plan feature would gate, by provider name (GATED_INTEGRATIONS in plans.mjs). */
 export const GATED_INTEGRATIONS: Record<string, keyof PlanFeatures> = { slack: "slack", slack_personal: "slackReading" };
 
-/**
- * Hidden on self-host in the UI: what needs Cloud. Mirrors CLOUD_ONLY_FEATURES in
- * apps/api/src/lib/access.mjs. A deployment boundary, not a price.
- */
-export const SELF_HOST_BLOCKED: (keyof PlanFeatures)[] = [
-  "inAppAgent",
-  "tasks",
-  "skills",
-  "workflows",
-  "slack",
-  "slackReading",
-];
-
-/** Kept for usePlan's self-host rule (on for self-host whatever the plan says). */
-export const SELF_HOST_EXTRA: (keyof PlanFeatures)[] = ["adoption", "insights"];
 
 /** A plan id as written today, from any id ever written. 'none' when it names no plan. */
 export function normalizePlanId(input: unknown): PlanId {

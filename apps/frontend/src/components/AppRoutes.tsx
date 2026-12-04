@@ -1,10 +1,5 @@
 import { Routes, Route, Navigate, useParams, useLocation, useSearchParams } from "react-router-dom";
 
-// An old deal URL on a build without deal pages lands on its company, keeping the id.
-function RedirectToAccount() {
-  const { id } = useParams();
-  return <Navigate to={`/companies/${id ?? ""}`} replace />;
-}
 // The companies list was /accounts until GET-1357. Old links and bookmarks (/accounts,
 // /accounts/:id and anything under it) land on the same place under /companies, query and hash kept.
 function AccountsToCompanies() {
@@ -51,7 +46,7 @@ import { trialEnded, trialWallApplies } from "@/lib/billingModel";
 import { TabsProvider } from "@/contexts/TabsContext";
 import { useAuth } from "@/contexts/AuthContext";
 import { usePlan } from "@/hooks/usePlan";
-import { cloud } from "@/lib/cloud";
+import { hosted } from "@/lib/hosted";
 import { firstRunAllows } from "@/lib/connectSources";
 import { REMOVED_SECTIONS } from "@/components/settings/settingsNav";
 import { lazyWithErrorBoundary, MinimalLoader, TableLoader, RequiresFeature } from "@/components/shell/routeKit";
@@ -96,6 +91,9 @@ const ApiKeys         = lazyWithErrorBoundary(() => import("@/pages/ApiKeys"));
 const KeyDetail       = lazyWithErrorBoundary(() => import("@/pages/KeyDetail"));
 const People          = lazyWithErrorBoundary(() => import("@/pages/People"));
 const Companies       = lazyWithErrorBoundary(() => import("@/pages/Companies"));
+// One deal, inside its account (GET-262), on every plan and on self-host (GET-1722).
+const Deal            = lazyWithErrorBoundary(() => import("@/pages/Deal"));
+const DealRedirect    = lazyWithErrorBoundary(() => import("@/pages/Deal").then((m) => ({ default: m.DealRedirect })));
 const Accounts        = lazyWithErrorBoundary(() => import("@/pages/Accounts"));
 const AccountsIndex   = lazyWithErrorBoundary(() => import("@/pages/AccountsIndex"));
 const ObjectRecords   = lazyWithErrorBoundary(() => import("@/pages/ObjectRecords"));
@@ -203,8 +201,8 @@ export function AppRoutes() {
   return (
     <TabsProvider>
     <Routes>
-      {/* The Workspace layer's full-screen pages (the admin tools), when this build has it. */}
-      {cloud.fullScreenRoutes}
+      {/* Root Cloud's full-screen pages (the operator's admin tools), when this build has them. */}
+      {hosted.fullScreenRoutes}
 
       {/* Settings — the Attio-style full-screen takeover. Renders its own sidebar
           and replaces the app shell, so it lives OUT here rather than
@@ -257,8 +255,10 @@ export function AppRoutes() {
             {/* A custom object's records (GET-1115): Settings > Data model defines the object. */}
             <Route path="/objects/:key"  element={<RequiresFeature feature="accounts"><Suspense fallback={<MinimalLoader />}><ObjectRecords /></Suspense></RequiresFeature>} />
             <Route path="/objects/:key/:id" element={<RequiresFeature feature="accounts"><Suspense fallback={<MinimalLoader />}><RecordPage /></Suspense></RequiresFeature>} />
-            {/* One deal's page is Cloud's (cloud.dealPages, GET-1008). Without it an old deal link lands on the account. */}
-            {!cloud.dealPages && <Route path="/accounts/:id/deals/:dealId" element={<RedirectToAccount />} />}
+            {/* One deal, inside its account (GET-262), opened from the account's deals. Its own address
+                under Deals; the old one inside the account forwards to it. */}
+            <Route path="/deals/:dealId" element={<RequiresFeature feature="accounts"><Suspense fallback={<MinimalLoader />}><Deal /></Suspense></RequiresFeature>} />
+            <Route path="/accounts/:id/deals/:dealId" element={<Suspense fallback={<MinimalLoader />}><DealRedirect /></Suspense>} />
             <Route path="/contacts"      element={<Suspense fallback={<MinimalLoader />}><Accounts /></Suspense>} />
             <Route path="/contacts/:id"  element={<Suspense fallback={<MinimalLoader />}><People /></Suspense>} />
             <Route path="/people"        element={<Navigate to="/contacts" replace />} />
@@ -287,9 +287,6 @@ export function AppRoutes() {
             <Route path="/artifacts/*" element={<Navigate to="/" replace />} />
             <Route path="/report/*"    element={<Navigate to="/" replace />} />
             <Route path="/settings/*"  element={<Navigate to="/settings" replace />} />
-
-            {/* The Workspace layer's pages, when this build has it (GET-754). */}
-            {cloud.routes}
 
             <Route path="*" element={<Suspense fallback={<MinimalLoader />}><NotFound /></Suspense>} />
           </Routes>

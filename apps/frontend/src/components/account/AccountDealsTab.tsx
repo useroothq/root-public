@@ -4,13 +4,11 @@
 // Read-only on purpose. Deals are born in the CRM and their stage moves there; a deal whose close
 // date has passed is marked for the rep to act on in the CRM, never a button that changes it here.
 //
-// A row opens the deal's page only where there is one (useDealPages, GET-1008): the workspace
-// plans on Cloud. On the API plan and in the open-source build the row is plain: name, stage, value.
+// A row opens the deal's page (GET-1008), on every plan and on self-host (GET-1722).
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAccountDeals, dealStageText, pipelineText, countsAsDeal, type DealSummary } from "@/components/deals/AccountDeals";
-import { useDealPages } from "@/hooks/useDealPages";
-import { dealRowHref } from "@/lib/dealPages";
+import { dealPagePath } from "@/lib/dealPages";
 import { usePipelineStages } from "@/components/pipeline/usePipelineData";
 import { PaneItem, PaneSection } from "@/components/record/RecordLayout";
 import { RecordPreview } from "@/components/record/RecordPreview";
@@ -48,7 +46,7 @@ export function shortDealName(name: string, account: string | null | undefined) 
 
 function DealRow({ d, companyId, primary, accountName }: { d: DealSummary; companyId: string; primary: string | null; accountName?: string | null }) {
   const navigate = useNavigate();
-  const href = dealRowHref(useDealPages(), companyId, d.id);
+  const href = dealPagePath(companyId, d.id);
   const ladder = usePipelineStages(d.pipeline_id ?? "all").data;
   const g = stageGroup(d.status, d.stage, ladder);
   const late = overdue(d);
