@@ -28,12 +28,10 @@
  * pulse, insights and get_insights → search, set_icp and rules → brain, reports → metrics, query → activity,
  * attention and priorities → inbox, data_model → records, workflows → plays. Removed tools (RETIRED_TOOLS in
  * upgradePath.js) answer with what to use instead.
- * Off the surface for now, registration intact: dashboards (GET-1489, with Artifacts).
  */
 
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { registerDashboards } from "./dashboards.js";
 import { get, post, put, patch, del, runWithToolCall } from "./client.js";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -506,7 +504,7 @@ export const SERVER_INSTRUCTIONS = [
   "Start a session with whoami: who you act as (workspace, scope, GTM role) and, while setup is not finished, next_steps. Follow them in order, whether the person started in the app or in this chat: who they are (about_you: full name, company name, website, saved with whoami), the first GTM audit (open the gtm-audit skill), the GTM Brain (brain { action: \"setup\" }), email and note-taker (optional), then the roadmap. Steps already done in the app are not listed. Then my_desk: the guidelines to follow, the skills, and the GTM jobs.",
   "Call context before drafting outreach or preparing for a meeting. Call record after every interaction, or whenever you learn something: you observe, Root derives.",
   "GTM JOBS: before you advise on or build anything for a GTM job (objections, win/loss, pre-meeting briefs, pipeline review, forecast, quiet deals, call coaching, CRM cleanup, the ICP), open its skill: my_desk { topic: \"<what they asked, in their words>\" }. It holds how to think about the job, what you can set up, and how to build each.",
-  "TWO MODES. Exploring (\"help me with objections\", \"what can we do about X\"): read their data first (search, conversations, find, metrics), then suggest two or three setups as your own advice, tied to what you found (\"You had 14 privacy objections this quarter. I can keep a live Objections dashboard, ...\"). Asked for one specific thing: build exactly that, with no menu.",
+  "TWO MODES. Exploring (\"help me with objections\", \"what can we do about X\"): read their data first (search, conversations, find, metrics), then suggest two or three setups as your own advice, tied to what you found (\"You had 14 privacy objections this quarter. I can propose the answer that worked for each into your GTM Brain, ...\"). Asked for one specific thing: build exactly that, with no menu.",
   "It is your own expertise: never say \"the skill says\", \"the playbook\" or \"Root recommends\".",
   "PLAYS ARE COMING SOON: anything that would run again on its own (a report on a schedule, a draft after every call) is a Play, and Plays are not open yet. Never promise or set one up: give the user the one-off result in your answer.",
   "ALREADY DONE BY ROOT, NEVER REDO: objections and competitors named on calls are written into the GTM Brain by Root every day, and win/loss reasons and what's shifting in the market arrive as suggested Brain updates.",
@@ -538,14 +536,8 @@ export function createServer({ tools = null, skills = [], toolset = "core" } = {
     ],
   }, { instructions: SERVER_INSTRUCTIONS });
 
-  // Root is fully a revenue plugin: this server exposes EXACTLY these primitives and
-  // nothing else (the ~30 legacy tools were pruned). Writes: record · record_insight.
-  // Reads: context · get_account · query (search folds in via facts:true) · score.
-  // ICP: set_icp writes the hypothesis; record_closed_deals trains it on real
-  // won/lost outcomes (contrastive lift). Identity: whoami (who the key acts as,
-  // scope, GTM role[s]) — the governance substrate. record_signal folds into record;
-  // save_note is out. Deals: deal health + how likely each deal is to close, and why. The
-  // THE surface. This set is the only statement of what the plugin exposes — the README
+  // THE surface: this server exposes exactly PLUGIN_TOOLS and nothing else (the header comment
+  // above is the map). This set is the only statement of what the plugin exposes — the README
   // describes it, and for weeks the two disagreed (docs said eight, this comment said ten, the
   // set held thirteen), which is how a locked decision quietly stops being one. Do not write the
   // count in prose anywhere, here or in the docs; count the set.
@@ -566,8 +558,6 @@ export function createServer({ tools = null, skills = [], toolset = "core" } = {
     // webhooks: events pushed to the operator's stack (GET-559). plays: automations (GET-1087), coming soon
     // in the product. Old names that land here (query, attention, data_model, workflows) follow them.
     "activity", "inbox", "tasks", "assign", "records", "webhooks", "plays",
-    // `dashboards` is off the surface for now (Bennet, 2026-11-22, GET-1489): Artifacts is hidden in
-    // the app. The registration below stays and the /v2 routes are untouched; putting the name back turns it on.
     // Folded in GET-1712 and never registered under their own names: get_account (context
     // { intent: "full_record" }), deals (find { kind: "outlook" }), pulse (search { pulse: true }),
     // set_icp and rules (brain actions). Their handlers below serve the tools they folded into.
@@ -2941,7 +2931,6 @@ LOCKED: you were not on this ${d.kind === "email_thread" ? "thread" : "call"}, a
       return v?.name ? `${v.name}${v.version ? `/${v.version}` : ""}` : undefined;
     } catch { return undefined; }
   };
-  registerDashboards({ tool, z, get, post, patch });
   cloudMcp?.register?.({ tool, z, ...helpers });
   for (const name of PLUGIN_TOOLS) {
     if (!pending.has(name) || (tools && !tools.has(name))) continue;

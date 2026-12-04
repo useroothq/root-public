@@ -14,15 +14,6 @@ export const LIFECYCLE_OWNER = {
   expansion: 'sales',
 };
 
-// The default forward move (the "advance" button). Expansion loops a new deal to sales.
-export const LIFECYCLE_NEXT = {
-  sales_pipeline: 'handoff',
-  handoff: 'activation',
-  activation: 'active_customer',
-  active_customer: 'expansion',
-  expansion: 'sales_pipeline',
-};
-
 export const ownerDeptOf = (stage) => LIFECYCLE_OWNER[stage] ?? 'sales';
 export const isLifecycleStage = (s) => LIFECYCLE_STAGES.includes(s);
 

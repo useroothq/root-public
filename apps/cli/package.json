@@ -24,7 +24,6 @@
   },
   "keywords": [
     "root",
-    "root",
     "self-host",
     "crm",
     "cli",
@@ -40,7 +39,6 @@
   },
   "homepage": "https://useroothq.com",
   "dependencies": {
-    "chokidar": "^3.6.0",
     "commander": "^12.1.0"
   }
 }

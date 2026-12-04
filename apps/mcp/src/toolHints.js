@@ -1,6 +1,7 @@
 // What each tool does to the workspace, for MCP clients (GET-1061). A client asks before a write
 // only if the tool says it writes, so this is what makes that prompt appear. A tool not listed here
-// is assumed to write. Who sees which tool is the API's call: see allowedTools.
+// is assumed to write. Who sees which tool is the API's call: see allowedTools. Only registered tools
+// are looked up here: an old name (OLD_TOOL_NAMES) is moved to its new tool before the call.
 
 const READ = { readOnlyHint: true };
 const ADDS = { readOnlyHint: false, destructiveHint: false };
@@ -8,29 +9,26 @@ const OVERWRITES = { readOnlyHint: false, destructiveHint: true };
 
 export const TOOL_HINTS = {
   whoami: READ, find: READ, context: READ, activity: READ,
-  get_account: READ, deals: READ, conversations: READ, pulse: READ, search: READ, sql: READ,
+  conversations: READ, search: READ, sql: READ,
   score: ADDS, record: ADDS,
-  set_icp: OVERWRITES, assign: OVERWRITES,
+  assign: OVERWRITES,
   // my_desk saves a skill and rolls an assignment back (GET-1498), so it is not a read any more.
   my_desk: OVERWRITES,
-  tasks: ADDS, inbox: ADDS, rules: OVERWRITES,
+  tasks: ADDS, inbox: ADDS,
   // brain writes the ICP and the rules too since GET-1712.
   brain: OVERWRITES, webhooks: OVERWRITES,
-  // `plays`, and `workflows` as the same tool under its old name (GET-1497).
-  plays: OVERWRITES, workflows: OVERWRITES,
-  records: OVERWRITES, dashboards: OVERWRITES,
+  plays: OVERWRITES, records: OVERWRITES,
   // Read-only script tools a Cloud build may add (GET-1636).
   api_search: READ, execute: READ,
   // The numbers computed in code (GET-1665), `reports` until GET-1712.
-  metrics: READ, reports: READ,
+  metrics: READ,
   // The audit interview's answers (GET-1671): kept as stated facts, and a defining one becomes a Brain suggestion.
   audit_answers: ADDS,
 };
 
 // What a client shows for each tool (GET-1304): Grok made "Conversationsed" out of the bare name.
 export const TOOL_TITLES = {
-  search: 'Search memory', pulse: 'Read Pulse', conversations: 'Read conversation', get_account: 'Open account',
-  deals: 'Check deals', inbox: 'Check Inbox', brain: 'GTM Brain', tasks: 'Tasks', record: 'Record',
+  search: 'Search memory', conversations: 'Read conversation', inbox: 'Check Inbox', brain: 'GTM Brain', tasks: 'Tasks', record: 'Record',
   whoami: 'Who am I', find: 'Find', context: 'Get context', activity: 'Activity', sql: 'Run SQL',
   metrics: 'Get metrics', audit_answers: 'Answer the audit',
 };

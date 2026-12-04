@@ -26,7 +26,6 @@ const ADMIN_EMAILS = parseEmailList(process.env.ADMIN_EMAILS);
  * @param {string} email - User email address
  * @returns {boolean} True if email is in VIP list
  */
-import { maskEmail } from '../lib/redact.mjs';
 
 export function isVIPEmail(email) {
   if (!email) return false;
@@ -109,52 +108,6 @@ export async function checkVIPAccess(user, supabase) {
     return userData.is_vip === true;
   } catch (error) {
     console.error('[ADMIN_ACCESS] Error checking VIP access:', error);
-    return false;
-  }
-}
-
-/**
- * Check if user should get Pro plan access (admin in team or VIP)
- * @param {Object} user - User object with id
- * @param {string} teamId - Team ID
- * @param {Object} supabase - Supabase client
- * @returns {Promise<boolean>} True if user is admin in team or VIP
- */
-export async function checkAdminScaleAccess(user, teamId, supabase) {
-  if (!user || !user.id || !teamId) {
-    return false;
-  }
-
-  try {
-    // Check if user email is in hardcoded VIP list (for specific admin accounts)
-    if (user.email && isVIPEmail(user.email)) {
-      console.log('[ADMIN_ACCESS] VIP email detected:', maskEmail(user.email));
-      return true;
-    }
-
-    // Check admin + VIP status and team membership in parallel (single query for user flags)
-    const [userFlagsResult, teamMemberResult] = await Promise.all([
-      supabase.from('users').select('is_admin, is_vip').eq('id', user.id).single(),
-      supabase.from('team_members').select('role').eq('team_id', teamId).eq('user_id', user.id).maybeSingle(),
-    ]);
-
-    // Check admin/VIP flags
-    if (userFlagsResult.data) {
-      if (userFlagsResult.data.is_admin === true) return true;
-      if (userFlagsResult.data.is_vip === true) return true;
-    }
-
-    // Check team membership role
-    const { data: teamMember, error } = teamMemberResult;
-    if (error && error.code !== 'PGRST116') {
-      console.error('[ADMIN_ACCESS] Error checking team membership:', error);
-      return false;
-    }
-
-    // Only explicit admin/owner roles get Pro access (NOT founders - they get Standard plan)
-    return teamMember && ['owner', 'admin'].includes(teamMember.role);
-  } catch (error) {
-    console.error('[ADMIN_ACCESS] Error checking admin scale access:', error);
     return false;
   }
 }

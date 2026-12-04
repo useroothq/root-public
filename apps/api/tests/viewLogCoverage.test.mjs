@@ -22,7 +22,6 @@ const LOGGED = {
   'routes/api/contacts.mjs': ['/:id'],
   'routes/v2/accounts.mjs': ['/:id'],
   'routes/v2/people.mjs': ['/:id'],
-  'routes/v2/companyDocuments.mjs': ['/:id'],
   'routes/v2/documents.mjs': ['/:id'],
   'routes/api/fields.mjs': ['/records/:object', '/history/:id', '/notes/:id', '/calls/:id'],
   'routes/api/context.mjs': ['/library'],

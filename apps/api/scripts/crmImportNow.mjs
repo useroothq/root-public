@@ -26,7 +26,7 @@ if (!WS) { console.error('WS_ID is required'); process.exit(1); }
 const supabase = getSupabaseClient();
 const crm = await crmState(supabase, WS);
 if (!crm) {
-  console.error(`No CRM is connected on workspace ${WS}. Connect it first (Integrations, or POST /v2/workspace/integrations).`);
+  console.error(`No CRM is connected on workspace ${WS}. Connect it first on the Integrations page.`);
   process.exit(1);
 }
 console.log(JSON.stringify({ workspace: WS, provider: crm.provider, connection: crm.connectionId, already_imported: crm.imported,

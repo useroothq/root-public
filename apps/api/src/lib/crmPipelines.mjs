@@ -1,8 +1,7 @@
 // The CRM pipelines a workspace's deals sit in, read off the flattened deal rows.
 //
-// One reader for the app (GET /api/crm-pipelines, scoped to the viewer's own book) and the public
-// API (GET /v2/pipelines), so the two can never list different pipelines for one workspace. The
-// reasoning about which pipelines appear lives with the route; see routes/api/crmPipelines.mjs.
+// The reader behind the app's pipeline switcher (GET /api/crm-pipelines, scoped to the viewer's own
+// book). The reasoning about which pipelines appear lives with the route; see routes/api/crmPipelines.mjs.
 
 import { readPrimaryPipelineRef } from './accountDeals.mjs';
 import { ownerFilter } from './ownerScope.mjs';

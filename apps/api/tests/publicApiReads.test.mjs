@@ -1,7 +1,6 @@
 // The public API's read surface: GET /v2/people/:id, GET /v2/people?include=all, GET /v2/accounts,
 // GET /v2/accounts/:id (people + deals), the account outlook paths, GET /v2/deals, GET /v2/deals/:id
-// (CRM, implied, and the back-compat outlook fallback), GET /v2/pipelines, and POST /v2/context with
-// a deal focus.
+// (CRM, implied, and the back-compat outlook fallback), and POST /v2/context with a deal focus.
 //
 // Same harness as publicApiCore.test.mjs: real Express routers against an in-process fake
 // PostgREST (globalThis.fetch answers the Supabase REST calls from in-memory tables), so the tests
@@ -19,7 +18,6 @@ const { default: express } = await import('express');
 const { peopleV2Router } = await import('../src/routes/v2/people.mjs');
 const { accountsV2Router } = await import('../src/routes/v2/accounts.mjs');
 const { dealsV2Router } = await import('../src/routes/v2/deals.mjs');
-const { pipelinesV2Router } = await import('../src/routes/v2/pipelines.mjs');
 const { contextV2Router } = await import('../src/routes/v2/context.mjs');
 const { __setOutlookRunnerForTests, parsePaging, unknownParams, stageResolver } = await import('../src/lib/publicApi.mjs');
 
@@ -165,7 +163,6 @@ app.use((req, _res, next) => {
 app.use('/v2/people', peopleV2Router);
 app.use('/v2/accounts', accountsV2Router);
 app.use('/v2/deals', dealsV2Router);
-app.use('/v2/pipelines', pipelinesV2Router);
 app.use('/v2/context', contextV2Router);
 const server = await new Promise((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
 const base = `http://127.0.0.1:${server.address().port}`;
@@ -635,41 +632,16 @@ test('deals/:id: an account id falls back to the old account outlook (older MCP 
   assert.equal((await call('GET', '/v2/deals/nowhere.example')).body.error, 'entity_not_found');
 });
 
-// ── pipelines ────────────────────────────────────────────────────────────────
+// ── CRM pipelines ────────────────────────────────────────────────────────────
 
-test('pipelines: CRM pipelines with their stages, primary first, plus the standard ladder', async () => {
-  const r = await call('GET', '/v2/pipelines');
-  assert.equal(r.status, 200, JSON.stringify(r.body));
-  assert.equal(r.body.implied, false);
-  assert.equal(r.body.primary_pipeline_ref, 'default');
-  assert.deepEqual(r.body.pipelines.map((p) => [p.id, p.name, p.is_primary]), [['default', 'Sales Pipeline', true], ['exp-1', 'Expansion', false]]);
-  assert.deepEqual(r.body.pipelines[0].stages, [
-    { key: 'qualified', label: 'Qualified', canonical: 'discovery', kind: 'active' },
-    { key: 'contract_sent', label: 'Contract Sent', canonical: 'negotiation', kind: 'active' },
-    { key: 'closed_won', label: 'Closed Won', canonical: 'closed_won', kind: 'won' },
-  ]);
-  assert.deepEqual(r.body.pipelines[1].stages.map((s) => s.label), ['Upsell Talk']);
-  assert.equal(r.body.pipelines[0].open_deals, 1);
-  assert.equal(r.body.standard_stages.length, 11);
-  assert.deepEqual(r.body.standard_stages[0], { key: 'identified', label: 'Identified', rank: 0, kind: 'active' });
-  assert.equal((await call('GET', '/v2/pipelines?x=1')).body.error, 'unknown_query_param');
-});
-
-test('pipelines: a workspace with no CRM gets the standard ladder, implied', async () => {
-  tables.entity_list_rows = tables.entity_list_rows.filter((r) => r.kind !== 'deal');
-  tables.crm_sync_configs = [];
-  tables.workspace_stages = [];
-  const r = await call('GET', '/v2/pipelines');
-  assert.equal(r.status, 200, JSON.stringify(r.body));
-  assert.deepEqual(r.body.pipelines, []);
-  assert.equal(r.body.implied, true);
-  assert.equal(r.body.standard_stages.at(-1).key, 'churned');
-});
-
-test('pipelines: a member key on a closed workspace gets no workspace-wide deal counts', async () => {
-  closeWorkspace();
-  const r = await call('GET', '/v2/pipelines', null, member);
-  assert.equal(r.body.pipelines[0].open_deals, undefined);
+// The reader behind /api/crm-pipelines (GET /v2/pipelines, its public twin, was removed in GET-1765).
+test('pipelines: the CRM pipelines the deals sit in, primary first', async () => {
+  const { listCrmPipelines } = await import('../src/lib/crmPipelines.mjs');
+  const { getSupabaseClient } = await import('@useroothq/core');
+  const r = await listCrmPipelines(getSupabaseClient(), WS);
+  assert.equal(r.primary_pipeline_ref, 'default');
+  assert.deepEqual(r.pipelines.map((p) => [p.id, p.name, p.is_primary]), [['default', 'Sales Pipeline', true], ['exp-1', 'Expansion', false]]);
+  assert.equal(r.pipelines[0].open_deals, 1);
 });
 
 // ── context on a deal ────────────────────────────────────────────────────────

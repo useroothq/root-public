@@ -366,13 +366,6 @@ export const RETIRED_PROVIDERS = [
   'aiark', 'leadmagic', 'blitz', 'millionverifier', 'neverbounce', 'apify', 'assetly',
 ];
 
-/** Providers offered in the catalogue UI. */
-export function visibleProviders() {
-  return Object.entries(CATALOGUE)
-    .filter(([, p]) => !p.hidden)
-    .map(([name, p]) => ({ name, ...p }));
-}
-
 export function getProvider(name) {
   const p = CATALOGUE[String(name || '').toLowerCase()];
   return p ? { name: String(name).toLowerCase(), ...p } : null;
@@ -381,10 +374,6 @@ export function getProvider(name) {
 /** Does connecting this provider mean pasting one key? (i.e. not OAuth, not a form) */
 export function isKeyProvider(name) {
   return getProvider(name)?.auth === 'api_key';
-}
-
-export function isOAuthProvider(name) {
-  return getProvider(name)?.auth === 'oauth2';
 }
 
 /**

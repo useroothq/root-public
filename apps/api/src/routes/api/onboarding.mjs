@@ -30,7 +30,7 @@ export const onboardingRouter = Router();
 // ICP_TEMPLATE (apps/api/src/lib/icpTemplate.mjs) the coding-agent onboarding
 // scaffolds, so the manual road and the agent road produce the same shape of file.
 // The root:icp learned-model block isn't drafted here — export_icp_model adds it
-// after the first closed deals. Kept in sync with CANONICAL_ICP_SECTIONS.
+// after the first closed deals. Kept in sync with ICP_TEMPLATE.
 const ICP_DRAFT_SKELETON = [
   '# ICP — <one sentence naming who this company sells to>',
   '',

@@ -225,9 +225,6 @@ export function resolveAgentModel(pref) {
 }
 const warnedMissingKey = new Set();
 
-/** Resolve a tier directly (sugar for callers that think in job classes). */
-export function resolveTier(tier) { return resolveAgentModel(tier); }
-
 /** The curated picker list — display fields only (no keys/base URLs the client shouldn't see). */
 export function listModels({ includeHidden = false } = {}) {
   return Object.entries(REGISTRY)
@@ -237,58 +234,10 @@ export function listModels({ includeHidden = false } = {}) {
     }));
 }
 
-// ── A floor for the work that cannot be redone ──────────────────────────────
-//
-// The model is resolved ONCE, at the start of a turn, before any tool runs. By the time
-// `present_document` is called the turn is already streaming, so there is no seam to switch
-// at — a report written by a weak model cannot be upgraded halfway through, it can only be
-// asked for again.
-//
-// That asymmetry is the whole argument for a floor. A weak model on a chat turn costs one
-// mediocre answer the operator can simply re-ask; a weak model on an eleven-section report
-// costs a document somebody forwards to their board. The NUMBERS are safe either way —
-// revenue_report_data and win_loss_data are SQL, so no model touches a median — but section
-// composition, which block carries which claim, and whether a thesis states a finding are
-// exactly what a smaller model does worse.
-//
-// So a report request lifts an open model to a frontier one for that turn, and nothing else.
-//
-// NOT applied to a chat LEVEL pick (GET-212): the operator chose Low, and Low runs GLM. The
-// floor stays exported for any caller that resolves a model without an explicit choice.
-
-/** True for a model we consider strong enough to compose a document unsupervised. */
-export function isFrontierModel(key) { return REGISTRY[key]?.class === 'frontier'; }
-
-/**
- * The model to actually run when the turn is going to produce a REPORT.
- *
- * Returns `key` unchanged when it is already frontier. Otherwise the best frontier model the
- * workspace permits — and if an org policy allows no frontier model at all, `key` is returned
- * untouched. A floor may raise quality; it may never overrule what an org has decided may
- * touch its data.
- */
-export function applyReasoningFloor(key, policy) {
-  if (isFrontierModel(key)) return key;
-  const allow = Array.isArray(policy?.allowlist) ? policy.allowlist.filter(isKnownModel) : null;
-  if (allow?.length) {
-    const permittedFrontier = allow.find(isFrontierModel);
-    return permittedFrontier ?? key;   // policy wins over the floor
-  }
-  return TIERS.reason && isFrontierModel(TIERS.reason) ? TIERS.reason : DEFAULT;
-}
-
 // ── Model choice as org policy (the trust layer) ────────────────────────────
 // A workspace may narrow which models touch its data. `policy` is the workspaces
 // .model_policy JSONB: { allowlist: string[], default: string } of registry keys.
 // Null / empty allowlist = no policy = every model allowed (default behaviour).
-
-/** The subset of a picker list an org policy permits. No policy → the list unchanged. */
-export function filterModelsByPolicy(models, policy) {
-  const allow = Array.isArray(policy?.allowlist) ? policy.allowlist.filter(isKnownModel) : null;
-  if (!allow || !allow.length) return models;
-  const set = new Set(allow);
-  return models.filter((m) => set.has(m.key));
-}
 
 /**
  * Enforce the policy on a user's model choice — the server-side boundary. Returns a model
@@ -347,33 +296,6 @@ export function defaultAllowedModels() {
 }
 
 /**
- * Which vendor a RAW model id belongs to — for reading llm_usage back, where the stored
- * value is the provider's own id ('claude-haiku-4-5-20251001', 'moonshotai/kimi-k2'), not
- * our registry key. Exact match first, then the id prefix a vendor namespaces with, so a
- * model we ran before it was in the registry still lands on the right brand instead of
- * "Unknown".
- */
-const VENDOR_BY_ID_PREFIX = [
-  ['claude-',      'Anthropic'],
-  ['anthropic/',   'Anthropic'],
-  ['openai/',      'OpenAI'],
-  ['gpt-',         'OpenAI'],
-  ['o1',           'OpenAI'],
-  ['deepseek',     'DeepSeek'],
-  ['moonshotai/',  'Moonshot AI'],
-  ['kimi',         'Moonshot AI'],
-  ['qwen',         'Alibaba'],
-  ['meta-llama/',  'Meta'],
-  ['llama',        'Meta'],
-  ['mistral',      'Mistral AI'],
-  ['gemini',       'Google'],
-  ['google/',      'Google'],
-  ['z-ai/',        'Z.ai'],
-  ['glm',          'Z.ai'],
-  ['minimax',      'MiniMax'],
-];
-
-/**
  * Labels for models that have LEFT the registry but are still in someone's usage history.
  *
  * Retiring a model from `REGISTRY` is the right call — it should stop being offered — but the
@@ -394,18 +316,6 @@ const RETIRED_LABELS = {
   'openai/gpt-oss-120b':               'GPT-OSS 120B',
   'moonshotai/kimi-k2':                'Kimi K2',
 };
-
-export function vendorOfModelId(modelId) {
-  if (!modelId) return 'Unknown';
-  const id = String(modelId).toLowerCase();
-  for (const v of Object.values(REGISTRY)) {
-    if (String(v.modelId).toLowerCase() === id) return v.vendor;
-  }
-  for (const [prefix, vendor] of VENDOR_BY_ID_PREFIX) {
-    if (id.startsWith(prefix) || id.includes(`/${prefix}`)) return vendor;
-  }
-  return 'Unknown';
-}
 
 /** The display label for a raw model id, falling back to the id itself. */
 export function labelOfModelId(modelId) {

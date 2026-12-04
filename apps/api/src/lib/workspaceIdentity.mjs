@@ -1,4 +1,4 @@
-// The workspace's name and website (GET-1675): set from the app's setup, from POST /v2/workspace/onboarding,
+// The workspace's name and website (GET-1675): set from the app's setup, from POST /v2/workspace/whoami,
 // and from the agent's `brain { action: "setup", website, name }`, which is how onboarding in Claude or
 // ChatGPT starts. The GTM Brain research reads the site, so a workspace born in a chat needs this first.
 import { saveNote, adoptWebsiteDomain } from '@useroothq/core';

@@ -2,8 +2,13 @@
 // offered tools the API will refuse (GET-1061).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { TOOL_HINTS, toolHints, allowedTools, skillCommands, wantsPrompts, wantsToolList, withCurrentToolNames } from '../src/toolHints.js';
+import { TOOL_HINTS, toolHints, allowedTools, skillCommands, wantsPrompts, wantsToolList, withCurrentToolNames, OLD_TOOL_NAMES } from '../src/toolHints.js';
 import { TOOL_RULES, toolsFor } from '../../../packages/core/src/policy/actions.mjs';
+
+// Rules with no MCP tool of their own, so no hint: the in-app agent's (`write_brain`, and `pages`,
+// which present_document and present_brief check, GET-1494), `dashboards` (the app's, no MCP tool since
+// GET-1765), and every old name, which is moved to its new tool before the call (GET-1712).
+const NO_MCP_TOOL = new Set(['write_brain', 'pages', 'dashboards', ...Object.keys(OLD_TOOL_NAMES)]);
 
 test('an unknown tool is assumed to write', () => {
   assert.deepEqual(toolHints('something_new'), { readOnlyHint: false });
@@ -17,15 +22,12 @@ test('reads say so, and writes never claim to be reads', () => {
 });
 
 test('tools that overwrite team state are marked destructive', () => {
-  assert.equal(toolHints('set_icp').destructiveHint, true);
+  assert.equal(toolHints('brain').destructiveHint, true);
   assert.equal(toolHints('record').destructiveHint, false);
 });
 
 test('every tool has a role rule, and every rule a tool', () => {
-  // Rules the in-app agent still needs, with no MCP tool of their own (GET-1498). `pages` is what
-  // present_document and present_brief check (GET-1494).
-  const appOnly = ['write_brain', 'pages'];
-  assert.deepEqual(Object.keys(TOOL_HINTS).sort(), Object.keys(TOOL_RULES).filter((t) => !appOnly.includes(t)).sort());
+  assert.deepEqual(Object.keys(TOOL_HINTS).sort(), Object.keys(TOOL_RULES).filter((t) => !NO_MCP_TOOL.has(t)).sort());
 });
 
 test('every tool the server can register has a role rule', async () => {
@@ -43,14 +45,10 @@ test('every tool createServer registers has a rule, from the real list', async (
   const registered = Object.keys(createServer({ toolset: 'all' })._registeredTools);
   assert.ok(registered.length > 20, 'read the real list');
   for (const name of registered) assert.ok(TOOL_RULES[name], `${name} has no rule, so it would vanish for everyone`);
-  // Rules kept with no MCP tool of their own: `write_brain` and `score` are the in-app agent's
-  // (GET-1498), and `dashboards` keeps its permissions while Artifacts is hidden (GET-1489), so the
-  // tool comes back intact; it is simply not registered today.
-  // The names folded or renamed in GET-1712 keep their rows: old callers land on their new tool, and
-  // set_icp.use and rules.write still guard the API's own actions. `pages` is the rule the in-app
-  // agent's present_document and present_brief check (GET-1494).
-  const noTool = new Set(['write_brain', 'dashboards', 'pages', 'get_account', 'deals', 'pulse', 'set_icp', 'rules', 'reports', 'workflows']);
-  for (const name of Object.keys(TOOL_RULES)) if (!noTool.has(name)) assert.ok(registered.includes(name), `${name} has a rule and no tool`);
+  // Rules kept with no MCP tool of their own (NO_MCP_TOOL above). The names folded or renamed in
+  // GET-1712 keep their rows: old callers land on their new tool, and set_icp.use and rules.write
+  // still guard the API's own actions.
+  for (const name of Object.keys(TOOL_RULES)) if (!NO_MCP_TOOL.has(name)) assert.ok(registered.includes(name), `${name} has a rule and no tool`);
 });
 
 test('an old tool name reaches a tool with a rule (GET-1131)', async () => {
@@ -63,7 +61,7 @@ test('an old tool name reaches a tool with a rule (GET-1131)', async () => {
 
 test('a tool anyone may use only to read is marked a read', () => {
   for (const [name, rules] of Object.entries(TOOL_RULES)) {
-    if (rules.use === 'viewer') assert.equal(TOOL_HINTS[name].readOnlyHint, true, name);
+    if (rules.use === 'viewer' && !NO_MCP_TOOL.has(name)) assert.equal(TOOL_HINTS[name].readOnlyHint, true, name);
   }
 });
 
@@ -124,22 +122,6 @@ test('an old tool name reaches the renamed tool (GET-1131)', () => {
   assert.deepEqual(withCurrentToolNames(call('priorities', { limit: 5 })).params, { name: 'inbox', arguments: { limit: 5, action: 'attention' } });
   assert.equal(withCurrentToolNames(call('find', {})).params.name, 'find');
   assert.deepEqual(withCurrentToolNames({ method: 'tools/list' }), { method: 'tools/list' });
-});
-
-// Artifacts is hidden and `dashboards` is off the MCP surface for now (GET-1489). The API side is
-// unchanged, so this checks what still has to hold: every role is still allowed the tool and keeps
-// its write rule, and the server simply does not register it. Flip it back with the tool.
-test('artifacts keep their API permissions while the tool is off the surface', async () => {
-  const {createServer} = await import('../src/server.js');
-  const {can} = await import('../../../packages/core/src/policy/actions.mjs');
-  for (const role of ['viewer','member','admin']) {
-    const principal={kind:'user',role};
-    const tools=await allowedTools(async()=>({you:{tools:toolsFor(principal)}}));
-    assert.ok(tools.has('dashboards'),role);
-    assert.equal(createServer({tools,toolset:'all'})._registeredTools.dashboards,undefined,role);
-    assert.equal(can(principal,'dashboards.write'),role!=='viewer');
-  }
-  assert.equal(toolHints('dashboards').readOnlyHint,false);
 });
 
 // GET-1299: the Insights board retired into Pulse tags; an old insights call still answers.

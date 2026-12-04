@@ -1,6 +1,6 @@
 // /v2/members — who is on the workspace, and (admin keys only) inviting and removing people.
 //
-//   GET    /v2/members        the roster — the same handler as GET /v2/workspace/members
+//   GET    /v2/members        the roster (listWorkspaceMembers in workspaceStatus.mjs)
 //   POST   /v2/members        { email, role? } → an email invitation, the app's invite flow
 //   DELETE /v2/members/:id    take a user (by user id) off the team and its workspaces
 //

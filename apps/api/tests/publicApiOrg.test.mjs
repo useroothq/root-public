@@ -224,11 +224,9 @@ beforeEach(() => {
 
 // ── Members ──────────────────────────────────────────────────────────────────
 
-test('members: GET /v2/members is the same handler as GET /v2/workspace/members', async () => {
+test('members: GET /v2/members is the roster', async () => {
   const a = await call('GET', '/v2/members');
-  const b = await call('GET', '/v2/workspace/members');
   assert.equal(a.status, 200);
-  assert.deepEqual(a.body, b.body);
   assert.equal(a.body.count, 4);
   const m = await call('GET', '/v2/members?role=admin');
   assert.equal(m.status, 400);
@@ -326,7 +324,7 @@ test('members: never removes the last founder/owner/admin', async () => {
 
 // ── Brain ────────────────────────────────────────────────────────────────────
 
-test('icp: GET returns the foundation and the model status; PUT validates like POST /v2/foundations/icp', async () => {
+test('icp: GET returns the foundation and the model status; PUT validates the body', async () => {
   tables.foundations.push({ workspace_id: WS, kind: 'icp', title: 'ICP', body_md: '# ICP\nSeries A SaaS', source: 'root', file_path: null, version: 3, synced_at: null, updated_at: '2026-09-01T00:00:00Z' });
   const r = await call('GET', '/v2/icp');
   assert.equal(r.status, 200);
@@ -369,8 +367,8 @@ test('icp: POST /v2/icp/closed-deals is the record_closed_deals handler', async 
   assert.equal(r.body.error, 'need_more_deals');
 });
 
-test('closed deals train the ICP: a member key is refused on both routes (GET-1121)', async () => {
-  for (const path of ['/v2/icp/closed-deals', '/v2/workspace/closed-deals']) {
+test('closed deals train the ICP: a member key is refused (GET-1121)', async () => {
+  for (const path of ['/v2/icp/closed-deals']) {
     const r = await call('POST', path, { won: ['a.com'], lost: [] }, 'member');
     assert.equal(r.status, 403, path);
     assert.equal(r.body.error, 'admin_key_required', path);

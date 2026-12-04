@@ -73,24 +73,3 @@ export const ICP_TEMPLATE = `# ICP — <one line: the single definition you scor
      ICP ABOVE this block, never inside it. -->
 <!-- root:icp end -->
 `;
-
-// The canonical sections a complete ICP file carries, keyed by slug with the
-// heading text the checker matches (loosely — see missingIcpSections). Order is
-// the order they should appear in the file. `The buyer` is the qualitative
-// context; the rest are what the scoring model reads.
-export const CANONICAL_ICP_SECTIONS = [
-  { slug: 'buyer',    label: 'The buyer',            match: /^#+\s*the buyer\b/im },
-  { slug: 'fit',      label: 'Who is a fit',         match: /^#+\s*who is a fit\b/im },
-  { slug: 'not_fit',  label: 'Who is NOT a fit',     match: /^#+\s*who is not a fit\b/im },
-  { slug: 'triggers', label: 'Trigger signals',      match: /^#+\s*trigger signals\b/im },
-  { slug: 'anchors',  label: 'Anchors',              match: /^#+\s*anchors\b/im },
-];
-
-// Which canonical sections are absent from an ICP file's markdown. Heading-based
-// and forgiving of casing/punctuation — a warning, never a hard gate, so a user
-// with a differently-shaped ICP is nudged, not blocked. Returns the section
-// labels that weren't found.
-export function missingIcpSections(content) {
-  const text = String(content || '');
-  return CANONICAL_ICP_SECTIONS.filter(s => !s.match.test(text)).map(s => s.label);
-}

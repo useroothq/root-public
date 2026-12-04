@@ -2,10 +2,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  planIsLive, needsPlan, notLiveReason, planMayBackfill, trialState, getPlanFromSubscription,
-  CREDIT_SIZES, sizeLabel, offeredSizes, sizeForPurchase, nextSizeAfter, recommendedSize, tierForPriceId, sizeForClient,
-  planIdFromPriceId, TRIAL_CREDITS, TRIAL_DAYS, TRIAL_USAGE_USD, isSelfHosted, PLANS, PLAN_IDS, normalizePlanId, planName,
-  hasFeature, automationLimit, canMakeArtifact, effectiveMemberLimit, effectiveWorkspaceLimit,
+  planIsLive, notLiveReason, planMayBackfill, getPlanFromSubscription,
+  CREDIT_SIZES, offeredSizes, sizeForPurchase, recommendedSize, sizeForClient,
+  planIdFromPriceId, TRIAL_DAYS, isSelfHosted, PLANS, PLAN_IDS, normalizePlanId, planName,
+  hasFeature, automationLimit, canMakeArtifact, effectiveWorkspaceLimit,
 } from '../src/lib/plans.mjs';
 import { newFreeSubscription } from '../src/lib/auth.mjs';
 import { HAS_CLOUD } from '../src/lib/cloud.mjs';
@@ -36,9 +36,8 @@ test('old plan ids resolve to levels: custom and comped teams are level 5, Free 
   assert.equal(getPlanFromSubscription({ plan_id: 'level_2', status: 'canceled' }).id, 'none');
 });
 
-test('no plan is not live and needs a plan; a level is live', () => {
+test('no plan is not live; a level is live', () => {
   assert.equal(planIsLive({ plan_id: 'free', status: 'active' }), false);
-  assert.equal(needsPlan({ plan_id: 'free', status: 'active' }), true);
   assert.equal(notLiveReason({ plan_id: 'free', status: 'active' }), 'no_plan');
   assert.equal(planIsLive({ plan_id: 'level_2', status: 'active', stripe_subscription_id: 's' }), true);
   assert.equal(planMayBackfill({ plan_id: 'level_2', status: 'active', stripe_subscription_id: 's' }), true);
@@ -56,7 +55,6 @@ test('one plan has everything: no feature gate, unlimited teammates and workspac
     assert.equal(canMakeArtifact(id, 'call_score'), true, id);
     assert.equal(effectiveWorkspaceLimit(PLANS[id]), null, id);
   }
-  assert.equal(effectiveMemberLimit(PLANS.level_1), null);
   assert.equal(automationLimit('none'), 0, 'no plan keeps nothing running');
 });
 
@@ -68,7 +66,7 @@ test('a new signup is a 7-day trial with no Stripe subscription', () => {
   assert.equal(row.trial_ends_at, '2026-11-08T00:00:00.000Z');
   assert.equal(row.current_period_end, row.trial_ends_at, 'the allowance is one period, the trial');
   assert.equal(row.stripe_subscription_id, undefined);
-  assert.deepEqual([TRIAL_DAYS, TRIAL_USAGE_USD, TRIAL_CREDITS], [7, 10, 1_000]);
+  assert.equal(TRIAL_DAYS, 7);
 });
 
 test('where nothing can be paid, a new team is on Enterprise, never metered', () => {
@@ -81,14 +79,12 @@ test('where nothing can be paid, a new team is on Enterprise, never metered', ()
 test('a running trial is live, 1,000 credits, a hard cap, and no history', () => {
   const s = trial(3 * D);
   assert.equal(planIsLive(s), true);
-  assert.equal(needsPlan(s), false);
   assert.equal(planMayBackfill(s), false);
   const plan = getPlanFromSubscription(s);
   assert.equal(plan.id, 'trial');
-  assert.equal(plan.creditsPerMonth, TRIAL_CREDITS);
+  assert.equal(plan.creditsPerMonth, 1_000);
   assert.equal(plan.usageUsdPerMonth, 10);
   assert.equal(plan.metered, true);
-  assert.deepEqual({ ...trialState(s), endsAt: null }, { endsAt: null, daysLeft: 3, ended: false });
   // An older trial row written as 'api' is the same trial.
   assert.equal(getPlanFromSubscription({ ...s, plan_id: 'api' }).id, 'trial');
 });
@@ -96,18 +92,13 @@ test('a running trial is live, 1,000 credits, a hard cap, and no history', () =>
 test('an ended trial stops, and says so', () => {
   const s = trial(-1000);
   assert.equal(planIsLive(s), false);
-  assert.equal(needsPlan(s), true);
   assert.equal(notLiveReason(s), 'trial_ended');
-  assert.equal(trialState(s).ended, true);
-  assert.equal(trialState(s).daysLeft, 0);
 });
 
 test('a Stripe trial on a level is that level, and Stripe ends it', () => {
   const stripeTrial = { plan_id: 'level_1', status: 'trialing', trial_ends_at: new Date(Date.now() - D).toISOString(), stripe_subscription_id: 'sub_1' };
   assert.equal(planIsLive(stripeTrial), true);
-  assert.equal(needsPlan(stripeTrial), false);
   assert.equal(planMayBackfill(stripeTrial), true);
-  assert.equal(trialState(stripeTrial), null);
   assert.equal(getPlanFromSubscription(stripeTrial).id, 'level_1');
 });
 
@@ -116,7 +107,6 @@ test('a checkout buys a level priced from its own env var; prices never reach th
     ['level_1', 3_000, 'STRIPE_PRICE_LEVEL_1'], ['level_2', 4_000, 'STRIPE_PRICE_LEVEL_2'], ['level_3', 8_000, 'STRIPE_PRICE_LEVEL_3'],
     ['level_4', 16_000, 'STRIPE_PRICE_LEVEL_4'], ['level_5', 32_000, 'STRIPE_PRICE_LEVEL_5'],
   ]);
-  assert.equal(sizeLabel(CREDIT_SIZES[1]), 'Level 2');
   setEnvs([]);
   assert.deepEqual(offeredSizes(), []);
   assert.equal(sizeForPurchase(undefined), null);
@@ -126,15 +116,12 @@ test('a checkout buys a level priced from its own env var; prices never reach th
   assert.equal(sizeForPurchase('level_3').id, 'level_3');
   assert.equal(sizeForPurchase(8000).id, 'level_3', 'an older app names it by credits');
   assert.equal(sizeForPurchase('level_2'), null, 'not configured is not offered');
-  assert.equal(nextSizeAfter('level_1').id, 'level_3', 'skips a level that is not on sale');
-  assert.equal(nextSizeAfter('level_3'), null, 'past the top on sale is a conversation');
   assert.equal(recommendedSize(1000), 3000);
   assert.equal(recommendedSize(5000), 8000);
   assert.equal(recommendedSize(9000), 'custom');
   assert.equal(planIdFromPriceId('price_STRIPE_PRICE_LEVEL_3'), 'level_3');
   assert.equal(planIdFromPriceId('price_STRIPE_PRICE_WHITE_GLOVE'), 'white_glove');
   assert.equal(planIdFromPriceId('price_unknown'), null);
-  assert.equal(tierForPriceId('price_STRIPE_PRICE_LEVEL_1').id, 'level_1');
   for (const s of CREDIT_SIZES) assert.equal('priceUsd' in sizeForClient(s), false, `${s.id}: no price to the client`);
   setEnvs([]);
 });

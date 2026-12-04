@@ -117,14 +117,6 @@ async function listRowsPage(supabase, workspaceId, kind, { company = false, q = 
   return { rows: data ?? [], total: count ?? 0 };
 }
 
-/** Rebuild a workspace's rows. Cheap enough to run on a schedule; ~20s on a 9,000-account CRM. */
-export async function refreshListRows(supabase, workspaceId) {
-  const { data, error } = await supabase.rpc('refresh_entity_list_rows', { ws: workspaceId });
-  if (error) throw error;
-  const row = Array.isArray(data) ? data[0] : data;
-  return { accounts: row?.accounts ?? 0, people: row?.people ?? 0 };
-}
-
 /** How many ids fit in one PostgREST `in` list before the URL is the limit (GET-329). */
 const ID_BATCH = 100;
 
@@ -291,27 +283,6 @@ export async function listDealRows(supabase, workspaceId, { status = null, count
       health_at: open ? d.deal_health_at ?? null : null,
     };
   });
-}
-
-/**
- * Just the money: every won and open deal's account, status and amount, nothing else. For callers
- * that roll value up per account (the Insights board's "At stake") and would otherwise pay for
- * listDealRows' domains, faces and rosters twice over. `value` is null when the CRM sent no amount.
- * @returns {Promise<{company_id: string|null, status: string, value: number|null}[]>}
- */
-export async function listDealValues(supabase, workspaceId) {
-  const out = [];
-  for (let from = 0; ; from += 1000) {
-    const { data: page, error } = await supabase.from('entity_list_rows')
-      .select('entity_id, company_id, status, pipeline_value')
-      .eq('workspace_id', workspaceId).eq('kind', 'deal').in('status', ['won', 'open'])
-      .order('entity_id', { ascending: true })
-      .range(from, from + 999);
-    if (error) throw error;
-    for (const d of page ?? []) out.push({ company_id: d.company_id ?? null, status: d.status, value: d.pipeline_value == null ? null : Number(d.pipeline_value) });
-    if (!page || page.length < 1000 || out.length >= 50000) break;
-  }
-  return out;
 }
 
 /** domain per account id, off the same flattened table the deals came from. */

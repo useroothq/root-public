@@ -33,12 +33,9 @@ const routers = {
   '/v2/deals': (await import('../src/routes/v2/deals.mjs')).dealsV2Router,
   '/v2/documents': (await import('../src/routes/v2/documents.mjs')).documentsV2Router,
   '/v2/action-items': (await import('../src/routes/v2/actionItems.mjs')).actionItemsV2Router,
-  '/v2/verify': (await import('../src/routes/v2/verify.mjs')).verifyV2Router,
-  '/v2/pipeline': (await import('../src/routes/v2/pipelineIntelligence.mjs')).pipelineIntelligenceV2Router,
   '/v2/unresolved': (await import('../src/routes/v2/unresolved.mjs')).unresolvedV2Router,
   '/v2/crm-agent': (await import('../src/routes/v2/crmAgent.mjs')).crmAgentV2Router,
   '/v2/decisions': (await import('../src/routes/v2/decisions.mjs')).decisionsV2Router,
-  '/v2/workspace/facts': (await import('../src/routes/v2/workspaceFacts.mjs')).workspaceFactsV2Router,
   '/v2/inbox': (await import('../src/routes/v2/inbox.mjs')).inboxV2Router,
 };
 const sessionRouters = {
@@ -269,7 +266,6 @@ const ROUTES = [
   ['GET', `/v2/documents?focus=${THEIRS}`],
   ['GET', '/v2/action-items'],
   ['GET', `/v2/action-items?focus=${THEIRS}`],
-  ['GET', '/v2/pipeline/portfolio'],
   ['GET', '/v2/unresolved'],
   ['GET', '/v2/crm-agent'],
   ['GET', '/v2/decisions'],
@@ -357,24 +353,11 @@ test('a member still reads their own: the account, its deal, and what the compan
   assert.ok(att.text.includes(MINE), att.text.slice(0, 300));
 });
 
-test('verify refuses an account outside the book', async () => {
-  const r = await call('POST', '/v2/verify', { focus: THEIRS, property: 'deal.stage' }, await keyHeaders());
-  assert.equal(r.status, 404);
-  assert.equal(leaks(r), null);
-});
-
-test('a read-only key cannot call verify, which recomputes the claim', async () => {
-  const r = await call('POST', '/v2/verify', { focus: MINE, property: 'deal.stage' }, await keyHeaders({ capability: 'read_only' }));
-  assert.equal(r.status, 403);
-  assert.equal(r.body.error, 'read_only_key');
-});
-
-test('the activity counts and the pipeline roll-up leave the outside account out', async () => {
+test('the activity counts leave the outside account out', async () => {
   const session = await sessionHeaders();
   const reads = async () => ({
     stats: (await call('GET', `/api/activity-stats?workspaceId=${WS}`, null, session)).body,
     read: (await call('GET', `/api/activity-stats/read?workspaceId=${WS}`, null, session)).body,
-    pipeline: (await call('GET', '/v2/pipeline/intelligence', null, await keyHeaders())).text,
   });
   const closed = await reads();
   db.tables.workspaces[0].open_account_visibility = null;
@@ -384,7 +367,6 @@ test('the activity counts and the pipeline roll-up leave the outside account out
   assert.equal(closed.read.read.meetings_transcribed, 0);
   assert.ok(open.read.read.meetings_transcribed > 0);
   assert.equal(closed.read.read.accounts_analysed, 1);
-  assert.notEqual(open.pipeline, closed.pipeline);
 });
 
 test('an ambiguous name only lists what the caller may see', async () => {
@@ -398,9 +380,8 @@ test('replacing a workspace fact works, and sees rows a member could not read', 
   const { writeWorkspaceFact } = await import('../src/routes/v2/workspaceFacts.mjs');
   db.tables.claims.push({ id: 'w1', workspace_id: WS, entity_id: SELF, property: 'note.w1', invalid_at: null, confidence: 1, supporting_observation_ids: [],
     value: { category: 'ICP', content: 'old', subject: 'icp', source: 'user', metadata: {} }, valid_from: ago(2), computed_at: ago(2) });
-  const r = await call('POST', '/v2/workspace/facts', { section: 'ICP', content: 'new', mode: 'replace' }, await keyHeaders({ owner_user_id: null, scope: 'admin' }));
-  assert.ok(r.status < 500, `${r.status} ${r.text.slice(0, 200)}`);
-  assert.equal(typeof writeWorkspaceFact, 'function');
+  const r = await writeWorkspaceFact(getSupabaseClient(), WS, { section: 'ICP', content: 'new', mode: 'replace' });
+  assert.ok(r, 'the fact was written');
 });
 
 const write = (path, headers, body = { workspaceId: WS }) => call('POST', path, body, headers);
@@ -509,10 +490,10 @@ test('whole-workspace reads take an admin on a closed workspace', async () => {
 test('auth refuses a whole-workspace read for a member of a closed workspace, for a session and a key', async () => {
   const session = await sessionHeaders();
   assert.equal((await call('GET', `/api/insights/board?workspaceId=${WS}`, null, session)).status, 403);
-  assert.equal((await call('GET', '/v2/audit', null, await keyHeaders())).status, 403);
+  assert.equal((await call('GET', '/v2/webhooks/nothing-here', null, await keyHeaders())).status, 403);
   db.tables.workspaces[0].open_account_visibility = null;
   assert.equal((await call('GET', `/api/insights/board?workspaceId=${WS}`, null, session)).status, 404);
-  assert.equal((await call('GET', '/v2/audit', null, await keyHeaders())).status, 404);
+  assert.equal((await call('GET', '/v2/webhooks/nothing-here', null, await keyHeaders())).status, 404);
 });
 
 test('a bad workspace id and a first request get the answers they always did', async () => {

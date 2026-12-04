@@ -57,11 +57,6 @@ export async function assertPublicUrl(rawUrl) {
   return u;
 }
 
-// Convenience: true/false form for callers that just want to skip a URL.
-export async function isPublicUrl(rawUrl) {
-  try { await assertPublicUrl(rawUrl); return true; } catch { return false; }
-}
-
 // A fetch that validates SSRF on the INITIAL url AND on every redirect hop. It follows
 // redirects manually (redirect:'manual') and re-runs assertPublicUrl on each Location, so a
 // public URL that 3xx-redirects to an internal/metadata address is blocked mid-chain — the

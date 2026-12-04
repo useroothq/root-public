@@ -31,20 +31,11 @@ const PATH_LABELS = {
   'POST /v2/observations':    'v2.observations.write',
   'POST /v2/query':           'v2.query',
   'GET /v2/attention':        'v2.attention',
-  'POST /v2/verify':          'v2.verify',
-  'GET /v2/workspace/facts':  'v2.workspace.facts',
   'GET /v2/workspace/status': 'v2.workspace.status',
-  'POST /v2/workspace/onboarding': 'v2.workspace.onboarding',
   'POST /v2/workspace/scoring-model': 'v2.workspace.scoring_model',
-  'POST /v2/workspace/integrations': 'v2.workspace.integration',
-  'POST /v2/workspace/crm-sync': 'v2.workspace.crm_sync',
-  'GET /v2/workspace/triggers': 'v2.workspace.triggers',
-  'POST /v2/workspace/triggers': 'v2.workspace.trigger',
-  'POST /v2/workspace/closed-deals': 'v2.workspace.closed_deals',
   'GET /v2/deals':            'v2.deals',
   'GET /v2/accounts/outlook': 'v2.account.outlook',
   'GET /v2/people':           'v2.people.get',
-  'GET /v2/pipelines':        'v2.pipelines',
   // Organization, usage, workflows (public API)
   'GET /v2/members':             'v2.members',
   'POST /v2/members':            'v2.members.invite',
@@ -53,7 +44,6 @@ const PATH_LABELS = {
   'GET /v2/brain/search':        'v2.brain.search',
   'GET /v2/brain/page':          'v2.brain.page',
   'PUT /v2/brain/page':          'v2.brain.page.write',
-  'GET /v2/intelligence':        'v2.intelligence',
   'GET /v2/icp':                 'v2.icp',
   'PUT /v2/icp':                 'v2.icp.set',
   'POST /v2/icp/closed-deals':   'v2.icp.closed_deals',
@@ -142,9 +132,6 @@ function describeCall(req) {
       if (req.params?.id) return `get_person · ${trunc(req.params.id)}`;
       return `list_people${listBits(q, ['search', 'account', 'pipeline_stage', 'icp_fit', 'min_icp_score', 'include', 'sort'])}`;
     }
-    case 'GET /v2/pipelines': {
-      return 'list_pipelines';
-    }
     case 'POST /v2/observations': {
       const n = Array.isArray(body.observations) ? body.observations.length : 0;
       const props = (body.observations || []).map(o => o.property).filter(Boolean).slice(0, 2).join(', ');
@@ -165,43 +152,11 @@ function describeCall(req) {
     case 'GET /v2/attention': {
       return `attention${q.limit ? ` · limit=${q.limit}` : ''}`;
     }
-    case 'POST /v2/verify': {
-      return `verify · ${trunc(body.focus)}.${body.property || '?'}`;
-    }
-    case 'GET /v2/workspace/facts': {
-      return `workspace_facts${q.categories ? ` · ${q.categories}` : ''}`;
-    }
     case 'GET /v2/workspace/status': {
       return 'get_workspace_status';
     }
-    case 'POST /v2/workspace/onboarding': {
-      const bits = [];
-      if (body.name)          bits.push(`name=${trunc(body.name, 24)}`);
-      if (body.website)       bits.push(`site=${trunc(body.website, 24)}`);
-      if (body.business_type) bits.push(body.business_type);
-      if (body.icp)           bits.push('icp');
-      return `set_workspace_profile${bits.length ? ` · ${bits.join(' · ')}` : ''}`;
-    }
     case 'POST /v2/workspace/scoring-model': {
       return `build_icp_model${body.force ? ' · rebuild' : ''}`;
-    }
-    case 'POST /v2/workspace/integrations': {
-      return `connect_integration · ${trunc(body.provider, 24)}`;
-    }
-    case 'POST /v2/workspace/crm-sync': {
-      return `configure_crm_sync · ${trunc(body.provider, 24)}`;
-    }
-    case 'POST /v2/workspace/triggers': {
-      const n = Array.isArray(body.events) ? body.events.length : 0;
-      return `set_trigger · ${n} event${n === 1 ? '' : 's'}`;
-    }
-    case 'GET /v2/workspace/triggers': {
-      return 'list_triggers';
-    }
-    case 'POST /v2/workspace/closed-deals': {
-      const w = Array.isArray(body.won) ? body.won.length : 0;
-      const l = Array.isArray(body.lost) ? body.lost.length : 0;
-      return `train_icp_model · ${w} won · ${l} lost`;
     }
     case 'GET /v2/deals': {
       if (q.within_days != null && !req.params?.id) return `account_outlook · ranked · within ${q.within_days}d`;
@@ -226,7 +181,6 @@ function describeCall(req) {
     case 'GET /v2/brain/search': return `brain_search · ${trunc(q.q)}`;
     case 'GET /v2/brain/page':  return `read_page · ${trunc(q.path)}`;
     case 'PUT /v2/brain/page':  return `save_page · ${trunc(body.path)}`;
-    case 'GET /v2/intelligence': return 'read_intelligence';
     case 'GET /v2/icp':         return 'get_icp';
     case 'PUT /v2/icp':         return 'set_icp';
     case 'POST /v2/icp/closed-deals': {

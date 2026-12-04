@@ -249,11 +249,6 @@ function defaultEnqueue(row) {
   buffer.enqueue(row);
 }
 
-/** Flush what is buffered (tests, and a graceful shutdown if one is ever wired). */
-export function flushViewLog() {
-  return buffer ? buffer.flush() : Promise.resolve(0);
-}
-
 const shared = createViewLogger();
 
 /** Log that this request opened `kind` `id` (or a list: id null, { count }). Fire and forget. */

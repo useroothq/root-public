@@ -9,10 +9,10 @@ import { fileURLToPath } from 'node:url';
 import { parseSkillFile } from './skillFile.mjs';
 
 const DIR = fileURLToPath(new URL('../systemSkills/', import.meta.url));
-/** Shipped but not served, for now (Bennet, 2026-11-22, GET-1489): these two build Artifacts, which
- *  is hidden from the app, and they call `dashboards`, which left the MCP surface with it. Serving
- *  them would teach an agent to call a tool it cannot see. Take a slug out of this set to ship it. */
-export const HIDDEN_SYSTEM_SKILLS = new Set(['create-interactive-dashboard', 'create-visual-report']);
+/** Shipped but not served: a slug in this set stays in the repo and is never offered to an agent.
+ *  Empty since the two Artifacts skills (dashboard, visual report) were removed with the
+ *  `dashboards` tool (GET-1765). */
+export const HIDDEN_SYSTEM_SKILLS = new Set();
 export const SYSTEM_PREFIX = 'system:';
 export const isSystemId = (id) => typeof id === 'string' && id.startsWith(SYSTEM_PREFIX);
 
@@ -123,11 +123,11 @@ export function fullText(s) {
 
 /**
  * The System skills the app shows (Bennet, 2026-11-17): the general tools people expect to see and copy
- * (make a skill, a dashboard, a visual report, score accounts, build the ICP). The GTM job skills
+ * (make a skill, score accounts, build the ICP). The GTM job skills
  * (objections, win/loss, pipeline review, forecast, quiet deals, pre-meeting brief, coaching, CRM
  * hygiene) stay in the background for agents only, over my_desk.
  */
-export const SHOWN_SYSTEM_SKILLS = new Set(['create-skill', 'create-interactive-dashboard', 'create-visual-report', 'classify-and-score-accounts', 'build-icp']);
+export const SHOWN_SYSTEM_SKILLS = new Set(['create-skill', 'classify-and-score-accounts', 'build-icp']);
 const shownSystem = (s) => !!s && SHOWN_SYSTEM_SKILLS.has(s.slug);
 
 /**

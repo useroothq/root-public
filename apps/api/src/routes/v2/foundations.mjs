@@ -1,19 +1,10 @@
-import { Router } from 'express';
-import { getSupabaseClient } from '@useroothq/core';
-import { requireAdminKey } from '../../lib/v2Query.mjs';
 import { writeIcp } from '../../lib/icp.mjs';
 import { markWorkspaceActivated } from '../../lib/onboardingState.mjs';
 import { learnedIcpModel } from '../../lib/icpScorer.mjs';
 
-// Agent-facing foundations (the policy layer). Auth is the pk_ API key (verifyApiKey
-// sets req.workspaceId), so MCP tools can read the rules before acting and push file
-// edits back. The one foundation Root keeps: icp.
-export const foundationsV2Router = Router();
-
-// ICP-only (2026-08-22). Root holds the ICP and nothing else — positioning, voice,
-// outreach and the rest are not foundations Root tracks.
-const KINDS = ['icp'];
-const TITLES = { icp: 'ICP' };
+// Foundations: the one Root keeps is the ICP (ICP-only since 2026-08-22). The read and the write
+// behind GET/PUT /v2/icp (routes/v2/icp.mjs) and the Brain's ICP file (lib/gtmBrain.mjs). The old
+// /v2/foundations mount is gone (GET-1765): `root pull` reads and writes /v2/icp.
 
 /** Foundations for a workspace (one kind, or all). Also read by GET /v2/icp. */
 export async function readFoundations(supabase, workspaceId, kind = null) {
@@ -26,19 +17,9 @@ export async function readFoundations(supabase, workspaceId, kind = null) {
   return data || [];
 }
 
-// GET /v2/foundations?kind= — read a foundation (with body). Omit kind to list all.
-foundationsV2Router.get('/', async (req, res) => {
-  try {
-    return res.json({ foundations: await readFoundations(getSupabaseClient(), req.workspaceId, req.query.kind) });
-  } catch (err) {
-    console.error('[GET /v2/foundations]', err);
-    return res.status(500).json({ error: 'internal_error' });
-  }
-});
-
 /**
  * Write a foundation (today: the ICP) and build the scoring model from it. The one write behind
- * POST /v2/foundations/:kind and PUT /v2/icp. Returns { foundation, model } or { error }.
+ * PUT /v2/icp and the Brain's ICP file. Returns { foundation, model } or { error }.
  */
 export async function writeFoundation(supabase, workspaceId, kind, body) {
   const { body_md, file_path } = body;
@@ -69,7 +50,7 @@ export async function writeFoundation(supabase, workspaceId, kind, body) {
     try {
       model = await learned.seedScorecardFromMemory(supabase, workspaceId, { force: false });
     } catch (e) {
-      console.error('[POST /v2/foundations/icp] model build failed:', e.message);
+      console.error('[PUT /v2/icp] model build failed:', e.message);
       model = { status: 'build_failed', message: e.message };
     }
   }
@@ -78,19 +59,3 @@ export async function writeFoundation(supabase, workspaceId, kind, body) {
     .select('*').eq('workspace_id', workspaceId).eq('kind', kind).maybeSingle();
   return { foundation: data, model };
 }
-
-// POST /v2/foundations/:kind — sync a (Claude Code) file up into the graph.
-// Body: { body_md, file_path?, title?, content_hash? }. Bumps version, stamps synced_at.
-foundationsV2Router.post('/:kind', requireAdminKey, async (req, res) => {
-  try {
-    const supabase = getSupabaseClient();
-    const { kind } = req.params;
-    if (!KINDS.includes(kind)) return res.status(400).json({ error: 'invalid_kind' });
-    const out = await writeFoundation(supabase, req.workspaceId, kind, req.body || {});
-    if (out.error) return res.status(400).json({ error: out.error });
-    return res.json(out);
-  } catch (err) {
-    console.error('[POST /v2/foundations/:kind]', err);
-    return res.status(500).json({ error: 'internal_error' });
-  }
-});

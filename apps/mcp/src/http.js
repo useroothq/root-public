@@ -27,7 +27,7 @@
 import http from "node:http";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { runWithApiKey, get } from "./client.js";
-import { allowedTools, wantsPrompts, wantsToolList, withCurrentToolNames } from "./toolHints.js";
+import { allowedTools, wantsPrompts, wantsToolList } from "./toolHints.js";
 import { createServer, SERVER_VERSION } from "./server.js";
 import {
   PROTECTED_RESOURCE_PATHS, protectedResourceMetadata, wwwAuthenticate, isOAuthToken, checkOAuthToken,
@@ -125,7 +125,9 @@ const httpServer = http.createServer(async (req, res) => {
 
   let body;
   try {
-    body = req.method === "POST" ? withCurrentToolNames(await readBody(req)) : undefined;
+    // Old tool names are moved to their new ones in createServer's tools/call handler, on stdio
+    // and hosted alike, so the body goes in as the client sent it.
+    body = req.method === "POST" ? await readBody(req) : undefined;
   } catch {
     return rpcError(res, 400, "Invalid JSON body.");
   }
@@ -136,7 +138,7 @@ const httpServer = http.createServer(async (req, res) => {
   // Cursor, ...): this process's own fetch is what the API would otherwise see. Label only.
   const agent = typeof req.headers["user-agent"] === "string" ? req.headers["user-agent"] : undefined;
   await runWithApiKey(apiKey, async () => {
-    // One surface: the 6-primitive revenue plugin. createServer() exposes only those.
+    // One surface: PLUGIN_TOOLS in server.js. createServer() exposes only those.
     // A read-only grant isn't offered tools the API would refuse (GET-1061).
     const tools = wantsToolList(body) ? await allowedTools(() => get("/v2/workspace/whoami", { capability_check: 1 })) : null;
     // A person's skills are their slash commands. A key with no person has no desk, so none.

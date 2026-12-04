@@ -1,5 +1,5 @@
-// Recording closed deals — the public half of record_closed_deals (POST /v2/icp/closed-deals,
-// POST /v2/workspace/closed-deals) and of the CRM sync's closed-deal pass.
+// Recording closed deals — the public half of record_closed_deals (POST /v2/icp/closed-deals)
+// and of the CRM sync's closed-deal pass.
 //
 // For each won or lost domain: resolve the company, read its website signals, link every contact
 // already known there (works_at), and write the won/lost onto each of them and the company, with
@@ -16,7 +16,7 @@ import { extractAndRecordWebsiteSignals } from '../services/websiteSignals.mjs';
 import { learnedIcpModel } from './icpScorer.mjs';
 
 // Record closed deals and, with the learned scorer, learn from them. Returns a result object;
-// shared by the web route (cloud), the agent route (POST /v2/workspace/closed-deals) and the CRM
+// shared by the web route (cloud), the agent route (POST /v2/icp/closed-deals) and the CRM
 // sync's trainer. Errors propagate to the caller.
 export async function runClosedDeals(supabase, workspaceId, { won = [], lost = [], limit = 40 } = {}) {
     // Accepts either a bare domain string (the original shape, still what the web form

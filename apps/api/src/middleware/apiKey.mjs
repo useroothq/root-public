@@ -6,8 +6,7 @@ import { trackApiKeyRequest } from '../lib/apiRequestLog.mjs';
 import { refuseForeignWorkspace } from '../lib/requestWorkspace.mjs';
 
 // The only WRITE-side v2 endpoints a read-only key may still call — they read/compute
-// but never mutate the graph, and the MCP invokes them over POST. /v2/verify recomputes the claim, so
-// it isn't one. Everything else that
+// but never mutate the graph, and the MCP invokes them over POST. Everything else that
 // isn't a GET is treated as a write and blocked for a read-only key (fail-closed).
 function accessUnavailable(res) {
   return res.set('Retry-After', '2').status(503).json({ error: 'access_unavailable', detail: 'We could not check this key\'s access just now. Try again.' });

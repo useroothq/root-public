@@ -49,21 +49,11 @@ export function canMakeArtifact(planId, artifact) {
   return normalizePlanId(planId) !== NO_PLAN_ID;
 }
 
-/** The levels a customer can buy without us: levels 1 to 5. White Glove and Enterprise are set up with us. */
-export const SELLABLE_PLAN_IDS = LEVELS.filter((l) => l.selfServe).map((l) => l.id);
-
 /**
  * HISTORY BACKFILL WINDOW, in days: how far back a backfill READS conversations. Three months on
  * every plan (GET-514). The worker's history enricher keeps its own copy (default 90).
  */
 export const BACKFILL_WINDOW_DAYS = Object.fromEntries(PLAN_IDS.map((id) => [id, 90]));
-
-/** The backfill cutoff (ms epoch) for a plan id, or null = no limit. */
-export function backfillCutoffMsForPlan(planId) {
-  const days = BACKFILL_WINDOW_DAYS[normalizePlanId(planId)];
-  if (!days) return null;
-  return Date.now() - days * 86_400_000;
-}
 
 // ── Features ────────────────────────────────────────────────────────────────
 //
@@ -156,40 +146,12 @@ export function planIdFromPriceId(priceId) {
   return levelIdFromPriceId(priceId, process.env);
 }
 
-/** The level a workspace is on, the trial, or none, for a subscription row. */
-export function resolveWorkspacePlan(subscription, now = Date.now()) {
-  return resolvePlan(subscription, now);
-}
-
-/**
- * A workspace that has nothing to read on: no row, no plan (Free, canceled), an ended trial, or a
- * row written 'unpaid' that Stripe never took over.
- */
-export function needsPlan(subscription) {
-  if (!subscription) return true;
-  if (subscription.is_comp) return false;
-  if (trialHasEnded(subscription)) return true;
-  if (resolvePlan(subscription).kind === 'none') return true;
-  if (subscription.stripe_subscription_id) return false;
-  return subscription.status === 'unpaid';
-}
-
 /** THE TRIAL: 7 days, $10 of usage and 1,000 credits, no card (packages/core planLevels TRIAL). */
 export const TRIAL_DAYS = TRIAL.days;
-export const TRIAL_CREDITS = TRIAL.credits;
-export const TRIAL_USAGE_USD = TRIAL.usageUsd;
 
 // Both answers live in @useroothq/core (services/trialGate.mjs): the worker asks the same two.
 export { isNoCardTrial };
 export const trialHasEnded = trialHasLapsed;
-
-/** What the app shows about a trial, or null when this is not one. */
-export function trialState(subscription, now = Date.now()) {
-  if (!isNoCardTrial(subscription)) return null;
-  const ended = trialHasEnded(subscription, now);
-  const left = Math.ceil((Date.parse(subscription.trial_ends_at) - now) / 86_400_000);
-  return { endsAt: subscription.trial_ends_at, daysLeft: ended ? 0 : Math.max(1, left), ended };
-}
 
 /**
  * How long a failed payment keeps working (GET-539), counted from the failure (GET-698): the
@@ -228,12 +190,6 @@ function pastDueGraceFrom(subscription) {
   const since = subscription?.past_due_since ? Date.parse(subscription.past_due_since) : NaN;
   if (Number.isFinite(since)) return since;
   return subscription?.current_period_end ? Date.parse(subscription.current_period_end) : NaN;
-}
-
-/** When a failed card stops reading (ISO), or null when the subscription is not in grace. */
-export function pastDueGraceUntil(subscription, now = Date.now()) {
-  if (subscription?.status !== 'past_due' || subscription?.is_comp || !planIsLive(subscription, now)) return null;
-  return new Date(pastDueGraceFrom(subscription) + PAST_DUE_GRACE_DAYS * 86_400_000).toISOString();
 }
 
 /**
@@ -278,12 +234,6 @@ export const CREDIT_SIZES = LEVELS.filter((l) => l.selfServe).map((l) => Object.
   priceEnv: l.stripePriceEnv, yearlyPriceEnv: null, team: true,
 }));
 
-/** How a level reads to a customer: its name. Prices stay off until they are public. */
-export const sizeLabel = (size) => size?.name ?? 'This level';
-
-/** There is no yearly price on the levels. */
-export const yearlyOffered = () => false;
-
 /** The Stripe price a checkout bills for a level, or null when it is not on sale here. */
 export function priceIdFor(size) {
   if (!size) return null;
@@ -293,7 +243,6 @@ export function priceIdFor(size) {
 /** What the billing state says about a level on sale. No price: prices are not public yet. */
 export const sizeForClient = (s) => ({ id: s.id, name: s.name, credits: s.credits, usageUsd: s.usageUsd, yearlyUsd: null, team: true });
 
-const clientSize = (s) => (s ? sizeForClient(s) : null);
 
 /** The levels on sale here: the ones with a Stripe price configured. */
 export function offeredSizes() {
@@ -308,17 +257,6 @@ export function sizeForPurchase(levelOrCredits) {
   return offered.find((s) => s.id === id || s.credits === Number(levelOrCredits)) ?? null;
 }
 
-/** The next level on sale above an allowance (credits) or a level id, or null: past it, talk to us. */
-export function nextSizeAfter(creditsOrLevel) {
-  const asLevel = normalizeLevelPlanId(creditsOrLevel);
-  if (asLevel) {
-    const rank = levelById(asLevel)?.rank ?? 0;
-    return offeredSizes().find((s) => levelById(s.id).rank > rank) ?? null;
-  }
-  const n = Number(creditsOrLevel) || 0;
-  return offeredSizes().find((s) => s.credits > n) ?? null;
-}
-
 /** About a fifth of room over what a workspace uses, so an ordinary busy month does not stop it. */
 export const PLAN_FIT_HEADROOM = 1.2;
 
@@ -328,12 +266,6 @@ export function recommendedSize(monthlyCredits) {
   if (!offered.length) return null;
   const need = (Number(monthlyCredits) || 0) * PLAN_FIT_HEADROOM;
   return offered.find((s) => s.credits >= need)?.credits ?? 'custom';
-}
-
-/** The level a Stripe price id bills, as a size, or null when it is not one of ours. */
-export function tierForPriceId(priceId) {
-  const id = levelIdFromPriceId(priceId, process.env);
-  return id ? CREDIT_SIZES.find((s) => s.id === id) ?? null : null;
 }
 
 /** The plan a subscription row is on, as the api works with it. */
@@ -353,11 +285,6 @@ export function hasFeature(planId, feature) {
 /** The team's workspace allowance: unlimited on every plan. */
 export function effectiveWorkspaceLimit(plan) {
   return plan?.workspaceLimit ?? null;
-}
-
-/** The team's member allowance: unlimited teammates on every plan. */
-export function effectiveMemberLimit() {
-  return null;
 }
 
 /**

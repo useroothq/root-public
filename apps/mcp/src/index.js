@@ -29,12 +29,10 @@ try {
   console.error(`[root] ${err.message}`);
 }
 
-// ROOT_SURFACE=plugin trims the stdio server to the 6-primitive plugin allowlist
-// (+ whoami) — the same trim the hosted HTTP variant applies via ?surface=plugin.
-// Unset (or any other value) serves the full toolset. See server.js createServer({surface}).
+// ROOT_TOOLSET=all serves every tool and ROOT_TOOLSET=read the read-only set; unset, the everyday
+// core. The hosted variant reads the same from ?toolset=. See server.js createServer({toolset}).
 const skills = (await get("/v2/desk", { peek: 1 }).catch(() => null))?.skills ?? [];
 const server = createServer({
-  surface: process.env.ROOT_SURFACE,
   tools: await allowedTools(() => get("/v2/workspace/whoami", { capability_check: 1 })),
   skills,
   toolset: ["all", "read"].includes(process.env.ROOT_TOOLSET) ? process.env.ROOT_TOOLSET : "core",

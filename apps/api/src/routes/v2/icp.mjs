@@ -1,9 +1,9 @@
 // /v2/icp — the ICP in one place: the written definition, the learned model's status, and the
-// two ways to change them. Every handler here is one the API already had; this is the address.
+// two ways to change them.
 //
-//   GET  /v2/icp                → { icp, model }          (GET /v2/foundations?kind=icp + GET /v2/workspace/icp/model)
-//   PUT  /v2/icp                { body_md, file_path? }   (POST /v2/foundations/icp)
-//   POST /v2/icp/closed-deals   { won[], lost[] }         (POST /v2/workspace/closed-deals — same handler)
+//   GET  /v2/icp                → { icp, model }          (the model as GET /v2/workspace/icp/model)
+//   PUT  /v2/icp                { body_md, file_path? }   (`root pull` pushes the local ICP file here)
+//   POST /v2/icp/closed-deals   { won[], lost[] }
 //   GET  /v2/icp/scorer         → { scorer, source }      who scores this workspace's accounts (GET-586)
 //   PUT  /v2/icp/scorer         { scorer: 'root' | 'external' | null }   null = follow the plan
 //   GET  /v2/icp/tiers          → { tier_1, tier_2, tier_3, source }

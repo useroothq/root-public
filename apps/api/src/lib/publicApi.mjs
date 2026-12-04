@@ -1,5 +1,5 @@
-// The public API's read layer for accounts, deals and pipelines (/v2/accounts, /v2/deals,
-// /v2/pipelines, and the deal focus of /v2/context).
+// The public API's read layer for accounts and deals (/v2/accounts, /v2/deals, and the deal focus
+// of /v2/context).
 //
 // Nothing here is a second way of reading the data. Lists come off the same flattened rows the
 // app's lists read (listRows / listDealRows), one deal comes from the deal page's own reader

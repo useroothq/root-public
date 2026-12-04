@@ -4,7 +4,7 @@
 //
 // It signs you in (browser device flow → key in ~/.root/config.json) and installs the
 // Root plugin into your agent (`init`). All data work happens in the agent through
-// the 7 MCP primitives — the CLI never duplicates them. `root selfhost` sets up your own
+// the Root MCP tools — the CLI never duplicates them. `root selfhost` sets up your own
 // server (GET-1483). Published as `@useroothq/cli`, with the `root` command.
 
 import { program, Command } from "commander";
@@ -162,6 +162,7 @@ function apiClient(key) {
   return {
     get: (path, query) => request("GET", path, { query }),
     post: (path, body) => request("POST", path, { body }),
+    put: (path, body) => request("PUT", path, { body }),
     softPost: (path, body) => request("POST", path, { body, soft: true }),
     softDelete: (path, body) => request("DELETE", path, { body, soft: true }),
   };
@@ -345,13 +346,13 @@ program
 // ---------------------------------------------------------------------------
 // Connect Root to whatever agent is on this machine — host-aware.
 //
-// The MCP server (7 primitives) is the universal capability: any MCP host runs `npx @useroothq/mcp`.
+// The MCP server is the universal capability: any MCP host runs `npx @useroothq/mcp`.
 // But the SKILLS + routing are the product surface, and those are delivered per host:
 //   • Claude Code  → the Root PLUGIN (skills + routing hooks + the trimmed MCP, one install).
 //   • Any other host (Cursor, Codex, Claude Desktop, …) → the trimmed MCP via a `.mcp.json`;
 //     each host's skills pack ships as we light it up.
 // So `init` installs the plugin on Claude Code, and writes the MCP config everywhere else — one
-// signup, the right shell per host, the same 7-primitive surface (ROOT_SURFACE=plugin) throughout.
+// signup, the right shell per host, the same MCP tools throughout.
 //
 // The MCP resolves its key from ~/.root/config.json on every call, so we never bake the
 // key into any of these configs — sign-in already wrote it there.
@@ -380,11 +381,9 @@ function writeJsonMcp(path, apiUrl) {
   cfg.mcpServers.root = {
     command: MCP_CMD,
     args: MCP_ARGS,
-    // ROOT_SURFACE=plugin trims to the 7 revenue primitives (never the full internal toolset).
     // The API URL is always pinned: the MCP package's own default is an older address.
     // The key is read from ~/.root/config.json, never written here.
     env: {
-      ROOT_SURFACE: "plugin",
       ROOT_API_URL: apiUrl || DEFAULT_API_URL,
     },
   };
@@ -421,43 +420,7 @@ function installClaudePlugin() {
 function registerMcpServer(apiUrl) {
   const path = join(process.cwd(), ".mcp.json");
   writeJsonMcp(path, apiUrl);
-  return `Wrote ${path} — your agent will pick up Root (7 primitives) from it.`;
-}
-
-// Install the ICP auto-sync hook into the project's Claude Code config. Once in place,
-// editing a Root context file (context/**/icp.md, etc.) reminds the agent to call
-// sync_icp that turn — because an edited ICP file is INERT until synced into the graph.
-// Copies our packaged hook script into .claude/hooks/ and merges the PostToolUse entry
-// into .claude/settings.json WITHOUT clobbering any existing hooks or settings.
-// Returns true if it was already installed. Uses the exec (args) form so there's no
-// shell/quoting difference between Windows PowerShell and macOS/Linux bash.
-function installIcpSyncHook() {
-  const claudeDir = join(process.cwd(), ".claude");
-  const hooksDir = join(claudeDir, "hooks");
-  const scriptPath = join(hooksDir, "icp-sync-reminder.mjs");
-  const settingsPath = join(claudeDir, "settings.json");
-
-  const src = readFileSync(new URL("./hooks/icp-sync-reminder.mjs", import.meta.url), "utf8");
-  mkdirSync(hooksDir, { recursive: true });
-  writeFileSync(scriptPath, src);
-
-  let settings = {};
-  if (existsSync(settingsPath)) {
-    try { settings = JSON.parse(readFileSync(settingsPath, "utf8")) || {}; } catch { settings = {}; }
-  }
-  settings.hooks = settings.hooks || {};
-  const post = settings.hooks.PostToolUse = settings.hooks.PostToolUse || [];
-  const already = post.some((e) => (e.hooks || []).some((h) =>
-    (Array.isArray(h.args) && h.args.some((a) => String(a).includes("icp-sync-reminder"))) ||
-    String(h.command || "").includes("icp-sync-reminder")));
-  if (!already) {
-    post.push({
-      matcher: "Write|Edit|MultiEdit",
-      hooks: [{ type: "command", command: "node", args: [scriptPath], timeout: 10 }],
-    });
-    writeFileSync(settingsPath, JSON.stringify(settings, null, 2) + "\n");
-  }
-  return already;
+  return `Wrote ${path} — your agent will pick up Root from it.`;
 }
 
 // root init — the one-line "get started": sign in, register the MCP, hand off to the agent.
@@ -477,7 +440,7 @@ program
         let installed = false;
         try { installed = installClaudePlugin(); } catch { /* fall through to instructions */ }
         if (installed) {
-          console.log("\n✓ Installed the Root plugin into Claude Code — skills, routing, and the 8 primitives.");
+          console.log("\n✓ Installed the Root plugin into Claude Code — skills, routing and the MCP tools.");
           console.log("  Open Claude Code and Root starts onboarding automatically.");
           console.log(dim("  (Already have it open? Start a new session so the skills load.)"));
         } else {
@@ -491,34 +454,25 @@ program
           console.log(`\n${registerMcpServer(apiUrl)}`);
         } catch {
           console.log("\nCouldn't write .mcp.json automatically. Add Root to your host's MCP config:");
-          console.log(`  command: ${MCP_CMD}  args: ${MCP_ARGS.join(" ")}  env: ROOT_SURFACE=plugin`);
+          console.log(`  command: ${MCP_CMD}  args: ${MCP_ARGS.join(" ")}  env: ROOT_API_URL=${apiUrl}`);
         }
       }
-
-      // Auto-sync the ICP: a Claude Code hook so editing your ICP file reminds the
-      // agent to sync it into Root (the file is inert until synced). Best-effort —
-      // a convenience, never a reason to fail setup.
-      try {
-        const already = installIcpSyncHook();
-        if (!already) console.log("Installed the ICP auto-sync hook — edits to your ICP file now sync to Root automatically.");
-      } catch { /* non-fatal */ }
     }
 
     console.log("\n✅ Signed in. Open Claude Code — Root will walk you through onboarding on its own.");
   });
 
-// root pull — write the Vault into ./context/*.md and hand authorship to the repo.
+// root pull — write the ICP into ./context/icp.md and hand authorship to the repo.
 //
 // The bridge for the Google road. A user who set up in the browser has a Vault whose author
 // is Root (source 'root', no file). The day they open a repo and connect an agent, that
 // arrangement is backwards: they now live in files, and the Vault should mirror the files,
 // not the other way round. `pull` flips it — it writes each context doc to disk and re-syncs
-// it WITH its path, which sets source='claude_code'. From then on their repo is the author,
+// it WITH its path (PUT /v2/icp), which sets source='claude_code'. From then on their repo is the author,
 // exactly as if they'd started on the agent road.
 //
 // It only touches slots that exist, and by default won't clobber a file that's already there
 // (the repo, once it's the author, wins) unless you pass --force.
-const PULL_KINDS = { icp: "icp.md" };
 
 program
   .command("pull")
@@ -527,8 +481,9 @@ program
   .option("--force", "Overwrite files that already exist", false)
   .action(async ({ dir, force }) => {
     const api = apiClient();
-    const { foundations } = await api.get("/v2/foundations");
-    const docs = (foundations || []).filter((p) => PULL_KINDS[p.kind] && (p.body_md || "").trim());
+    // The ICP is the one context doc Root keeps (GET /v2/icp).
+    const { icp } = await api.get("/v2/icp");
+    const docs = icp && (icp.body_md || "").trim() ? [{ file: "icp.md", body_md: icp.body_md }] : [];
     if (!docs.length) {
       console.log("Nothing to pull — your Vault has no context docs yet. Set one up in the app first.");
       return;
@@ -539,7 +494,7 @@ program
 
     let written = 0, skipped = 0, synced = 0;
     for (const p of docs) {
-      const rel = join("context", PULL_KINDS[p.kind]);
+      const rel = join("context", p.file);
       const abs = join(resolve(dir), rel);
       if (existsSync(abs) && !force) {
         console.log(dim(`  skip  ${rel} (exists — pass --force to overwrite)`));
@@ -551,14 +506,14 @@ program
       console.log(`  write ${rel}`);
       // Re-sync WITH the path so the graph now knows the repo is the author.
       try {
-        await api.post(`/v2/foundations/${p.kind}`, { body_md: p.body_md, file_path: rel });
+        await api.put("/v2/icp", { body_md: p.body_md, file_path: rel });
         synced++;
       } catch { /* the file is written; a failed authorship flip is non-fatal, re-run pull */ }
     }
 
     console.log(`\n✓ ${written} written${skipped ? `, ${skipped} skipped` : ""}. Your repo now owns your context.`);
     if (synced < written) console.log(dim("  (some didn't sync back — re-run `root pull` to finish)"));
-    console.log(dim("Edit these files and your agent syncs them with sync_foundation. Root mirrors them."));
+    console.log(dim("To change the ICP in Root later, ask your agent (brain set_icp) or run `root pull` again."));
   });
 
 // root logout — top-level alias of `auth logout`. Removes the saved API key.

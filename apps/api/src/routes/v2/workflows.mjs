@@ -301,8 +301,6 @@ function unknownFields(body, allowed) {
 
 // ── Ownership ───────────────────────────────────────────────────────────────
 
-export const isMemberKey = (req) => req.viewerScope !== 'admin';
-
 /**
  * The workflow this key may see, or null (→ 404). A routine another surface owns (GET-868,
  * lib/routineAccess.mjs) is never one: it is managed only there, which checks the caller's access.

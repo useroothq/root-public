@@ -31,7 +31,7 @@ function isLegacyMcpClient(req) {
 
 // GET /v2/deals
 //   ?account=           the account (entity UUID, domain, email, LinkedIn URL or name) the deals are on
-//   ?pipeline=          CRM pipeline id (GET /v2/pipelines)
+//   ?pipeline=          CRM pipeline id (a deal's pipeline_ref)
 //   ?status=open|won|lost
 //   ?stage=             canonical stage (identified … closed_won, closed_lost, disqualified, churned)
 //   ?owner=             CRM owner email (or name)

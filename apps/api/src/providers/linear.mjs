@@ -184,14 +184,6 @@ export async function setLinearDefaultTeam(supabase, { workspaceId, teamId }) {
   return { default_team_id: teamId };
 }
 
-/** What a settings screen shows: never a token. Null when Linear is not connected. */
-export async function linearConnectionSummary(supabase, workspaceId) {
-  const { row } = await loadConnection(supabase, workspaceId);
-  if (!row) return null;
-  const c = row.encrypted_credentials || {};
-  return { connection_id: row.id, organization: c.organization ?? null, teams: c.teams ?? [], default_team_id: c.default_team_id ?? null };
-}
-
 /**
  * A ready GraphQL caller for the workspace's Linear, refreshing the token first when it is about to
  * expire. Returns { gql, connectionId, defaultTeamId, teams }.

@@ -624,8 +624,6 @@ export function classifyCustomers(accounts, health, { hasHealth, said = new Map(
   };
 }
 
-export const CS_THRESHOLDS = { DEAD_USAGE_DAYS, USAGE_DROP, DARK_DAYS, QUIET_DAYS };
-
 // ── "We promised" (2026-10-02) ──────────────────────────────────────────────────────────────
 //
 // Back as its OWN reason, by founder decision, after it was taken out of the risk list on

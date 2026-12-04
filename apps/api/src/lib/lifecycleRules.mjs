@@ -20,18 +20,6 @@
 
 import { getSupabaseClient, getWorkspacePipelines } from '@useroothq/core';
 
-/**
- * What a condition may test. Adding one means adding its resolver below — there is no generic
- * path, on purpose.
- */
-export const RULE_FEATURES = {
-  pipeline_stage:        'The account\'s current canonical stage, e.g. "closed_won".',
-  days_since_activity:   'Days since anything was observed on the account.',
-  contacts:              'How many people we know at the account.',
-  deal_value:            'Deal value in dollars, when the record carries one.',
-  has_meeting:           'Whether any call or meeting has ever been observed.',
-};
-
 const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : null; };
 
 /** One condition against one account's resolved facts. */

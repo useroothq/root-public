@@ -1,7 +1,7 @@
 // /v2/webhooks — subscribe to events and get them pushed to your own stack (GET-559).
 //
-// The same subscriptions and outbox as /v2/workspace/triggers, with the shape a developer
-// expects: full CRUD, an event catalog, a test send against one of your real accounts, and the
+// The workspace's trigger subscriptions and outbox (listTriggers/createTrigger in core), with the
+// shape a developer expects: full CRUD, an event catalog, a test send against one of your real accounts, and the
 // delivery log. Record events (conversation.*, deal.*) carry the account, its people, the deal
 // and the evidence; see services/events.mjs for the envelope.
 //

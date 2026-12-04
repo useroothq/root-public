@@ -270,8 +270,8 @@ test('the routes need a person, and assigning needs an operator', async () => {
   const { NO_CONTENT_VIEWER } = await import('@useroothq/core');
   const app = express(); app.use(express.json());
   app.use((req, _res, next) => { Object.assign(req, JSON.parse(req.get('x-who'))); next(); });
-  const { foundationsV2Router } = await import('../src/routes/v2/foundations.mjs');
-  app.use('/foundations', foundationsV2Router);
+  const { icpV2Router } = await import('../src/routes/v2/icp.mjs');
+  app.use('/icp', icpV2Router);
   app.use('/desk', deskV2Router); app.use('/assignments', assignmentsV2Router); app.use('/changes', changesV2Router);
   const server = await new Promise(r => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
   const hit = (method, path, who) => fetch(`http://127.0.0.1:${server.address().port}${path}`, { method, headers: { 'content-type': 'application/json', 'x-who': JSON.stringify({ workspaceId: WS, ...who }) }, body: method === 'POST' ? '{}' : undefined }).then(r => r.status);
@@ -284,7 +284,7 @@ test('the routes need a person, and assigning needs an operator', async () => {
       assert.equal(await hit('GET', '/changes', who), 403);
       assert.equal(await hit('POST', '/changes/c/rollback', who), 403);
     }
-    assert.equal(await hit('POST', '/foundations/icp', rep), 403, 'a member cannot rewrite the ICP');
+    assert.equal(await hit('PUT', '/icp', rep), 403, 'a member cannot rewrite the ICP');
     assert.equal(await hit('GET', '/desk', key), 403);
     assert.equal(await hit('GET', '/desk/skills/s', ro), 403);
     assert.equal(await hit('GET', '/desk/library', key), 403, 'a key with no one behind it has no library');

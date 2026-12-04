@@ -211,11 +211,6 @@ function getDefaultBuffer() {
   return defaultBuffer;
 }
 
-/** Flush what is buffered (tests, and a graceful shutdown if one is ever wired). */
-export function flushApiRequestLog() {
-  return defaultBuffer ? defaultBuffer.flush() : Promise.resolve(0);
-}
-
 /**
  * Called by verifyApiKey once a key is identified. Registers a finish listener that enqueues one
  * row. Skips a request with no api key (session auth) and a request already being tracked (a

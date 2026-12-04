@@ -75,22 +75,14 @@ import { attentionV2Router } from './routes/v2/attention.mjs';
 import { metricsV2Router } from './routes/v2/metrics.mjs';
 import { inboxV2Router } from './routes/v2/inbox.mjs';
 import { gtmBrainV2Router } from './routes/v2/gtmBrain.mjs';
-import { pipelineIntelligenceV2Router } from './routes/v2/pipelineIntelligence.mjs';
 import { dealsV2Router } from './routes/v2/deals.mjs';
-import { pipelinesV2Router } from './routes/v2/pipelines.mjs';
-import { auditV2Router } from './routes/v2/audit.mjs';
-import { verifyV2Router } from './routes/v2/verify.mjs';
-import { workspaceFactsV2Router } from './routes/v2/workspaceFacts.mjs';
 import { workspaceStatusV2Router } from './routes/v2/workspaceStatus.mjs';
-import { foundationsV2Router } from './routes/v2/foundations.mjs';
 import { pulseV2Router } from './routes/v2/pulse.mjs';
 import { decisionsV2Router } from './routes/v2/decisions.mjs';
 import { notesV2Router } from './routes/v2/notes.mjs';
 import { documentsV2Router } from './routes/v2/documents.mjs';
 import { conversationsV2Router } from './routes/v2/conversations.mjs';
-import { companyDocumentsV2Router } from './routes/v2/companyDocuments.mjs';
 import { deskV2Router, assignmentsV2Router, changesV2Router } from './routes/v2/desk.mjs';
-import { signalsV2Router } from './routes/v2/signals.mjs';
 import { peopleV2Router } from './routes/v2/people.mjs';
 import { actionItemsV2Router } from './routes/v2/actionItems.mjs';
 import { rulesV2Router } from './routes/v2/rules.mjs';
@@ -133,7 +125,6 @@ import { workflowHooksRouter } from './routes/workflowHooks.mjs';
 import { recordWriter } from './lib/recordWrites.mjs';
 import { requireUsage, requireDataCredits } from './lib/meters.mjs';
 import { automationGmailDraft, automationGmailSend, automationGmailDeleteDraft, meterAutomation, automationSmtpSend } from './lib/automationSteps.mjs';
-import { integrationsRouter } from './routes/api/integrations.mjs';
 import { crmRouter } from './routes/api/crm.mjs';
 import { contactsApiRouter } from './routes/api/contacts.mjs';
 import { imgProxyRouter } from './routes/api/img.mjs';
@@ -162,7 +153,6 @@ import { objectionsRouter } from './routes/api/objections.mjs';
 import { reportsRouter } from './routes/api/reports.mjs';
 import { actionsRouter } from './routes/api/actions.mjs';
 import { contextRouter } from './routes/api/context.mjs';
-import { intelligenceV2Router } from './routes/v2/intelligence.mjs';
 import { triggersRouter } from './routes/api/triggers.mjs';
 import { accountOverviewRouter } from './routes/api/accountOverview.mjs';
 // The engine's visible_accounts and safe_fetch step handlers (registered on import).
@@ -181,7 +171,6 @@ import { oauthWisprRouter } from './routes/api/oauthWispr.mjs';
 import { extractionRouter } from './routes/api/extraction.mjs';
 import { fieldsRouter } from './routes/api/fields.mjs';
 import { dataModelRouter } from './routes/api/dataModel.mjs';
-import { dashboardsRouter } from './routes/api/dashboards.mjs';
 import { claimContextRouter } from './routes/api/claimContext.mjs';
 import { logsRouter } from './routes/api/logs.mjs';
 import { inboxRouter } from './routes/api/inbox.mjs';
@@ -422,27 +411,18 @@ app.use('/v2/metrics',         verifyApiKey,     logV2Op, metricsV2Router);
 app.use('/v2/inbox',           verifyApiKey,     logV2Op, inboxV2Router);
 // The GTM Brain for agents (GET-1400): the MCP `brain` tool. /v2/brain is the old page brain's (Cloud).
 app.use('/v2/gtm-brain',       verifyApiKey,     logV2Op, gtmBrainV2Router);
-// The Intelligence files, whole, for an agent (GET-1042): the MCP's read_intelligence. Key auth.
-app.use('/v2/intelligence',    verifyApiKey,     logV2Op, intelligenceV2Router);
 // Reporting reads — reachable by API key (agents/MCP, unchanged) AND by a browser
 // session (the in-app reporting surfaces). verifyAuthEither routes key-shaped auth
 // through verifyApiKey and everything else through verifySupabaseAuth — the same
 // dual-client pattern /v2/rules uses. Browser calls log as source='api'
 // (no X-Root-Client header), so Adoption's usage numbers are untouched.
-app.use('/v2/pipeline',        verifyAuthEither, logV2Op, pipelineIntelligenceV2Router);
-// Deal outlook — health + how likely each deal is to close, and why. Same auth as /v2/pipeline:
+// Deal outlook — health + how likely each deal is to close, and why. Session or key auth:
 // it backs the agent's `deals` tool (key) and can back an in-app surface (session).
 app.use('/v2/deals',           verifyAuthEither, logV2Op, dealsV2Router);
 // Read-only SQL over the warehouse views (GET-1616): an owner's or admin's agent (key) or the app (session).
 app.use('/v2/sql',             verifyAuthEither, logV2Op, sqlV2Router());
-app.use('/v2/pipelines',       verifyApiKey,     logV2Op, pipelinesV2Router);
-app.use('/v2/audit',           verifyApiKey,     logV2Op, auditV2Router);
-app.use('/v2/verify',          verifyApiKey,     logV2Op, verifyV2Router);
-app.use('/v2/workspace/facts', verifyApiKey,     logV2Op, workspaceFactsV2Router);
-// Mounted AFTER /v2/workspace/facts so the more specific facts route wins; this
-// handles /v2/workspace/status (GET) and /v2/workspace/onboarding (POST).
+// /v2/workspace/whoami, /status, /scoring-model, /icp/model and the other workspace reads.
 app.use('/v2/workspace',       verifyApiKey,     logV2Op, workspaceStatusV2Router);
-app.use('/v2/foundations',       verifyApiKey,     foundationsV2Router);
 // Logged like the routes above, same as /v2/decisions below: record_insight
 // writes arrive from the plugin's extraction after the call happened, and an out-of-credit
 // workspace would lose them for good. It was ungated before the v2 contract (GET-544).
@@ -461,24 +441,20 @@ app.use('/v2/notes',           verifyApiKey,     logV2Op, notesV2Router);
 app.use('/v2/documents',       verifyAuthEither, logV2Op, documentsV2Router);
 // Conversation cards and one source's words, behind the Permissions settings (GET-1271).
 app.use('/v2/conversations',   verifyAuthEither, logV2Op, conversationsV2Router);
-// The Wiki (GET-1183): /v2/wiki; /v2/company-documents is its old name and keeps working.
-app.use('/v2/wiki',              verifyApiKey,   logV2Op, companyDocumentsV2Router);
-app.use('/v2/company-documents', verifyApiKey,   logV2Op, companyDocumentsV2Router);
 // Like /v2/rules, no ops balance: an operator must always be able to take a bad pin back.
 app.use('/v2/desk',            verifyAuthEither, logV2Op, deskV2Router);
 // The data model for agents (GET-1113, GET-1114, GET-1115): read it, scaffold it, fill it, keep records.
 app.use('/v2/fields',          verifyApiKey,     logV2Op, fieldsRouter({ auth: (_req, _res, next) => next(), keyMode: true }));
 app.use('/v2/assignments',     verifyAuthEither, logV2Op, assignmentsV2Router);
 app.use('/v2/changes',         verifyAuthEither, logV2Op, changesV2Router);
-app.use('/v2/signals',         verifyApiKey,     logV2Op, signalsV2Router);
 app.use('/v2/people',          verifyApiKey,     logV2Op, peopleV2Router);
 app.use('/v2/action-items',    verifyApiKey,     logV2Op, actionItemsV2Router);
 app.use('/v2/unresolved',      verifyApiKey,     logV2Op, unresolvedV2Router);
 app.use('/v2/crm-agent',       verifyApiKey,     logV2Op, crmAgentV2Router);
 // Organization: members (invite/remove are admin-key only, in the router), the ICP in one place.
 // The GTM brain's /v2/brain and /v2/brains are Cloud's, mounted by cloud/index.mjs (GET-839).
-// Usage is NOT ops-gated: an out-of-ops workspace must still be able to read where it stands. Nor is the ICP: set_icp is an onboarding write, and it went through
-// the ungated /v2/foundations before (GET-544). Workflows are the automation flows engine (GET-523).
+// Usage is NOT ops-gated: an out-of-ops workspace must still be able to read where it stands. Nor is the ICP: set_icp is an onboarding write, and it was
+// ungated before (GET-544). Workflows are the automation flows engine (GET-523).
 app.use('/v2/members',         verifyApiKey,     logV2Op, membersV2Router);
 app.use('/v2/icp',             verifyApiKey,     logV2Op, icpV2Router);
 app.use('/v2/usage',           verifyApiKey,     logV2Op, usageV2Router);
@@ -486,8 +462,7 @@ app.use('/v2/workflows',       verifyApiKey,     logV2Op, workflowsV2Router);
 // Workflows for agents (GET-1087): the same rows as /v2/workflows, from a template, with the plan's limit.
 app.use('/v2/rev-plays',       verifyApiKey,     logV2Op, revPlaysV2Router);
 app.use('/v2/approvals',       verifyApiKey,     logV2Op, approvalsV2Router);
-// Events pushed to your own stack (GET-559). Same outbox as /v2/workspace/triggers, so the
-// same self-host block: a self-hosted install has no delivery worker reaching the internet.
+// Events pushed to your own stack (GET-559). The same self-host block as any outbound delivery: a self-hosted install has no delivery worker reaching the internet.
 app.use('/v2/webhooks',        verifyApiKey,     logV2Op, webhooksV2Router);
 // Every event, as Stripe lists them (GET-939): a key, or the Events page signed in. Only a key's
 // calls go in the op log: the page polls, and its reads are not an agent's activity.
@@ -521,9 +496,6 @@ app.use('/api/brain',                 brainRouter());           // the GTM Brain
 // and Deal, and their values; and the synced tables the CRM sync keeps in the warehouse.
 app.use('/api/fields',                fieldsRouter());
 app.use('/api/data-model',            dataModelRouter());
-// Dashboards and reports on every plan (GET-1445).
-app.use('/api/dashboards', verifySupabaseAuth, requireFeature('dashboards'), dashboardsRouter());
-app.use('/v2/dashboards', verifyApiKey, requireFeature('dashboards'), logV2Op, dashboardsRouter({ keyMode: true }));
 app.use('/api/billing',               billingRouter);
 app.use('/internal/api-notifications', apiNotificationsRouter);
 app.use('/internal/personal-sync',    personalSyncInternalRouter);
@@ -532,7 +504,6 @@ app.use('/internal/context-repo',     contextRepoInternalRouter);
 // The detector automations' nightly drafting (GET-685). Same WORKER_SECRET guard.
 app.use('/internal/detector-drafts',   detectorDraftsInternalRouter);
 app.use('/internal/automation-steps', automationStepsInternalRouter);
-app.use('/api/integrations',          integrationsRouter);
 app.use('/api/crm',                   crmRouter);
 app.use('/api/contacts',              contactsApiRouter);
 app.use('/api/companies',             companiesApiRouter);

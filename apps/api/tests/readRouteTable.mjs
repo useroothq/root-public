@@ -5,7 +5,6 @@ export const READ_ROUTES = {
   // Found missing in GET-1755. A third entry names the file that holds the gate when a route hands
   // the request to a lib that applies the book.
   'routes/api/brain.mjs': ['none', 7],   // the GTM Brain's own pages: the company's strategy, no account's records
-  'routes/api/dashboards.mjs': ['none', 3],   // a dashboard is its HTML; its data loads per viewer through /api/fields and the lists
   'routes/api/dataModel.mjs': ['/api/data-model', 2],   // raw synced CRM rows: an admin's on a closed workspace (GET-1757)
   'routes/api/fields.mjs': ['book', 9],   // requestOpens / requestUnopenable (GET-1757)
   'routes/api/memoryTopics.mjs': ['book', 6],
@@ -89,7 +88,6 @@ export const READ_ROUTES = {
   'routes/api/graph.mjs': ['book', 4],
   'routes/api/img.mjs': ['none', 1],
   'routes/api/instanceSetup.mjs': ['none', 1],
-  'routes/api/integrations.mjs': ['none', 2],
   'routes/api/invitations.mjs': ['none', 1],
   'routes/api/plan.mjs': ['none', 1],   // the workspace's level (GET-1445): no account data
   'routes/api/lifecycle.mjs': ['book', 2],
@@ -125,29 +123,22 @@ export const READ_ROUTES = {
   'routes/v2/actionItems.mjs': ['book', 1],
   'routes/v2/approvals.mjs': ['/v2/approvals', 1],
   'routes/v2/attention.mjs': ['book', 1],
-  'routes/v2/audit.mjs': ['/v2/audit', 1],
-  'routes/v2/companyDocuments.mjs': ['own', 2],
   'routes/v2/crmAgent.mjs': ['book', 1],
   'routes/v2/deals.mjs': ['book', 2],
   'routes/v2/decisions.mjs': ['book', 5],
   'routes/v2/documents.mjs': ['book', 2],
   'routes/v2/conversations.mjs': ['book', 3],
   'routes/v2/events.mjs': ['book', 2],
-  'routes/v2/foundations.mjs': ['none', 1],
   'routes/v2/icp.mjs': ['none', 3],
-  'routes/v2/intelligence.mjs': ['/v2/intelligence', 1],
   'routes/v2/members.mjs': ['none', 1],
   'routes/v2/notes.mjs': ['book', 1],
   'routes/v2/ownBackfill.mjs': ['none', 1],
   'routes/v2/people.mjs': ['book', 2],
-  'routes/v2/pipelineIntelligence.mjs': ['book', 2],
-  'routes/v2/pipelines.mjs': ['book', 1],
   'routes/v2/revPlays.mjs': ['own', 9],
   'routes/v2/rules.mjs': ['none', 2],
   'routes/v2/unresolved.mjs': ['book', 1],
   'routes/v2/usage.mjs': ['none', 2],
   'routes/v2/webhooks.mjs': ['/v2/webhooks', 5],
   'routes/v2/workflows.mjs': ['own', 5],
-  'routes/v2/workspaceFacts.mjs': ['book', 1],
-  'routes/v2/workspaceStatus.mjs': ['book', 10],
+  'routes/v2/workspaceStatus.mjs': ['book', 4],
 };

@@ -69,7 +69,7 @@ test('tools/list leads with the documented core, list_people is gone', async () 
   const core = ['whoami', 'brain', 'context', 'search', 'find', 'conversations', 'score', 'record', 'sql', 'my_desk'];
   assert.deepEqual(names, core);
   assert.ok(!names.includes('list_people'));
-  // `dashboards` left with Artifacts (GET-1489); it is not registered at all while they are hidden.
+  // `dashboards` left with Artifacts (GET-1489) and its tool was removed (GET-1765).
   assert.ok(!names.includes('dashboards'));
   assert.ok(!names.includes('read_brain') && !names.includes('write_brain'));
 });
@@ -598,25 +598,6 @@ test('records (the schema half): a rollup can count only some linked records wit
     fields: [{ object: 'company', label: 'Refunded', type: 'rollup', link: 'Refunds', fn: 'count', where: { field: 'Status', in: ['Refunded'] } }],
   }, { 'POST /v2/fields/scaffold': () => [201, { made: { objects: [], fields: [{ object: 'company', key: 'refunded' }], links: [] }, skipped: [], errors: [] }] });
   assert.deepEqual(built.calls[0].body.fields[0].where, { field: 'Status', in: ['Refunded'] });
-});
-
-// Skipped while Artifacts is hidden and `dashboards` is off the surface (GET-1489): the tool is not
-// registered, so it cannot be called. Unskip with the flag — the implementation is untouched.
-test('artifacts: runtime and creation use the authenticated dashboard API', { skip: 'dashboards is off the surface (GET-1489)' }, async () => {
-  const runtime = await callTool('dashboards', { action: 'runtime' }, {
-    'GET /v2/dashboards/runtime': () => [200, {format:'html',version:1}],
-  });
-  assert.equal(runtime.calls[0].method, 'GET');
-  assert.match(runtime.text, /html/);
-  const input = {title:'Source overview',html:'<p>Sources</p>',data_sources:['lead_source']};
-  const made = await callTool('dashboards', {action:'create',...input}, {
-    'POST /v2/dashboards': () => [201, {dashboard:{id:UUID,...input,version:1}}],
-  });
-  assert.deepEqual(made.calls[0].body,input);
-  const updated = await callTool('dashboards', {action:'update',id:UUID,version:1,title:'Updated'}, {
-    ['PATCH /v2/dashboards/'+UUID]: () => [200, {dashboard:{id:UUID,title:'Updated',version:2}}],
-  });
-  assert.deepEqual(updated.calls[0].body,{version:1,title:'Updated'});
 });
 
 // GET-1271: cards, then one source's words; a call you weren't on is locked, said plainly.

@@ -1,18 +1,12 @@
-import { Router } from 'express';
-import { getSupabaseClient, listNotes, saveNote, supersedeNote, deleteNote, getWorkspaceEntityId, readContextFromReq, systemReadContext } from '@useroothq/core';
+import { listNotes, saveNote, supersedeNote, deleteNote, getWorkspaceEntityId, systemReadContext } from '@useroothq/core';
 
-export const workspaceFactsV2Router = Router();
+// The workspace's own GTM facts (ICP, market, product, pricing, competitors, positioning) and the one
+// write behind them, writeWorkspaceFact, used by the Cloud brains. The /v2/workspace/facts mount had
+// no caller and was removed (GET-1765).
 
 // Agent write-backs are observed/inferred, not directly typed by the user, so
 // they're confident but not certain — they show as "inferred" until confirmed.
 const WRITEBACK_CONFIDENCE = 0.9;
-
-// The curated GTM context sections. The first six feed the ICP scoring model;
-// the rest are agent-readable context only (never scored). Curated, not open,
-// so the context stays a tidy one-pager instead of sprawling into 30 sections.
-export const SCORING_SECTIONS = ['ICP', 'Market', 'Product', 'Pricing', 'Competitors', 'Positioning'];
-export const CONTEXT_SECTIONS = ['GTM Motion', 'Notes'];
-export const ALL_SECTIONS = [...SCORING_SECTIONS, ...CONTEXT_SECTIONS];
 
 // Sections that ACCUMULATE (append a new entry each time) rather than evolve a
 // single belief. "Notes" is a running log; everything else is one living doc.
@@ -115,105 +109,3 @@ export async function writeWorkspaceFact(supabase, workspaceId, opts = {}) {
     collapsed: extraVictims.length,
   };
 }
-
-// GET /v2/workspace/facts — workspace-level facts the workspace owner has
-// explicitly recorded (ICP, target market, product, pricing, competitors,
-// foundations). These are NOT facts about individual people or companies;
-// they're the workspace's own foundation.
-//
-// Query params:
-//   categories — comma-separated list (e.g. "ICP,Market"). Omit for all.
-//   limit      — max facts to return (default 50, max 500).
-//
-// Response:
-//   {
-//     facts:        [{ id, category, content, source, recorded_at }],
-//     count:        number,
-//     by_category:  { ICP: 2, Market: 1, ... }
-//   }
-//
-// Read-only — to write a fact, use POST /v2/observations with a
-// `note.<uuid>` property, or the workspace UI's Intelligence tab.
-workspaceFactsV2Router.get('/', async (req, res) => {
-  try {
-    const supabase = getSupabaseClient();
-    const workspaceId = req.workspaceId;
-
-    const workspaceEntityId = await getWorkspaceEntityId(supabase, workspaceId);
-    if (!workspaceEntityId) {
-      return res.json({ facts: [], count: 0, by_category: {} });
-    }
-
-    const rawCategories = typeof req.query.categories === 'string' ? req.query.categories : '';
-    const categories = rawCategories
-      .split(',')
-      .map(c => c.trim())
-      .filter(Boolean);
-
-    const rawLimit = parseInt(String(req.query.limit ?? '50'), 10);
-    const limit = Math.min(Math.max(Number.isFinite(rawLimit) ? rawLimit : 50, 1), 500);
-
-    const notes = await listNotes(supabase, workspaceId, {
-      entityId: workspaceEntityId,
-      categories: categories.length ? categories : undefined,
-      limit,
-    }, readContextFromReq(req));
-
-    const facts = notes.map(n => ({
-      id: n.id,
-      category: n.category,
-      content: n.content,
-      source: n.source,
-      confidence: n.confidence,
-      // The file this section was synced from, if any (e.g. "context/icp.md").
-      // Drives the UI's "synced from <file>" provenance + the write-back target.
-      source_path: n.metadata?.source_path ?? null,
-      // Reflect the last confirmation so "age" is honest — a reaffirmed fact is
-      // fresh again even if it was first recorded long ago.
-      recorded_at: n.reaffirmed_at || n.created_at,
-    }));
-    const by_category = {};
-    for (const f of facts) by_category[f.category] = (by_category[f.category] || 0) + 1;
-
-    return res.json({ facts, count: facts.length, by_category });
-  } catch (err) {
-    console.error('[GET /v2/workspace/facts]', err);
-    return res.status(500).json({ error: 'internal_error' });
-  }
-});
-
-// POST /v2/workspace/facts — write-back. The agent keeps a SECTION of the GTM
-// context current. A section is like a living file: in "replace" mode the new
-// content evolves that section's belief (the old version is kept as history,
-// never deleted); in "append" mode it adds an entry to a running log (Notes).
-// The section name maps to a stable slot, so the agent never juggles ids.
-//
-// Body: { section, content, mode?, supersedes?, confidence? }
-//   section    — one of ICP|Market|Product|Pricing|Competitors|Positioning|
-//                "GTM Motion"|Notes  (category is accepted as a legacy alias)
-//   content    — the section content (one short, current statement)
-//   mode       — "replace" (default) evolves the section; "append" logs an entry
-//                (default for Notes)
-//   supersedes — explicit fact id to replace (overrides section matching)
-//   confidence — 0–1; defaults to 0.9 for agent write-backs
-workspaceFactsV2Router.post('/', async (req, res) => {
-  try {
-    const supabase = getSupabaseClient();
-    const { section, category, content, mode, subject, supersedes, confidence, source_path } = req.body ?? {};
-
-    if (!content || !String(content).trim()) {
-      return res.status(400).json({ error: 'content required' });
-    }
-
-    const result = await writeWorkspaceFact(supabase, req.workspaceId, {
-      section, category, content, mode, subject, supersedes, confidence, sourcePath: source_path,
-    });
-    return res.status(201).json(result);
-  } catch (err) {
-    if (String(err?.message) === 'workspace_entity_not_found') {
-      return res.status(404).json({ error: 'workspace_entity_not_found' });
-    }
-    console.error('[POST /v2/workspace/facts]', err);
-    return res.status(500).json({ error: 'internal_error' });
-  }
-});

@@ -1,28 +1,19 @@
 import { Router } from 'express';
-import { createHash } from 'node:crypto';
 import {
   getSupabaseClient,
   listNotes,
-  saveNote,
   listSignals,
   learnedIcpScorer,
   hasLearnedIcpScorer,
   listTriggers,
-  createTrigger,
-  TRIGGER_EVENTS,
   countHygieneProposals,
   listHygieneProposals,
   updateHygieneProposalStatus,
-  syncCrmProvider, crmCursorAfterRun,
-  getWorkspaceStages,
-  saveWorkspaceStages,
-  writePrimaryPipelineRef,
-  readContextFromReq, principalFromReq, toolsFor,
-  adoptWebsiteDomain,
+  readContextFromReq,
+  principalFromReq,
+  toolsFor,
 } from '@useroothq/core';
-import { writeIcp } from '../../lib/icp.mjs';
 import { requireAdminKey } from '../../lib/v2Query.mjs';
-import { refuseTeamFeedToMember } from '../../lib/visibility.mjs';
 import { learnedIcpModel, cloudOnlyIcp } from '../../lib/icpScorer.mjs';
 import { markWorkspaceActivated } from '../../lib/onboardingState.mjs';
 import { hasLiveWebhook } from '../../lib/webhookStatus.mjs';
@@ -34,32 +25,27 @@ import { appUrl } from '../../lib/oauth.mjs';
 import { toolsOnThisBuild } from '../../lib/cloud.mjs';
 import { requireFeature, resolveTeamAndPlan, resolveRequestTeam, hasFeature, isSelfHosted } from '../../lib/access.mjs';
 import { loadTeamUsage, usageBudget } from '../../lib/usageSummary.mjs';
-import { connectProvider } from '../../providers/connect.mjs';
-import { resolveCrmTokenForProvider } from '../api/crm.mjs';
 import { runClosedDeals } from '../../lib/closedDealsRecord.mjs';
-import { writeWorkspaceFact, ALL_SECTIONS } from './workspaceFacts.mjs';
-import { ICP_TEMPLATE, missingIcpSections } from '../../lib/icpTemplate.mjs';
+import { ICP_TEMPLATE } from '../../lib/icpTemplate.mjs';
 import { nativeGoogleConfigured } from '../../providers/googleNative.mjs';
 
-// ── Workspace status + onboarding — the agent's setup surface ──────────────────
+// ── /v2/workspace — the agent's setup surface ────────────────────────────────
 //
-// Root is built for the agent to operate, not the human to click. Two routes:
+// Root is built for the agent to operate, not the human to click:
 //
-//   GET  /v2/workspace/status      — the "one main call". Returns the whole
-//                                    state of the workspace in one shot: is it
-//                                    onboarded, is the GTM foundation built, which
-//                                    integrations are connected, is CRM sync
-//                                    configured, are webhooks/triggers live —
-//                                    plus a ranked next_steps list so the agent
-//                                    knows what to set up next without being asked.
+//   GET  /v2/workspace/status         — the "one main call". Returns the whole
+//                                       state of the workspace in one shot: is it
+//                                       onboarded, is the GTM foundation built, which
+//                                       integrations are connected, is CRM sync
+//                                       configured, are webhooks/triggers live —
+//                                       plus a ranked next_steps list so the agent
+//                                       knows what to set up next without being asked.
+//   GET  /v2/workspace/whoami         — who the key acts as (the MCP's whoami); POST saves about_you.
+//   POST /v2/workspace/scoring-model  — build the learned ICP model (Cloud).
+//   GET  /v2/workspace/icp/model      — the learned ICP model.
+//   GET  /v2/workspace/crm-hygiene, POST /v2/workspace/crm-hygiene/:id — CRM hygiene proposals.
 //
-//   POST /v2/workspace/onboarding  — agent-driven onboarding. The agent collects
-//                                    the basics from the user (name, website,
-//                                    business type, a sentence on their ICP) and
-//                                    writes them here, instead of the human
-//                                    clicking through a wizard in the app.
-//
-// Both are API-key auth (verifyApiKey sets req.workspaceId) and logged to the
+// All are API-key auth (verifyApiKey sets req.workspaceId) and logged to the
 // Ops page via logV2Op, so every agent setup action is visible to the human.
 
 export const workspaceStatusV2Router = Router();
@@ -540,78 +526,8 @@ workspaceStatusV2Router.get('/status', async (req, res) => {
   }
 });
 
-// ── POST /v2/workspace/onboarding ────────────────────────────────────────────
-// Agent-driven onboarding: write the workspace's basic identity. Mirrors what
-// the app's onboarding wizard used to collect (step-1 + business-type), but the
-// agent does it for the user.
 // Workspace configuration is the team's: the writes below take an admin-scoped key, so a member's
-// own connector can't rewrite the team's ICP, scoring, stages, integrations or CRM policy (GET-1059).
-workspaceStatusV2Router.post('/onboarding', requireAdminKey, async (req, res) => {
-  try {
-    const supabase = getSupabaseClient();
-    const workspaceId = req.workspaceId;
-    const { name, website, business_type, plan_model, default_signup_stage, icp } = req.body || {};
-
-    if (business_type != null && business_type !== 'service' && business_type !== 'software') {
-      return res.status(400).json({ error: 'business_type must be "service" or "software"' });
-    }
-    if (business_type === 'software' && plan_model &&
-        !['free_plan', 'free_trial', 'both', 'paid_only'].includes(plan_model)) {
-      return res.status(400).json({ error: 'invalid plan_model' });
-    }
-
-    // Update the structured fields on the workspace (only what was sent).
-    const updates = {};
-    if (typeof name === 'string' && name.trim())       updates.name = name.trim();
-    if (typeof website === 'string' && website.trim()) updates.website = website.trim();
-    if (business_type) {
-      updates.business_type = business_type;
-      updates.plan_model = business_type === 'software' ? (plan_model || null) : null;
-      updates.default_signup_stage =
-        (default_signup_stage || '').toString().trim()
-        || (business_type === 'service' ? 'Lead' : 'Free User');
-    } else if (default_signup_stage) {
-      updates.default_signup_stage = String(default_signup_stage).trim();
-    }
-
-    if (Object.keys(updates).length) {
-      const { data: before } = updates.website
-        ? await supabase.from('workspaces').select('website').eq('id', workspaceId).maybeSingle() : { data: null };
-      const { error } = await supabase.from('workspaces').update(updates).eq('id', workspaceId);
-      if (error) throw error;
-      if (updates.website) await adoptWebsiteDomain(supabase, workspaceId, updates.website, before?.website).catch(() => {});
-    }
-
-    // Mirror the website + ICP as memory facts (the canonical sources the
-    // Scorecard auto-build reads), matching the old onboarding wizard.
-    if (typeof website === 'string' && website.trim()) {
-      await safe(() => saveNote(supabase, workspaceId, {
-        category: 'Company',
-        content: `Company website: ${website.trim()}`,
-        source: 'onboarding',
-      }));
-    }
-    // The ICP goes through the one write path, so it lands in the Vault as well as in
-    // memory. This used to save the note alone, which meant an agent could call
-    // set_workspace_profile with a perfectly good ICP and the Vault would still be empty
-    // — and /api/onboarding/status, which gates on the Vault, would still say the
-    // workspace wasn't set up. See lib/icp.mjs.
-    if (typeof icp === 'string' && icp.trim()) {
-      await safe(() => writeIcp(supabase, workspaceId, { body_md: icp.trim(), source: 'root' }));
-    }
-
-    const { data: workspace } = await supabase
-      .from('workspaces')
-      .select('id, name, website, business_type, plan_model, default_signup_stage')
-      .eq('id', workspaceId)
-      .maybeSingle();
-
-    return res.json({ ok: true, workspace: workspace || { id: workspaceId } });
-  } catch (err) {
-    console.error('[POST /v2/workspace/onboarding]', err);
-    return res.status(500).json({ error: 'internal_error' });
-  }
-});
+// own connector can't rewrite the team's ICP or scoring (GET-1059).
 
 // ── POST /v2/workspace/scoring-model ─────────────────────────────────────────
 // Agent-callable: build (or rebuild) the ICP scoring model from the GTM context
@@ -650,104 +566,12 @@ workspaceStatusV2Router.post('/scoring-model', requireAdminKey, requireFeature('
   }
 });
 
-// ── POST /v2/workspace/integrations ──────────────────────────────────────────
-// Agent-callable: connect a KEY-BASED integration (Apollo, Prospeo, Instantly,
-// HubSpot, …) by supplying credentials. OAuth providers can't be done this way
-// (they need a browser) — the agent is told to send the user to Integrations.
-// Mirrors the web connect route: tests the credentials, then stores them
-// encrypted exactly the same way.
-// GET /v2/workspace/scorecard — the ICP scorecard summary + win/loss drivers,
-// for external surfaces (Partner OS Foundations page). accounts_analyzed = scored
-// predictions; closed_won/lost = decided outcomes; signals = the weighted
-// drivers (positive = win, negative = loss), highest weight first.
-// GET /v2/workspace/stages — the workspace's pipeline-stage vocabulary.
-workspaceStatusV2Router.get('/stages', async (req, res) => {
-  try {
-    const supabase = getSupabaseClient();
-    const stages = await getWorkspaceStages(supabase, req.workspaceId);
-    return res.json({ stages });
-  } catch (err) {
-    console.error('[GET /v2/workspace/stages]', err);
-    return res.status(500).json({ error: 'internal_error' });
-  }
-});
-
-// PUT /v2/workspace/stages — replace the whole stage vocabulary. Body: { stages: [...] }.
-workspaceStatusV2Router.put('/stages', requireAdminKey, async (req, res) => {
-  try {
-    const stages = Array.isArray(req.body?.stages) ? req.body.stages : null;
-    if (!stages) return res.status(400).json({ error: 'stages_required' });
-    const supabase = getSupabaseClient();
-    const saved = await saveWorkspaceStages(supabase, req.workspaceId, stages);
-    return res.json({ ok: true, stages: saved });
-  } catch (err) {
-    console.error('[PUT /v2/workspace/stages]', err);
-    return res.status(500).json({ error: 'internal_error', message: err.message });
-  }
-});
-
-workspaceStatusV2Router.get('/scorecard', async (req, res) => {
-  try {
-    const supabase = getSupabaseClient();
-    const ws = req.workspaceId;
-    const [tot, won, lost, signals] = await Promise.all([
-      supabase.from('predictions').select('id', { count: 'exact', head: true }).eq('workspace_id', ws),
-      supabase.from('predictions').select('id', { count: 'exact', head: true }).eq('workspace_id', ws).eq('outcome_value->>disposition', 'won'),
-      supabase.from('predictions').select('id', { count: 'exact', head: true }).eq('workspace_id', ws).eq('outcome_value->>disposition', 'lost'),
-      listSignals(supabase, ws),
-    ]);
-    const sig = (signals || []).map((s) => ({ key: s.key, label: s.label, weight: s.weight }));
-    return res.json({
-      accounts_analyzed: tot.count ?? 0,
-      closed_won: won.count ?? 0,
-      closed_lost: lost.count ?? 0,
-      signals_count: sig.length,
-      signals: sig,
-    });
-  } catch (err) {
-    console.error('[GET /v2/workspace/scorecard]', err);
-    return res.status(500).json({ error: 'internal_error' });
-  }
-});
-
-// GET /v2/workspace/integrations — the workspace's CONNECTED integrations
-// (read-only; the connect flow is the POST below). Used by Partner OS to surface
-// an agency's own connected providers. Dedupes by provider, newest first.
-workspaceStatusV2Router.get('/integrations', async (req, res) => {
-  try {
-    const supabase = getSupabaseClient();
-    const { data, error } = await supabase
-      .from('workflow_provider_connections')
-      .select('name, is_verified, created_at, provider:workflow_providers(name, display_name, logo_url, category)')
-      .eq('workspace_id', req.workspaceId)
-      .order('created_at', { ascending: false });
-    if (error) throw error;
-    const seen = new Set();
-    const integrations = [];
-    for (const c of data || []) {
-      const key = c.provider?.name || c.name;
-      if (!key || seen.has(key)) continue;
-      seen.add(key);
-      integrations.push({
-        provider: key,
-        display_name: c.provider?.display_name || key,
-        category: c.provider?.category || null,
-        logo_url: c.provider?.logo_url || null,
-        verified: !!c.is_verified,
-      });
-    }
-    return res.json({ integrations });
-  } catch (err) {
-    console.error('[GET /v2/workspace/integrations]', err);
-    return res.status(500).json({ error: 'internal_error' });
-  }
-});
-
-// GET /v2/workspace/members — who is on this workspace, and who this key acts AS.
+// GET /v2/members — who is on this workspace, and who this key acts AS.
 // Central to the per-member scope model: an agent should be able to see its own
 // identity (whoami) and the roster. Emails are PII, so they're shown only to an
 // admin key, or to the caller for their own row.
-// Exported: GET /v2/members mounts this same handler (routes/v2/members.mjs).
+// Exported: GET /v2/members mounts it (routes/v2/members.mjs); /v2/workspace/members, the same
+// handler under a second address, was removed (GET-1765).
 export async function listWorkspaceMembers(req, res) {
   try {
     const supabase = getSupabaseClient();
@@ -775,11 +599,10 @@ export async function listWorkspaceMembers(req, res) {
       count: members.length,
     });
   } catch (err) {
-    console.error('[GET /v2/workspace/members]', err);
+    console.error('[GET /v2/members]', err);
     return res.status(500).json({ error: 'internal_error' });
   }
 }
-workspaceStatusV2Router.get('/members', listWorkspaceMembers);
 
 // GET /v2/workspace/whoami — the acting identity behind this key: the workspace, the
 // person, their scope (admin = whole workspace; member = own book + shared graph), their
@@ -851,206 +674,6 @@ workspaceStatusV2Router.post('/whoami', async (req, res) => {
   }
 });
 
-workspaceStatusV2Router.post('/integrations', requireAdminKey, async (req, res) => {
-  try {
-    const supabase = getSupabaseClient();
-    const { provider, credentials, name } = req.body || {};
-    if (!provider || !credentials || typeof credentials !== 'object') {
-      return res.status(400).json({ error: 'provider_and_credentials_required' });
-    }
-
-    // created_by is NOT NULL. API-key auth has no user, so attribute the connection to a
-    // workspace member (prefer the owner).
-    const { data: members } = await supabase
-      .from('workspace_members').select('user_id, role').eq('workspace_id', req.workspaceId);
-    const createdBy = (members || []).find(m => m.role === 'owner')?.user_id || members?.[0]?.user_id;
-    if (!createdBy) return res.status(400).json({ error: 'no_workspace_member' });
-
-    // The same connect the two web surfaces run. It refuses OAuth providers, tests the key
-    // before saving, and registers the provider's webhook off that key.
-    //
-    // That last part is new HERE. This route used to test and save and stop, so an agent
-    // that connected Lemlist produced a connection with no webhook — no error, no events,
-    // nothing to debug. Whichever door you come through, you now get the same setup.
-    const result = await connectProvider({
-      supabase,
-      workspaceId:    req.workspaceId,
-      providerName:   provider,
-      credentials,
-      connectionName: name,
-      userId:         createdBy,
-    });
-
-    if (!result.ok) {
-      return res.status(result.status).json({ error: result.error, message: result.message });
-    }
-
-    return res.status(201).json({
-      ok: true,
-      connection: { ...result.connection, provider: String(provider).toLowerCase() },
-      webhook_registered: result.webhookRegistered,
-      message: result.note || 'Connected.',
-    });
-  } catch (err) {
-    console.error('[POST /v2/workspace/integrations]', err);
-    return res.status(500).json({ error: 'internal_error' });
-  }
-});
-
-// ── POST /v2/workspace/crm-sync ──────────────────────────────────────────────
-// Agent-callable: configure CRM sync rules — the same options as the CRM Sync
-// setup form. The CRM must already be connected (OAuth connect stays a human
-// step). Cloud-only Pro+ feature, gated like the web route.
-const CREATE_TRIGGERS = ['any_reply_or_meeting', 'positive_reply_or_meeting', 'meeting_only', 'interested_stage'];
-const HYGIENE_CADENCES = ['weekly', 'monthly'];
-workspaceStatusV2Router.post('/crm-sync', requireAdminKey, requireFeature('crmSync'), async (req, res) => {
-  try {
-    const supabase = getSupabaseClient();
-    const workspaceId = req.workspaceId;
-    const { provider, autoSync, pushActivities, createInCrm, createTrigger: createTrig,
-            createRequireIcpFit, createIcpThreshold, hygieneEnabled, hygieneCadence } = req.body || {};
-    if (!provider) return res.status(400).json({ error: 'provider_required' });
-
-    // Resolve the connected CRM for this provider.
-    const { data: conns } = await supabase
-      .from('workflow_provider_connections')
-      .select('id, provider:workflow_providers(name)')
-      .eq('workspace_id', workspaceId);
-    const match = (conns || []).find(c => c.provider?.name === String(provider).toLowerCase());
-    if (!match) {
-      return res.status(400).json({ error: 'crm_not_connected', message: `${provider} isn't connected. Connect it on the Integrations page first.` });
-    }
-
-    const { data: existing } = await supabase.from('crm_sync_configs')
-      .select('auto_sync, push_activities, create_in_crm, create_trigger, create_require_icp_fit, create_icp_threshold, hygiene_enabled, hygiene_cadence')
-      .eq('workspace_id', workspaceId).eq('provider', String(provider).toLowerCase()).maybeSingle();
-
-    const payload = {
-      workspace_id: workspaceId,
-      connection_id: match.id,
-      provider: String(provider).toLowerCase(),
-      auto_sync:       typeof autoSync       === 'boolean' ? autoSync       : (existing?.auto_sync       ?? false),
-      push_activities: typeof pushActivities === 'boolean' ? pushActivities : (existing?.push_activities ?? false),
-      create_in_crm:          typeof createInCrm         === 'boolean' ? createInCrm         : (existing?.create_in_crm          ?? false),
-      create_trigger:         CREATE_TRIGGERS.includes(createTrig)     ? createTrig         : (existing?.create_trigger          ?? 'positive_reply_or_meeting'),
-      create_require_icp_fit: typeof createRequireIcpFit === 'boolean' ? createRequireIcpFit : (existing?.create_require_icp_fit ?? true),
-      create_icp_threshold:   Number.isFinite(createIcpThreshold)      ? Math.max(0, Math.min(100, Math.round(createIcpThreshold))) : (existing?.create_icp_threshold ?? 70),
-      hygiene_enabled: typeof hygieneEnabled === 'boolean' ? hygieneEnabled : (existing?.hygiene_enabled ?? true),
-      hygiene_cadence: HYGIENE_CADENCES.includes(hygieneCadence)       ? hygieneCadence     : (existing?.hygiene_cadence ?? 'weekly'),
-      updated_at: new Date().toISOString(),
-    };
-
-    const { data, error } = await supabase.from('crm_sync_configs')
-      .upsert(payload, { onConflict: 'workspace_id,provider' }).select().single();
-    if (error) throw error;
-    return res.json({ ok: true, config: data });
-  } catch (err) {
-    console.error('[POST /v2/workspace/crm-sync]', err);
-    return res.status(500).json({ error: 'internal_error' });
-  }
-});
-
-// ── POST /v2/workspace/crm-sync-now ──────────────────────────────────────────
-// Agent-callable: run an immediate incremental pull NOW instead of waiting for
-// the daily cron. Same code path (syncCrmProvider) the auto-sync worker uses, so
-// manual and scheduled pulls stay consistent. CRM must already be configured.
-const SYNC_NOW_PROVIDERS = ['hubspot', 'pipedrive', 'attio'];
-workspaceStatusV2Router.post('/crm-sync-now', requireFeature('crmSync'), async (req, res) => {
-  try {
-    const supabase = getSupabaseClient();
-    const workspaceId = req.workspaceId;
-    const provider = String(req.body?.provider || 'hubspot').toLowerCase();
-    const full = req.body?.full === true;
-    if (provider === 'salesforce') return res.status(400).json({ error: 'salesforce_not_yet_supported' });
-    if (!SYNC_NOW_PROVIDERS.includes(provider)) return res.status(400).json({ error: `unsupported_provider: ${provider}` });
-
-    const { data: cfg } = await supabase.from('crm_sync_configs')
-      .select('id, last_synced_at, contacts_synced')
-      .eq('workspace_id', workspaceId).eq('provider', provider).maybeSingle();
-    if (!cfg) return res.status(400).json({ error: 'sync_not_configured', message: `Configure ${provider} sync first with configure_crm_sync.` });
-
-    const token = await resolveCrmTokenForProvider(supabase, workspaceId, provider);
-    if (!token) return res.status(400).json({ error: 'crm_not_connected', message: `${provider} isn't connected. Connect it on the Integrations page first.` });
-
-    const startedAt = new Date().toISOString();
-    // full=true re-fetches everything; otherwise resume from the last cursor.
-    const since = full ? null : (cfg.last_synced_at || null);
-    let result;
-    try {
-      result = await syncCrmProvider(supabase, workspaceId, provider, token, since, { trigger: 'agent' });
-    } catch (err) {
-      return res.status(502).json({ error: 'provider_fetch_failed', message: err.message });
-    }
-
-    // Advance the cursor only on a clean run, so a partial failure retries the same window next
-    // time; a run that hit the page cap resumes from the newest record it saw (this route used to
-    // jump to "now" and skip the rest). One rule with the worker: crmCursorAfterRun.
-    const patch = {
-      contacts_synced: (cfg.contacts_synced || 0) + result.contacts.inserted + result.companies.inserted,
-      updated_at: new Date().toISOString(),
-    };
-    const next = crmCursorAfterRun(result, startedAt, { since });
-    if (next) patch.last_synced_at = next;
-    await supabase.from('crm_sync_configs').update(patch).eq('id', cfg.id);
-    // Separate write, so an un-migrated column can never reject the sync cursor above.
-    await writePrimaryPipelineRef(supabase, workspaceId, provider, result.primaryPipelineRef);
-
-    const fetched = result.contacts.fetched + result.companies.fetched + result.deals.fetched;
-    const created = result.contacts.inserted + result.companies.inserted + result.deals.inserted;
-    const updated = result.contacts.updated + result.companies.updated + result.deals.updated;
-    await supabase.from('workspace_system_log').insert({
-      workspace_id: workspaceId, source: provider,
-      event_type: result.errors.length ? 'sync_partial' : 'sync_complete',
-      summary: `Pulled ${fetched} from ${provider} — ${created} new, ${updated} updated${result.errors.length ? ` · ${result.errors.length} errors` : ''}`,
-      metadata: { trigger: 'agent', ...result },
-    }).then(() => {}, () => {});
-
-    return res.json({ ok: true, provider, fetched, created, updated, errors: result.errors });
-  } catch (err) {
-    console.error('[POST /v2/workspace/crm-sync-now]', err);
-    return res.status(500).json({ error: 'internal_error' });
-  }
-});
-
-// ── GET /v2/workspace/crm-sync ───────────────────────────────────────────────
-// The read side Partner OS (and agents) need to render the CRM Sync view: which
-// CRMs are connected, the current sync config, open hygiene count, recent log.
-workspaceStatusV2Router.get('/crm-sync', requireFeature('crmSync'), async (req, res) => {
-  try {
-    const supabase = getSupabaseClient();
-    const workspaceId = req.workspaceId;
-
-    // Connected CRM providers (the OAuth connect is a human step in Root).
-    const CRM_PROVIDERS = ['hubspot', 'pipedrive', 'attio', 'salesforce'];
-    const { data: conns } = await supabase
-      .from('workflow_provider_connections')
-      .select('id, provider:workflow_providers(name)')
-      .eq('workspace_id', workspaceId);
-    const connected = [...new Set((conns || []).map(c => c.provider?.name).filter(n => CRM_PROVIDERS.includes(n)))];
-
-    const { data: cfg } = await supabase.from('crm_sync_configs')
-      .select('provider, auto_sync, push_activities, create_in_crm, create_trigger, create_require_icp_fit, create_icp_threshold, hygiene_enabled, hygiene_cadence, last_synced_at, contacts_synced')
-      .eq('workspace_id', workspaceId).maybeSingle();
-
-    const openHygiene = await countHygieneProposals(supabase, workspaceId, 'proposed');
-    const { data: log } = await supabase.from('workspace_system_log')
-      .select('source, event_type, summary, created_at')
-      .eq('workspace_id', workspaceId)
-      .order('created_at', { ascending: false }).limit(20);
-
-    return res.json({
-      connected_providers: connected,
-      config: cfg || null,
-      open_hygiene: openHygiene,
-      log: (log || []).map(e => ({ provider: e.source, type: e.event_type, summary: e.summary, ts: e.created_at,
-        level: /fail|error|partial/.test(e.event_type || '') ? 'fail' : /dismiss/.test(e.event_type || '') ? 'warn' : 'ok' })),
-    });
-  } catch (err) {
-    console.error('[GET /v2/workspace/crm-sync]', err);
-    return res.status(500).json({ error: 'internal_error' });
-  }
-});
-
 // ── GET /v2/workspace/crm-hygiene ────────────────────────────────────────────
 // Open (or filtered) hygiene proposals, with the contact each one targets.
 workspaceStatusV2Router.get('/crm-hygiene', requireFeature('crmSync'), async (req, res) => {
@@ -1099,41 +722,13 @@ workspaceStatusV2Router.post('/crm-hygiene/:id', requireAdminKey, requireFeature
   }
 });
 
-// ── GET/POST /v2/workspace/triggers ──────────────────────────────────────────
-// Agent-callable: list or create outbound event triggers (webhooks). The agent
-// wires the user's stack to fire on record changes.
-workspaceStatusV2Router.get('/triggers', async (req, res) => {
-  try {
-    const triggers = await listTriggers(getSupabaseClient(), req.workspaceId);
-    return res.json({ triggers, available_events: TRIGGER_EVENTS });
-  } catch (err) {
-    console.error('[GET /v2/workspace/triggers]', err);
-    return res.status(500).json({ error: 'internal_error' });
-  }
-});
-workspaceStatusV2Router.post('/triggers', async (req, res) => {
-  try {
-    // Same outbox as /v2/webhooks: on a closed workspace only an admin may add one (GET-1066).
-    if (await refuseTeamFeedToMember(getSupabaseClient(), req.workspaceId, req, res)) return;
-    const { name, url, events } = req.body || {};
-    if (!url || !Array.isArray(events) || events.length === 0) {
-      return res.status(400).json({ error: 'url_and_events_required', available_events: TRIGGER_EVENTS });
-    }
-    const trigger = await createTrigger(getSupabaseClient(), req.workspaceId, { name, url, events });
-    return res.status(201).json({ ok: true, trigger });
-  } catch (err) {
-    if (err?.message) return res.status(400).json({ error: err.message, available_events: TRIGGER_EVENTS });
-    console.error('[POST /v2/workspace/triggers]', err);
-    return res.status(500).json({ error: 'internal_error' });
-  }
-});
-
-// ── POST /v2/workspace/closed-deals ──────────────────────────────────────────
+// ── POST /v2/icp/closed-deals ────────────────────────────────────────────────
 // Agent-callable: build the ICP scoring model from REAL closed deals. Enriches
 // each domain, links known contacts, and runs contrastive lift (won vs lost) to
 // discover the signals that actually predict revenue, then re-scores open
 // accounts. Shares its implementation with the web "Add deals" flow.
-// Exported: POST /v2/icp/closed-deals mounts this same handler (routes/v2/icp.mjs).
+// Exported: POST /v2/icp/closed-deals mounts it (routes/v2/icp.mjs). Its old address,
+// POST /v2/workspace/closed-deals, was removed (GET-1765).
 export async function recordClosedDeals(req, res) {
   try {
     const { won = [], lost = [] } = req.body || {};
@@ -1148,120 +743,10 @@ export async function recordClosedDeals(req, res) {
     await markWorkspaceActivated(getSupabaseClient(), req.workspaceId, 'plugin:record_closed_deals');
     return res.status(201).json({ ok: true, ...r });
   } catch (err) {
-    console.error('[POST /v2/workspace/closed-deals]', err);
+    console.error('[POST /v2/icp/closed-deals]', err);
     return res.status(500).json({ error: 'internal_error' });
   }
 }
-workspaceStatusV2Router.post('/closed-deals', requireAdminKey, recordClosedDeals);
-
-// ── POST /v2/workspace/icp/import ─────────────────────────────────────────────
-// The file→Root direction of the ICP symbiosis (sync_icp). The agent reads the
-// user's EXISTING ICP/positioning files (context/icp.md, etc.) and posts each
-// section's content + the file it came from. Root mirrors each section as a GTM
-// context fact (recording source_path so the write-back knows the target file),
-// then rebuilds the scoring model from the freshly synced context. Their file
-// stays the source of truth for the prose; Root keeps a served copy + the model.
-// NOT gated on icpScoring: importing the ICP prose is the finish line of onboarding and
-// must work everywhere, including self-host. Only the LEARNED scoring model below is the
-// Cloud feature — on self-host we still record the ICP, we just skip the model.
-workspaceStatusV2Router.post('/icp/import', requireAdminKey, async (req, res) => {
-  try {
-    const supabase = getSupabaseClient();
-    const sections = Array.isArray(req.body?.sections) ? req.body.sections : [];
-    if (!sections.length) {
-      return res.status(400).json({ error: 'no_sections', message: 'Pass sections: [{ section, content, source_path }].' });
-    }
-
-    const valid = new Set(ALL_SECTIONS);
-    const imported = [];
-    const skipped = [];
-    const warnings = [];        // non-blocking nudges (e.g. ICP missing a canonical section)
-    const sourceFactIds = [];   // facts carrying a source_path, to stamp the model version
-    for (const s of sections) {
-      const name = String(s?.section || '').trim();
-      const content = String(s?.content || '').trim();
-      if (!valid.has(name) || !content) { skipped.push(name || '(unnamed)'); continue; }
-      const sourcePath = s?.source_path ? String(s.source_path).trim() : null;
-      const r = await writeWorkspaceFact(supabase, req.workspaceId, {
-        section: name,
-        content,
-        source: 'icp-file',
-        sourcePath,
-        syncedHash: createHash('sha256').update(content).digest('hex').slice(0, 16),
-      });
-      if (sourcePath && r?.fact?.id) sourceFactIds.push(r.fact.id);
-
-      // The ICP section ALSO goes through the one ICP write path (foundation + note + cache),
-      // because that foundation row IS the onboarding gate and what the Vault / get_foundation
-      // serve. Without this, sync_icp populates the scoring facts but the gate stays closed
-      // and ConnectGate never unlocks. source claude_code when it came from a repo file.
-      if (name === 'ICP') {
-        await safe(() => writeIcp(supabase, req.workspaceId, {
-          body_md: content,
-          source: sourcePath ? 'claude_code' : 'root',
-          file_path: sourcePath,
-        }));
-
-        // Section-check against the canonical template — a nudge, not a gate. A
-        // complete ICP names its buyer, its fit/not-fit, its triggers and anchors;
-        // a file missing those still syncs, but we tell the agent what to add so
-        // the file (and the model seeded from it) gets sharper next edit.
-        const missing = missingIcpSections(content);
-        if (missing.length) {
-          warnings.push({
-            section: 'ICP',
-            code: 'missing_canonical_sections',
-            missing,
-            message: `The ICP file synced, but it's missing ${missing.length} canonical section${missing.length === 1 ? '' : 's'}: ${missing.join(', ')}. Add ${missing.length === 1 ? 'it' : 'them'} (see the canonical ICP template) and re-sync so the scoring model reads a complete definition.`,
-          });
-        }
-      }
-      imported.push({ section: name, source_path: sourcePath });
-    }
-
-    if (!imported.length) {
-      return res.status(400).json({ error: 'no_valid_sections', message: `No valid sections. Use one of: ${ALL_SECTIONS.join(', ')}.`, skipped });
-    }
-
-    // Rebuild the model from the freshly synced context (force — the context just changed).
-    // The learned scoring model is Root Cloud's (GET-754 slice 8): an open-source build has
-    // none to rebuild, imports the context all the same, and reports model_status
-    // 'not_available' (its accounts are scored by the workspace's own model, POST /v2/scores).
-    const learned = await learnedIcpModel();
-    const scorer = await learnedIcpScorer();
-    const seed = learned
-      ? await learned.seedScorecardFromMemory(supabase, req.workspaceId, { force: true })
-      : { status: 'not_available', signals: [] };
-
-    // Stamp the model version this synced context produced onto the source facts,
-    // so get_workspace_status can detect the model drifting away from what was last
-    // written back (the write-back drift flag).
-    const mv = (scorer && seed.signals && seed.signals.length) ? scorer.modelVersion(seed.signals) : null;
-    if (mv && sourceFactIds.length) {
-      for (const id of sourceFactIds) {
-        await safe(async () => {
-          const { data: cur } = await supabase.from('claims').select('value').eq('id', id).eq('workspace_id', req.workspaceId).maybeSingle();
-          const val = cur?.value ?? {};
-          const m = { ...(val.metadata ?? {}), synced_model_version: mv };
-          await supabase.from('claims').update({ value: { ...val, metadata: m } }).eq('id', id).eq('workspace_id', req.workspaceId);
-        });
-      }
-    }
-
-    return res.status(201).json({
-      ok: true,
-      imported,
-      skipped,
-      warnings,
-      model_status: seed.status,
-      signals: seed.signals ?? [],
-      model_version: mv,
-    });
-  } catch (err) {
-    console.error('[POST /v2/workspace/icp/import]', err);
-    return res.status(500).json({ error: 'internal_error' });
-  }
-});
 
 // ── GET /v2/workspace/icp/model ───────────────────────────────────────────────
 // The Root→file direction of the ICP symbiosis (export_icp_model). Returns the

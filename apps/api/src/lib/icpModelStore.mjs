@@ -24,15 +24,6 @@ export async function getIcpModelYaml(supabase, workspaceId) {
   return data?.yaml || DEFAULT_YAML;
 }
 
-// The parsed model object the scorer consumes (falls back to the seed on a bad row).
-export async function getIcpModel(supabase, workspaceId) {
-  const yaml = await getIcpModelYaml(supabase, workspaceId);
-  try {
-    const m = parseModelYaml(yaml);
-    return validateModel(m).ok ? m : DEFAULT_MODEL;
-  } catch { return DEFAULT_MODEL; }
-}
-
 // Validate + persist an operator edit. Returns { ok, errors? }.
 export async function saveIcpModelYaml(supabase, workspaceId, yamlText, userId) {
   let model;

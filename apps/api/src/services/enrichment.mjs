@@ -72,29 +72,9 @@ export async function getApolloEnrichmentKey(supabase, workspaceId) {
   return _getProviderKey(supabase, workspaceId, 'apollo', { requireEnrichmentToggle: true });
 }
 
-// The Apollo key WITHOUT the enrichment toggle.
-//
-// The toggle exists to protect email credits: revealing a person's email costs money, so
-// "use Apollo for enrichment" is an explicit opt-in. Company firmographics are not that.
-// Apollo's organizations/enrich is a domain lookup, it burns no email credits, and it
-// returns the same `organization` block their people-search already hands back — data
-// the workspace has usually paid for once already.
-//
-// Gating company firmographics behind the email-credit toggle is what left `keywords`
-// missing on nearly every company, which silently disabled half of the ICP signals.
-// A connected, verified Apollo key is enough for this.
-export async function getApolloKey(supabase, workspaceId) {
-  return _getProviderKey(supabase, workspaceId, 'apollo', { requireEnrichmentToggle: false });
-}
-
 // Returns the workspace's Prospeo BYOK key if connected (always used for enrichment when present).
 export async function getProspeoEnrichmentKey(supabase, workspaceId) {
   return _getProviderKey(supabase, workspaceId, 'prospeo', { requireEnrichmentToggle: false });
-}
-
-// Returns the workspace's SignalBase key if connected.
-export async function getSignalBaseKey(supabase, workspaceId) {
-  return _getProviderKey(supabase, workspaceId, 'signalbase', { requireEnrichmentToggle: false });
 }
 
 // Returns the workspace's Findymail BYOK key if connected. Always BYOK — Root
@@ -1090,16 +1070,6 @@ export async function scoreICP(supabase, workspaceId, contact) {
 }
 
 
-// ── Connection status (computed, not stored) ──────────────────────────────────
-
-export function connectionStatus(lastActivityAt, totalTouchpoints) {
-  if (!lastActivityAt) return 'cold';
-  const daysSince = (Date.now() - new Date(lastActivityAt)) / 86400000;
-  if (daysSince <= 14 && totalTouchpoints >= 3) return 'hot';
-  if (daysSince <= 60 && totalTouchpoints >= 1) return 'warm';
-  return 'cold';
-}
-
 // Activity type sets — must mirror webhooks.mjs pipeline stage definitions
 const INTERESTED_TYPES = new Set([
   'email_reply', 'linkedin_message', 'linkedin_connected', 'website_revisit',
@@ -1450,9 +1420,6 @@ export async function updateCompanyDealHealthScore(supabase, companyId) {
     .update({ deal_health_score: score, deal_health_computed_at: new Date().toISOString() })
     .eq('id', companyId);
 }
-
-// Keep old name as alias so any missed call sites don't crash at runtime
-export const updateConnectionScore = updateDealHealthScore;
 
 
 // ── Helpers ──────────────────────────────────────────────────────────────────

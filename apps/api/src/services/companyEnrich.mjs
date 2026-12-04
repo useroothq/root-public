@@ -18,7 +18,6 @@ import { recordObservations, recomputeClaim, rescoreCompanyMembers, listSignals,
 import { getApolloEnrichmentKey, getProspeoEnrichmentKey, PROSPEO_BASE, prospeoHeaders } from './enrichment.mjs';
 import { fetchOrg, normKeywords } from './companyFirmographics.mjs';
 
-export const COMPANY_ENRICH_PROPERTIES = ['industry', 'employee_count', 'keywords', 'description', 'location', 'tech_stack'];
 const REUSE_DAYS = 90;
 const PROVIDERS = ['apollo', 'prospeo'];
 

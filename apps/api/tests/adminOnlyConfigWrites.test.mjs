@@ -20,13 +20,9 @@ const REP = '33333333-3333-4333-8333-333333333333';
 
 // Every admin-only write, as mounted in index.mjs.
 const ADMIN_ONLY = [
-  ['post', '/v2/workspace/onboarding'],
   ['post', '/v2/workspace/scoring-model'],
-  ['put', '/v2/workspace/stages'],
-  ['post', '/v2/workspace/integrations'],
-  ['post', '/v2/workspace/crm-sync'],
   ['post', '/v2/workspace/crm-hygiene/abc'],
-  ['post', '/v2/workspace/icp/import'],
+  ['post', '/v2/icp/closed-deals'],
   ['put', '/v2/icp'],
   ['put', '/v2/icp/scorer'],
   ['put', '/v2/icp/tiers'],
