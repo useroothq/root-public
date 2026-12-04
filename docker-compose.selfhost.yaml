@@ -99,8 +99,8 @@ services:
       SELFHOST_SETUP_TOKEN: ${SELFHOST_SETUP_TOKEN:-}
       APP_DOMAIN: ${APP_DOMAIN}
     volumes:
-      # The whole folder: schema.sql, migrations/, and schema-baseline-migrations.txt
-      # when the checkout has it (a missing single-file mount would become a directory).
+      # The whole folder: schema.sql, migrations/, schema-baseline-migrations.txt and
+      # squashed-migrations.txt (a missing single-file mount would become a directory).
       - ./supabase:/supabase:ro
       - ./deploy/selfhost/db:/selfhost:ro
     entrypoint: ["/bin/sh", "/selfhost/apply-schema.sh"]

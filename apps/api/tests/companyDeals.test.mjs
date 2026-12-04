@@ -4,7 +4,7 @@
 // Run: node --test apps/api/tests/companyDeals.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { sqlStatement } from '../../../scripts/lib/schema-sql.mjs';
 import { listDealRows } from '../src/lib/listRows.mjs';
 
 function recorder() {
@@ -27,8 +27,8 @@ test('Company Brain reads the company view, Home reads every deal', async () => 
 });
 
 test('the view takes a deal by its own CRM link or by its account being the company\'s', () => {
-  const sql = readFileSync(new URL('../../../supabase/migrations/2026_11_03_company_list_rows_crm_kinds.sql', import.meta.url), 'utf8');
-  assert.match(sql, /r\.kind = 'deal' AND r\.company_id IS NOT NULL/);
+  const sql = sqlStatement('CREATE VIEW public.company_list_rows ');
+  assert.match(sql, /\(kind = 'deal'::text\) AND \(company_id IS NOT NULL\)/);
   assert.match(sql, /i\.entity_id = r\.company_id/);
   assert.match(sql, /c\.entity_id = r\.company_id/);
   assert.match(sql, /\^\(deal_\)\?\(hubspot\|salesforce\|pipedrive\|attio\)/);

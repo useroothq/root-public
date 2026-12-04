@@ -36,8 +36,6 @@ before(() => {
   execFileSync('docker', ['exec', NAME, 'psql', '-U', 'postgres', '-q', '-c', 'create database mem']);
   file('supabase/bare-postgres-shims.sql');
   file('supabase/schema.sql');
-  // Applied on top as well: it is re-runnable, and this proves it.
-  file('supabase/migrations/2026_11_04_memory_review_learning.sql');
   psql(`
     insert into teams (id, name) values ('22222222-2222-4222-8222-222222222222', 't');
     insert into workspaces (id, team_id, name) values ('${WS}', '22222222-2222-4222-8222-222222222222', 'Lumen');

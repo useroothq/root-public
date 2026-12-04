@@ -6,8 +6,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { schemaSql, sqlFunction, sqlStatement } from '../../../scripts/lib/schema-sql.mjs';
 import { cleanClaimLinks, isMissingClaimLinks, saveClaimLinks, listClaimLinks, CLAIM_LINK_KINDS } from '../dist/db/claimLinks.js';
 
 const WS = '00000000-0000-4000-8000-000000000001';
@@ -120,23 +119,19 @@ test('listClaimLinks: live links touching the ids, either end, read in chunks', 
   assert.deepEqual(await listClaimLinks(db, WS, []), []);
 });
 
-test('the migration: idempotent table, RLS on, and the trigger that archives and restores links with their claims', () => {
-  const sql = readFileSync(fileURLToPath(new URL('../../../supabase/migrations/2026_10_27_claim_links.sql', import.meta.url)), 'utf8');
-  assert.match(sql, /CREATE TABLE IF NOT EXISTS public\.claim_links/);
-  assert.match(sql, /kind text NOT NULL CHECK \(kind IN \('caused_by'\)\)/);
-  assert.match(sql, /UNIQUE \(workspace_id, from_claim_id, to_claim_id, kind\)/);
-  assert.match(sql, /archived_at timestamptz,/);
+test('the schema: the table, RLS on, and the trigger that archives and restores links with their claims', () => {
+  const table = sqlStatement('CREATE TABLE public.claim_links (');
+  assert.match(table, /kind text NOT NULL,/);
+  assert.match(table, /CHECK \(\(kind = 'caused_by'::text\)\)/);
+  assert.match(table, /archived_at timestamp with time zone,/);
+  const sql = schemaSql();
+  assert.match(sql, /ADD CONSTRAINT claim_links_workspace_id_from_claim_id_to_claim_id_kind_key UNIQUE \(workspace_id, from_claim_id, to_claim_id, kind\)/);
   assert.match(sql, /ALTER TABLE public\.claim_links ENABLE ROW LEVEL SECURITY/);
-  assert.doesNotMatch(sql, /CREATE POLICY/, 'service role only');
-  assert.match(sql, /CREATE OR REPLACE FUNCTION public\.claim_links_follow_claim\(\)/);
-  assert.match(sql, /DROP TRIGGER IF EXISTS claim_links_follow_claim ON public\.claims/);
-  assert.match(sql, /AFTER UPDATE OF invalid_at ON public\.claims/);
+  assert.doesNotMatch(sql, /CREATE POLICY [^\n]* ON public\.claim_links /, 'service role only');
+  assert.match(sql, /CREATE TRIGGER claim_links_follow_claim AFTER UPDATE OF invalid_at ON public\.claims/);
   // Retired: archive every live link touching it. Back: restore only where the other end is live.
-  assert.match(sql, /OLD\.invalid_at IS NULL AND NEW\.invalid_at IS NOT NULL THEN\s+UPDATE public\.claim_links SET archived_at = now\(\)/);
-  assert.match(sql, /OLD\.invalid_at IS NOT NULL AND NEW\.invalid_at IS NULL THEN\s+UPDATE public\.claim_links l SET archived_at = NULL/);
-  assert.match(sql, /c\.invalid_at IS NULL\);/);
-  const baseline = readFileSync(fileURLToPath(new URL('../../../supabase/schema.sql', import.meta.url)), 'utf8');
-  assert.match(baseline, /CREATE TABLE public\.claim_links/);
-  assert.match(baseline, /CREATE TRIGGER claim_links_follow_claim AFTER UPDATE OF invalid_at ON public\.claims/);
-  assert.match(readFileSync(fileURLToPath(new URL('../../../supabase/schema-baseline-migrations.txt', import.meta.url)), 'utf8'), /^2026_10_27_claim_links\.sql$/m);
+  const fn = sqlFunction('claim_links_follow_claim');
+  assert.match(fn, /OLD\.invalid_at IS NULL AND NEW\.invalid_at IS NOT NULL THEN\s+UPDATE public\.claim_links SET archived_at = now\(\)/);
+  assert.match(fn, /OLD\.invalid_at IS NOT NULL AND NEW\.invalid_at IS NULL THEN\s+UPDATE public\.claim_links l SET archived_at = NULL/);
+  assert.match(fn, /c\.invalid_at IS NULL\);/);
 });

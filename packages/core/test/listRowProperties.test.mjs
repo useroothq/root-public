@@ -12,24 +12,14 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync } from 'node:fs';
-import { join, dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { sqlFunction } from '../../../scripts/lib/schema-sql.mjs';
 import { isListRowProperty } from '../dist/services/settleClaimQueue.js';
 
-const MIGRATIONS = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'supabase', 'migrations');
-
-/** The `props` array from the most recent migration that defines refresh_list_chunk. */
+/** The `props` array from the current definition of refresh_list_chunk. */
 function propsFromLatestMigration() {
-  const files = readdirSync(MIGRATIONS).filter(f => f.endsWith('.sql')).sort();
-  let found = null;
-  for (const f of files) {
-    const sql = readFileSync(join(MIGRATIONS, f), 'utf8');
-    if (!/function\s+public\.refresh_list_chunk|function\s+refresh_list_chunk/i.test(sql)) continue;
-    const m = sql.match(/props\s+text\[\]\s*:=\s*array\[([\s\S]*?)\]/i);
-    if (m) found = { file: f, props: [...m[1].matchAll(/'([^']+)'/g)].map(x => x[1]) };
-  }
-  return found;
+  const sql = sqlFunction('refresh_list_chunk');
+  const m = sql.match(/props\s+text\[\]\s*:=\s*array\[([\s\S]*?)\]/i);
+  return m ? { file: 'refresh_list_chunk', sql, props: [...m[1].matchAll(/'([^']+)'/g)].map(x => x[1]) } : null;
 }
 
 test('every property the projection reads also triggers a rebuild', () => {
@@ -75,11 +65,11 @@ test('a claim the list never shows does not trigger a rebuild', () => {
 // stops watching it, one of these fails.
 test('the account-health prefix is read by the projection and watched by the engine', () => {
   const latest = propsFromLatestMigration();
-  const sql = readFileSync(join(MIGRATIONS, latest.file), 'utf8');
+  const sql = latest.sql;
   assert.match(
     sql, /cl\.property\s+like\s+'cs\.%'/i,
     `${latest.file} defines refresh_list_chunk but never reads the cs.* health family. Either the ` +
-    'projection lost it, or this migration predates it and the test is reading the wrong file.',
+    'projection lost it, or the test is reading the wrong definition.',
   );
   for (const p of ['cs.status', 'cs.mrr', 'cs.active_users_30d', 'cs.upgrade_value']) {
     assert.equal(isListRowProperty(p), true, `${p} must rebuild the account row it lands on`);

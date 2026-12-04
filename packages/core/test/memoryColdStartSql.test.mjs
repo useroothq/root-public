@@ -37,8 +37,6 @@ before(() => {
   execFileSync('docker', ['exec', NAME, 'psql', '-U', 'postgres', '-q', '-c', 'create database mem']);
   file('supabase/bare-postgres-shims.sql');
   file('supabase/schema.sql');
-  // Applied on top as well: it is re-runnable, and this proves it.
-  file('supabase/migrations/2026_11_03_memory_cold_start.sql');
   const m = (n, o) => `('${id(n)}', '${WS}', ${o.owner === null ? 'null' : `'${o.owner ?? OWNER}'`}, 'meeting', 'source://t/${o.src ?? n}', '${o.name ?? 'the London team'}', '${o.kind ?? 'company'}',
     '${o.standing ?? 'first_hand'}', ${o.entity ? `'${o.entity}'` : 'null'}, '${o.tier ?? 'unresolved'}', '${o.method ?? 'none'}', ${o.rejected ? `array['${o.rejected}'::uuid]` : `'{}'`})`;
   psql(`

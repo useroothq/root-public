@@ -20,7 +20,7 @@ export const BUNDLE_ENTRIES = [
   "supabase/schema.sql",
   "supabase/migrations",
   "supabase/schema-baseline-migrations.txt",
-  "supabase/undated-migrations.txt",
+  "supabase/squashed-migrations.txt",
 ];
 
 export const MANIFEST = "bundle.json";

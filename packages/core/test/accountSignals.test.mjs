@@ -7,10 +7,10 @@ import { readFileSync } from 'node:fs';
 import { SIGNAL_KINDS, SIGNAL_LABEL, templateVarsForTest as templateVars } from '../dist/services/automationRun.mjs';
 import { TRIGGER_EVENTS } from '../dist/db/triggers.js';
 import { DETECTED_SIGNAL_KINDS, TASK_SIGNAL_KINDS } from '../dist/services/signalLabels.mjs';
+import { sqlFunction } from '../../../scripts/lib/schema-sql.mjs';
 
 const root = new URL('../../../', import.meta.url).pathname;
-const sql = readFileSync(`${root}supabase/migrations/2026_10_04_account_signals.sql`, 'utf8');
-const kindsInSql = new Set([...sql.slice(sql.indexOf('FUNCTION public.account_signal_kind')).matchAll(/'([a-z]+_[a-z_]+)'/g)]
+const kindsInSql = new Set([...sqlFunction('account_signal_kind').matchAll(/'([a-z]+_[a-z_]+)'/g)]
   .map(m => m[1]).filter(k => SIGNAL_KINDS.includes(k) || /^(objection|competitor|stakeholder|budget|buying|next|expansion|churn)_/.test(k)));
 
 test('every kind the trigger or the next-step pass writes has a label, a webhook event and a place in the picker, except a next step agreed', () => {

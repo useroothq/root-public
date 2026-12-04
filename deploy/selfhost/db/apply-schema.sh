@@ -9,14 +9,19 @@
 #   2. Ledger: selfhost.schema_migrations records every supabase/migrations file this
 #      database has, by filename. When the ledger is first created it is seeded with
 #      the files schema.sql already contains, which are NOT run:
-#        - supabase/schema-baseline-migrations.txt when the checkout has it (the list
-#          of files folded into schema.sql), else
+#        - supabase/schema-baseline-migrations.txt (the files in supabase/migrations
+#          folded into schema.sql) and supabase/squashed-migrations.txt (the older files
+#          folded in and deleted, GET-1768), else
 #        - every file in supabase/migrations at that moment (schema.sql is taken to
 #          be current as of this checkout, as supabase/migrations/README.md says).
+#      Squash guard: an existing ledger must hold every file in squashed-migrations.txt
+#      (any database created by or updated to Root v0.4.0 or later does). One that does
+#      not is older than that, and the files it still needs are no longer shipped: this
+#      stops with exit 4 and says to update to v0.4.7 first. Nothing is changed.
 #   3. Migrate: applies each file in supabase/migrations missing from the ledger, and
 #      records it. Order is the one scripts/check-schema-baseline.sh uses: by date (the
-#      YYYY_MM_DD_ prefix; undated files by the date in supabase/undated-migrations.txt),
-#      then by filename, and within a day a file that fails is retried after its siblings.
+#      YYYY_MM_DD_ prefix), then by filename, and within a day a file that fails is
+#      retried after its siblings.
 #      Each file runs in its own transaction together with its ledger
 #      row, so a failure leaves nothing half-applied and nothing recorded. A file that
 #      cannot run in a transaction (CONCURRENTLY, or its own BEGIN / START TRANSACTION /
@@ -40,28 +45,20 @@ export PGHOST=db PGUSER=postgres PGDATABASE=postgres PGPASSWORD="$POSTGRES_PASSW
 SUPA=/supabase
 MIGRATIONS="$SUPA/migrations"
 BASELINE="$SUPA/schema-baseline-migrations.txt"
-UNDATED="$SUPA/undated-migrations.txt"
+SQUASHED="$SUPA/squashed-migrations.txt"
 LEDGER=selfhost.schema_migrations
 
 q() { psql -v ON_ERROR_STOP=1 -X -q "$@"; }
 val() { psql -v ON_ERROR_STOP=1 -X -tA -c "$1"; }
 sqlstr() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/''/g")"; }
 
-# The date a migration file sorts under: its YYYY_MM_DD_ prefix, or for an undated file
-# the date in supabase/undated-migrations.txt. An undated file not listed there sorts
+# The date a migration file sorts under: its YYYY_MM_DD_ prefix. A file without one sorts
 # last (scripts/check-schema-baseline.sh refuses those, so it should not happen).
 file_date() {
   case "$1" in
     [0-9][0-9][0-9][0-9]_[0-9][0-9]_[0-9][0-9]_*) printf '%s\n' "$1" | cut -c1-10; return ;;
   esac
-  if [ -f "$UNDATED" ]; then
-    while read -r d pat; do
-      case "$d" in ''|'#'*) continue ;; esac
-      # shellcheck disable=SC2254 # $pat is a pattern on purpose
-      case "$1" in $pat) echo "$d"; return ;; esac
-    done < "$UNDATED"
-  fi
-  echo "db-schema: warning: $1 has no date and is not in undated-migrations.txt; applying it last" >&2
+  echo "db-schema: warning: $1 has no date; applying it last" >&2
   echo 9999_99_99
 }
 # Files on stdin, in apply order on stdout.
@@ -106,12 +103,15 @@ fi
 
 # ── 2. Ledger ────────────────────────────────────────────────────────────────
 ls "$MIGRATIONS" 2>/dev/null | grep '\.sql$' | LC_ALL=C sort > /tmp/migrations.txt || true
+# Filenames listed in a manifest, comments and blank lines dropped.
+listed() { if [ -f "$1" ]; then grep -v '^[[:space:]]*#' "$1" | sed 's/[[:space:]]*$//' | grep '\.sql$' || true; fi; }
+listed "$SQUASHED" | LC_ALL=C sort > /tmp/squashed.txt
 
 if [ "$(val "select to_regclass('$LEDGER') is null")" = "t" ]; then
   if [ -f "$BASELINE" ]; then
-    grep -v '^[[:space:]]*#' "$BASELINE" | sed 's/[[:space:]]*$//' | grep '\.sql$' > /tmp/seed.txt || true
+    { listed "$BASELINE"; cat /tmp/squashed.txt; } > /tmp/seed.txt
     how=baseline
-    echo "db-schema: new migration ledger, seeding from schema-baseline-migrations.txt"
+    echo "db-schema: new migration ledger, seeding from schema-baseline-migrations.txt and squashed-migrations.txt"
   else
     cp /tmp/migrations.txt /tmp/seed.txt
     how=schema.sql
@@ -131,8 +131,23 @@ if [ "$(val "select to_regclass('$LEDGER') is null")" = "t" ]; then
   echo "db-schema: ledger seeded with $(val "select count(*) from $LEDGER") files"
 fi
 
-# ── 3. Migrate ───────────────────────────────────────────────────────────────
 val "select filename from $LEDGER" | LC_ALL=C sort > /tmp/applied.txt
+
+# Squash guard (GET-1768): the files folded into schema.sql at v0.4.0 are no longer shipped, so a
+# database that never recorded them cannot get them from here.
+# A file still on disk (an install directory an older release wrote) is fine: step 3 runs it.
+LC_ALL=C comm -23 /tmp/squashed.txt /tmp/applied.txt | LC_ALL=C comm -23 - /tmp/migrations.txt > /tmp/missing.txt
+if [ -s /tmp/missing.txt ]; then
+  echo "db-schema: this database is older than Root v0.4.0. It has not run $(wc -l < /tmp/missing.txt | tr -d ' ') migrations" >&2
+  echo "db-schema: that were folded into schema.sql at v0.4.0 and are no longer shipped, first: $(head -n1 /tmp/missing.txt)" >&2
+  echo "db-schema: Nothing was changed. Update to v0.4.7 first, which still ships them, then to this release:" >&2
+  echo "db-schema:   from a clone:    ROOT_VERSION=0.4.7 ./update.sh, then ROOT_VERSION=latest ./update.sh" >&2
+  echo "db-schema:   with the CLI:    npx @useroothq/cli@0.23.1 update --version 0.4.7, then npx @useroothq/cli@latest update" >&2
+  echo "db-schema: supabase/migrations/README.md has the details." >&2
+  exit 4
+fi
+
+# ── 3. Migrate ───────────────────────────────────────────────────────────────
 LC_ALL=C comm -23 /tmp/migrations.txt /tmp/applied.txt | in_apply_order > /tmp/pending.txt
 pending=$(wc -l < /tmp/pending.txt | tr -d ' ')
 if [ "$pending" = "0" ]; then

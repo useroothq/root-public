@@ -1,7 +1,7 @@
 // The server half of `root backfill` (GET-1085): one person's job, one person's calls.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { schemaSql } from '../../../scripts/lib/schema-sql.mjs';
 import { startOwnBackfill, ownBackfillRefusal, ownJob, answerOwnCall, OWN_MODELS, ownBackfillEstimate } from '../src/lib/ownBackfill.mjs';
 
 function fake(tables) {
@@ -108,9 +108,9 @@ test('the models are the ones the evals picked', () => {
   assert.deepEqual(OWN_MODELS.codex, { model: 'gpt-6.1-sol', effort: 'low' });
 });
 
-test('the migration keeps the queue away from clients', () => {
-  const sql = readFileSync(new URL('../../../supabase/migrations/2026_10_30_own_model_calls.sql', import.meta.url), 'utf8');
-  assert.match(sql, /ENABLE ROW LEVEL SECURITY/);
+test('the schema keeps the queue away from clients', () => {
+  assert.match(schemaSql(), /ALTER TABLE public\.own_model_calls ENABLE ROW LEVEL SECURITY;/);
+  assert.doesNotMatch(schemaSql(), /CREATE POLICY [^\n]* ON public\.own_model_calls /);
 });
 
 test('the estimate counts held Slack conversations, and says nothing of Slack when there are none (GET-1087)', async () => {

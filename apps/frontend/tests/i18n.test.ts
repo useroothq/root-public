@@ -126,11 +126,12 @@ test("German dates and numbers: 08.11.2026, 1.162 €, vor 3 Std.", () => {
   assert.equal(when(new Date(2026, 10, 8, 12, 0), NOW), "3h ago");
 });
 
-test("the API accepts exactly the app's languages, and the migration defaults to English", () => {
+test("the API accepts exactly the app's languages, and the schema defaults to English", () => {
   const api = readFileSync(new URL("../../api/src/routes/api/users.mjs", import.meta.url), "utf8");
   assert.match(api, /export const APP_LANGUAGES = \['en', 'de'\];/);
   assert.match(api, /if \(!APP_LANGUAGES\.includes\(language\)\) return res\.status\(400\)/);
-  const sql = readFileSync(new URL("../../../supabase/migrations/2026_11_08_user_language.sql", import.meta.url), "utf8");
-  assert.match(sql, /ADD COLUMN IF NOT EXISTS language text NOT NULL DEFAULT 'en'/);
-  assert.match(sql, /CHECK \(language IN \('en', 'de'\)\)/);
+  const sql = readFileSync(new URL("../../../supabase/schema.sql", import.meta.url), "utf8");
+  const users = sql.slice(sql.indexOf("CREATE TABLE public.users ("), sql.indexOf(");\n", sql.indexOf("CREATE TABLE public.users (")));
+  assert.match(users, /language text DEFAULT 'en'::text NOT NULL/);
+  assert.match(users, /CHECK \(\(language = ANY \(ARRAY\['en'::text, 'de'::text\]\)\)\)/);
 });

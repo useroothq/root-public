@@ -40,8 +40,9 @@ test("nothing private goes in: no supabase/cloud, nothing the public export drop
 test("writeStack copies every file byte for byte", () => {
   const dir = mkdtempSync(join(tmpdir(), "root-stack-"));
   const files = writeStack(REPO_DIR, dir);
-  assert.ok(files.length > 50);
-  for (const f of files.filter((_, i) => i % 25 === 0)) assert.ok(readFileSync(join(REPO_DIR, f)).equals(readFileSync(join(dir, f))), f);
+  assert.ok(files.length > 10);
+  assert.ok(files.includes("supabase/schema.sql") && files.includes("supabase/squashed-migrations.txt"));
+  for (const f of files) assert.ok(readFileSync(join(REPO_DIR, f)).equals(readFileSync(join(dir, f))), f);
 });
 
 test("from a checkout the stack comes from the repo; packed, from selfhost-bundle/", () => {

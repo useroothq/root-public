@@ -1,24 +1,24 @@
 // Personal contacts stay private, work contacts are shared (GET-1346). The rules live in SQL
-// (supabase/migrations/2026_11_14_private_personal_contacts.sql); here: the free email list in SQL
+// (is_free_email_domain and auto_shared_entity_ids in supabase/schema.sql); here: the free email list in SQL
 // matches core's, the Shared flag reads the SQL answer, and Undo share keeps a record private.
 //
 // Run: node --test packages/core/test/privatePersonalContacts.test.mjs
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { FREE_EMAIL_DOMAINS } from '../dist/utils/identity.js';
 import { getSharedEntityIds, markEntityShared } from '../dist/db/relationship.js';
+import { sqlFunction } from '../../../scripts/lib/schema-sql.mjs';
 
-const SQL = readFileSync(new URL('../../../supabase/migrations/2026_11_14_private_personal_contacts.sql', import.meta.url), 'utf8');
 
 test('the SQL free email list is the same as core\'s', () => {
-  const body = SQL.slice(SQL.indexOf('FUNCTION public.is_free_email_domain'), SQL.indexOf('$$;', SQL.indexOf('FUNCTION public.is_free_email_domain')));
+  const body = sqlFunction('is_free_email_domain');
   const inSql = new Set([...body.matchAll(/'([a-z0-9.-]+\.[a-z]+)'/g)].map((m) => m[1]));
   assert.deepEqual([...inSql].sort(), [...FREE_EMAIL_DOMAINS].sort());
 });
 
 test('Friend and Network are never shared by the rules, any domain', () => {
+  const SQL = sqlFunction('auto_shared_entity_ids');
   assert.match(SQL, /group_key IN \('friend', 'network'\)/);
   assert.match(SQL, /group_key IN \('prospect', 'customer', 'partner'\)/);
 });

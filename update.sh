@@ -134,3 +134,5 @@ echo "   If supabase/migrations/ has new files since your last update, open each
 echo "   (newest by date) in your Supabase SQL editor and run it. They're"
 echo "   idempotent, so re-running an already-applied one is safe."
 echo "   (A brand-new install instead runs supabase/schema.sql once.)"
+echo "   Older than v0.4.0? Those migrations were folded into schema.sql and removed:"
+echo "   run the ones you lack from the v0.4.7 tag first (supabase/migrations/README.md)."

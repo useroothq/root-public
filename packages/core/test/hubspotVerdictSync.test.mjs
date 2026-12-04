@@ -18,6 +18,7 @@ import {
 import { evaluateCreateGate } from '../dist/services/crmPush.js';
 import { contentOpenOn, loadMessageViewer, forgetMessageViewers, canReadMessage } from '../dist/privacy/messagePrivacy.mjs';
 import { fakeDb } from '../../../apps/worker/tests/fakeDb.mjs';
+import { sqlFunction, sqlStatement } from '../../../scripts/lib/schema-sql.mjs';
 
 const WS = 'ws-1';
 const NOW = Date.parse('2026-11-17T12:00:00Z');
@@ -468,8 +469,7 @@ test('privacy: a list we cannot read keeps all content with its participants', a
 });
 
 test('privacy SQL: CRM people with only free-mail addresses, unless shared by hand or the rules', () => {
-  const sql = readFileSync(new URL('../../../supabase/migrations/2026_11_19_hubspot_verdict_sync.sql', import.meta.url), 'utf8');
-  const fn = sql.slice(sql.indexOf('FUNCTION public.crm_personal_contact_ids'));
+  const fn = sqlFunction('crm_personal_contact_ids');
   assert.match(fn, /bool_and\(public\.is_free_email_domain/);
   assert.match(fn, /shared_entity_ids\(p_workspace\)/);
   assert.match(fn, /'hubspot', 'salesforce', 'pipedrive', 'attio', 'crm'/);
@@ -477,11 +477,10 @@ test('privacy SQL: CRM people with only free-mail addresses, unless shared by ha
 
 // ── write-back ──────────────────────────────────────────────────────────────
 
-test('write-back: defaults off in the database, existing rows off, creation off unless turned on', () => {
-  const sql = readFileSync(new URL('../../../supabase/migrations/2026_11_19_hubspot_verdict_sync.sql', import.meta.url), 'utf8');
-  assert.match(sql, /ALTER COLUMN push_activities SET DEFAULT false/);
-  assert.match(sql, /ALTER COLUMN create_in_crm SET DEFAULT false/);
-  assert.match(sql, /SET push_activities = false, create_in_crm = false/);
+test('write-back: defaults off in the database, creation off unless turned on', () => {
+  const table = sqlStatement('CREATE TABLE public.crm_sync_configs (');
+  assert.match(table, /push_activities boolean DEFAULT false,/);
+  assert.match(table, /create_in_crm boolean DEFAULT false NOT NULL,/);
   const evt = { activityType: 'meeting_scheduled', rawData: {} };
   assert.equal(evaluateCreateGate({}, evt, {}).allow, false, 'a row without the column creates nothing');
   assert.equal(evaluateCreateGate({ create_in_crm: false }, evt, {}).allow, false);

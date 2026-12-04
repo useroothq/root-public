@@ -340,15 +340,22 @@ Members then see **Connect with Google** on the Integrations page.
 - Migrations: `db-schema` runs on every `docker compose up` (so on every
   `./update.sh`) and applies the files in `supabase/migrations/` this database does
   not have yet, each in its own transaction. Order is by date, the same one
-  `scripts/check-schema-baseline.sh` uses: the `YYYY_MM_DD_` prefix, or for the few
-  undated files the date in `supabase/undated-migrations.txt`, then filename. A file
+  `scripts/check-schema-baseline.sh` uses: the `YYYY_MM_DD_` prefix, then filename. A file
   with its own transaction control (`BEGIN`, `START TRANSACTION`, `COMMIT`, `END`) or
   `CONCURRENTLY` runs without the wrapper. What a database has
   is recorded in `selfhost.schema_migrations`. On first boot that ledger is seeded,
   without running anything, with the files `schema.sql` already contains
-  (`supabase/schema-baseline-migrations.txt`, or every file present when the
-  checkout has no such list). Do not run migration files by hand; some older ones
-  target an earlier schema and would undo later changes.
+  (`supabase/schema-baseline-migrations.txt` and `supabase/squashed-migrations.txt`,
+  or every file present when the checkout has no such list). Do not run migration
+  files by hand; an older one can undo a later change.
+- Migrations up to v0.4.0 were folded into `schema.sql` and deleted (GET-1768).
+  A database set up from v0.4.0 or later, or updated to it since, has run them all and
+  updates as usual. An older one makes `db-schema` stop before changing anything
+  (exit 4, the log says the database is older than v0.4.0). Update to v0.4.7 first,
+  the last release that still ships those files, then to the latest:
+  `ROOT_VERSION=0.4.7 ./update.sh`, then `ROOT_VERSION=latest ./update.sh`
+  (with the CLI: `npx @useroothq/cli@0.23.1 update --version 0.4.7`, then
+  `npx @useroothq/cli@latest update`). `supabase/migrations/README.md` has the details.
 - The ledger is by filename. A migration file that is edited after it ran on this
   database is never run again; changes go in a new file.
   `docker compose --env-file root.env logs db-schema` shows what ran.
