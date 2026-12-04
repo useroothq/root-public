@@ -2,7 +2,7 @@
 name: ICP review
 order: 2
 match: [icp, ideal customer, ideal customer profile, who should we sell to, best customers, who are we winning with, anti-icp, disqualifiers, bad fit, is our icp right, review the icp, refresh the icp, icp drift, buyer personas]
-description: Review the Ideal Customer Profile against what actually closed. Root drafts the ICP when the GTM Brain is set up, retrains the scorer on every won and lost deal and suggests new signals every night; this review is the judgement on top. It checks the written ICP against the audit's ICP numbers and the learned signals, then proposes one clean ICP in the GTM Brain: every criterion marked Must have, Nice to have or Exclude with its evidence, and a bad-fit tier. Use for "is our ICP right", "review the ICP", "refresh the ICP", "who should we sell to", "who should we stop selling to", "define a bad fit", or once a quarter. It defines the ICP; to score or explain accounts against it, use Classify and score accounts.
+description: Review the Ideal Customer Profile against what actually closed. Root drafts the ICP when the GTM Brain is set up, retrains the scorer on every won and lost deal and suggests new signals every night; this review is the judgement on top. It checks the written ICP against the audit's ICP numbers and the learned signals, then proposes one clean ICP in the GTM Brain: every criterion marked Must have, Nice to have or Exclude with its evidence, and a bad-fit tier. Use for "is our ICP right", "review the ICP", "refresh the ICP", "who should we sell to", "who should we stop selling to", "define a bad fit", or once a quarter. It defines the ICP; to score or explain accounts against it, use Score accounts.
 ---
 
 # ICP review
@@ -108,6 +108,6 @@ the readout is yours to write in your own host (an artifact, a canvas or markdow
 
 ## What this skill does not do
 
-- Score or explain accounts: use Classify and score accounts.
+- Score or explain accounts: use Score accounts.
 - Write an ICP score into the CRM.
 - Interview the person for missing data: gaps become follow-ups in the readout.

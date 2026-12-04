@@ -2,7 +2,7 @@
 name: Keep the CRM clean
 order: 7
 match: [crm clean, clean the crm, clean up the crm, crm hygiene, clean up hubspot, stale fields, missing next steps, close dates in the past, duplicate accounts, crm data]
-description: Scan the open deals and accounts for stale or missing fields, then propose each fix as old value to new value with the quote from a call or email that proves it. Covers missing next steps, close dates in the past, a stage that doesn't match what the buyer said, empty amounts and suspected duplicates. The structural checks run on CRM data alone; the proposed values need calls or emails. Nothing is written until a person approves, and then only through your own CRM connector. Use for "clean up the CRM", "CRM hygiene", "which deals have no next step", "fix my close dates", "is my pipeline data right", "update stages from the calls", "find duplicate accounts", or as a weekly run scheduled in your own agent. Do NOT use for job titles, phones or ICP scores on contacts (the CRM hygiene run already proposes those), for scoring accounts (use Classify and score accounts), or for a pipeline review or forecast.
+description: Scan the open deals and accounts for stale or missing fields, then propose each fix as old value to new value with the quote from a call or email that proves it. Covers missing next steps, close dates in the past, a stage that doesn't match what the buyer said, empty amounts and suspected duplicates. The structural checks run on CRM data alone; the proposed values need calls or emails. Nothing is written until a person approves, and then only through your own CRM connector. Use for "clean up the CRM", "CRM hygiene", "which deals have no next step", "fix my close dates", "is my pipeline data right", "update stages from the calls", "find duplicate accounts", or as a weekly run scheduled in your own agent. Do NOT use for job titles, phones or ICP scores on contacts (the CRM hygiene run already proposes those), for scoring accounts (use Score accounts), or for a pipeline review or forecast.
 ---
 
 # Keep the CRM clean
@@ -157,5 +157,5 @@ scheduled run never writes to the CRM: fixes wait for a person.
 - Write anything without approval, beyond the fix kinds the team's rules allow.
 - Propose contact job titles, companies, phones or ICP scores: the CRM hygiene run does.
 - Merge duplicates: it flags them; a person merges in the CRM.
-- Score or tier accounts: use Classify and score accounts.
+- Score or tier accounts: use Score accounts.
 - Review or forecast the pipeline: this fixes the data a review reads.

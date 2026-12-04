@@ -1,20 +1,20 @@
 ---
-name: Classify and score accounts
+name: Score accounts
 order: 3
-description: Score accounts and people against the workspace's ICP and sort them into tiers, or classify them with a decision model of the person's own (a segment, a motion, a priority, "worth a founder call"), each with the reason. Scores are written onto the record in Root; a classification is your list, and goes into the CRM only through your own CRM connector when the person asks. Use when someone asks to score, rescore, tier, rank, grade, qualify, prioritise, triage or classify accounts, leads or a list; "score my accounts", "which accounts fit our ICP", "tier my pipeline", "rank these leads", "who should we go after first", "classify these companies by segment", "build a decision model", "re-score after the ICP change". Needs an ICP; to define or refresh the ICP itself, use ICP review first.
+description: Score accounts and people against the workspace's ICP and sort them into tiers, each with the reason. Root's scoring model learns from every won and lost deal; the score is written onto the record in Root, so every agent works the same list in the same order. To change how accounts score, change the ICP in the GTM Brain, never a model of your own. Use when someone asks to score, rescore, tier, rank, grade, qualify, prioritise or triage accounts, leads or a list; "score my accounts", "which accounts fit our ICP", "tier my pipeline", "rank these leads", "who should we go after first", "re-score after the ICP change". Needs an ICP; to define or refresh the ICP itself, use ICP review first.
 ---
 
-# Classify and score accounts
+# Score accounts
 
 Put a number and a reason on every account, so the team and every agent work the same list in the same
-order. Two kinds of job, often together:
+order. Root's scoring model gives each account an ICP fit from 0 to 100, a tier (Tier 1, 2, 3 or Not a
+fit), what's still unknown, and a suggested play. The model retrains on every won and lost deal and
+suggests new signals every night, so the score follows what actually closes. It is written onto the
+record, so every agent reads the same number.
 
-- **Score against the ICP.** Root's scoring model gives each account an ICP fit from 0 to 100, a tier
-  (Tier 1, 2, 3 or Not a fit), what's still unknown, and a suggested play. The score is written onto the
-  record, so every agent reads the same number.
-- **Classify with a decision model.** The person's own categories, like segment (SMB, Mid-market,
-  Enterprise), motion (Self-serve, Sales-led, Partner), or a yes or no ("worth a founder call"). Each
-  account gets a value and a one-line reason.
+There is one way to judge fit: Root's model, from the ICP. Never build categories, rules or a fit
+number of your own next to it. When the person wants accounts to score differently, the change goes
+into the ICP (see "When the scores look wrong").
 
 ## What this skill needs
 
@@ -24,10 +24,8 @@ order. Two kinds of job, often together:
   nothing.
 - The accounts and people to score: from Root's synced CRM, a list the person pastes (domains, emails,
   LinkedIn URLs), or your own CRM connector (HubSpot or Salesforce) when Root has no CRM.
-- For a decision model: the fields its rules read (headcount, industry, region, stage) and, for rules
-  about what was said, the calls and emails.
 
-**Root tools:** `whoami`, `brain`, `find`, `context`, `conversations`, `score`, `record`, `sql`.
+**Root tools:** `whoami`, `brain`, `find`, `context`, `score`, `record`.
 
 **Check before you run.** Call `whoami` first. It says whether Root has a CRM, an email account and a
 note-taker connected, and whether the workspace is scored by Root's model or by its own scorer.
@@ -36,18 +34,18 @@ note-taker connected, and whether the workspace is scored by Root's model or by 
 - No CRM in Root: score a pasted list, or the accounts your own CRM connector returns, with
   `score { leads }` (scored inline, nothing written). Neither: ask for the list, or tell them to connect
   HubSpot in Root (Settings > Integrations).
-- No calls or emails: scoring and any rule on CRM fields work without them. Rules about what was said
-  ("a security review came up", "main pain") can't be decided: each of those comes out Unknown, and say so.
+- No calls or emails: scoring still works; the pain and intent layers come back thinner, with what's
+  missing. Say so.
 
 ## Core principles
 
 - **Unknown is not zero.** When the data can't say, the answer is "unknown" with what's missing, never a
-  low score or a guessed category. A guessed value looks exactly like a real one and quietly misleads
+  low score or a guessed tier. A guessed value looks exactly like a real one and quietly misleads
   everyone downstream.
-- **Every value carries its reason.** One line, from the record or a call: "Series B, 140 people, RevOps
+- **Every score carries its reason.** One line, from the record or a call: "Series B, 140 people, RevOps
   lead on two calls". A score nobody can explain gets ignored.
-- **The model is the source of truth for fit.** Don't invent your own fit number next to Root's. If
-  the person disagrees with scores, the fix is the ICP (ICP review), not a second score.
+- **The model is the source of truth for fit.** Don't invent your own fit number, tier or category next
+  to Root's. If the person disagrees with scores, the fix is the ICP, not a second score.
 
 ## Before you start
 
@@ -59,7 +57,7 @@ note-taker connected, and whether the workspace is scored by Root's model or by 
 3. Settle the scope with the person in one question if it isn't clear: all accounts, the open pipeline,
    one owner's book, a stage, or a list they pasted.
 
-## Job 1: Score against the ICP
+## Score against the ICP
 
 1. **Build the list.** `find { kind: "accounts", filters }`, adding `include_all: true` to the filters
    when they mean every account, and page through it all. For a pasted list (domains, emails, LinkedIn
@@ -77,44 +75,24 @@ note-taker connected, and whether the workspace is scored by Root's model or by 
    narrow or the accounts lack the fields it scores on. Say so, with two or three examples, rather than
    presenting a broken ranking as truth.
 
-## Job 2: Classify with a decision model
+## When the scores look wrong
 
-1. **Define the model with the person.** For each category: its name, its values, and the rule that
-   decides each value, in plain words. Example:
+The person says an account should rank higher, wants a segment to count more, or wants a new kind of
+account excluded. Don't adjust scores by hand and don't keep a list of your own. Change what the model
+scores against:
 
-   | Segment | Rule |
-   |---|---|
-   | Enterprise | 1,000+ people, or a procurement or security review in calls |
-   | Mid-market | 100 to 999 people |
-   | SMB | under 100 people |
-   | Unknown | headcount missing and nothing in calls |
+1. Find the ICP file that covers it (`brain { action: "search" }`, then `brain { action: "file" }`).
+2. Suggest the change as a diff with the evidence, the accounts and deals behind it:
+   `brain { action: "propose" }`. The person accepts it in the GTM Brain.
+3. Once accepted, the scorer follows the new ICP. Rescore the accounts it touches and show what moved.
 
-   Rules must be decidable from data you can read: fields on the record (`context`, or `sql` over
-   `root_sql.accounts` and its `properties`) or what was said (`conversations`). Order matters when
-   rules overlap: first match wins, and say so. Open `references/decision-models.md` for model
-   patterns that work and ones that don't.
-2. **Classify.** For each account read what the rules need and decide, with a one-line reason. For many
-   accounts, one `sql` query that returns the fields the rules read beats opening each record.
-3. **Where it goes.** The classification is your output: a table in your own host (an artifact, a
-   canvas or markdown). Root has no field writes from here. When the person wants it in the CRM, write
-   it with your own CRM connector, only after they say yes and only into the field they name (propose
-   the field, its values and the rule as its description first; adding a field is an admin's call).
-   A value that is a fact about the account (a segment, a motion) can also go into Root with
-   `record { focus: "<domain>", observations: [{ kind: "state", property: "<model name>", value }] }`,
-   so every agent reads it. With an external scorer, a fit number of the person's own goes in with
-   `score { scorer, scores }`, never as a second number next to Root's.
-4. **Keeping it current.** If they want it rerun as new calls and deals arrive, suggest a schedule in
-   their own agent (for example a weekly Claude Code scheduled task: "Rerun the segment model with the
-   Classify and score accounts skill"). Keep the model's rules in that prompt or in a skill of their own
-   so every run decides the same way.
-5. **Spot-check.** Pick five accounts across values and reread them. Wrong ones mean a rule is unclear:
-   fix the rule with the person and rerun, don't hand-correct one row.
+For more than one or two criteria, or "is our ICP right at all", run ICP review instead.
 
 ## Output
 
 Reply with a short summary in your own host, in this order:
 
-1. **The counts**: accounts per tier (or per category value), with Unknown called out.
+1. **The counts**: accounts per tier, with Unknown called out.
 2. **The top of the list**: the 10 best-fit accounts, each with score, tier and the one-line reason.
 3. **Surprises**: accounts that moved most since the last score, customers scoring low, prospects
    scoring high. These are where the ICP or the data needs attention.
@@ -127,7 +105,9 @@ spreadsheet, a CSV) rather than pasting it into the reply.
 
 ## What this skill does not do
 
-- Define or change the ICP: use ICP review.
+- Classify accounts with categories, rules or a decision model of its own. Fit is Root's model, from
+  the ICP.
+- Define or change the ICP wholesale: use ICP review.
 - Switch the workspace to its own scorer.
-- Change deal stages, owners or other CRM fields outside the decision model it was asked to fill.
+- Write scores or tiers into the CRM, or change deal stages, owners or other CRM fields.
 - Draft outreach to the accounts it scored.
