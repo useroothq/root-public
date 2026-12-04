@@ -25,7 +25,7 @@
 // the row unverified so the Integrations page shows it needs reconnecting.
 
 import { refreshGoogleToken } from '@useroothq/core';
-import { HAS_CLOUD } from '../lib/cloud.mjs';
+import { HAS_HOSTED } from '../lib/hosted.mjs';
 
 /** connections.managed_by for a connection made with the install's own Google OAuth app. */
 export const NATIVE_GOOGLE = 'google_oauth';
@@ -45,8 +45,8 @@ export function googleRedirectUri(env = process.env) {
 }
 
 // Cloud never runs the native path, whatever its env says. Tests flip this to exercise it from a
-// checkout that carries src/cloud.
-let cloudBuild = HAS_CLOUD;
+// checkout that carries src/hosted.
+let cloudBuild = HAS_HOSTED;
 export function setCloudBuildForTests(value) { cloudBuild = Boolean(value); }
 
 /** The install has a Google OAuth app configured, and this is not a Cloud build. */

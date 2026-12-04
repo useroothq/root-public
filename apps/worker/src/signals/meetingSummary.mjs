@@ -69,11 +69,11 @@ export async function summarizeInternalMeeting({ supabase, workspaceId, transcri
       teamEntityIds: [...new Set([...participantIds, subjectEntityId].filter(Boolean))], teamNames: [...participants, ...team] })
       .catch(err => console.warn('[MEMORY_MENTIONS_ERROR]', err?.message ?? err));
     // First, what this meeting reports as done or dropped closes (GET-450); then its own next
-    // steps become tasks (GET-446), linked to the meeting's page where there is one (Cloud).
+    // steps become tasks (GET-446), linked to the meeting's page in the GTM brain where there is one.
     await closeTasksFromMeeting(supabase, workspaceId, { transcript, title: title || 'Internal meeting', occurredAt, sourceRef })
       .catch(err => console.warn('[MEETING_TASK_CLOSE_ERROR]', err?.message ?? err));
-    // What the team believes now, rebuilt for the topics this meeting touched (GET-466). The GTM
-    // brain's, so Cloud's: a no-op in the open-source edition (lib/meetingHooks.mjs, GET-839).
+    // What the team believes now, rebuilt for the topics this meeting touched (GET-466), by the GTM
+    // brain's hook (lib/meetingHooks.mjs, registered in src/index.mjs).
     await meetingHooks.afterSummary(supabase, workspaceId, doc)
       .catch(err => console.warn('[INSIGHT_SYNTHESIS_ERROR]', err?.message ?? err));
     await fileMeetingTasks(supabase, workspaceId, { sections: doc.sections, sourceRef, title: title || 'Internal meeting', occurredAt, subjectEntityId })

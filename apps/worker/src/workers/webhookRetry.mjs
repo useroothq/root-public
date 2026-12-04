@@ -34,7 +34,8 @@ const HANDLERS = {
   posthog:   reprocessPostHog,
 };
 
-// Cloud's sources (LinkedIn, GET-754) register their reprocessor at boot. A row from a source
+// Sources mounted outside the table above (LinkedIn, WhatsApp, Recall) register their reprocessor
+// at boot (src/index.mjs). A row from a source
 // with none is retried and fails like any unknown source.
 export function registerReprocessor(source, fn) { HANDLERS[source] = fn; }
 

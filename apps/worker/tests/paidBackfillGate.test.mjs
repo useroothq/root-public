@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mayReadWorkspace, holdPaidBackfill, releasePaidBackfill } from '../src/lib/creditGate.mjs';
 import { resolveBackfillCutoffMs } from '../src/services/contactHistoryEnricher.mjs';
-import { isSelfHosted } from '../src/lib/cloud.mjs';
+import { isSelfHosted } from '../src/lib/hosted.mjs';
 
 const D = 86_400_000;
 function fakeDb(ws, sub) {
@@ -57,7 +57,8 @@ test('a calendar read reaches as far as the window: 180 days at least, a year fo
   assert.equal(calendarLookbackDays(null, { now, syncOnly: true }), SYNC_WINDOW_DAYS);
 });
 
-test('nothing but a paid or own-plan run gets past the 90-day clamp', async () => {
+test('nothing but a paid or own-plan run gets past the 90-day clamp', async (t) => {
+  if (isSelfHosted()) return t.skip('no cutoff on self-host');
   const sb = { from() { const q = { select: () => q, eq: () => q, maybeSingle: async () => ({ data: { team_id: 't', plan_id: 'api', status: 'active', history_backfilled_at: null } }) }; return q; } };
   const days = (ms) => Math.round((Date.now() - ms) / 86_400_000);
   for (const d of [180, 365]) {

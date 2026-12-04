@@ -9,7 +9,7 @@
 // Fails OPEN on a transient error: a gate read that hiccups must not wedge a backfill.
 
 import { mayReadWorkspace } from '../lib/creditGate.mjs';
-import { isSelfHosted } from '../lib/cloud.mjs';
+import { isSelfHosted } from '../lib/hosted.mjs';
 
 const OPEN = Object.freeze({ gated: false, remaining: Infinity, allowance: null, used: 0, kind: null });
 

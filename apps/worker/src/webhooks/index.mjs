@@ -16,6 +16,10 @@ import { handleStripe } from './handlers/stripe.mjs';
 import { handleComposio } from './handlers/composio.mjs';
 import { handlePostHog } from './handlers/posthog.mjs';
 import { inboundAllowed, inboundTrusted, untrustedFirefliesBody, dropForLapsedTrial } from './inboundGate.mjs';
+import { handleWhatsAppWebhook } from '@useroothq/core/features';
+import { handleLinkedIn } from './handlers/linkedin.mjs';
+import { handleRecall } from './handlers/recall.mjs';
+import { enqueueForRetry } from '../utils/webhookInbox.mjs';
 
 // Ops metering note: each webhook handler writes its own workspace_system_log
 // row (the live op log), and workspace_system_log.billable_ops defaults to 1 —
@@ -51,13 +55,70 @@ export function verifyHmac(req, secret) {
 // API key auth. A self-hoster's *_WEBHOOK_SECRET still wins where set; otherwise the URL's token
 // is the proof (inboundGate.mjs).
 
-// Cloud's inbound sources (LinkedIn via Unipile, GET-754) mount here: ahead of every public
-// source below and of the catch-all at the end, which would otherwise answer them first.
-// index.mjs hands this router to the cloud layer's register() as its webhookRouter.
-export const cloudWebhookRouter = Router();
 // A trial that ended stops taking pushes as well as pulls (GET-1087). Ahead of every source.
 webhookRouter.use(dropForLapsedTrial);
-webhookRouter.use(cloudWebhookRouter);
+
+// LinkedIn and WhatsApp through Unipile, and the Recall meeting bot. Mounted ahead of the
+// catch-all at the end, which would otherwise answer them first. Their retry reprocessors
+// register in src/index.mjs.
+
+// LinkedIn (Unipile). Supports both URL styles:
+//   /linkedin/:workspaceId                  (path param, HMAC header)
+//   /linkedin?workspace_id=...&secret=...   (Unipile style, query param secret)
+webhookRouter.post(['/linkedin/:workspaceId', '/linkedin'], (req, res) => {
+  const workspaceId = req.params.workspaceId || req.query.workspace_id;
+  if (!workspaceId) return res.status(400).json({ error: 'workspace_id_required' });
+
+  const envSecret = process.env.LINKEDIN_WEBHOOK_SECRET;
+  if (envSecret) {
+    const querySecret = req.query.secret || '';
+    const hasValidHmac = verifyHmac(req, envSecret);
+    let hasValidQuerySecret = false;
+    try {
+      hasValidQuerySecret = querySecret.length === envSecret.length &&
+        crypto.timingSafeEqual(Buffer.from(querySecret), Buffer.from(envSecret));
+    } catch { /* length mismatch → false */ }
+    if (!hasValidHmac && !hasValidQuerySecret) {
+      return res.status(401).json({ error: 'invalid_signature' });
+    }
+  } else if (!inboundAllowed(req, 'linkedin', workspaceId)) {
+    return res.status(401).json({ error: 'invalid_signature' });
+  }
+
+  handleLinkedIn(req, res, workspaceId).catch(async err => {
+    console.error('[WEBHOOK/linkedin] handler threw, queuing for retry:', err.message);
+    await enqueueForRetry(getSupabaseClient(), { workspaceId, source: 'linkedin', req, err });
+    // Reply 200 so Unipile doesn't retry on its own — we own retries now.
+    if (!res.headersSent) res.status(200).json({ ok: true, queued: true });
+  });
+});
+
+// A teammate's own WhatsApp (GET-1354), through the same Unipile: message_received for one
+// member's account. The URL's token proves the delivery; the account it names must be a WhatsApp
+// connection in that same workspace, or nothing is filed.
+webhookRouter.post('/whatsapp', (req, res) => {
+  const workspaceId = req.query.workspace_id;
+  if (!workspaceId) return res.status(400).json({ error: 'workspace_id_required' });
+  if (!inboundAllowed(req, 'whatsapp', workspaceId)) return res.status(401).json({ error: 'invalid_signature' });
+  const db = getSupabaseClient();
+  handleWhatsAppWebhook(db, req.body, { workspaceId })
+    .then((r) => res.json({ ok: true, ...r }))
+    .catch(async (err) => {
+      console.error('[WEBHOOK/whatsapp] handler threw, queuing for retry:', err.message);
+      await enqueueForRetry(db, { workspaceId, source: 'whatsapp', req, err });
+      if (!res.headersSent) res.status(200).json({ ok: true, queued: true });
+    });
+});
+
+// The meeting bot (GET-1092). Off until RECALL_* is set: the route answers 404, so an install
+// without Recall has no open endpoint.
+webhookRouter.post('/recall', (req, res) => {
+  if (!process.env.RECALL_WEBHOOK_VERIFICATION_SECRET) return res.status(404).json({ error: 'not_configured' });
+  handleRecall(req, res).catch(err => {
+    console.error('[WEBHOOK/recall] handler threw:', err.message);
+    if (!res.headersSent) res.status(500).json({ error: 'webhook_failed' });
+  });
+});
 
 webhookRouter.post('/fireflies/:workspaceId', (req, res) => {
   const workspaceId = req.params.workspaceId;

@@ -4,11 +4,7 @@
 // meetings ever got a card).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
-
-// The follow-up engine is the Workspace layer's (src/cloud); the open-source export has none.
-const builder = new URL('../src/cloud/workers/followUpBuilder.mjs', import.meta.url);
-const { recorderNotes } = existsSync(builder) ? await import(builder.href) : {};
+import { recorderNotes } from '../src/workers/followUpBuilder.mjs';
 
 function claims(rows) {
   const calls = [];
@@ -22,7 +18,7 @@ function claims(rows) {
   return { calls, from: () => ({ ...q, filters: [] }) };
 }
 
-test('a recorder meeting\'s notes are the longest meeting_notes copy under its source_ref', { skip: !recorderNotes && 'no Workspace layer in this checkout' }, async () => {
+test('a recorder meeting\'s notes are the longest meeting_notes copy under its source_ref', async () => {
   const sb = claims([
     { ws: 'ws', value: { content: 'short copy', metadata: { source_ref: 'source://fireflies/01M0SV9', attendee_emails: ['buyer@client.example'] } } },
     { ws: 'ws', value: { content: 'Summary. Next steps: send pricing by Friday. Transcript follows.', metadata: { source_ref: 'source://fireflies/01M0SV9', attendee_emails: ['buyer@client.example', 'rep@us.example'] } } },

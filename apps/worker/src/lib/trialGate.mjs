@@ -3,7 +3,7 @@
 // minutes so a sweep over many connections costs one read a workspace. Fails open, like the credit
 // gate: a lookup glitch must not stop a paying workspace's sync. Self-host has no trial.
 import { accessBlocked } from '@useroothq/core';
-import { isSelfHosted } from './cloud.mjs';
+import { isSelfHosted } from './hosted.mjs';
 
 const TTL_MS = 5 * 60_000;
 const memo = new Map();

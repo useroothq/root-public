@@ -28,7 +28,7 @@ import { reprocessFireflies, firefliesBodyFromTranscript, FIREFLIES_TRANSCRIPT_F
 import { reprocessFathom } from '../webhooks/handlers/fathom.mjs';
 import { replayGranolaHistory } from '../pollers/granola.mjs';
 import { replayWisprHistory } from '../pollers/wispr.mjs';
-import { isSelfHosted } from '../lib/cloud.mjs';
+import { isSelfHosted } from '../lib/hosted.mjs';
 
 // The worker's decrypt THROWS on a bad/foreign-key credential; the API's crypto.mjs
 // (which the enricher used before it moved here) returned null. The credential
@@ -1025,7 +1025,7 @@ async function scanLinkedIn(supabase, workspaceId, contact, accountId, attendeeM
 // ── Slack ─────────────────────────────────────────────────────────────────────
 // No Slack lane (GET-985). It searched Slack with the installer's own token, which reaches their
 // DMs, and filed every match for the whole team. A person's Slack DMs now come only through their
-// own "Slack messages" connection (cloud/workers/slackPersonalDms.mjs), as their private messages.
+// own "Slack messages" connection (workers/slackPersonalDms.mjs), as their private messages.
 
 // ── Fireflies ─────────────────────────────────────────────────────────────────
 

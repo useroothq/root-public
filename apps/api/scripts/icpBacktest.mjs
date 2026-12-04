@@ -3,7 +3,7 @@
 // Scores every won/lost deal in deal_outcomes the way the live scorer would score its
 // account today (best-fitting contact, ICP rules only) and prints how well the score
 // separates winners, raw and with contact coverage controlled. The worker runs the same
-// thing nightly (apps/worker/src/cloud/workers/icpBacktest.mjs); --save stores this run
+// thing nightly (apps/worker/src/workers/icpBacktest.mjs); --save stores this run
 // for the ICP page now instead of waiting for it. See packages/core/src/features/icpBacktest.ts.
 //
 //   node apps/api/scripts/icpBacktest.mjs [--workspace=<uuid>] [--save] [--json]

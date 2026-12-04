@@ -31,9 +31,26 @@ import { pollAllRingCentralWorkspaces } from './pollers/ringcentral.mjs';
 import { pollPostHogUsage } from './pollers/posthog.mjs';
 import { pollNotetakers } from './pollers/notetakers.mjs';
 import { backfillComposioConnection } from './services/composioBackfill.mjs';
-import { webhookRouter, cloudWebhookRouter } from './webhooks/index.mjs';
-import { loadCloud, isSelfHosted } from './lib/cloud.mjs';
-import { processWebhookInbox } from './workers/webhookRetry.mjs';
+import { webhookRouter } from './webhooks/index.mjs';
+import { loadHosted, isSelfHosted } from './lib/hosted.mjs';
+import { handleWhatsAppWebhook } from '@useroothq/core/features';
+import { runSlackPersonalDms } from './workers/slackPersonalDms.mjs';
+import { runSlackIngestion } from './workers/slackIngestion.mjs';
+import { runFollowUpBuilder } from './workers/followUpBuilder.mjs';
+import { runCsSnapshots } from './workers/csSnapshots.mjs';
+import { scoreEntities } from './workers/scoreEntities.mjs';
+import { runScorecardLoop } from './workers/scorecardLoop.mjs';
+import { runWinModelFit } from './workers/winModelFit.mjs';
+import { runIcpBacktests } from './workers/icpBacktest.mjs';
+import { runForecastSnapshots } from './workers/forecastSnapshot.mjs';
+import { runMemberNotificationEmails } from './workers/memberNotificationEmails.mjs';
+import { brainMeetingHooks } from './workers/brainInsights.mjs';
+import { bookBotsAfterScan } from './workers/meetingBots.mjs';
+import { reprocessLinkedIn } from './webhooks/handlers/linkedin.mjs';
+import { handleRecallEvent } from './webhooks/handlers/recall.mjs';
+import { registerReprocessor, processWebhookInbox } from './workers/webhookRetry.mjs';
+import { registerMeetingHooks } from './lib/meetingHooks.mjs';
+import { registerCalendarHooks } from './lib/calendarHooks.mjs';
 import { deliverTriggers } from './workers/triggerDelivery.mjs';
 import { deliverGithubDispatches } from './workers/githubDispatch.mjs';
 import { resolveOutcomes } from './workers/mindOutcomes.mjs';
@@ -300,12 +317,20 @@ app.post('/internal/reingest', async (req, res) => {
   }
 });
 
-// The Workspace (Cloud) layer, GET-754: src/cloud/index.mjs when this checkout has it, else
-// null (the open-source build). It adds its cron jobs and inbound routes here, before the server
-// listens and the public jobs below are scheduled. Its inbound routes go on the slot that sits
-// ahead of the public sources and the catch-all (webhooks/index.mjs).
-const cloud = await loadCloud();
-cloud?.register?.({ cron, webhookRouter: cloudWebhookRouter, app });
+// The hosted layer (GET-1722): src/hosted/index.mjs when this checkout has it, else null (the
+// open-source build). Only pricing, billing and running Root Cloud live there; every feature is
+// scheduled below. It adds its cron jobs here, before the server listens.
+const hosted = await loadHosted();
+hosted?.register?.({ cron, app });
+
+// The GTM brain's half of an internal meeting's summary (GET-839), and the retry paths and the
+// meeting-bot hook for the inbound sources mounted in webhooks/index.mjs.
+registerMeetingHooks(brainMeetingHooks);
+registerReprocessor('linkedin', reprocessLinkedIn);
+registerReprocessor('whatsapp', (db, workspaceId, body) => handleWhatsAppWebhook(db, body, { workspaceId }));
+// The meeting bot (GET-1092). Off until RECALL_* is set: the scan hook then does nothing.
+registerReprocessor('recall', handleRecallEvent);
+registerCalendarHooks({ afterScan: bookBotsAfterScan });
 
 const PORT = process.env.WORKER_PORT ?? 3001;
 app.listen(PORT, () => console.log(`[WORKER] Webhook server on :${PORT}`));
@@ -727,8 +752,24 @@ console.log('[WORKER] Memory re-resolve and review groups — daily at 02:05 UTC
 cron.schedule('50 3 * * *', () => runAdoptOwnership().catch(e => console.error('[ADOPT_OWNERSHIP]', e.message)), { timezone: 'UTC' });
 console.log('[WORKER] Deal-health refresh — daily at 03:40 UTC');
 
-// The Scorecard learning loop (daily 04:00 UTC) is the learned ICP scorer's, scheduled by
-// src/cloud/index.mjs when this build has it (GET-754 slice 8).
+// ── Scorecard learning loop — daily at 04:00 UTC ─────────────────────────────
+// Refines the Scorecard from the account record's resolved predictions: propose → test on a
+// held-back split → keep only if both gates agree. Runs after outcome resolution (03:30).
+cron.schedule('0 4 * * *', () => runScorecardLoop().catch(e => console.error('[WORKER] Scorecard loop error:', e.message)), { timezone: 'UTC' });
+console.log('[WORKER] Scorecard learning loop — daily at 04:00 UTC');
+
+// ICP backtest — daily 04:30 UTC, after the learning loop has settled today's rules: how well
+// they separate won from lost on every closed deal, contact coverage controlled (GET-1074).
+cron.schedule('30 4 * * *', () => runIcpBacktests().catch(e => console.error('[ICP_BACKTEST]', e.message)), { timezone: 'UTC' });
+console.log('[WORKER] ICP backtest — daily at 04:30 UTC');
+
+// Customer Success memory (Phase 5): each customer's active users and CS owner, once a day, read
+// off the `cs` bag after the 02:00 CRM sync has reached the rows. Feeds the active-users trend and
+// files a handoff when the CRM's CS owner changes. CS_SNAPSHOTS=0 turns it off.
+if (process.env.CS_SNAPSHOTS !== '0') {
+  cron.schedule('20 4 * * *', () => runCsSnapshots().catch(e => console.error('[CS_SNAPSHOTS]', e.message)), { timezone: 'UTC' });
+  console.log('[WORKER] CS snapshots (active users, CS owner handoffs): daily at 04:20 UTC');
+}
 
 // ── Revenue-concept graph — daily at 04:30 UTC ───────────────────────────────
 // Clusters every workspace's extracted claims into typed concept nodes (pain, tool,
@@ -830,9 +871,11 @@ cron.schedule('*/20 * * * * *', () => processSyncJobs());
 cron.schedule('*/20 * * * * *', () => startOwnBackfills().catch((e) => console.warn('[OWN_BACKFILL] start:', e?.message || e)));
 console.log('[WORKER] Contact enrichment jobs — every 20 seconds');
 
-// Scorecard prediction-write (every 10 minutes) stakes the learned scorer's icp_fit
-// predictions: src/cloud/index.mjs (GET-754 slice 8). Without it a workspace's accounts are
-// scored only by what it posts to POST /v2/scores.
+// ── Scorecard prediction-write — every 10 minutes, offset ────────────────────
+// Stakes an `icp_fit` prediction on every person-entity that has claims but no open prediction:
+// beliefs (claims) become a prediction the outcome job later grades. See workers/scoreEntities.mjs.
+cron.schedule('4,14,24,34,44,54 * * * *', scoreEntities);
+console.log('[WORKER] Scorecard prediction-write — every 10 minutes, offset');
 
 // ── Intent score — every 6 hours ─────────────────────────────────────────────
 // The second axis: stakes a decaying `intent_score`/`intent_band` claim on every
@@ -842,12 +885,17 @@ console.log('[WORKER] Contact enrichment jobs — every 20 seconds');
 cron.schedule('15 */6 * * *', () => scoreIntentCron().catch(e => console.error('[INTENT]', e.message)));
 console.log('[WORKER] Intent score — every 6 hours');
 
-// Win-model fit (weekly, Monday 05:00 UTC, before the snapshot below) is Cloud's: it refits
-// the forecast's coefficients on a workspace's closed deals (src/cloud/index.mjs, GET-754
-// slice 8). Without it the forecast runs on the default coefficients.
-
-// Forecast snapshots (weekly, Monday 06:00 UTC, after the fit) are Cloud's too, with the revenue
-// forecast they record (src/cloud/index.mjs, GET-843).
+// ── Win-model fit — weekly, Monday 05:00 UTC ─────────────────────────────────
+// Refits each workspace's win-probability coefficients from its closed deals (unfreeze schedule +
+// time-ordered holdout inside). Runs BEFORE the weekly forecast snapshot (06:00) so it is taken
+// with the freshest fit.
+cron.schedule('0 5 * * 1', () => runWinModelFit().catch(e => console.error('[WIN_MODEL]', e.message)), { timezone: 'UTC' });
+console.log('[WORKER] Win-model fit — weekly (Mon 05:00 UTC)');
+// Forecast snapshots — weekly, Monday 06:00 UTC, after the fit (GET-843). Writes what the forecast
+// says (month + quarter) for every workspace with open pipeline: a week without a snapshot is a
+// week whose forecast can never be graded.
+cron.schedule('0 6 * * 1', () => runForecastSnapshots().catch(e => console.error('[FORECAST_SNAPSHOT]', e.message)), { timezone: 'UTC' });
+console.log('[WORKER] Forecast snapshots — weekly (Mon 06:00 UTC)');
 
 // ── CRM auto-sync — twice daily at 02:00 and 14:00 UTC, HubSpot deals hourly ──
 // For every workspace with auto_sync=true on a CRM config, pulls what changed since the cursor and
@@ -919,7 +967,7 @@ cron.schedule('15 * * * *', runStageDerivationSafe);
 console.log('[WORKER] Pipeline-stage derivation — hourly at :15');
 
 // ── API-plan notifications (GET-635) ─────────────────────────────────────────
-// Webhook failures every 15 min (credits running low is Cloud's, in cloud/index.mjs). The api
+// Webhook failures every 15 min (credits running low is Cloud's metering, in hosted/index.mjs). The api
 // decides who is due one and de-duplicates; this only sends. Dormant unless
 // WORKER_INTERNAL_SECRET is set. See workers/apiNotificationEmails.mjs.
 const runApiNotify = (kinds) => () => runApiNotificationEmails(kinds)
@@ -1082,6 +1130,68 @@ async function runVaultSyncTickSafe() {
 }
 cron.schedule('*/10 * * * *', runVaultSyncTickSafe);
 console.log('[WORKER] Vault sync (personal) — every 10 minutes');
+
+// ── Agent routines and the revenue-motion engine — every 5 minutes ──────────
+// The scheduler for work the agent does unasked (the Monday pipeline review, the brief that lands
+// an hour before a call), and the engine that advances every live play one pass. The agent lives in
+// the api, so the worker only says "now"; every occurrence is claimed through a unique index on the
+// runs table, so an overlapping tick still runs it exactly once. Same api-owned + WORKER_SECRET
+// pattern as the ticks above.
+async function runApiTickSafe(path, label, summarize) {
+  const secret = process.env.WORKER_SECRET;
+  if (!secret) return;
+  try {
+    const resp = await fetch(`${apiInternalBase()}${path}`, {
+      method: 'POST',
+      headers: { 'x-worker-secret': secret, 'content-type': 'application/json' },
+    });
+    if (!resp.ok) throw new Error(`tick failed: ${resp.status}`);
+    const line = summarize(await resp.json());
+    if (line) console.log(`[WORKER] ${label} — ${line}`);
+  } catch (err) {
+    console.error(`[WORKER] ${label} tick:`, err.message);
+  }
+}
+cron.schedule('*/5 * * * *', () => runApiTickSafe('/internal/routines/tick', 'routines',
+  (r) => (r.clock || r.meetings || r.errors ? `${r.clock} scheduled, ${r.meetings} meeting briefs, ${r.errors} errors` : '')));
+console.log('[WORKER] Agent routines — every 5 minutes');
+cron.schedule('*/5 * * * *', () => runApiTickSafe('/internal/motion/tick', 'motion',
+  (r) => (r.done || r.failed || r.advanced ? `${r.done} done, ${r.failed} failed, ${r.advanced} advanced (${r.live} live)` : '')));
+console.log('[WORKER] Revenue-motion engine — every 5 minutes');
+
+// ── Slack — every 5 minutes ──────────────────────────────────────────────────
+// A teammate's own DMs with customers (GET-985), two minutes before each extraction run so a new
+// DM is in the inbox when it reads; then extraction over explicitly enabled public channels. Both
+// read only Slack connections a workspace made, so an install without Slack does nothing.
+cron.schedule('3,8,13,18,23,28,33,38,43,48,53,58 * * * *', () => runSlackPersonalDms().catch(e => console.error('[SLACK_DMS]', e.message)));
+console.log('[WORKER] Slack personal DMs — every 5 min, customer DMs of members who connected their own Slack');
+cron.schedule('*/5 * * * *', () => runSlackIngestion().catch(e => console.error('[SLACK_INGEST]', e.message)));
+console.log('[WORKER] Slack extraction — every 5 min, explicitly enabled public channels only');
+
+// ── Follow-up engine — every 10 minutes ──────────────────────────────────────
+// Turns each customer meeting that ended with real notes into ONE follow-up card (tasks, CRM
+// updates, a drafted email, "which deal?"), merging into the account's open card when there is
+// one. Off unless a workspace switched it on (follow_up_settings.enabled). A run that outlasts the
+// tick is skipped, not doubled.
+let followUpsRunning = false;
+async function runFollowUps() {
+  if (followUpsRunning) return;
+  followUpsRunning = true;
+  try { await runFollowUpBuilder(); }
+  catch (err) { console.error('[WORKER] follow-up engine error:', err.message); }
+  finally { followUpsRunning = false; }
+}
+cron.schedule('4,14,24,34,44,54 * * * *', runFollowUps);
+console.log('[WORKER] Follow-up engine — every 10 min (workspaces that switched it on)');
+
+// ── Member emails (Settings → Notifications) ─────────────────────────────────
+// The daily digest each morning, and the account signals the signal pass sent on in the hour
+// before. Dormant unless WORKER_INTERNAL_SECRET is set. See workers/memberNotificationEmails.mjs.
+const runMemberNotify = (kinds) => () => runMemberNotificationEmails(kinds)
+  .catch((err) => console.error('[WORKER] member notifications error:', err?.message));
+cron.schedule('0 7 * * *', runMemberNotify(['daily_digest']), { timezone: 'UTC' });
+cron.schedule('7 * * * *', runMemberNotify(['account_signals']));
+console.log('[WORKER] Member emails — digest daily 07:00 UTC, account signals hourly at :07');
 
 // The company repo behind Knowledge (GET-1037): read connections with no webhook, or quiet for an
 // hour. Hourly at :06 (GET-1044): Sync now and the webhook cover anything sooner. Same api-owned +

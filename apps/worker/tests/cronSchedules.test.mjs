@@ -11,7 +11,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import cron from 'node-cron';
 
-const FILES = ['../src/index.mjs', '../src/cloud/index.mjs'].map((f) => new URL(f, import.meta.url));
+import { existsSync } from 'node:fs';
+// src/hosted/index.mjs is checked when this checkout carries it (the open-source export has none).
+const FILES = ['../src/index.mjs', '../src/hosted/index.mjs'].map((f) => new URL(f, import.meta.url)).filter((u) => existsSync(u));
 const schedules = () => FILES.flatMap((u) => {
   const src = readFileSync(u, 'utf8');
   return [...src.matchAll(/cron\.schedule\(\s*'([^']+)'/g)].map((m) => ({ file: u.pathname.split('/src/')[1], expr: m[1] }));

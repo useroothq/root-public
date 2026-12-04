@@ -3,7 +3,7 @@
 // Run: node --test apps/worker/tests/syncOnly.test.mjs
 import { test, before, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, existsSync } from 'node:fs';
 import { createMessage, registerAnthropicClient, withSyncOnly, isSyncOnly, SyncOnlyModelCall } from '@useroothq/core';
 import { fakeDb } from './fakeDb.mjs';
 import { classifyReplySignal } from '../src/signals/replySentiment.mjs';
@@ -324,7 +324,11 @@ test('every place a workflow starts asks first, and a personal play fires only o
   const ENGINE = readFileSync(new URL('../../../packages/core/src/services/automationRun.mjs', import.meta.url), 'utf8');
   assert.ok((ENGINE.match(/await dropStoppedRoutines\(supabase,/g) ?? []).length >= 5);
   assert.ok((ENGINE.match(/await ownerMaySee\(supabase,/g) ?? []).length >= 5);
-  assert.match(readFileSync(new URL('../../api/src/cloud/lib/routineRunner.mjs', import.meta.url), 'utf8'), /await dropStoppedRoutines\(supabase,/);
+  // The api's routine runner, wherever the api keeps it (its cloud/ folder is being emptied, GET-1722).
+  const runner = ['../../api/src/lib/routineRunner.mjs', '../../api/src/cloud/lib/routineRunner.mjs']
+    .map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u));
+  assert.ok(runner, 'the api routine runner was found');
+  assert.match(readFileSync(runner, 'utf8'), /await dropStoppedRoutines\(supabase,/);
   const { ownerMaySee, registerStepHandler } = await import('@useroothq/core');
   registerStepHandler('visible_accounts', async ({ userId }) => (userId === 'closed' ? new Set(['acct-1']) : null));
   assert.equal(await ownerMaySee({}, 'w', { user_id: 'closed' }, 'acct-2'), true, 'a shared play is as it was');

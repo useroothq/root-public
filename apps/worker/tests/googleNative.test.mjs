@@ -21,7 +21,7 @@ const {
   gmailApiMessageToComposio, calendarQuery, nativeGoogleClient, NATIVE_GOOGLE, nativeGoogleEnabled,
   googleRedirectUri, setCloudBuildForTests, isRetryable, backoffMs, MAX_ATTEMPTS,
 } = await import('../src/utils/googleNative.mjs');
-const { HAS_CLOUD } = await import('../src/lib/cloud.mjs');
+const { HAS_HOSTED } = await import('../src/lib/hosted.mjs');
 const { gmailMessageToData, syncGmailConnection } = await import('../src/services/gmailSync.mjs');
 const { ingestGmail } = await import('../src/webhooks/handlers/composio.mjs');
 const { syncCalendarConnection } = await import('../src/services/calendarSync.mjs');
@@ -149,11 +149,11 @@ beforeEach(() => {
   process.env.GOOGLE_OAUTH_REDIRECT_URI = 'https://api.example.com/api/oauth/google/callback';
   delete process.env.COMPOSIO_API_KEY;
   realFetch = globalThis.fetch;
-  // This checkout carries src/cloud; these tests exercise the self-host build.
+  // This checkout may carry src/hosted; these tests exercise the self-host build.
   setCloudBuildForTests(false);
 });
 afterEach(() => {
-  setCloudBuildForTests(HAS_CLOUD);
+  setCloudBuildForTests(HAS_HOSTED);
   for (const [k, v] of Object.entries(savedEnv)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
   globalThis.fetch = realFetch;
 });

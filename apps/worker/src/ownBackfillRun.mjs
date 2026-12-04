@@ -8,7 +8,7 @@ import { getSupabaseClient, backfillReport } from '@useroothq/core';
 import { withOwnModel } from './lib/llm.mjs';
 import { ownModelAsk } from './lib/ownModelBridge.mjs';
 import { readOwnBackfilledEmail, readJobMeetings, patchJobState } from './workers/contactEnrichmentJobs.mjs';
-import { loadCloud } from './lib/cloud.mjs';
+import { readHeldSlack } from './workers/slackBackfill.mjs';
 import { flushSummaries } from './signals/summaryRefresh.mjs';   // people and companies (GET-1273)
 import { topicsPhase } from './signals/topicRefresh.mjs';
 import { selfPagesForOwner } from './workers/selfPages.mjs';   // who we are (GET-1316)   // topics (GET-1276)
@@ -23,8 +23,8 @@ export const LIVE_WAIT_MS = 10 * 60_000;
 export async function runOwnBackfill(supabase, jobId, deps = {}) {
   const readMeetings = deps.readMeetings ?? readJobMeetings;
   const readEmail = deps.readEmail ?? readOwnBackfilledEmail;
-  // Slack is Cloud's (GET-1087): an open-source build has none to read.
-  const readSlack = deps.readSlack ?? (await loadCloud())?.slackBackfill?.readHeld ?? null;
+  // A person's held Slack history (GET-1087).
+  const readSlack = deps.readSlack ?? readHeldSlack;
   const flush = deps.flushSummaries ?? flushSummaries;
   const sleep = deps.sleep ?? ((ms) => new Promise(r => setTimeout(r, ms)));
   const { data: job } = await supabase.from('contact_enrichment_jobs')
