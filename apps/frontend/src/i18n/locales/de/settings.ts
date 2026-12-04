@@ -202,7 +202,7 @@ export const settings: Strings<typeof En> = {
   permissions: {
     access: "Zugriff",
     accounts: "Accounts",
-    accountsHint: "Admins sehen immer alle Accounts.",
+    accountsHint: "Admins sehen alle Accounts außer den privaten Kontakten ihrer Teammitglieder.",
     everyone: "Alle",
     ownersOnly: "Nur Inhaber",
     content: "Rohdaten",
@@ -216,7 +216,7 @@ export const settings: Strings<typeof En> = {
     openAccountsTitle: "Alle Accounts für alle sichtbar machen?",
     openAccountsBody: "Alle Mitglieder und ihre Agents sehen alle Accounts und Personen. Rohdaten folgen ihrer eigenen Einstellung.",
     closeAccountsTitle: "Accounts auf ihre Inhaber beschränken?",
-    closeAccountsBody: "Mitglieder sehen die Accounts, die ihnen gehören oder mit denen sie in Kontakt sind. Admins sehen alle.",
+    closeAccountsBody: "Mitglieder sehen die Accounts, die ihnen gehören oder mit denen sie in Kontakt sind. Admins sehen alle Accounts außer den privaten Kontakten ihrer Teammitglieder. Was das Team in Calls lernt, sehen weiterhin alle.",
     openContentTitle: "Rohdaten öffnen?",
     openContentBody: "Alle, die einen Firmen-Record sehen, lesen dessen E-Mails, LinkedIn-Nachrichten und Call-Transkripte. Persönliche Records und persönliche Calls bleiben privat.",
     closeContentTitle: "Rohdaten auf Beteiligte beschränken?",

@@ -888,7 +888,7 @@ export async function loadFactsById(db, ws, ids) {
  * The facts behind a point that this viewer may read, newest first, each with who said it (GET-1312).
  * `facts` is loadFactsById's map; a fact the viewer can't see, or from a hidden record, never shows. Pure.
  */
-export function pointSources(facts, { visibleFacts, hidden = new Set(), names = new Map(), viewerUserId = null, system = false }, limit = 8) {
+export function pointSources(facts, { visibleFacts, anonFacts = new Set(), hidden = new Set(), names = new Map(), viewerUserId = null, system = false }, limit = 8) {
   // The quote rule (2026-11-17): the viewer's own facts keep their words; from anyone else's, one short
   // quote with its label, and only from a business conversation.
   let quoted = false;
@@ -898,7 +898,8 @@ export function pointSources(facts, { visibleFacts, hidden = new Set(), names = 
     .slice(0, limit)
     .map(f => {
       const own = system || (viewerUserId && f.metadata?.owner_user_id === viewerUserId);
-      let q = quoteForReader(f, { viewerUserId, system });
+      // A fact from an account the reader can't open (GET-1774): its text, never a quote naming who said it.
+      let q = anonFacts.has(f.id) && !own ? { quote: null } : quoteForReader(f, { viewerUserId, system });
       if (!own && q.quote) { if (quoted) q = { quote: null }; else quoted = true; }
       return { id: f.id, content: f.content, ...q, said_at: f.said_at, source_title: f.source_title,
         who: f.entity_id && !hidden.has(f.entity_id) ? names.get(f.entity_id) ?? null : null };

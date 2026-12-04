@@ -125,8 +125,9 @@ export async function readerFactRule(c, req) {
   // Accounts "Owners only" (GET-1284): a member reads facts on the records in their own book.
   const [book, crmPersonal] = await Promise.all([requestBook(c.db, c.ws, req), crmPersonalContacts(c.db, c.ws)]);
   // A CRM friend shares only their CRM fields (G13): facts heard off a sale stay their owner's.
-  const blocked = (f) => !((!book || book.has(f.entity_id)) && crmFriendFactVisible(f.entity_id, f.metadata, ctx, crmPersonal));
-  return { ctx, book, viewerUserId: ctx.viewerUserId ?? null, blocked, canSee: (f) => !blocked(f) && factVisible(f.metadata, ctx) };
+  const crmOk = (f) => crmFriendFactVisible(f.entity_id, f.metadata, ctx, crmPersonal);
+  const blocked = (f) => !((!book || book.has(f.entity_id)) && crmOk(f));
+  return { ctx, book, viewerUserId: ctx.viewerUserId ?? null, blocked, crmOk, canSee: (f) => !blocked(f) && factVisible(f.metadata, ctx) };
 }
 
 /**
@@ -145,7 +146,14 @@ export async function readerRecordTopics(c, req, entityId, scope = null) {
 /** What this viewer may read across the workspace: fact ids, records hidden from them, and names.
  *  Shared with GET /v2/pulse (GET-1284), so an agent reads exactly what its person reads. */
 export async function viewerScope(c, req) {
-  const { ctx, book, blocked } = await readerFactRule(c, req);
+  const { ctx, book, blocked, crmOk } = await readerFactRule(c, req);
+  const hiddenPrivate = await requestHidden(c.db, c.ws, req);
+  // Shared memory is the team's (GET-1774): on "Owners only" a fact on an account outside the reader's book
+  // still feeds the patterns. The point and the fact's text show; the account is not named or linked (it is
+  // in `hidden`) and the fact carries no quote (anonFacts). A teammate's personal record and a CRM friend
+  // still block, and a personal fact still follows factVisible. The record page stays closed (its own gate).
+  const anonFacts = new Set();
+  const outsideBook = (f) => !!book && !book.has(f.entity_id) && !hiddenPrivate.has(f.entity_id) && crmOk(f);
   // blockedFacts (2026-11-17): facts hidden by their RECORD (a teammate's personal record, outside the book,
   // a CRM friend), not by their own flag. Only these hide a shared point; a private fact behind it just
   // stays out of its sources. factOwner: whose conversation each fact came from, for "from Dana's call".
@@ -159,13 +167,14 @@ export async function viewerScope(c, req) {
       currentFacts.add(r.id); factRecord.set(r.id, r.entity_id);
       const meta = r.value?.metadata;
       if (meta?.owner_user_id) factOwner.set(r.id, { owner: meta.owner_user_id, channel: memoryVisibility.channelOf(meta) });
-      if (blocked({ entity_id: r.entity_id, metadata: meta })) blockedFacts.add(r.id);
+      const fact = { entity_id: r.entity_id, metadata: meta };
+      if (outsideBook(fact)) { if (factVisible(meta, ctx)) { visibleFacts.add(r.id); anonFacts.add(r.id); } }
+      else if (blocked(fact)) blockedFacts.add(r.id);
       else if (factVisible(meta, ctx)) visibleFacts.add(r.id);
     }
     if (rows.length < 1000) break;
   }
-  const [hiddenPrivate, people, companies, memberNames] = await Promise.all([
-    requestHidden(c.db, c.ws, req),
+  const [people, companies, memberNames] = await Promise.all([
     c.db.from('contacts').select('id, first_name, last_name, email, photo_url').eq('workspace_id', c.ws).limit(10000).then(must),
     c.db.from('companies').select('id, name, domain').eq('workspace_id', c.ws).limit(10000).then(must),
     memberNamesOf(c.db, c.ws),
@@ -178,7 +187,7 @@ export async function viewerScope(c, req) {
   const kinds = new Map([...people.map(p => [p.id, 'person']), ...companies.map(co => [co.id, 'company'])]);
   // What a face is drawn from on the topic page (GET-1283): the photo, else the email or domain.
   const faces = new Map([...people.map(p => [p.id, { email: p.email ?? null, photo_url: p.photo_url ?? null }]), ...companies.map(co => [co.id, { domain: co.domain ?? null }])]);
-  return { visibleFacts, currentFacts, blockedFacts, hidden, names, kinds, faces, factRecord, factOwner, memberNames,
+  return { visibleFacts, currentFacts, blockedFacts, anonFacts, hidden, names, kinds, faces, factRecord, factOwner, memberNames,
     viewerUserId: ctx.viewerUserId ?? null };
 }
 

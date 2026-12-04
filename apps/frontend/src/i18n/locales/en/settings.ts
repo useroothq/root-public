@@ -201,7 +201,7 @@ export const settings = {
   permissions: {
     access: "Access",
     accounts: "Accounts",
-    accountsHint: "Admins always see every account.",
+    accountsHint: "Admins see every account except teammates' personal records.",
     everyone: "Everyone",
     ownersOnly: "Owners only",
     content: "Raw data",
@@ -215,7 +215,7 @@ export const settings = {
     openAccountsTitle: "Show every account to everyone?",
     openAccountsBody: "Every member and their agents see all accounts and people. Raw data follows its own setting.",
     closeAccountsTitle: "Limit accounts to their owners?",
-    closeAccountsBody: "Members see the accounts they own or are in touch with. Admins see all.",
+    closeAccountsBody: "Members see the accounts they own or are in touch with. Admins see every account except teammates' personal records. What the team learns on calls is still shared with everyone.",
     openContentTitle: "Open raw data?",
     openContentBody: "Everyone who can see a company record reads its emails, LinkedIn messages and call transcripts. Personal records and personal calls stay private.",
     closeContentTitle: "Limit raw data to participants?",
