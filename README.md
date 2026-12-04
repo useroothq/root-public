@@ -137,6 +137,6 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) and the [security policy](SECURITY.md).
 
 The server is licensed under [AGPL-3.0](LICENSE). The MCP server (`apps/mcp`) and CLI (`apps/cli`) are licensed under Apache-2.0, so installing them does not place your project under the AGPL.
 
-Root Cloud runs this same code plus a private layer in `src/cloud/` folders (the meeting note-taker, the Slack connector, managed LinkedIn, billing, the learned ICP scorer, Clerk sign-in). Hosted-only endpoints return `403 cloud_only_feature`; the list is `CLOUD_ONLY_FEATURES` in [`apps/api/src/lib/access.mjs`](apps/api/src/lib/access.mjs).
+Every feature is in this repo. Root Cloud runs this same code plus a small private layer in `src/hosted/` folders that only runs the hosted service: billing, Clerk sign-in and the operator's admin tools. A feature that needs a provider key you have not set (Slack, the meeting note-taker) tells you so when you use it.
 
 "Root" and the Root logo are trademarks and are not licensed under the AGPL or Apache-2.0.

@@ -1,0 +1,374 @@
+import { Router } from 'express';
+import { getSupabaseClient, getInternalEntityIds, getPersonalEntityIds, derivedViewerForContext, readContextFromReq, gtmBrain } from '@useroothq/core';
+import { buildRevenueReportPayload } from '../../lib/revenueReport.mjs';
+import { buildCrmCoverage } from '../../lib/crmCoverage.mjs';
+import { buildWinLossPayload } from '../../lib/winLoss.mjs';
+import { buildMetric, MEASURES } from '../../lib/metrics.mjs';
+import { buildCustomerSuccessData } from '../../lib/csReport.mjs';
+import { runForecast } from '@useroothq/core/features';
+import { forecastReading, lastSnapshotFor } from '../../lib/forecastReading.mjs';
+import { runGtmAudit, isAuditArea, AUDIT_AREAS, answerGtmAudit, runAgentAudit, runGtmRoadmap, auditCountPlan } from '../../lib/gtmAudit/index.mjs';
+import { loadWhoamiSetup } from '../../lib/whoamiSetup.mjs';
+import { sqlScopeFor } from './sql.mjs';
+import { requestBook } from '../../lib/visibility.mjs';
+
+export const reportV2Router = Router();
+
+// GET /v2/report/:kind — the reports whose arithmetic is done once, in code (GET-1665).
+//
+// These were tools of the in-app agent only (revenue_report_data, crm_coverage_data, win_loss_data,
+// customer_success_data, metrics). The in-app agent left the app (GET-1397), so an agent in Claude or
+// ChatGPT could reach none of them and the plugin's revenue-report skill called a tool MCP did not
+// have. Now they are one read each, behind the MCP `reports` tool and Code Mode's `api.report()`.
+//
+// The rule they all keep: the model narrates, it never counts. Every payload already carries its
+// `supports` (which sections the data can carry), its n beside every cohort, and `provenance` with the
+// caveats to state. This envelope adds what a reading needs to be checked later: what it is, when it
+// was computed, and the window it covers.
+//
+// /v2/report is a whole-workspace path (routeAccess.mjs): on a closed workspace only an admin reads
+// it, because a revenue report names accounts across every book. Reports that quote conversations
+// (crm_coverage, win_loss) read as the caller, so message privacy holds as it does in /v2/conversations.
+
+export const REPORT_KINDS = Object.freeze(['revenue', 'crm_coverage', 'win_loss', 'customer_success', 'metric', 'forecast', 'audit', 'roadmap']);
+
+// The forecast roll-up (GET-1664): the same runForecast the Monday snapshot cron runs, so the number a
+// caller reads is the number that gets graded, plus what moved since the last snapshot of the period.
+async function buildForecastReading(supabase, workspaceId, { period, now }) {
+  const run = await runForecast(supabase, workspaceId, { period, now });
+  const previous = await lastSnapshotFor(supabase, workspaceId, run.period.start, now).catch(() => null);
+  return forecastReading(run, previous);
+}
+
+const DEFAULT_BUILDERS = {
+  revenue: buildRevenueReportPayload,
+  crm_coverage: buildCrmCoverage,
+  win_loss: buildWinLossPayload,
+  customer_success: buildCustomerSuccessData,
+  metric: buildMetric,
+  forecast: buildForecastReading,
+  audit: runGtmAudit,
+  roadmap: runGtmRoadmap,
+};
+
+/** A whole number in [lo, hi], or the default when absent, zero or not a number. */
+function clampInt(v, lo, hi, dflt) {
+  const n = Math.trunc(Number(v));
+  if (!Number.isFinite(n) || n <= 0) return dflt;
+  return Math.min(Math.max(n, lo), hi);
+}
+
+/**
+ * One report read, transport-free so it can be tested without a database.
+ * @returns {Promise<{ status: number, body: object }>}
+ */
+export async function readReport(kind, query = {}, { supabase, workspaceId, viewer = null, scope = {}, setup = {}, builders = DEFAULT_BUILDERS, now = Date.now() } = {}) {
+  if (!REPORT_KINDS.includes(kind)) {
+    return { status: 400, body: { error: 'unknown_report', valid: [...REPORT_KINDS] } };
+  }
+  const envelope = (params, payload) => ({ kind, as_of: new Date(now).toISOString(), params, ...payload });
+
+  switch (kind) {
+    case 'revenue': {
+      const params = { months: clampInt(query.months, 1, 36, 6) };
+      const payload = await builders.revenue(supabase, workspaceId, params);
+      // Nothing closed and nothing open: say so, rather than hand back nulls to be narrated as findings.
+      if (!payload?.supports?.headline) {
+        return { status: 200, body: envelope(params, {
+          ok: false, error: 'no_pipeline_history',
+          detail: 'No closed deals and no open opportunities with a stage in this window. Connect a CRM, or run the backfill, before writing a revenue report.',
+        }) };
+      }
+      return { status: 200, body: envelope(params, payload) };
+    }
+    case 'crm_coverage': {
+      const params = { since_days: clampInt(query.since_days, 1, 365, 30) };
+      const payload = await builders.crm_coverage(supabase, workspaceId, { sinceDays: params.since_days, viewer, now });
+      return { status: 200, body: envelope(params, payload) };
+    }
+    case 'win_loss': {
+      const params = { months: clampInt(query.months, 1, 36, 6) };
+      const payload = await builders.win_loss(supabase, workspaceId, { months: params.months, viewer });
+      return { status: 200, body: envelope(params, payload) };
+    }
+    case 'customer_success': {
+      const params = { limit: clampInt(query.limit, 1, 100, 15) };
+      const payload = await builders.customer_success(supabase, workspaceId, params);
+      return { status: 200, body: envelope(params, payload) };
+    }
+    case 'forecast': {
+      // Calendar month by default, or the quarter, or explicit dates (core resolvePeriod).
+      const params = query.period_start && query.period_end
+        ? { period_start: String(query.period_start), period_end: String(query.period_end) }
+        : { period: query.period === 'quarter' ? 'quarter' : 'month' };
+      const payload = await builders.forecast(supabase, workspaceId, { period: params, now });
+      return { status: 200, body: envelope(params, payload) };
+    }
+    case 'audit': {
+      // Count mode's plan (GET-1677): the CRM queries the agent runs itself. No audit runs here.
+      if (query.mode === 'counts') {
+        const { status, body } = auditCountPlan({ crm: query.crm ?? 'hubspot', now });
+        return { status, body: status === 200 ? envelope({ mode: 'counts', crm: body.crm }, body) : body };
+      }
+      // The GTM audit's check register over this workspace's warehouse (GET-1670). Read-only.
+      if (query.area && !isAuditArea(String(query.area))) return { status: 400, body: { error: 'unknown_area', valid: [...AUDIT_AREAS] } };
+      const params = query.area ? { area: String(query.area) } : {};
+      const payload = await builders.audit(supabase, workspaceId, { scope, now, area: params.area ?? null });
+      return { status: 200, body: envelope(params, payload) };
+    }
+    case 'roadmap': {
+      // The fix-first roadmap (GET-1672): gated on the Brain and a Context Graph source, built on the audit.
+      const { status, body } = await builders.roadmap(supabase, workspaceId, { setup, scope, now });
+      return { status, body: status === 200 ? envelope({}, body) : body };
+    }
+    case 'metric': {
+      if (!query.measure) return { status: 400, body: { error: 'measure_required', valid: [...MEASURES] } };
+      const input = { measure: String(query.measure) };
+      if (query.since_days != null) input.since_days = clampInt(query.since_days, 1, 365, 30);
+      if (query.group_by) input.group_by = String(query.group_by);
+      if (query.channel) input.channel = String(query.channel);
+      const timezone = typeof query.timezone === 'string' && query.timezone ? query.timezone : 'UTC';
+      const payload = await builders.metric(supabase, workspaceId, input, { timezone, now });
+      return { status: 200, body: envelope(input, payload) };
+    }
+  }
+}
+
+/**
+ * POST /v2/report/audit, transport-free (GET-1677). A write: the snapshot is kept, so a read-only key
+ * is refused, like the answers.
+ * @returns {Promise<{ status: number, body: object }>}
+ */
+export async function postAgentAudit(body, { supabase, workspaceId, keyCapability = null, run = runAgentAudit, now = Date.now() } = {}) {
+  if (keyCapability === 'read_only') return { status: 403, body: { error: 'read_only_key' } };
+  const { status, body: out } = await run(supabase, workspaceId, body ?? {}, { now });
+  const mode = body?.counts != null && body?.snapshot == null ? 'counts' : 'records';
+  return { status, body: status === 200 ? { kind: 'audit', as_of: new Date(now).toISOString(), params: { mode }, ...out } : out };
+}
+
+// POST /v2/report/audit — the audit on the CRM records the user's own agent read through its connector
+// (GET-1677, records mode). Root does not sync the CRM; the agent sends
+//   { snapshot: { as_of?, deals: [...], stage_history?: [...], accounts?: [...] } }
+// in the shape the rules read (lib/gtmAudit/agentSnapshot.mjs documents every field). Records and dates
+// only: any other field is dropped before reading. Caps: 5,000 deals, 20,000 stage history rows, 10,000
+// companies (413 above that, pointing at count mode). Root keeps the snapshot (source agent_connector)
+// and the reading, then answers with the full audit and its interview.
+reportV2Router.post('/audit', async (req, res) => {
+  try {
+    const { status, body } = await postAgentAudit(req.body, { supabase: getSupabaseClient(), workspaceId: req.workspaceId, keyCapability: req.keyCapability });
+    return res.status(status).json(body);
+  } catch (err) {
+    console.error('[POST /v2/report/audit]', err);
+    return res.status(500).json({ error: 'internal_error' });
+  }
+});
+
+// POST /v2/report/audit/answers — the people's answers to the audit's interview round (GET-1671).
+// Kept as stated observations, then the audit runs again with them and returns the register and the
+// next round. An answer that defines something becomes a suggested update in the GTM Brain.
+reportV2Router.post('/audit/answers', async (req, res) => {
+  try {
+    if (req.keyCapability === 'read_only') return res.status(403).json({ error: 'read_only_key' });
+    const supabase = getSupabaseClient();
+    const scope = sqlScopeFor(req, await requestBook(supabase, req.workspaceId, req));
+    const actor = { kind: 'agent', userId: req.memberUserId ?? null };
+    const propose = (p) => gtmBrain.propose(supabase, req.workspaceId,
+      { path: p.path, body: p.body, evidence: p.evidence }, actor, { origin: 'agent', reason: p.reason, match: false });
+    const { status, body } = await answerGtmAudit(supabase, req.workspaceId, req.body ?? {}, { scope, propose });
+    return res.status(status).json(status === 200 ? { kind: 'audit', as_of: new Date().toISOString(), params: {}, ...body } : body);
+  } catch (err) {
+    console.error('[POST /v2/report/audit/answers]', err);
+    return res.status(500).json({ error: 'internal_error' });
+  }
+});
+
+reportV2Router.get('/:kind', async (req, res) => {
+  try {
+    const supabase = getSupabaseClient();
+    const kind = String(req.params.kind).replace(/-/g, '_');
+    const viewer = (kind === 'crm_coverage' || kind === 'win_loss')
+      ? await derivedViewerForContext(supabase, readContextFromReq(req))
+      : null;
+    // The audit reads the warehouse views with the caller's SQL scope, the one /v2/sql uses.
+    const scope = kind === 'audit' || kind === 'roadmap' ? sqlScopeFor(req, await requestBook(supabase, req.workspaceId, req)) : {};
+    // The roadmap's gate reads what is set up, as whoami does (GET-1672).
+    const setup = kind === 'roadmap'
+      ? await loadWhoamiSetup(supabase, { workspaceId: req.workspaceId, scope: req.viewerScope || 'admin', memberUserId: req.noContent ? null : req.memberUserId ?? null }).catch(() => ({}))
+      : {};
+    const { status, body } = await readReport(kind, req.query, { supabase, workspaceId: req.workspaceId, viewer, scope, setup });
+    return res.status(status).json(body);
+  } catch (err) {
+    console.error(`[GET /v2/report/${req.params.kind}]`, err);
+    return res.status(500).json({ error: 'internal_error' });
+  }
+});
+
+// POST /v2/report — the cross-channel outbound funnel, entity-grained.
+//
+// query's aggregating sibling: query returns rows, report returns COUNTS. Every
+// metric is COUNT(DISTINCT entity_id), never COUNT(*) — because the touches
+// arrived on different channels under different identities (a LinkedIn URL, an
+// email) and Root already resolved them to ONE entity_id. So a person hit on
+// LinkedIn AND email is ONE person in `totals` and appears in BOTH channel rows:
+// channel rows OVERLAP and must never be summed to a total. No sequencer can
+// produce this number — that's the whole point.
+//
+// Body: {
+//   window?:    { from?: ISO, to?: ISO },     // default: last 7 days
+//   group_by?:  ('channel'|'campaign'|'day')[],
+//   campaign_id?: string,                      // filter to one campaign
+//   metrics?:   string[]                       // accepted; all are always returned
+// }
+
+// Channel is DERIVED from the connector that wrote the observation — both live in
+// the same observations table, tagged by source.
+const EMAIL_SOURCES = new Set(['instantly', 'smartlead', 'lemlist', 'emailbison']);
+const LINKEDIN_SOURCES = new Set(['heyreach', 'linkedin', 'unipile']);
+const MEETING_SOURCES = new Set(['calcom', 'cal.com', 'calendly']);
+function channelOf(source) {
+  const s = String(source || '').toLowerCase();
+  if (EMAIL_SOURCES.has(s)) return 'email';
+  if (LINKEDIN_SOURCES.has(s)) return 'linkedin';
+  if (MEETING_SOURCES.has(s)) return 'meeting';
+  return 'other';
+}
+
+// Metric membership — a predicate over one observation. is_outbound (already on
+// the obs) splits "we messaged them" from "they replied"; sentiment (written by
+// the reply handlers) makes `positive` real, not just "any reply".
+const outbound = o => o.raw?.is_outbound === true;
+const inbound = o => o.raw?.is_outbound === false;
+const isReply = o =>
+  o.property === 'interaction.email_replied' ||
+  o.property === 'interaction.email_received' ||
+  (o.property === 'interaction.linkedin_message' && inbound(o));
+const METRICS = {
+  reached: o => o.property === 'interaction.added_to_campaign'
+    || (o.property === 'interaction.linkedin_message' && outbound(o)),
+  connected: o => o.property === 'interaction.linkedin_connected',
+  replied: isReply,
+  positive: o => isReply(o) && o.raw?.sentiment === 'positive',
+  meetings: o => o.property === 'interaction.meeting_held'
+    || o.property === 'interaction.meeting_booked',
+};
+const METRIC_KEYS = Object.keys(METRICS);
+
+// DISTINCT-entity count per metric over a set of observations. An entity counts
+// toward a metric if ANY of its observations match — so multiple touches on the
+// same channel collapse to one person for free.
+function tally(obs) {
+  const sets = {};
+  for (const m of METRIC_KEYS) sets[m] = new Set();
+  for (const o of obs) {
+    for (const m of METRIC_KEYS) if (METRICS[m](o)) sets[m].add(o.entity_id);
+  }
+  const out = {};
+  for (const m of METRIC_KEYS) out[m] = sets[m].size;
+  return out;
+}
+
+// Window-bounded fetch cap. If a workspace has more interaction events than this
+// in the window, totals are a FLOOR — surfaced in the response, never silent.
+const FETCH_CAP = 50000;
+
+reportV2Router.post('/', async (req, res) => {
+  try {
+    const supabase = getSupabaseClient();
+    const ws = req.workspaceId;
+    const { window: win = {}, group_by = [], campaign_id } = req.body || {};
+    const dims = (Array.isArray(group_by) ? group_by : [group_by]).filter(Boolean);
+
+    const to = win.to ? new Date(win.to) : new Date();
+    const from = win.from ? new Date(win.from) : new Date(to.getTime() - 7 * 86400000);
+    if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) {
+      return res.status(400).json({ error: 'invalid_window' });
+    }
+
+    // One window-bounded fetch over the interaction events; aggregation is in JS
+    // (COUNT DISTINCT FILTER isn't expressible through PostgREST). entity_id is
+    // NOT NULL so only resolved touches count — the unresolved tail is reported.
+    const { data, error } = await supabase
+      .from('observations')
+      .select('entity_id, property, source, observed_at, raw')
+      .eq('workspace_id', ws).eq('kind', 'event')
+      .like('property', 'interaction.%')
+      .not('entity_id', 'is', null)
+      .gte('observed_at', from.toISOString())
+      .lt('observed_at', to.toISOString())
+      .order('observed_at', { ascending: false })
+      .limit(FETCH_CAP + 1);
+    if (error) throw error;
+
+    let rows = data || [];
+    const truncated = rows.length > FETCH_CAP;
+    if (truncated) rows = rows.slice(0, FETCH_CAP);
+    if (campaign_id) rows = rows.filter(o => (o.raw?.campaign_id ?? null) === campaign_id);
+
+    // Teammates and personal contacts are not part of the outbound funnel — drop
+    // their events so they never inflate the counts. (revenueReport excludes the
+    // same; this MCP-facing report previously did not.)
+    const [internalIds, personalIds] = await Promise.all([
+      getInternalEntityIds(supabase, ws),
+      getPersonalEntityIds(supabase, ws),
+    ]);
+    if (internalIds.size || personalIds.size) {
+      rows = rows.filter(o => !internalIds.has(o.entity_id) && !personalIds.has(o.entity_id));
+    }
+
+    const totals = tally(rows);
+
+    // group_by is just which key the DISTINCT collapses under.
+    let by = [];
+    if (dims.length) {
+      const keyOf = (o) => dims.map(d =>
+        d === 'channel' ? channelOf(o.source)
+          : d === 'campaign' ? (o.raw?.campaign_id ?? 'none')
+          : d === 'day' ? new Date(o.observed_at).toISOString().slice(0, 10)
+          : 'all'
+      ).join(' · ');
+      const groups = new Map();
+      for (const o of rows) {
+        const k = keyOf(o);
+        if (!groups.has(k)) groups.set(k, []);
+        groups.get(k).push(o);
+      }
+      by = [...groups.entries()].map(([key, gobs]) => {
+        const row = { key, ...tally(gobs) };
+        if (dims.includes('campaign')) {
+          row.campaign_name = gobs.find(o => o.raw?.campaign_name)?.raw?.campaign_name ?? null;
+        }
+        return row;
+      }).sort((a, b) => (b.reached - a.reached) || (b.replied - a.replied));
+    }
+
+    // Cross-channel overlap: entities REACHED on BOTH LinkedIn and email — the
+    // stat only identity resolution can produce. NEVER sum channel rows to a total.
+    const liReached = new Set(), emReached = new Set();
+    for (const o of rows) {
+      if (!METRICS.reached(o)) continue;
+      const ch = channelOf(o.source);
+      if (ch === 'linkedin') liReached.add(o.entity_id);
+      else if (ch === 'email') emReached.add(o.entity_id);
+    }
+    let both = 0;
+    for (const e of liReached) if (emReached.has(e)) both++;
+
+    const rate = (n) => totals.reached ? Number((n / totals.reached).toFixed(4)) : 0;
+
+    return res.json({
+      window: { from: from.toISOString(), to: to.toISOString() },
+      totals,
+      by,
+      overlap: { linkedin_reached: liReached.size, email_reached: emReached.size, both_channels: both },
+      rates: {
+        reply_rate: rate(totals.replied),
+        positive_rate: rate(totals.positive),
+        meeting_rate: rate(totals.meetings),
+      },
+      ...(truncated ? { truncated: true, note: `capped at ${FETCH_CAP} events — totals are a floor; narrow the window or filter by campaign` } : {}),
+    });
+  } catch (err) {
+    console.error('[POST /v2/report]', err);
+    return res.status(500).json({ error: 'internal_error' });
+  }
+});

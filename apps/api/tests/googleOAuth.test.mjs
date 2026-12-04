@@ -59,21 +59,21 @@ const noop = async () => {};
 // ── Mode ──────────────────────────────────────────────────────────────────────
 
 test('Cloud is always Composio, whatever the env says', async () => {
-  assert.equal(await g.connectMode(null, WS, { env: ENV, hasCloud: true, loadComposio: async () => ({ apiKey: null }) }), 'composio');
+  assert.equal(await g.connectMode(null, WS, { env: ENV, hasHosted: true, loadComposio: async () => ({ apiKey: null }) }), 'composio');
 });
 
 test('self-host with the Google app set and no Composio key connects natively', async () => {
-  assert.equal(await g.connectMode(null, WS, { env: ENV, hasCloud: false, loadComposio: async () => ({ apiKey: null }) }), 'native');
+  assert.equal(await g.connectMode(null, WS, { env: ENV, hasHosted: false, loadComposio: async () => ({ apiKey: null }) }), 'native');
 });
 
 test('self-host with Composio configured keeps Composio', async () => {
-  assert.equal(await g.connectMode(null, WS, { env: ENV, hasCloud: false, loadComposio: async () => ({ apiKey: 'ak_x' }) }), 'composio');
+  assert.equal(await g.connectMode(null, WS, { env: ENV, hasHosted: false, loadComposio: async () => ({ apiKey: 'ak_x' }) }), 'composio');
 });
 
 test('self-host with an incomplete Google app falls back to the Composio flow', async () => {
   for (const missing of Object.keys(ENV)) {
     const env = { ...ENV, [missing]: '' };
-    assert.equal(await g.connectMode(null, WS, { env, hasCloud: false, loadComposio: async () => ({ apiKey: null }) }), 'composio', missing);
+    assert.equal(await g.connectMode(null, WS, { env, hasHosted: false, loadComposio: async () => ({ apiKey: null }) }), 'composio', missing);
   }
 });
 
@@ -408,7 +408,7 @@ test('the redirect URI is derived from API_DOMAIN when unset or left at the exam
 
 test('the route is mounted on open-source builds only, so Cloud\'s route table is unchanged', () => {
   const src = readFileSync(new URL('../src/index.mjs', import.meta.url), 'utf8');
-  assert.match(src, /if \(!HAS_CLOUD\) app\.use\('\/api\/oauth\/google',\s+oauthGoogleRouter\);/);
+  assert.match(src, /if \(!HAS_HOSTED\) app\.use\('\/api\/oauth\/google',\s+oauthGoogleRouter\);/);
   const route = readFileSync(new URL('../src/routes/api/oauthGoogle.mjs', import.meta.url), 'utf8');
   assert.match(route, /oauthGoogleRouter\.get\('\/:product\/authorize', verifySupabaseAuth,/, 'authorize needs a member session');
   assert.match(route, /if \(mode !== 'native'\)/, 'authorize refuses where Composio is the transport');

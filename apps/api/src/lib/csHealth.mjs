@@ -382,7 +382,7 @@ function independentCount(reasons, tier) {
 //
 // The upgrade stage is a field the customer set up in its own CRM, in its own words, so the
 // meaning of each label is registered per deployment rather than written here: Cloud hands its
-// workspaces' labels over at boot (cloud/index.mjs register(), GET-761). Four roles matter:
+// workspaces' labels over at boot (hosted/index.mjs register(), GET-761). Four roles matter:
 //
 //   live        the upgrade is in conversation, or a proposal is out
 //   onboarding  the account is still being implemented

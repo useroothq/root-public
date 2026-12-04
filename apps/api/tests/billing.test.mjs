@@ -6,28 +6,19 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 
-test('requireFeature: self-host is the Self-serve plan; only the Workspace layer is blocked (GET-576)', async () => {
+test('requireFeature: self-host has every feature, nothing answers cloud_only_feature (GET-1722)', async () => {
   process.env.SELF_HOSTED = 'true';
   try {
-    const { requireFeature, blockOnSelfHost } = await import('../src/lib/access.mjs');
+    const { requireFeature } = await import('../src/lib/access.mjs');
     const run = async (mw) => {
       let status = null, body = null, nexted = false;
       const res = { status(s) { status = s; return this; }, json(b) { body = b; return this; } };
       await mw({}, res, () => { nexted = true; });
       return { status, body, nexted };
     };
-    // Self-serve surfaces pass on self-host: CRM sync (HubSpot, Salesforce),
-    // webhooks, automations, the ICP model, the open primitive.
-    for (const f of ['crmSync', 'triggers', 'automations', 'icpScoring', 'contextualization']) {
+    // Every feature is open source: a self-hosted install passes every gate, the old Workspace layer included.
+    for (const f of ['crmSync', 'triggers', 'automations', 'icpScoring', 'contextualization', 'inAppAgent', 'playground', 'tasks', 'skills', 'reports', 'slack']) {
       assert.equal((await run(requireFeature(f))).nexted, true, `${f} must pass on self-host`);
-      assert.equal((await run(blockOnSelfHost(f))).nexted, true, `${f} must not be blocked on self-host`);
-    }
-    // The Workspace layer is cloud-only.
-    for (const f of ['inAppAgent', 'playground', 'tasks', 'skills', 'reports', 'slack']) {
-      const r = await run(requireFeature(f));
-      assert.equal(r.nexted, false, `${f} must NOT pass on self-host`);
-      assert.equal(r.status, 403, `${f} → 403`);
-      assert.equal(r.body.error, 'cloud_only_feature', `${f} → cloud_only_feature`);
     }
   } finally {
     delete process.env.SELF_HOSTED;
@@ -98,14 +89,14 @@ test('periodStartFor: a frozen hand-assigned period rolls forward monthly on its
 
 test('isSelfHosted reflects SELF_HOSTED env', async () => {
   const { isSelfHosted } = await import('../src/lib/plans.mjs');
-  const { HAS_CLOUD } = await import('../src/lib/cloud.mjs');
+  const { HAS_HOSTED } = await import('../src/lib/hosted.mjs');
   const prior = process.env.SELF_HOSTED;
   try {
     process.env.SELF_HOSTED = 'true';
     assert.equal(isSelfHosted(), true);
     process.env.SELF_HOSTED = 'false';
-    // An open-source build (no src/cloud/) is self-hosted whatever the env says (GET-754).
-    assert.equal(isSelfHosted(), !HAS_CLOUD);
+    // An open-source build (no src/hosted/) is self-hosted whatever the env says (GET-754).
+    assert.equal(isSelfHosted(), !HAS_HOSTED);
   } finally {
     if (prior === undefined) delete process.env.SELF_HOSTED;
     else process.env.SELF_HOSTED = prior;

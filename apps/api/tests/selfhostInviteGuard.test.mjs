@@ -11,7 +11,7 @@ import {
   canBindEmailIdentity,
   canJoinByInvitedEmail,
 } from '../src/lib/authProvider/index.mjs';
-import { HAS_CLOUD } from '../src/lib/cloud.mjs';
+import { HAS_HOSTED } from '../src/lib/hosted.mjs';
 
 const USER_ID = '6f1c1d2e-3b4a-4c5d-8e9f-0a1b2c3d4e5f';
 
@@ -47,7 +47,7 @@ test('autoconfirm flag: never on clerk, even if the variable leaks into a Cloud 
   assert.equal(emailConfirmedWithoutRoundTrip({ AUTH_PROVIDER: 'clerk', AUTH_EMAIL_AUTOCONFIRM: 'true' }), false);
   // With no AUTH_PROVIDER the deployment default decides: clerk on Cloud, supabase on an
   // open-source build (GET-754), where the flag does apply.
-  assert.equal(emailConfirmedWithoutRoundTrip({ AUTH_EMAIL_AUTOCONFIRM: 'true' }), !HAS_CLOUD);
+  assert.equal(emailConfirmedWithoutRoundTrip({ AUTH_EMAIL_AUTOCONFIRM: 'true' }), !HAS_HOSTED);
 });
 
 // ── Email-match claims ──────────────────────────────────────────────────────

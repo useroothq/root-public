@@ -42,8 +42,7 @@ export async function writeFoundation(supabase, workspaceId, kind, body) {
   // this the ICP is just text and the scorecard is empty. force:false builds when no
   // model exists (the fix) and no-ops if one already exists, so a re-sync never wipes
   // signals the learning loop trained. Best-effort — never fail set_icp on a build error.
-  // The scoring model is the learned ICP scorer's, Root Cloud's (GET-754 slice 8): without it
-  // `model` stays null and the workspace scores its accounts itself (POST /v2/scores).
+  // The scoring model is the learned ICP scorer's (lib/icpScorer.mjs).
   let model = null;
   const learned = await learnedIcpModel();
   if (learned) {

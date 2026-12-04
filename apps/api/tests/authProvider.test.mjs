@@ -13,11 +13,11 @@ import {
 } from '../src/lib/authProvider/index.mjs';
 import { verifyTokenLocally } from '../src/lib/authProvider/supabase.mjs';
 import { verifyAuth, verifySupabaseAuth, verifyClerkAuth } from '../src/middleware/supabaseAuth.mjs';
-import { HAS_CLOUD } from '../src/lib/cloud.mjs';
+import { HAS_HOSTED } from '../src/lib/hosted.mjs';
 
-// Clerk is Cloud's (GET-754): the deployment default is clerk only where the build has src/cloud/;
+// Clerk is Cloud's (GET-754): the deployment default is clerk only where the build has src/hosted/;
 // an open-source build defaults to supabase whatever SELF_HOSTED says.
-const DEPLOYMENT_DEFAULT = HAS_CLOUD ? 'clerk' : 'supabase';
+const DEPLOYMENT_DEFAULT = HAS_HOSTED ? 'clerk' : 'supabase';
 
 const SECRET = 'super-secret-jwt-token-with-at-least-32-characters-long';
 const ENV = { SUPABASE_JWT_SECRET: SECRET };
@@ -84,9 +84,9 @@ test('identity column: clerk keeps clerk_user_id, supabase uses supabase_user_id
 });
 
 test('both adapters implement the provider contract', async () => {
-  // Without src/cloud/ there is no Clerk adapter, and asking for it says so.
-  if (!HAS_CLOUD) await assert.rejects(getAuthProvider('clerk'), /Workspace \(Cloud\) layer/);
-  for (const name of HAS_CLOUD ? ['clerk', 'supabase'] : ['supabase']) {
+  // Without src/hosted/ there is no Clerk adapter, and asking for it says so.
+  if (!HAS_HOSTED) await assert.rejects(getAuthProvider('clerk'), /hosted layer/);
+  for (const name of HAS_HOSTED ? ['clerk', 'supabase'] : ['supabase']) {
     const p = await getAuthProvider(name);
     assert.equal(p.name, name);
     assert.equal(p.identityColumn, identityColumn(name));

@@ -6,9 +6,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { existsSync } from 'node:fs';
 
-const HAS_CLOUD = existsSync(new URL('../src/cloud/index.js', import.meta.url));
 
 const calls = [];
 let routes = {};

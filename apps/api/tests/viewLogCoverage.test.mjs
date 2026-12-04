@@ -25,10 +25,10 @@ const LOGGED = {
   'routes/v2/documents.mjs': ['/:id'],
   'routes/api/fields.mjs': ['/records/:object', '/history/:id', '/notes/:id', '/calls/:id'],
   'routes/api/context.mjs': ['/library'],
-  'cloud/routes/api/brains.mjs': ['/:slug/page'],
-  'cloud/routes/v2/brains.mjs': ['/:slug/page', '/page'],
-  'cloud/routes/api/meetings.mjs': ['/detail'],
-  'cloud/routes/api/meetingBot.mjs': ['/calls/:id/transcript'],
+  'routes/api/brains.mjs': ['/:slug/page'],
+  'routes/v2/brains.mjs': ['/:slug/page', '/page'],
+  'routes/api/meetings.mjs': ['/detail'],
+  'routes/api/meetingBot.mjs': ['/calls/:id/transcript'],
 };
 
 // file → path → why opening it is not a view of its own.
@@ -51,11 +51,11 @@ const NOT_LOGGED = {
     '/views/:object': 'saved table views, not records',
   },
   'routes/api/context.mjs': { '/files/:fileId/versions': 'version metadata; the page itself comes with /library' },
-  'cloud/routes/api/brains.mjs': {
+  'routes/api/brains.mjs': {
     '/:slug': 'the brain index (page names), not a page',
     '/:slug/search': 'a search, not an open',
   },
-  'cloud/routes/v2/brains.mjs': {
+  'routes/v2/brains.mjs': {
     '/:slug': 'the brain index (page names), not a page',
     '/:slug/search': 'a search, not an open',
   },
@@ -109,7 +109,7 @@ test('every NOT_LOGGED route still exists, so the list stays honest', () => {
 });
 
 test("the in-app agent logs its reads: every logged tool exists, and executeTool calls the logger", () => {
-  const agent = read('cloud/lib/playgroundAgent.mjs');
+  const agent = read('lib/playgroundAgent.mjs');
   for (const tool of AGENT_VIEW_TOOLS) assert.ok(agent.includes(`case '${tool}'`), `agent has no tool ${tool}`);
   const exec = agent.slice(agent.indexOf('export async function executeTool('), agent.indexOf('async function executeToolInner('));
   assert.match(exec, /logAgentToolViews\(/, 'executeTool must log what its read tools opened');

@@ -80,11 +80,11 @@ app.use(express.json());
 for (const [path, router] of Object.entries(routers)) app.use(path, verifyAuthEither, router);
 for (const [path, router] of Object.entries(sessionRouters)) app.use(path, router);
 const { verifySupabaseAuth } = await import('../src/middleware/supabaseAuth.mjs');
-// The app's own reads, mounted as index.mjs and cloud/index.mjs mount them (GET-1143).
+// The app's own reads, mounted as index.mjs and hosted/index.mjs mount them (GET-1143).
 app.use('/api/account-overview', verifySupabaseAuth, (await import('../src/routes/api/accountOverview.mjs')).accountOverviewRouter);
-app.use('/api/tasks', verifySupabaseAuth, (await import('../src/cloud/routes/api/tasks.mjs')).tasksRouter);
-app.use('/api/mind', verifySupabaseAuth, (await import('../src/cloud/routes/api/mind.mjs')).mindRouter);
-app.use('/api/home', (await import('../src/cloud/routes/api/home.mjs')).homeApiRouter);
+app.use('/api/tasks', verifySupabaseAuth, (await import('../src/routes/api/tasks.mjs')).tasksRouter);
+app.use('/api/mind', verifySupabaseAuth, (await import('../src/routes/api/mind.mjs')).mindRouter);
+app.use('/api/home', (await import('../src/routes/api/home.mjs')).homeApiRouter);
 app.use('/v2', verifyAuthEither, (_req, res) => res.status(404).json({ error: 'not_mounted_here' }));
 app.use('/api', verifySupabaseAuth, (_req, res) => res.status(404).json({ error: 'not_mounted_here' }));
 const server = await new Promise((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });

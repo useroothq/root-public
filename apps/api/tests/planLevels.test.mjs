@@ -8,7 +8,7 @@ import {
   hasFeature, automationLimit, canMakeArtifact, effectiveWorkspaceLimit,
 } from '../src/lib/plans.mjs';
 import { newFreeSubscription } from '../src/lib/auth.mjs';
-import { HAS_CLOUD } from '../src/lib/cloud.mjs';
+import { HAS_HOSTED } from '../src/lib/hosted.mjs';
 
 const D = 86_400_000;
 const trial = (ms) => ({ plan_id: 'trial', status: 'trialing', trial_ends_at: new Date(Date.now() + ms).toISOString() });

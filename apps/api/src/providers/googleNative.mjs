@@ -9,7 +9,7 @@
  * same scans Composio connections use (apps/worker/src/utils/googleNative.mjs).
  *
  * Which one a workspace gets (connectMode):
- *   - Cloud build (src/cloud present)             → composio, always. Cloud does not change.
+ *   - Cloud build (src/hosted present)            → composio, always. Cloud does not change.
  *   - Composio configured for the workspace       → composio (a pasted key or COMPOSIO_API_KEY)
  *   - GOOGLE_CLIENT_ID + GOOGLE_CLIENT_SECRET set → native
  *   - neither                                     → composio (today's page: the setup card)
@@ -20,7 +20,7 @@
  */
 
 import crypto from 'crypto';
-import { HAS_CLOUD } from '../lib/cloud.mjs';
+import { HAS_HOSTED } from '../lib/hosted.mjs';
 import { encryptValue } from './crypto.mjs';
 import { loadComposioConfig } from './composio.mjs';
 
@@ -84,13 +84,13 @@ export function grantedRequiredScope(provider, scopeString) {
 }
 
 /**
- * 'native' | 'composio' for this workspace. `hasCloud` and `loadComposio` are injectable for
+ * 'native' | 'composio' for this workspace. `hasHosted` and `loadComposio` are injectable for
  * tests; Composio config is only read when it could change the answer.
  */
 export async function connectMode(supabase, workspaceId, {
-  env = process.env, hasCloud = HAS_CLOUD, loadComposio = loadComposioConfig,
+  env = process.env, hasHosted = HAS_HOSTED, loadComposio = loadComposioConfig,
 } = {}) {
-  if (hasCloud) return 'composio';
+  if (hasHosted) return 'composio';
   if (!nativeGoogleConfigured(env)) return 'composio';
   const cfg = await loadComposio(supabase, workspaceId).catch(() => null);
   return cfg?.apiKey ? 'composio' : 'native';

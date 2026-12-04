@@ -11,7 +11,7 @@
 // instance, best-effort, never blocks or throws into the caller. Never customer content: event
 // names, ids, plan and provider names, counts. The email and name are set on the person only.
 
-import { HAS_CLOUD } from './cloud.mjs';
+import { HAS_HOSTED } from './hosted.mjs';
 
 // The live project's token. POSTHOG_API_KEY on the prod box is the retired project; not read.
 const KEY = process.env.POSTHOG_SERVER_KEY || process.env.VITE_POSTHOG_KEY || null;
@@ -23,7 +23,7 @@ export const PRODUCT_EVENTS = Object.freeze([
 ]);
 
 function configured() {
-  if (process.env.SELF_HOSTED === 'true' || !HAS_CLOUD) return false;
+  if (process.env.SELF_HOSTED === 'true' || !HAS_HOSTED) return false;
   return !!KEY;
 }
 

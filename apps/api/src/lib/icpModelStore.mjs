@@ -1,6 +1,6 @@
 // Per-workspace ICP dial model, stored as YAML in workspace_icp_model and edited in
 // Settings > ICP. WYSIWYG: the YAML the operator saves is exactly what the scorer runs.
-// When a workspace has no row yet, we return the repo default (src/cloud/config/icp-model.json)
+// When a workspace has no row yet, we return the repo default (src/config/icp-model.json)
 // rendered as YAML, so the editor is never blank and new workspaces start sane.
 import { stringify as stringifyYaml } from 'yaml';
 import { DEFAULT_MODEL, parseModelYaml, validateModel } from './scoreDials.mjs';

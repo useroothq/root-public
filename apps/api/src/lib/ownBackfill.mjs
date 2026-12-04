@@ -7,7 +7,7 @@ import { OWN_BACKFILL_OPEN, recordModelRun } from '@useroothq/core';
 import { countHistoryToRead, historyFiledState } from './historyBackfill.mjs';
 import { isNoCardTrial, planMayBackfill, notLiveReason, trialHasEnded } from './plans.mjs';
 import { workspaceSyncMode } from './backfillStart.mjs';
-import { loadCloud } from './cloud.mjs';
+import { heldSlackCounts } from './slackHeld.mjs';
 
 export const DEFAULT_DAYS = 180;
 export const MAX_CONTACTS = 2000;
@@ -65,13 +65,12 @@ export async function ownBackfillEstimate(supabase, workspaceId, ownerUserId, { 
 
 /**
  * This person's Slack DM history that waits for a backfill (GET-1087): the held conversations not
- * read yet. Cloud's, and only on a workspace that holds it; anything that fails is none.
+ * read yet. Only on a workspace that holds it; anything that fails is none.
  */
 export async function heldSlackUnread(supabase, workspaceId, ownerUserId) {
   try {
-    const counts = (await loadCloud())?.slackBackfill?.heldCounts;
-    if (!counts || !await workspaceSyncMode(supabase, workspaceId)) return 0;
-    const { total, read } = await counts(supabase, { workspaceId, ownerUserId });
+    if (!await workspaceSyncMode(supabase, workspaceId)) return 0;
+    const { total, read } = await heldSlackCounts(supabase, { workspaceId, ownerUserId });
     return Math.max(0, total - read);
   } catch { return 0; }
 }

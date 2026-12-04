@@ -82,64 +82,15 @@ export async function resolveTeamAndPlan(req) {
  * Usage:
  *   router.post('/sync-now', verifySupabaseAuth, requireFeature('crmSync'), handler);
  */
-// What self-host does NOT get.
-//
-// Self-host is the graph AND the Vault, uncapped and unmetered: Accounts, Activities,
-// the Graph itself, the context documents, Adoption, all 20+ integrations, webhooks.
-// Extraction runs on the operator's own ANTHROPIC_API_KEY, which is exactly why there
-// is nothing to meter — their graph costs us nothing to fill. That is the open-source
-// promise and it is the complete developer primitive.
-//
-// `foundations` (the Vault) and `adoption` came OFF this list on 2026-07-14. The Vault is
-// the context layer, the context layer is the product, and an ICP file that syncs to the
-// operator's own repo is the whole open-core promise — see get_icp / sync_icp. Blocking
-// the surface that shows it contradicted the sentence directly below.
-//
-// The line is simple: cloud-only = runs on OUR infrastructure or OUR model bill.
-// Everything that runs on the operator's own box + own API key is open on self-host.
-//
-//   Since GET-576 (2026-10-01) CRM sync (HubSpot, Salesforce), lead lists, webhooks and
-//   automations run on a self-hosted operator's own box and keys.
-//
-//   What stays cloud-only is the WORKSPACE LAYER: Tasks, Skills, reports, the forecast and
-//   the Slack connector. They run on OUR model bill, which is the entire reason the
-//   block exists.
-//
-// `icpScoring` (the learned 0-100 model) is not on this list, but it is no longer open source:
-// since GET-754 slice 8 the learned scorer lives in the cloud folders, so an open-source build
-// does not have it. There a workspace scores its accounts with its own model and posts them to
-// POST /v2/scores (GET-586); the routes that need the learned scorer answer 403
-// cloud_only_feature (lib/icpScorer.mjs). The ICP file and its sync stay open.
-//
-// A self-hosted instance (GET-576, 2026-10-01) gets the whole product that runs on its own box and
-// keys (CRM sync, lead lists, webhooks, automations) and nothing from the Workspace layer below.
-// Cloud has one plan at levels (GET-1445). This list is that layer.
-const CLOUD_ONLY_FEATURES = new Set([
-  'reports',
-  'inAppAgent',
-  'playground',   // legacy label for the same thing
-  'tasks',
-  'skills',
-  'slack',        // the Slack connector
-  'slackReading', // Slack messages and channel ingestion (GET-1087)
-  'forecasting',  // the revenue forecast and its weekly snapshots (GET-843)
-]);
-
-/** Exported so the frontend gate and the docs can stay in step with this list. */
-export const SELF_HOST_BLOCKED = [...CLOUD_ONLY_FEATURES];
-
+// Self-host gets everything (GET-1722, 2026-12-02): every feature is open source, so no feature
+// is switched off on a self-hosted install and nothing answers cloud_only_feature. A self-hosted
+// install is never metered, so this gate passes it through. What stays private is running Root
+// Cloud (billing, Clerk, the operator's admin routes), which lives in src/hosted/ and is simply not
+// mounted on an open-source build. A feature that needs a key the install has not set (Slack's app,
+// Unipile, Recall, Exa, OpenRouter) says so when it is used, never at boot.
 export function requireFeature(feature) {
   return async function requireFeatureMiddleware(req, res, next) {
-    if (isSelfHosted()) {
-      if (CLOUD_ONLY_FEATURES.has(feature)) {
-        return res.status(403).json({
-          error: 'cloud_only_feature',
-          feature,
-          message: `${feature} is available on Root Cloud only.`,
-        });
-      }
-      return next();
-    }
+    if (isSelfHosted()) return next();
     try {
       const { plan } = await resolveTeamAndPlan(req);
       req.plan = plan; // stash for downstream handlers (e.g. native-list eligibility)
@@ -156,28 +107,6 @@ export function requireFeature(feature) {
       console.error('[requireFeature]', feature, err);
       return res.status(500).json({ error: 'internal_error' });
     }
-  };
-}
-
-/**
- * Express middleware. Blocks a cloud-only route on SELF-HOST only; cloud always
- * passes through. Unlike requireFeature, it never resolves the team/plan, so it
- * is safe on routes that have no auth context yet (e.g. the playground) — it
- * checks isSelfHosted() against CLOUD_ONLY_FEATURES and nothing else.
- *
- * Usage:
- *   app.use('/api/reports', blockOnSelfHost('reports'), reportsApiRouter);
- */
-export function blockOnSelfHost(feature) {
-  return function blockOnSelfHostMiddleware(req, res, next) {
-    if (isSelfHosted() && CLOUD_ONLY_FEATURES.has(feature)) {
-      return res.status(403).json({
-        error: 'cloud_only_feature',
-        feature,
-        message: `${feature} is available on Root Cloud only.`,
-      });
-    }
-    return next();
   };
 }
 
@@ -244,15 +173,7 @@ export async function checkLinkedinSlot(supabase, workspaceId) {
  * middleware shape for parity.
  */
 export function assertFeature(planId, feature) {
-  if (isSelfHosted()) {
-    if (CLOUD_ONLY_FEATURES.has(feature)) {
-      const err = new Error(`cloud_only_feature:${feature}`);
-      err.code = 'cloud_only_feature';
-      err.feature = feature;
-      throw err;
-    }
-    return;
-  }
+  if (isSelfHosted()) return;
   if (!hasFeature(planId, feature)) {
     const err = new Error(`feature_not_in_plan:${feature}`);
     err.code = 'feature_not_in_plan';

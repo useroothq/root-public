@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { counterpartOf } from '../src/cloud/lib/taskCounterpart.mjs';
+import { counterpartOf } from '../src/lib/taskCounterpart.mjs';
 
 const people = [
   { id: 'p1', first_name: 'Ziggy', last_name: 'Marlow', company_id: 'c1' },
@@ -32,7 +32,7 @@ test('short names and partial words never match', () => {
   assert.deepEqual(counterpartOf('Document every deployment step.', people, companies), { contact: null, company: null });
 });
 
-import { taskContactOf } from '../src/cloud/lib/taskCounterpart.mjs';
+import { taskContactOf } from '../src/lib/taskCounterpart.mjs';
 
 const team = [
   { id: 'k', first_name: 'Kormakur', last_name: 'Arthursson', email: 'ka@partner.example', company_id: 'c9' },

@@ -1,13 +1,13 @@
 // In-app workflows on the Team plan (GET-1438) for the preview: /api/plan and /api/team-workflows, in
-// memory. Test runs the REAL runtime (apps/api/src/cloud/lib/teamWorkflowRun.mjs: the cap, the prompt,
+// memory. Test runs the REAL runtime (apps/api/src/lib/teamWorkflowRun.mjs: the cap, the prompt,
 // the usage row, the page) over the fixture world. The model is OpenRouter when OPENROUTER_API_KEY is
 // set for the preview process, else a scripted stand-in that calls the same read tools.
 //
 //   PREVIEW_TIER=free node preview/server.mjs   the Free plan: the read-only page, no editor
 import { randomUUID } from "node:crypto";
-import { claimTeamRun, executeTeamRun } from "../../api/src/cloud/lib/teamWorkflowRun.mjs";
-import { modelsForApp, teamWorkflowModel, DEFAULT_TEAM_WORKFLOW_MODEL } from "../../api/src/cloud/config/teamWorkflowModels.mjs";
-import { READ_TOOLS } from "../../api/src/cloud/lib/teamWorkflowTools.mjs";
+import { claimTeamRun, executeTeamRun } from "../../api/src/lib/teamWorkflowRun.mjs";
+import { modelsForApp, teamWorkflowModel, DEFAULT_TEAM_WORKFLOW_MODEL } from "../../api/src/config/teamWorkflowModels.mjs";
+import { READ_TOOLS } from "../../api/src/lib/teamWorkflowTools.mjs";
 import { COMPANIES, DEALS, USERS } from "./world.mjs";
 
 const TIER = process.env.PREVIEW_TIER === "free" ? "free" : "team";
@@ -116,7 +116,7 @@ const store = {
   runTurns: scriptedTurns,
 };
 if (process.env.OPENROUTER_API_KEY) {
-  const { runOpenAICompatTurns } = await import("../../api/src/cloud/lib/harness.mjs");
+  const { runOpenAICompatTurns } = await import("../../api/src/lib/harness.mjs");
   store.runTurns = runOpenAICompatTurns;
   console.log("[preview] team workflows: Test runs on OpenRouter");
 }

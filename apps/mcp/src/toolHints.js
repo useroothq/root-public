@@ -18,7 +18,7 @@ export const TOOL_HINTS = {
   // brain writes the ICP and the rules too since GET-1712.
   brain: OVERWRITES, webhooks: OVERWRITES,
   plays: OVERWRITES, records: OVERWRITES,
-  // Read-only script tools a Cloud build may add (GET-1636).
+  // Code Mode's read-only script tools (GET-1636).
   api_search: READ, execute: READ,
   // The numbers computed in code (GET-1665), `reports` until GET-1712.
   metrics: READ,

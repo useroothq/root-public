@@ -4,7 +4,7 @@
 //
 // Emailed to the address the member signed up with, from these same keys: the API-plan alerts
 // (apps/api/src/lib/apiNotifications.mjs), the daily digest and account signals
-// (apps/api/src/cloud/lib/memberNotifications.mjs). Sync failures go to Slack. The rest are saved
+// (apps/api/src/lib/memberNotifications.mjs). Sync failures go to Slack. The rest are saved
 // now and applied as each channel ships.
 
 export const NOTIF_ROWS: { key: string; label: string; desc: string }[] = [

@@ -109,9 +109,9 @@ check('CLI receives the teammate key', poll.json?.status === 'approved' && /^pk_
 const after = await call('GET', `${APP}/api/me`, { token: mateToken });
 check('teammate is in the owner team', after.json?.team?.id === teamId, after.text);
 
-// 6. Workspace-only features say so instead of a bare 404; unknown paths still 404.
+// 6. Every feature is on a self-hosted install (GET-1722): Tasks answers; unknown paths still 404.
 const tasks = await call('GET', `${APP}/api/tasks?workspaceId=${DEMO_WS}`, { token: ownerToken });
-check('Workspace feature answers 403 cloud_only_feature', tasks.status === 403 && tasks.json?.error === 'cloud_only_feature', tasks.text);
+check('Tasks answers on a self-hosted install', tasks.status === 200 && tasks.json?.error !== 'cloud_only_feature', tasks.text);
 check('unknown path answers 404', (await call('GET', `${APP}/api/no-such-route`)).status === 404);
 
 // 7. The api reaches the worker (WORKER_SECRET is set). Without a real model key the worker

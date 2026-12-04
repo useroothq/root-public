@@ -3,7 +3,7 @@
 // Every feature is open source. What stays private is running Root Cloud: Clerk sign-in, billing
 // and usage, the operator's admin tools and Cloud's own contact link. That code lives in
 // src/hosted/, which the open-source export leaves out, so nothing outside src/hosted/ may import
-// from it (scripts/check-cloud-imports.mjs enforces that). src/hosted/index.ts default-exports a
+// from it (scripts/check-hosted-imports.mjs enforces that). src/hosted/index.ts default-exports a
 // HostedRegistry, and public code reads the few slots below, falling back to the self-host
 // behaviour when a slot is empty.
 //

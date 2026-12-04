@@ -17,7 +17,7 @@ import type { StakeResult } from '../db/predictions.js';
 // what it posts (db/externalScores.ts treats every workspace as 'external').
 //
 // This file is the only place in core that reaches into src/cloud/, and it checks the folder exists
-// first (scripts/check-cloud-imports.mjs keeps every other public file out of it). It loads lazily, on first use, so nothing here runs at import time.
+// first (scripts/check-hosted-imports.mjs keeps every other public file out of it). It loads lazily, on first use, so nothing here runs at import time.
 
 export interface RescoreResult {
   rescored: number;       // open predictions whose score actually moved

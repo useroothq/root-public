@@ -31,21 +31,35 @@ test('a failed step makes check-public-build exit non-zero', { timeout: 300_000 
   }
 });
 
-// The sibling gate named next to it in CLAUDE.md: a public file that imports cloud/ must fail.
-const guard = join(dirname(fileURLToPath(import.meta.url)), '..', 'check-cloud-imports.mjs');
+// The sibling gate named next to it in CLAUDE.md: a public file that imports hosted/ must fail,
+// and so must a cloud/ folder, the layer GET-1722 retired.
+const guard = join(dirname(fileURLToPath(import.meta.url)), '..', 'check-hosted-imports.mjs');
 
-test('check-cloud-imports exits non-zero on a public import of cloud code, zero without one', () => {
-  const root = mkdtempSync(join(tmpdir(), 'cloud-guard-'));
+test('check-hosted-imports exits non-zero on a public import of hosted code, zero without one', () => {
+  const root = mkdtempSync(join(tmpdir(), 'hosted-guard-'));
   try {
-    mkdirSync(join(root, 'apps/api/src/cloud'), { recursive: true });
-    writeFileSync(join(root, 'apps/api/src/cloud/billing.mjs'), 'export const x = 1;\n');
+    mkdirSync(join(root, 'apps/api/src/hosted'), { recursive: true });
+    writeFileSync(join(root, 'apps/api/src/hosted/billing.mjs'), 'export const x = 1;\n');
     writeFileSync(join(root, 'apps/api/src/index.mjs'), "export const y = 2;\n");
     const ok = spawnSync(process.execPath, [guard, '--root', root], { encoding: 'utf8' });
     assert.equal(ok.status, 0, ok.stderr);
-    writeFileSync(join(root, 'apps/api/src/index.mjs'), "import { x } from './cloud/billing.mjs';\nexport const y = x;\n");
+    writeFileSync(join(root, 'apps/api/src/index.mjs'), "import { x } from './hosted/billing.mjs';\nexport const y = x;\n");
     const bad = spawnSync(process.execPath, [guard, '--root', root], { encoding: 'utf8' });
-    assert.match(bad.stderr, /apps\/api\/src\/index\.mjs imports '\.\/cloud\/billing\.mjs'/);
+    assert.match(bad.stderr, /apps\/api\/src\/index\.mjs imports '\.\/hosted\/billing\.mjs'/);
     assert.equal(bad.status, 1);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('check-hosted-imports fails when a retired cloud/ folder comes back', () => {
+  const root = mkdtempSync(join(tmpdir(), 'hosted-guard-'));
+  try {
+    mkdirSync(join(root, 'apps/worker/src/cloud'), { recursive: true });
+    writeFileSync(join(root, 'apps/worker/src/cloud/thing.mjs'), 'export const x = 1;\n');
+    const bad = spawnSync(process.execPath, [guard, '--root', root], { encoding: 'utf8' });
+    assert.equal(bad.status, 1);
+    assert.match(bad.stderr, /apps\/worker\/src\/cloud\/ exists/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

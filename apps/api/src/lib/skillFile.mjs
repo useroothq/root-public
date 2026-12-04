@@ -1,5 +1,5 @@
 // The SKILL.md file format — GET-754. Split out of the agent's skills loader
-// (cloud/lib/skills.mjs) because personal-vault sync (lib/personalGithub.mjs) reads a
+// (lib/skills.mjs) because personal-vault sync (lib/personalGithub.mjs) reads a
 // member's own skill files with it too, and that runs on every build.
 
 // ─── The file format ────────────────────────────────────────────────────────

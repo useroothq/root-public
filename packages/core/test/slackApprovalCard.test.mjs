@@ -14,9 +14,9 @@ import { approvalCardContent } from '../dist/services/slackFormats.mjs';
 import { registerAnthropicClient } from '../dist/llm/modelDoor.mjs';
 // Cloud's renderer is pure (no imports): render the posted content exactly as Slack would get it.
 import { existsSync } from 'node:fs';
-// The renderer is the Workspace layer's (apps/api/src/cloud); the open-source export has none, so
-// the rendered-card checks run only where it exists (GET-906).
-const blocksModule = new URL('../../../apps/api/src/cloud/lib/slackBlocks.mjs', import.meta.url);
+// The renderer lives in the API (apps/api/src/lib/slackBlocks.mjs, open source since GET-1722); a
+// checkout without the API skips the rendered-card checks (GET-906).
+const blocksModule = new URL('../../../apps/api/src/lib/slackBlocks.mjs', import.meta.url);
 const { renderSlackMessage } = existsSync(blocksModule) ? await import(blocksModule.href) : {};
 
 const RUN = '44444444-4444-4444-8444-444444444444';

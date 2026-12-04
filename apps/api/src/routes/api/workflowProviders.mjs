@@ -52,7 +52,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
  *
  * Returns null to allow, or a 402 body to refuse. Slack's two connections are the gated ones
  * (GATED_INTEGRATIONS): the bot is on every Cloud plan, Slack messages on Custom. HubSpot, Salesforce and the other 20+ integrations are open to
- * every plan, and self-host is the Self-serve plan (GET-576).
+ * every plan, and a self-hosted install connects every one of them (GET-576, GET-1722).
  *
  * Fails OPEN. A metering or lookup hiccup must never stop a customer connecting a
  * tool they are entitled to — the downside of wrongly allowing one connection is a
@@ -69,14 +69,8 @@ async function assertIntegrationAllowed(supabase, req, providerId) {
     const name = String(provider?.name ?? '').toLowerCase();
     const feature = GATED_INTEGRATIONS[name];
     if (!feature) return null;
-    if (isSelfHosted()) {
-      return {
-        error: 'cloud_only_feature',
-        feature: 'slack',
-        provider: provider.display_name || name,
-        message: `${provider.display_name || name} is available on Root Cloud only.`,
-      };
-    }
+    // A self-hosted install connects Slack on its own Slack app (GET-1722): no plan to check.
+    if (isSelfHosted()) return null;
 
     // Onboarding exception: connecting the CRM is the whole point of onboarding, so let a
     // workspace still being set up (onboarding not yet completed) connect its CRM regardless

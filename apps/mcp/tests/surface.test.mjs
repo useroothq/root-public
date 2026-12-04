@@ -15,11 +15,11 @@ const here = dirname(fileURLToPath(import.meta.url));
 // Update this list ONLY alongside a deliberate decision to widen the surface, and say why in the
 // commit. The bar: a capability that cannot fold into an existing primitive.
 // The documented core (2026-09-30): one tool per door of the public API, listed FIRST in
-// PLUGIN_TOOLS so tools/list leads with them. Cloud could add tools from its own
-// module (src/cloud/index.js, GET-839), so they are not in this literal set.
+// PLUGIN_TOOLS so tools/list leads with them. Tools from their own module (src/metricsTools.js) are
+// not in this literal set.
 // The everyday set (GET-1712), listed by default and in this order. The tool list was about 22k tokens
-// of the user's agent's context; this set is about half that. Cloud adds metrics and audit_answers from
-// its own module (src/cloud/index.js), so they are not in this literal set.
+// of the user's agent's context; this set is about half that. metrics and audit_answers come from
+// their own module (src/metricsTools.js), so they are not in this literal set.
 const DOCUMENTED = ['whoami', 'brain', 'context', 'search', 'find', 'conversations', 'score', 'record', 'sql', 'my_desk'];
 // Off the default list since GET-1712, listed and served with toolset=all. Their routes are untouched.
 const UNLISTED = ['activity', 'inbox', 'tasks', 'assign', 'records', 'webhooks', 'plays'];
@@ -173,23 +173,18 @@ test('every tool the instructions, the description and the System skills name is
 // by " · "; this reads it back and holds it to what is actually registered.
 test('the header catalog in server.js names exactly the registered tools', async () => {
   process.env.ROOT_API_KEY ??= 'k';
-  const { existsSync } = await import('node:fs');
   const src = await readFile(join(here, '..', 'src', 'server.js'), 'utf8');
   const header = src.slice(0, src.indexOf('*/'));
   const groups = {};
-  const cloud = new Set();
   for (const m of header.matchAll(/^ \*   ([A-Z]+) {2,}(.+)$/gm)) {
     groups[m[1]] = m[2].split(' · ').map((item) => {
       const name = item.replace(/\([^)]*\)/g, '').trim();
       assert.match(name, /^[a-z_]+$/, `"${item}" in the ${m[1]} line is not a tool name`);
-      if (m[1] === 'CLOUD' || /\(Cloud\)/.test(item)) cloud.add(name);
       return name;
     });
   }
   assert.ok(groups.ALL && groups.IDENTITY, 'the catalog keeps its one-line-per-group shape');
-  // The open-source edition has no src/cloud/, so the Cloud tools are named but not registered there.
-  const hasCloud = existsSync(join(here, '..', 'src', 'cloud', 'index.js'));
-  const keep = (names) => names.filter((n) => hasCloud || !cloud.has(n)).sort();
+  const keep = (names) => [...names].sort();
   const listedInHeader = keep(Object.entries(groups).filter(([g]) => g !== 'ALL').flatMap(([, n]) => n));
   const { createServer } = await import('../src/server.js');
   const every = Object.keys(createServer({ toolset: 'all' })._registeredTools);

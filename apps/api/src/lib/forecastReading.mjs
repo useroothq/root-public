@@ -1,0 +1,125 @@
+// The forecast as a reading an agent can narrate (GET-1664).
+//
+// runForecast (core/cloud/forecast.ts) computes the roll-up: expected revenue for a period, the
+// p10–p90 band from simulation, the deals that carry it. Since /v2/forecast left with its page
+// (GET-1305) nothing served it, although the worker kept writing a snapshot every Monday.
+//
+// A RevOps lead's first question at a forecast call is not "what is the number" but "what moved
+// since last week". So the reading carries the diff against the last snapshot of the same period:
+// the change in the number and the band, the deals that came in, dropped out, or moved. The
+// snapshot is what was predicted while the period was open; comparing against it is honest in a way
+// re-running last week's inputs is not.
+//
+// What it does not do: invent a diff when there is no snapshot, count a deal with no amount as zero
+// (missing_amount_count says how many), or hide that a model version changed between the two.
+
+const DEFAULT_DEAL_CAP = 25;
+const MOVED_CAP = 10;
+// A move worth naming: the stage changed, or the deal's contribution changed by at least this share.
+const MOVE_SHARE = 0.1;
+
+const round = (n) => (n == null ? null : Math.round(Number(n)));
+
+function dealRow(d) {
+  return {
+    entity_id: d.entityId,
+    name: d.name ?? null,
+    stage: d.stage ?? null,
+    amount: d.amount ?? null,
+    p_win: d.pWin == null ? null : +Number(d.pWin).toFixed(3),
+    p_close: d.pClose == null ? null : +Number(d.pClose).toFixed(3),
+    contribution: round(d.contribution),
+    ...(d.caveat ? { caveat: d.caveat } : {}),
+  };
+}
+
+/** What changed between the last snapshot of this period and now. Null when there is none. */
+export function sinceSnapshot(run, previous) {
+  if (!previous) return null;
+  const before = new Map((previous.deals ?? []).map((d) => [d.entityId, d]));
+  const after = new Map((run.deals ?? []).map((d) => [d.entityId, d]));
+  const added = [];
+  const moved = [];
+  for (const [id, d] of after) {
+    const p = before.get(id);
+    if (!p) { added.push({ entity_id: id, name: d.name ?? null, stage: d.stage ?? null, contribution: round(d.contribution) }); continue; }
+    const delta = Number(d.contribution ?? 0) - Number(p.contribution ?? 0);
+    const stageChanged = (p.stage ?? null) !== (d.stage ?? null);
+    const share = Math.abs(delta) / Math.max(Math.abs(Number(p.contribution ?? 0)), 1);
+    if (stageChanged || share >= MOVE_SHARE) {
+      moved.push({ entity_id: id, name: d.name ?? p.name ?? null, from: round(p.contribution), to: round(d.contribution), delta: round(delta), stage_from: p.stage ?? null, stage_to: d.stage ?? null });
+    }
+  }
+  const dropped = [...before.values()].filter((p) => !after.has(p.entityId))
+    .map((p) => ({ entity_id: p.entityId, name: p.name ?? null, stage: p.stage ?? null, contribution: round(p.contribution) }));
+  const byContribution = (a, b) => Math.abs(b.contribution ?? 0) - Math.abs(a.contribution ?? 0);
+  added.sort(byContribution);
+  dropped.sort(byContribution);
+  moved.sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta));
+
+  const caveats = [];
+  if (previous.model_version && run.model_version && previous.model_version !== run.model_version) {
+    caveats.push(`The forecast model changed since that snapshot (${previous.model_version} to ${run.model_version}), so part of the change is the model, not the pipeline.`);
+  }
+  // The snapshot keeps its top 200 deals only; a deal outside them reads as "added" here.
+  if ((previous.deal_count ?? 0) > (previous.deals ?? []).length) {
+    caveats.push('That snapshot kept only its largest deals, so a small deal may show as added when it was already there.');
+  }
+  return {
+    snapshot_id: previous.id ?? null,
+    taken_at: previous.taken_at,
+    previous: { expected: round(previous.expected), p10: round(previous.p10), p50: round(previous.p50), p90: round(previous.p90), deal_count: previous.deal_count ?? null },
+    change: {
+      expected: round(Number(run.expected) - Number(previous.expected)),
+      p50: previous.p50 == null || run.bands?.p50 == null ? null : round(Number(run.bands.p50) - Number(previous.p50)),
+      deal_count: (run.dealCount ?? 0) - (previous.deal_count ?? 0),
+    },
+    added: added.slice(0, MOVED_CAP),
+    dropped: dropped.slice(0, MOVED_CAP),
+    moved: moved.slice(0, MOVED_CAP),
+    ...(caveats.length ? { caveat: caveats.join(' ') } : {}),
+  };
+}
+
+/** The roll-up shaped for an agent, with the diff against `previous` (a forecast_snapshots row) or null. */
+export function forecastReading(run, previous, { dealCap = DEFAULT_DEAL_CAP } = {}) {
+  const deals = [...(run.deals ?? [])].sort((a, b) => (b.contribution ?? 0) - (a.contribution ?? 0));
+  return {
+    period: run.period,
+    currency: run.currency,
+    expected: round(run.expected),
+    band: { p10: round(run.bands?.p10), p50: round(run.bands?.p50), p90: round(run.bands?.p90), concentration: run.bands?.concentration ?? null },
+    open_pipeline: round(run.openPipeline),
+    deal_count: run.dealCount,
+    missing_amount_count: run.missingAmountCount ?? 0,
+    // How much the stage rates rest on priors rather than this workspace's own history. Say it.
+    basis: run.basis,
+    win_model: run.win_model ?? null,
+    model_version: run.model_version,
+    definition: 'expected = sum over open deals of amount x P(win) x P(closes inside the period); the band is the 10th to 90th percentile of a simulation. Calendar periods; a deal with no amount is listed in missing_amount_count, never counted as 0.',
+    // What a row is (GET-1751): a CRM deal, or with no CRM an account placed on the ladder by its
+    // calls and emails. Say which, so a reader never takes one for the other.
+    rows_are: run.crm_deals === false
+      ? 'accounts, not CRM deals: no CRM is connected, so each row is a company placed in a stage by its calls and emails, with no amount'
+      : 'deals from the CRM, plus any account with activity and no CRM deal',
+    ...(run.left_out && (run.left_out.people || run.left_out.sending_hosts) ? {
+      left_out: { ...run.left_out, why: 'not a deal: a person with no company, or a host that only sends mail or invites' },
+    } : {}),
+    deals_total: deals.length,
+    deals: deals.slice(0, dealCap).map(dealRow),
+    since_last_snapshot: sinceSnapshot(run, previous),
+  };
+}
+
+/** The last snapshot of the same period, taken before now. */
+export async function lastSnapshotFor(supabase, workspaceId, periodStartIso, now = Date.now()) {
+  const { data, error } = await supabase.from('forecast_snapshots')
+    .select('id, taken_at, period_start, period_end, model_version, basis, expected, p10, p50, p90, deal_count, deals')
+    .eq('workspace_id', workspaceId)
+    .eq('period_start', String(periodStartIso).slice(0, 10))
+    .lt('taken_at', new Date(now).toISOString())
+    .order('taken_at', { ascending: false })
+    .limit(1);
+  if (error) throw error;
+  return data?.[0] ?? null;
+}

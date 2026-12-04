@@ -39,7 +39,7 @@ const STOP = new Set(['company','companies','client','clients','customer','custo
 //
 // The words below are the common GTM / productivity tools any workspace mentions. A hosted
 // workspace can add its own (the tools its accounts keep naming) through registerStackTerms;
-// Cloud registers its list at boot (cloud/index.mjs), a self-hosted install uses this one.
+// Cloud registers its list at boot (hosted/index.mjs), a self-hosted install uses this one.
 export const BASE_STACK_TERMS = Object.freeze('clay instantly zapier make n8n hubspot salesforce notion slack apollo smartly render claude linkedin gmail outlook lemlist heyreach unipile airtable sheets google chatgpt openai gpt root'.split(' '));
 const STACK = new Set(BASE_STACK_TERMS);
 /** Extra stack words (lower-case, one word each). Additive and idempotent. */

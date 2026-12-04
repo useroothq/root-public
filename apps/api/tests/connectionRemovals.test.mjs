@@ -6,11 +6,11 @@ import { recordConnectionRemovals } from '../src/lib/audit.mjs';
 
 test('one audit row per removed connection, Slack ids kept, tokens never', async () => {
   const rows = [], told = [], lines = [];
-  const cloud = { slackHealth: { connectionRemoved: async (a) => { told.push(a); } } };
+  const slackHealth = { connectionRemoved: async (a) => { told.push(a); } };
   recordConnectionRemovals({ fake: true }, [
     { id: 'c-slack', workspace_id: 'ws1', name: 'Slack', encrypted_credentials: { bot_token: 'enc:secret', slack_team_id: 'T0HARBOR', bot_user_id: 'U0BOT' }, workflow_providers: { name: 'slack' } },
     { id: 'c-hub', workspace_id: 'ws1', name: 'Harborline HubSpot', encrypted_credentials: { api_key: 'enc:x' }, workflow_providers: { name: 'hubspot' } },
-  ], { actor: { user_id: 'u-7', email: 'dana@harborline.example', ip: '203.0.113.9' }, via: 'disconnect_route', cloud, audit: (r) => rows.push(r), log: (l) => lines.push(l) });
+  ], { actor: { user_id: 'u-7', email: 'dana@harborline.example', ip: '203.0.113.9' }, via: 'disconnect_route', slackHealth, audit: (r) => rows.push(r), log: (l) => lines.push(l) });
   await new Promise(r => setImmediate(r));
   assert.deepEqual(rows.map(r => [r.action, r.target_id, r.target_workspace_id, r.actor_user_id, r.metadata.provider, r.metadata.provider_type, r.metadata.via]), [
     ['integration.disconnect', 'c-slack', 'ws1', 'u-7', 'Slack', 'slack', 'disconnect_route'],
@@ -26,8 +26,8 @@ test('one audit row per removed connection, Slack ids kept, tokens never', async
 
 test('a system path has no actor; a bad row or a failing alert never throws', async () => {
   const rows = [];
-  const cloud = { slackHealth: { connectionRemoved: async () => { throw new Error('alert down'); } } };
-  recordConnectionRemovals(null, [null, { id: 'c1', workspace_id: 'ws2', provider: 'slack' }], { via: 'workspace_deleted', cloud, audit: (r) => rows.push(r), log: () => {} });
+  const slackHealth = { connectionRemoved: async () => { throw new Error('alert down'); } };
+  recordConnectionRemovals(null, [null, { id: 'c1', workspace_id: 'ws2', provider: 'slack' }], { via: 'workspace_deleted', slackHealth, audit: (r) => rows.push(r), log: () => {} });
   await new Promise(r => setImmediate(r));
   assert.equal(rows.length, 1);
   assert.equal(rows[0].actor_user_id, null);

@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 process.env.ENCRYPTION_KEY = 'a'.repeat(64);
-const { connectStateQuery, connectStateValid } = await import('../src/cloud/lib/linkedinConnectState.mjs');
+const { connectStateQuery, connectStateValid } = await import('../src/lib/linkedinConnectState.mjs');
 
 const WS = '11111111-1111-4111-8111-111111111111';
 const OTHER = '44444444-4444-4444-8444-444444444444';

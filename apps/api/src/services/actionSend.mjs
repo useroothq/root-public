@@ -9,12 +9,12 @@
 // though you'd never reached out, and you follow up twice.
 //
 // Email goes through the operator's own Gmail, here. LinkedIn goes through Unipile, which is
-// Cloud's: cloud/services/linkedinSend.mjs registers it at boot (GET-754). Without it, a
+// services/linkedinSend.mjs, registered at boot by src/index.mjs (GET-754). Without it, a
 // LinkedIn draft fails to send with a message saying so, and stays actionable.
 
 const senders = {};
 
-/** Cloud registers a sender per channel ('linkedin') at boot. */
+/** src/index.mjs registers a sender per channel ('linkedin') at boot. */
 export function registerActionSender(channel, fn) { senders[channel] = fn; }
 
 /** Send an approved action, then write it back to the graph. Email goes through the

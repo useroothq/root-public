@@ -6,9 +6,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { existsSync } from 'node:fs';
 
-const HAS_CLOUD = existsSync(new URL('../src/cloud/index.js', import.meta.url));
 
 const calls = [];
 let routes = {};
@@ -62,8 +60,8 @@ const ACC = '22222222-2222-4222-8222-222222222222';
 
 test('tools/list leads with the documented core, list_people is gone', async () => {
   const { tools } = await client.listTools();
-  // A Cloud build adds its own tools (GET-1636); this test is about the shared surface.
-  const cloud = HAS_CLOUD ? (await import('../src/cloud/index.js')).toolNames : [];
+  // metricsTools.js's tools (GET-1636) have their own tests; this one is about the rest of the surface.
+  const cloud = (await import('../src/metricsTools.js')).toolNames;
   const names = tools.map((t) => t.name).filter((n) => !cloud.includes(n));
   // The everyday set (GET-1712), in order. Everything else is listed only with toolset=all.
   const core = ['whoami', 'brain', 'context', 'search', 'find', 'conversations', 'score', 'record', 'sql', 'my_desk'];

@@ -3,7 +3,7 @@
 // through its surface, which checks the caller's access to it: /api/automations and /v2/workflows
 // neither list it nor open it by id, and its runs (and their approvals) are seen and acted on only by
 // whom the surface allows. Cloud registers that rule at boot (registerRoutineAccess, from
-// cloud/index.mjs); without one every routine is an ordinary automation and every check here lets the
+// hosted/index.mjs); without one every routine is an ordinary automation and every check here lets the
 // request through. Each check reads the rule when it runs, so the order of imports does not matter.
 
 import { getSupabaseClient } from '@useroothq/core';

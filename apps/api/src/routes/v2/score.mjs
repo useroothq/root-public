@@ -2,7 +2,7 @@ import { can, principalFromReq } from '@useroothq/core';
 import { requestBook, inBook } from '../../lib/visibility.mjs';
 import { Router } from 'express';
 import { getSupabaseClient } from '@useroothq/core';
-import { learnedIcpModel, cloudOnlyIcp } from '../../lib/icpScorer.mjs';
+import { learnedIcpModel } from '../../lib/icpScorer.mjs';
 
 export const scoreV2Router = Router();
 
@@ -28,14 +28,11 @@ const MAX_INLINE_BATCH = 1000;
 //
 // identifier accepts an email, domain, LinkedIn URL, or entity UUID.
 //
-// The judgment is the learned ICP scorer's, Root Cloud's (GET-754 slice 8). An open-source build
-// answers 403 cloud_only_feature: there a workspace scores with its own model and posts the
-// results to POST /v2/scores, and reads them back through get_context / get_account.
+// The judgment is the learned ICP scorer's (lib/icpScorer.mjs). A workspace that scores with its
+// own model posts the results to POST /v2/scores instead, and reads them back through context.
 scoreV2Router.post('/', async (req, res) => {
   try {
-    const learned = await learnedIcpModel();
-    if (!learned) return cloudOnlyIcp(res);
-    const { scoreIdentifier, scoreLeadsInline } = learned;
+    const { scoreIdentifier, scoreLeadsInline } = await learnedIcpModel();
     const supabase = getSupabaseClient();
     const workspaceId = req.workspaceId;
     const { identifier, identifiers, intent, attributes, leads } = req.body || {};

@@ -781,7 +781,7 @@ async function accountPeople(supabase, workspaceId, accountId, deps) {
 }
 
 /**
- * Who the person a stakeholder signal named is (GET-944): the research hook's answer (Cloud's web
+ * Who the person a stakeholder signal named is (GET-944): the research hook's answer (the web
  * search, registerSignalResearch), matched against the account's contacts. Writes the finding onto
  * the firing's trigger, so the ledger, the draft's origin and the inbox read it back. Returns the
  * matching contact, or null. Research that fails leaves the play drafting from the graph alone.
@@ -1235,9 +1235,9 @@ async function loadMembers(supabase, workspaceId) {
 export const CORE_DEPS = {
   getAccountRecord, mirrorDraftAsDecision, loadDealCandidates, getRelationshipOwners,
   getInternalEntityIds, bindingConstraints, pickRecipientEmail, filterDerivedForViewer, filterByCitedClaimsForViewer,
-  // The team's email voice per built-in (GET-902): Cloud's (registerEmailVoices), none without it.
+  // The team's email voice per built-in (GET-902): registered at boot (registerEmailVoices), none without it.
   emailVoices: null,
-  // Who a stakeholder signal named (GET-944): Cloud's web research (registerSignalResearch), none without it.
+  // Who a stakeholder signal named (GET-944): web research registered at boot (registerSignalResearch), none without it.
   signalResearch: null,
   // What the workspace has learned for the account (GET-1042): Cloud registers the source; none without it.
   intelligenceFor,

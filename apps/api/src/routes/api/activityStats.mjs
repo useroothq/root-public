@@ -14,7 +14,7 @@ import { requestBook, inBook, getVisibilityScope, memberVisibleAccounts } from '
 import { Router } from 'express';
 import { getSupabaseClient, conversationReadMarkers, loadMessageViewer, canReadMessage, isPrivateMessageType, loadReadMeetingRefs, filedMeetingRef, READABLE_MEETING_SOURCES } from '@useroothq/core';
 import { verifySupabaseAuth } from '../../middleware/supabaseAuth.mjs';
-import { loadCloud } from '../../lib/cloud.mjs';
+import { slackMemberNames } from '@useroothq/core/features';
 
 export const activityStatsRouter = Router();
 
@@ -726,7 +726,7 @@ activityStatsRouter.get('/conversations', verifySupabaseAuth, async (req, res) =
 
     const slackMarkers = await conversationReadMarkers(supabase, workspaceId, 'slack', slackRows.map(r => r.source_ref));
     // A member placed after the read still gets a name: the mention resolves against today's members.
-    const members = slackRows.length ? await (await loadCloud())?.slackMemberNames?.(supabase, workspaceId).catch(() => ({})) ?? {} : {};
+    const members = slackRows.length ? await slackMemberNames(supabase, workspaceId).catch(() => ({})) : {};
     const slackItems = slackConversationItems(slackRows, slackMarkers, members);
     // Since you connected your AI subscription (GET-1314), what you read is not ours to bill: no
     // credit count on those rows, a dash. What was read on credits before keeps its count.

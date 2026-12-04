@@ -9,7 +9,7 @@
 //            (workflow_ai_source), else 'ours'. readingSource (additive) is the same for reading.
 //
 // Buying and paying (top-ups, changing level, invoices, the Stripe customer portal) are Cloud's,
-// in src/cloud/routes/api/billing.mjs, mounted on the same /api/billing prefix (GET-754).
+// in src/hosted/routes/api/billing.mjs, mounted on the same /api/billing prefix (GET-754).
 //
 // Self-hosted, an open-source build, or STRIPE_SECRET_KEY unset: the same shape, both meters
 // unlimited (nothing pauses), no levels, and `billing_disabled: true`.

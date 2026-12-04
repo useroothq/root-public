@@ -24,7 +24,7 @@ export default tseslint.config(
     },
   },
   // GET-754, GET-1722: public code never imports Root Cloud's private layer; it reads it through
-  // src/lib/hosted.ts. scripts/check-cloud-imports.mjs is the CI gate; this is the editor hint.
+  // src/lib/hosted.ts. scripts/check-hosted-imports.mjs is the CI gate; this is the editor hint.
   {
     files: ["src/**/*.{ts,tsx}"],
     ignores: ["src/hosted/**"],

@@ -349,7 +349,7 @@ revPlaysV2Router.post('/', allowQueryParams([]), wrap('POST /v2/rev-plays', asyn
   const connected = await connectedSlugs(supabase, req.workspaceId);
   let advice = [];
   if (body.template == null) {
-    const refused = customRefusal({ when: trig.when, steps }, { slack: (!!plan.features?.slack && !isSelfHosted()) || connected.includes('slack') });
+    const refused = customRefusal({ when: trig.when, steps }, { slack: !!plan.features?.slack || isSelfHosted() || connected.includes('slack') });
     if (refused) return res.status(refused.status).json(refused.body);
     // The playbook it should follow (GET-1376): a setup that skips its steps isn't saved.
     const gate = playbookGate({ playbook: body.playbook ?? null, follow: body.follow_playbook, asked: body.asked, name: name ?? '', when: trig.when, steps });
@@ -441,7 +441,7 @@ revPlaysV2Router.patch('/:id', allowQueryParams([]), wrap('PATCH /v2/rev-plays/:
       return res.status(400).json({ error: 'document_needs_shared', message: 'Only a workflow an admin shares with the team can update a document. Pass visibility: shared.' });
     }
     const connected = await connectedSlugs(supabase, req.workspaceId);
-    const refused = customRefusal({ when: trig.when, steps }, { slack: (!!plan.features?.slack && !isSelfHosted()) || connected.includes('slack') });
+    const refused = customRefusal({ when: trig.when, steps }, { slack: !!plan.features?.slack || isSelfHosted() || connected.includes('slack') });
     if (refused) return res.status(refused.status).json(refused.body);
     const gate = playbookGate({ playbook: body.playbook ?? null, follow: body.follow_playbook, asked: body.asked, name: body.name ?? row.name ?? '', when: trig.when, steps });
     if (gate.refuse) return res.status(422).json(gate.refuse);

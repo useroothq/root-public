@@ -46,13 +46,12 @@ export function auditFromReq(req, fields) {
  * 'integration.disconnect' (what Settings > Activity already reads; metadata.provider stays the
  * connection's display name), plus provider_type (the provider's slug), via (which path) and, for
  * Slack, the team and bot user (plaintext ids, never a token), and one log line. A removed Slack
- * connection is then told to the workspace's owners/admins and ops once (Cloud's slackHealth,
- * through lib/cloud.mjs). Fire-and-forget: never throws, never slows the delete.
+ * connection is then told to the workspace's owners/admins and ops once (lib/slackHealth.mjs). Fire-and-forget: never throws, never slows the delete.
  *
  * conns: [{ id, workspace_id, name, provider (slug) | workflow_providers.name, encrypted_credentials? }]
  * actor: { user_id?, email?, ip? } (null for a system path). via: 'disconnect_route' | 'account_erasure' | …
  */
-export function recordConnectionRemovals(supabase, conns, { actor = null, via = 'unknown', cloud = null, audit = auditLog, log = console.log } = {}) {
+export function recordConnectionRemovals(supabase, conns, { actor = null, via = 'unknown', slackHealth = null, audit = auditLog, log = console.log } = {}) {
   for (const c of conns ?? []) {
     try {
       if (!c?.id) continue;
@@ -66,8 +65,8 @@ export function recordConnectionRemovals(supabase, conns, { actor = null, via = 
         metadata: { provider: c.name ?? provider, provider_type: provider, via, ...slack },
       });
       if (provider === 'slack') {
-        Promise.resolve(cloud ?? import('./cloud.mjs').then(m => m.loadCloud()))
-          .then(m => m?.slackHealth?.connectionRemoved?.({ supabase, workspaceId: c.workspace_id, connectionId: c.id, provider, actor, via }))
+        Promise.resolve(slackHealth ?? import('./slackHealth.mjs').then(m => ({ connectionRemoved: m.slackConnectionRemoved })))
+          .then(h => h?.connectionRemoved?.({ supabase, workspaceId: c.workspace_id, connectionId: c.id, provider, actor, via }))
           .catch(e => console.warn('[connection-removed] slack alert failed:', e?.message ?? e));
       }
     } catch (e) {

@@ -7,21 +7,18 @@
 // document_id, so there is no table to keep in sync.
 import { keptCurrentStep, agentColumnsOf, writeUpPrompt } from '@useroothq/core';
 import { signalCatalog, triggerForSignal, signalLabel } from '@useroothq/core';
-import { loadCloud } from './cloud.mjs';
+import { loadSignalCatalog } from '@useroothq/core/features';
 import { flowColumns, insertFlow, automationLimitHit } from '../routes/api/automations.mjs';
 
 const COLS = 'id, name, enabled, steps, trigger_kind, trigger_config, user_id, visibility, updated_at, last_run_at';
 
 /**
  * The workspace's signal catalog, custom signals included; the built-in one when those can't be
- * read. A self-hosted install has no Cloud layer and so no custom signals: it gets the built-in
- * catalogue, which is the whole vocabulary there (GET-1575).
+ * read (GET-1575).
  */
 export async function catalogFor(sb, ws) {
   const builtin = () => signalCatalog({ custom: [] });
-  const cloud = await loadCloud().catch(() => null);
-  if (!cloud?.loadSignalCatalog) return builtin();
-  try { return await cloud.loadSignalCatalog(sb, ws, { activeOnly: true }); }
+  try { return await loadSignalCatalog(sb, ws, { activeOnly: true }); }
   catch { return builtin(); }
 }
 

@@ -1,7 +1,7 @@
 // Deterministic ICP scorer. Scores a lead against a dial model and returns the score
 // + the exact reasons that produced it. Same input always yields the same score (no LLM,
 // no churn). The model is the per-workspace YAML edited in Settings > ICP; the repo
-// default (src/cloud/config/icp-model.json) is the seed/fallback.
+// default (src/config/icp-model.json) is the seed/fallback.
 //
 //   score = base + best-matching persona + firmographics (location/size/type)
 //         + observed signal boosts/cuts, clamped to 0-100.

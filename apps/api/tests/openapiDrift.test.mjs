@@ -4,8 +4,8 @@
 // imported), walks the app's router stack the way Express dispatches, and fails when:
 //   1. a documented method + path has no route, or a request to it would land on a different route
 //      first (e.g. `/:id` declared before `/outlook` swallows it);
-//   2. a documented path sits under a /v2 mount that is not public (Cloud mounts its own /v2 routes
-//      from src/cloud; the public spec must never describe one);
+//   2. a documented path sits under a /v2 mount that is not public (the hosted layer could mount its
+//      own from src/hosted; the public spec must never describe one);
 //   3. a public /v2 mount is neither documented nor in UNDOCUMENTED below, or an UNDOCUMENTED entry
 //      is no longer mounted. A new public route family therefore needs a decision: document it in
 //      the spec, or list it here with a reason.
@@ -67,6 +67,10 @@ export const UNDOCUMENTED = {
   '/v2/webhooks': 'webhooks',
   '/v2/events': 'the event list',
   '/v2/backfill/own': 'the CLI backfill',
+  '/v2/report': 'the numbers behind the MCP metrics tool (open source since GET-1722)',
+  '/v2/brains': 'the old page brain, for agents',
+  '/v2/brain': 'the old page brain, for agents',
+  '/v2/code': 'Code Mode: the api_search and execute tools',
   '/v2/runner': 'the CLI runner',
 };
 
@@ -119,7 +123,7 @@ function dispatch(stack, method, url, prefix = '') {
   return null;
 }
 
-// The /v2 prefixes index.mjs mounts itself. Anything else under /v2 in the app came from cloud/.
+// The /v2 prefixes index.mjs mounts itself. Anything else under /v2 in the app came from hosted/.
 function publicMounts() {
   const src = readFileSync(INDEX_PATH, 'utf8');
   return new Set([...src.matchAll(/app\.use\(\s*'(\/v2\/[^']+)'/g)].map((m) => m[1]));

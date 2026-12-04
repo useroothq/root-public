@@ -99,8 +99,8 @@ test('the score route only stakes for a role that may write, and the brain page 
   const { readFileSync } = await import('node:fs');
   const read = (f) => readFileSync(new URL(f, import.meta.url), 'utf8');
   assert.match(read('../src/routes/v2/score.mjs'), /stake = can\(principalFromReq\(req\), 'score\.write'\)/);
-  assert.match(read('../src/cloud/lib/scoreIdentifier.mjs'), /!icp && signals\.length && stake/);
-  const brains = read('../src/cloud/routes/v2/brains.mjs');
+  assert.match(read('../src/lib/scoreIdentifier.mjs'), /!icp && signals\.length && stake/);
+  const brains = read('../src/routes/v2/brains.mjs');
   assert.match(brains, /brainsV2Router\.put\('\/:slug\/page', requireAction\('write_brain\.use'\), writePage\)/);
   assert.match(brains, /brainV2Router\.put\('\/page', allowQueryParams\(\[\]\), requireAction\('write_brain\.use'\), writePage\)/);
 });

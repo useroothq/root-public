@@ -6,7 +6,7 @@ import { filedStateOf } from '../src/lib/historyBackfill.mjs';
 import { startOwnBackfill } from '../src/lib/ownBackfill.mjs';
 import { syncNews, markSyncSeen } from '../src/lib/syncStatus.mjs';
 import { PLANS, GATED_INTEGRATIONS, getPlan } from '../src/lib/plans.mjs';
-import { readFileSync } from 'node:fs';
+import { readFileSync, existsSync } from 'node:fs';
 
 function fake(tables) {
   return { from(name) {
@@ -126,11 +126,12 @@ test('the app and the server agree on Slack, and reading is gated where it start
   assert.match(app, /GATED_INTEGRATIONS[^=]*= \{ slack: "slack", slack_personal: "slackReading" \}/);
   // One plan at levels (GET-1445): every plan has both.
   assert.match(app, /slack: true,\s*\n?\s*slackReading: true/);
-  const channels = readFileSync(new URL('../src/cloud/routes/api/slackChannels.mjs', import.meta.url), 'utf8');
+  const channels = readFileSync(new URL('../src/routes/api/slackChannels.mjs', import.meta.url), 'utf8');
   assert.equal((channels.match(/requireFeature\('slackReading'\)/g) ?? []).length, 3);
   assert.doesNotMatch(channels, /requireFeature\('insights'\)/);
-  const internal = readFileSync(new URL('../src/cloud/routes/internalCredits.mjs', import.meta.url), 'utf8');
-  assert.match(internal, /'slackReading'\)/);
-  const events = readFileSync(new URL('../src/cloud/routes/slackEvents.mjs', import.meta.url), 'utf8');
+  // The worker's usage gate is Cloud's metering (src/hosted); a self-hosted build has none to check.
+  const internalUrl = new URL('../src/hosted/routes/internalCredits.mjs', import.meta.url);
+  if (existsSync(internalUrl)) assert.match(readFileSync(internalUrl, 'utf8'), /'slackReading'\)/);
+  const events = readFileSync(new URL('../src/routes/slackEvents.mjs', import.meta.url), 'utf8');
   assert.match(events, /part of the Root Custom plan/);
 });

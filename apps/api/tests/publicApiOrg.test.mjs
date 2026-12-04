@@ -24,7 +24,7 @@ const { workspaceStatusV2Router } = await import('../src/routes/v2/workspaceStat
 const { apiUsageBody } = await import('../src/routes/api/usage.mjs');
 const { getSupabaseClient } = await import('@useroothq/core');
 const { periodStartFor } = await import('../src/lib/plans.mjs');
-const { HAS_CLOUD } = await import('../src/lib/cloud.mjs');
+const { HAS_HOSTED } = await import('../src/lib/hosted.mjs');
 const { hasLearnedIcpScorer } = await import('@useroothq/core');
 
 // ── fake PostgREST (as publicApiCore.test.mjs) ───────────────────────────────

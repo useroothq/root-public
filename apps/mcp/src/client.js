@@ -140,16 +140,14 @@ async function request(method, path, { body, query } = {}) {
   if (!res.ok) {
     let err = {};
     try { err = await res.json(); } catch { /* non-JSON body */ }
-    // Cloud-only feature on a self-hosted workspace: turn the raw 403 into a clear,
-    // non-alarming message so the agent stops reaching for it and explains why.
+    // A self-hosted install older than GET-1722 still answers some features with cloud_only_feature
+    // (every feature is open source since). Turn the raw 403 into a clear, non-alarming message so
+    // the agent stops reaching for it and explains why.
     if (res.status === 403 && err.error === "cloud_only_feature") {
-      const feat = err.feature === "crmSync" ? "CRM sync"
-        : err.feature || "this";
+      const feat = err.feature || "this";
       throw new Error(
-        `This is a Root Cloud feature (${feat}) and isn't available on a self-hosted ` +
-        `workspace. CRM sync is the cloud-only team layer — everything ` +
-        `else (context, accounts, ICP scoring, notes, integrations) works on self-host. ` +
-        `Don't retry; tell the user this needs Root Cloud.`
+        `This Root install doesn't have ${feat === "this" ? "this feature" : `the ${feat} feature`} yet: ` +
+        `it runs an older version. Updating it turns it on. Don't retry; tell the user.`
       );
     }
     const errorMessage = err.error || err.message || res.statusText;

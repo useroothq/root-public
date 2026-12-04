@@ -19,7 +19,7 @@ import {
   LEVELS, ENTERPRISE, TRIAL, PLAN_IDS as CATALOGUE_PLAN_IDS, LEGACY_PLAN_IDS as CATALOGUE_LEGACY_PLAN_IDS,
   normalizeLevelPlanId, levelById, planDisplayName, resolvePlan, stripePriceIdFor, levelIdFromPriceId,
 } from '@useroothq/core';
-import { HAS_CLOUD } from './cloud.mjs';
+import { HAS_HOSTED } from './hosted.mjs';
 
 /** Every plan id a subscription row may carry: level_1..level_5, white_glove, enterprise, trial. */
 export const PLAN_IDS = CATALOGUE_PLAN_IDS;
@@ -275,7 +275,7 @@ export function getPlanFromSubscription(subscription) {
 
 /**
  * Every level has every feature. Callers still ask, so the answer lives in one place; an
- * open-source build's Cloud-only surfaces are hidden by access.mjs, not here.
+ * open-source build has every feature (GET-1722).
  */
 export function hasFeature(planId, feature) {
   const v = getPlan(planId).features?.[feature];
@@ -289,10 +289,10 @@ export function effectiveWorkspaceLimit(plan) {
 
 /**
  * True when self-hosted mode is active. Bypasses all metering.
- * An open-source build (no src/cloud/, GET-754) is always self-hosted, whatever the env says.
+ * An open-source build (no src/hosted/, GET-754) is always self-hosted, whatever the env says.
  */
 export function isSelfHosted() {
-  return process.env.SELF_HOSTED === 'true' || !HAS_CLOUD;
+  return process.env.SELF_HOSTED === 'true' || !HAS_HOSTED;
 }
 
 /**

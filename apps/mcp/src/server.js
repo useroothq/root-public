@@ -20,9 +20,9 @@
  *   KNOW      brain (the GTM Brain; the ICP with action set_icp, the user's rules with action rules)
  *   SCORE     score
  *   WRITE     record
- *   CLOUD     metrics (numbers and definitions, computed in code) · audit_answers (the GTM audit's interview answers)
+ *   NUMBERS   metrics (numbers and definitions, computed in code) · audit_answers (the GTM audit's interview answers)
  * Off the default list, listed and served with ?toolset=all (hosted) or ROOT_TOOLSET=all (stdio), routes untouched:
- *   ALL       activity · inbox · tasks · assign · records · webhooks · plays · api_search (Cloud) · execute (Cloud)
+ *   ALL       activity · inbox · tasks · assign · records · webhooks · plays · api_search · execute
  *   A call to one on the default list gets upgradePath.js's pointer to what does the job now.
  * Old names (toolHints OLD_TOOL_NAMES) still answer: get_context and get_account → context, deals → find,
  * pulse, insights and get_insights → search, set_icp and rules → brain, reports → metrics, query → activity,
@@ -33,16 +33,12 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { get, post, put, patch, del, runWithToolCall } from "./client.js";
-import { existsSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import { skillCommands, toolHints, withCurrentToolNames } from "./toolHints.js";
 import { RETIRED_TOOLS, retiredToolResult } from "./upgradePath.js";
 
-// The Workspace layer's (Cloud) additions to the plugin surface, when this checkout carries them:
-// The open-source edition has no src/cloud/ and serves without them.
-const CLOUD_ENTRY = new URL("./cloud/index.js", import.meta.url);
-const cloudMcp = existsSync(fileURLToPath(CLOUD_ENTRY)) ? await import(CLOUD_ENTRY.href) : null;
-const CLOUD_TOOL_NAMES = cloudMcp?.toolNames ?? [];
+// The metrics, audit and Code Mode tools live in their own module (metricsTools.js). Open source
+// since GET-1722, like every other tool: every build serves them.
+import * as metricsTools from "./metricsTools.js";
 
 // Connect links come from the API: whoami's next_steps carry /connect/<slug> per source (GET-1676).
 
@@ -477,21 +473,21 @@ export const folderOfPath = (path) => String(path ?? "").split("/").filter(Boole
  * these and nothing else, whatever the key could do.
  */
 export const READ_ONLY_TOOLS = new Set(["search", "context", "find", "conversations", "whoami", "sql",
-  // The Cloud module's read-only tools, when this checkout carries them.
-  ...(cloudMcp?.readOnlyToolNames ?? [])]);
+  // metricsTools.js's read-only tools.
+  ...metricsTools.readOnlyToolNames]);
 
 /**
  * What an agent sees by default (GET-1287), cut to the everyday set in GET-1712: the tool list was about
  * 22k tokens of the user's agent's context. The rest (activity, inbox, tasks, assign, records, plays,
- * webhooks, and Cloud's api_search and execute) is listed AND callable only with ?toolset=all (hosted)
+ * webhooks, api_search and execute) is listed AND callable only with ?toolset=all (hosted)
  * or ROOT_TOOLSET=all (stdio); on the default list a call gets a pointer to what does the job now
  * (upgradePath.js). Claude Code calls only tools it is shown, so every tool the instructions or a System
  * skill names must be here (tests/surface.test.mjs cross-checks the texts).
  */
 export const CORE_TOOLS = new Set([
   "whoami", "brain", "context", "search", "find", "conversations", "score", "record", "sql", "my_desk",
-  // The Cloud module's listed tools (metrics, audit_answers), when this checkout carries them.
-  ...(cloudMcp?.coreToolNames ?? []),
+  // metricsTools.js's listed tools (metrics, audit_answers).
+  ...metricsTools.coreToolNames,
 ]);
 
 /**
@@ -550,8 +546,8 @@ export function createServer({ tools = null, skills = [], toolset = "core" } = {
   const PLUGIN_TOOLS = new Set([
     // The everyday set, listed by default (CORE_TOOLS, GET-1712), in the order tools/list shows them.
     "whoami", "brain", "context", "search", "find", "conversations", "score", "record", "sql", "my_desk",
-    // Tools the Cloud module adds: metrics and audit_answers listed, api_search and execute with toolset=all.
-    ...CLOUD_TOOL_NAMES,
+    // metricsTools.js: metrics and audit_answers listed, api_search and execute with toolset=all.
+    ...metricsTools.toolNames,
     // Off the default list since GET-1712, listed and callable with toolset=all. Their /v2 routes are
     // untouched. activity: retrieve and summarise across many people. inbox: who to go back to. tasks:
     // the worklist, read and closed. assign: give the team a skill. records: the data model (GET-1113).
@@ -574,7 +570,7 @@ export function createServer({ tools = null, skills = [], toolset = "core" } = {
     return undefined;
   };
   const handlerOf = (name) => (args) => pending.get(name).at(-1)(args ?? {});
-  // What the cloud module's tools and tool extensions call the API with.
+  // What metricsTools.js's tools call the API with.
   const helpers = { get, post, put, relAge };
 
   // ===========================================================================
@@ -2931,7 +2927,7 @@ LOCKED: you were not on this ${d.kind === "email_thread" ? "thread" : "call"}, a
       return v?.name ? `${v.name}${v.version ? `/${v.version}` : ""}` : undefined;
     } catch { return undefined; }
   };
-  cloudMcp?.register?.({ tool, z, ...helpers });
+  metricsTools.register({ tool, z, ...helpers });
   for (const name of PLUGIN_TOOLS) {
     if (!pending.has(name) || (tools && !tools.has(name))) continue;
     // Read only (GET-1375): a write tool is not registered at all, so it can't be called by name either.

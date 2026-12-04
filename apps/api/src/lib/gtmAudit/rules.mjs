@@ -1,0 +1,460 @@
+import { winRateDecided } from '@useroothq/core';
+import { NOT_COUNTABLE, FROM_ROOT } from './countPlan.mjs';
+// The GTM audit's check register (GET-1670). Open source since GET-1722 (it was kept
+// private as the RevOps method, principle 6, until every feature was opened).
+//
+// Each rule is one check a RevOps lead would run by hand: an id and a version, the area it belongs to,
+// its severity, the population it is measured on, the defect it looks for, and the thresholds that turn
+// a rate into a colour. The arithmetic is here, in code, never in the model: the same snapshot gives the
+// same numbers on every run, and every finding carries the record ids behind it.
+//
+// Rules run on a SNAPSHOT, not on the database, so the same register serves every way in:
+// our warehouse (loadWarehouseSnapshot), a snapshot the user's own agent read through its CRM
+// connector (GET-1677), or a fixture in a test.
+//
+//   snapshot = { as_of, source, deals[], stage_history[], accounts[] }
+//   deal     = { id, name, amount, currency, pipeline_id, stage, stage_label, close_date, opened_at,
+//                owner_id, account_id, lost_reason, archived, last_touch_at }
+//   stage_history row = { deal_id, stage, stage_label, changed_at }
+//   account  = { id, name, domain, owner_id, archived }
+//
+// Measurement rules (Five Dots' published method, which is right, plus ours):
+//   - rate = affected eligible ÷ eligible, over distinct records.
+//   - zero eligible is not_applicable: never 100%, never a finding.
+//   - data a rule needs but the snapshot does not carry is not_assessed, with the reason. Never a guess.
+//   - rates are never added across rules; the scorecard takes the worst colour, not a sum.
+//   - time thresholds come from this workspace's own deals, not a universal number of days.
+//   - a duplicate is a candidate until a person says otherwise.
+
+export const RUBRIC_VERSION = '2026.12.3';
+
+const DAY = 86_400_000;
+const TERMINAL = new Set(['closed_won', 'closed_lost', 'disqualified', 'churned']);
+const WEIGHT = { high: 3, medium: 2, low: 1 };
+const SAMPLE_CAP = 10;
+// The product's tier cut-offs (core db/scorecard.ts). A score under tier_3 is outside the ICP. The
+// workspace's own cut-offs ride on snapshot.icp.thresholds when it has set them.
+const DEFAULT_TIER_THRESHOLDS = { tier_1: 85, tier_2: 70, tier_3: 50 };
+const ICP_WINDOW_DAYS = 548; // 18 months
+
+const t = (v) => (v ? Date.parse(v) : NaN);
+const known = (v) => Number.isFinite(t(v));
+export const isOpen = (d) => !d.archived && !TERMINAL.has(d.stage);
+export const isWon = (d) => !d.archived && d.stage === 'closed_won';
+export const isLost = (d) => !d.archived && d.stage === 'closed_lost';
+const withinDays = (iso, days, now) => known(iso) && now - t(iso) <= days * DAY && t(iso) <= now;
+
+function median(xs) {
+  const v = xs.filter(Number.isFinite).sort((a, b) => a - b);
+  if (!v.length) return null;
+  const m = v.length >> 1;
+  return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2;
+}
+
+/** A domain as people mean it: no protocol, no www, no path, lower case. */
+export function normDomain(d) {
+  if (!d) return null;
+  const s = String(d).trim().toLowerCase().replace(/^[a-z]+:\/\//, '').replace(/^www\./, '').split(/[/?#]/)[0];
+  return s || null;
+}
+
+// ── what the workspace's own deals say ──────────────────────────────────────
+
+/** Days since the last touch, for open deals that have one. */
+function idleDays(deals, now) {
+  return deals.filter(d => known(d.last_touch_at)).map(d => (now - t(d.last_touch_at)) / DAY);
+}
+
+/**
+ * When an open deal counts as gone quiet here: twice the typical gap on this workspace's open deals,
+ * kept between 30 and 90 days. A team that touches deals weekly is not judged by a 60-day rule, and a
+ * slow enterprise motion is not flagged for being slow.
+ */
+export function stallThresholdDays(openDeals, now) {
+  const m = median(idleDays(openDeals, now));
+  if (m == null) return null;
+  return Math.min(90, Math.max(30, Math.round(2 * m)));
+}
+
+/** Each deal's stage periods from its history: [{ deal_id, stage_label, entered, left }]. */
+function stagePeriods(history) {
+  const byDeal = new Map();
+  for (const h of history ?? []) {
+    if (!known(h.changed_at)) continue;
+    if (!byDeal.has(h.deal_id)) byDeal.set(h.deal_id, []);
+    byDeal.get(h.deal_id).push(h);
+  }
+  const out = [];
+  for (const [dealId, rows] of byDeal) {
+    rows.sort((a, b) => t(a.changed_at) - t(b.changed_at));
+    rows.forEach((r, i) => out.push({
+      deal_id: dealId, stage: r.stage, stage_label: r.stage_label ?? r.stage,
+      entered: t(r.changed_at), left: i + 1 < rows.length ? t(rows[i + 1].changed_at) : null,
+    }));
+  }
+  return out;
+}
+
+// ── context computed once per run ───────────────────────────────────────────
+
+function contextFor(snapshot, now) {
+  const deals = (snapshot.deals ?? []).filter(d => !d.archived);
+  const open = deals.filter(isOpen);
+  const periods = stagePeriods(snapshot.stage_history);
+  const medianByStage = new Map();
+  const finished = new Map();
+  for (const p of periods) {
+    if (p.left == null || TERMINAL.has(p.stage)) continue;
+    if (!finished.has(p.stage_label)) finished.set(p.stage_label, []);
+    finished.get(p.stage_label).push((p.left - p.entered) / DAY);
+  }
+  for (const [label, xs] of finished) if (xs.length >= 5) medianByStage.set(label, median(xs));
+  const currentEntry = new Map();
+  for (const p of periods) if (p.left == null) currentEntry.set(p.deal_id, p);
+  const stallDays = stallThresholdDays(open, now);
+  const touchCoverage = open.length ? open.filter(d => known(d.last_touch_at)).length / open.length : 0;
+  const stale = stallDays == null ? [] : open.filter(d => known(d.last_touch_at) && (now - t(d.last_touch_at)) / DAY > stallDays);
+  const accounts = (snapshot.accounts ?? []).filter(a => !a.archived);
+  const accountById = new Map(accounts.map(a => [a.id, a]));
+  // scored: false when the companies came without Root's ICP scores (a snapshot the user's agent sent,
+  // GET-1677): the checks that need a score say not assessed rather than count every company as unscored.
+  const icp = { written: snapshot.icp?.written ?? null, thresholds: snapshot.icp?.thresholds ?? DEFAULT_TIER_THRESHOLDS, scored: snapshot.icp?.scored !== false };
+  return { now, deals, open, periods, medianByStage, currentEntry, stallDays, touchCoverage, stale, accounts, accountById, icp };
+}
+
+// ── the register ────────────────────────────────────────────────────────────
+//
+// A rule's measure(ctx) returns { eligible: record[], affected: record[], extra? } or
+// { status: 'not_assessed', reason }. `finding` turns a count into the line a reader sees.
+
+/** The deal's company's ICP score, or null when the company has none or is unknown. */
+const icpScoreOf = (ctx, d) => {
+  const s = ctx.accountById.get(d.account_id)?.icp_score;
+  return s == null || !Number.isFinite(Number(s)) ? null : Number(s);
+};
+const insideIcp = (ctx, score) => score >= ctx.icp.thresholds.tier_3;
+const valueShare = (part, whole) => {
+  const v = (xs) => xs.reduce((a, d) => a + (Number(d.amount) || 0), 0);
+  return v(whole) > 0 ? v(part) / v(whole) : null;
+};
+const UNSCORED = { status: 'not_assessed', reason: 'The companies in this snapshot carry no ICP score from Root yet, so fit against the ICP cannot be measured.' };
+const pctText = (x) => `${Math.round(x * 100)}%`;
+
+const RENEWAL_NAME = /\b(renewal|renew|renewals|verl[aä]ngerung|upsell|up-sell|expansion|expand)\b/i;
+
+export const RULES = [
+  {
+    id: 'ICP-01', version: 1, area: 'icp', severity: 'high', thresholds: { yellow: 0.5, red: 1 },
+    title: 'A written ideal customer profile the whole team works from',
+    finding: 'no written ICP in the Brain',
+    measure: (ctx) => {
+      if (ctx.icp.written == null) return { status: 'not_assessed', reason: 'Could not read the Brain to see whether an ICP is written down.' };
+      const me = { id: 'workspace', name: 'Ideal customer profile' };
+      return { eligible: [me], affected: ctx.icp.written ? [] : [me] };
+    },
+  },
+  {
+    id: 'ICP-02', version: 1, area: 'icp', severity: 'medium', thresholds: { yellow: 0.2, red: 0.4 },
+    title: 'Deals won in the last 18 months at companies outside the ICP',
+    finding: 'won deals in the last 18 months went to companies outside the ICP',
+    measure: (ctx) => {
+      if (!ctx.icp.scored) return UNSCORED;
+      const eligible = ctx.deals.filter(d => isWon(d) && withinDays(d.close_date, ICP_WINDOW_DAYS, ctx.now) && icpScoreOf(ctx, d) != null);
+      const affected = eligible.filter(d => !insideIcp(ctx, icpScoreOf(ctx, d)));
+      return { eligible, affected, extra: { value_share: valueShare(affected, eligible), icp_line: ctx.icp.thresholds.tier_3 } };
+    },
+  },
+  {
+    id: 'ICP-03', version: 1, area: 'icp', severity: 'high', thresholds: { yellow: 0, red: 1 },
+    title: 'Win rate inside the ICP against outside it, over the last 18 months',
+    finding: 'the ICP does not win more often than the rest',
+    measure: (ctx) => {
+      if (!ctx.icp.scored) return UNSCORED;
+      // The decided-deals win rate (GET-1660 registry): won / (won + lost). A comparison of two groups, so a
+      // no-decision is neither side, whatever the workspace's headline win-rate setting.
+      const decided = ctx.deals.filter(d => (isWon(d) || isLost(d)) && withinDays(d.close_date, ICP_WINDOW_DAYS, ctx.now) && icpScoreOf(ctx, d) != null);
+      const inside = decided.filter(d => insideIcp(ctx, icpScoreOf(ctx, d)));
+      const outside = decided.filter(d => !insideIcp(ctx, icpScoreOf(ctx, d)));
+      if (inside.length < 5 || outside.length < 5) {
+        return { status: 'not_assessed', reason: `Too few decided deals to compare: ${inside.length} inside the ICP and ${outside.length} outside, at least 5 each needed.` };
+      }
+      const rate = (xs) => { const won = xs.filter(isWon).length; return winRateDecided({ won, lost: xs.length - won }).share; };
+      const ri = rate(inside), ro = rate(outside);
+      const rag = ri >= ro + 0.1 ? 'green' : ri >= ro ? 'yellow' : 'red';
+      return {
+        eligible: decided, affected: [],
+        judge: { rag, finding: `Win rate is ${pctText(ri)} inside the ICP against ${pctText(ro)} outside (${inside.length} and ${outside.length} decided deals)` },
+        extra: { win_rate_inside: ri, win_rate_outside: ro, n_inside: inside.length, n_outside: outside.length, definition: `${winRateDecided().definition} Deals closed in the last 18 months.` },
+      };
+    },
+  },
+  {
+    id: 'ICP-05', version: 1, area: 'icp', severity: 'low', thresholds: { yellow: 0.1, red: 0.3 },
+    title: 'Companies with an open deal and no ICP score',
+    finding: 'companies with an open deal have no ICP score',
+    measure: (ctx) => {
+      if (!ctx.icp.scored) return UNSCORED;
+      const ids = [...new Set(ctx.open.map(d => d.account_id).filter(Boolean))];
+      const eligible = ids.map(id => ctx.accountById.get(id) ?? { id, name: null, icp_score: null });
+      return { eligible, affected: eligible.filter(a => a.icp_score == null || !Number.isFinite(Number(a.icp_score))) };
+    },
+  },
+  {
+    id: 'ICP-06', version: 1, area: 'icp', severity: 'high', thresholds: { yellow: 0.15, red: 0.3 },
+    title: 'Open deals at companies outside the ICP',
+    finding: 'open deals sit at companies outside the ICP',
+    measure: (ctx) => {
+      if (!ctx.icp.scored) return UNSCORED;
+      const eligible = ctx.open.filter(d => icpScoreOf(ctx, d) != null);
+      const affected = eligible.filter(d => !insideIcp(ctx, icpScoreOf(ctx, d)));
+      return { eligible, affected, extra: { value_share: valueShare(affected, eligible), icp_line: ctx.icp.thresholds.tier_3 } };
+    },
+  },
+  {
+    id: 'PIPE-01', version: 1, area: 'pipeline', severity: 'high', thresholds: { yellow: 0.1, red: 0.25 },
+    title: 'Open deals with no touch for longer than this team usually goes',
+    finding: 'open deals have gone quiet',
+    measure(ctx) {
+      if (!ctx.open.length) return { eligible: [], affected: [] };
+      if (ctx.touchCoverage < 0.5) {
+        return { status: 'not_assessed', reason: 'Fewer than half the open deals have any activity linked to them, so quiet cannot be told from unrecorded. Connect email, calendar or a note-taker, or log activity on the deals.' };
+      }
+      const eligible = ctx.open.filter(d => known(d.last_touch_at));
+      const value = (xs) => xs.reduce((a, d) => a + (Number(d.amount) || 0), 0);
+      const ev = value(eligible);
+      return {
+        eligible, affected: ctx.stale,
+        extra: { threshold_days: ctx.stallDays, affected_value_share: ev > 0 ? value(ctx.stale) / ev : null },
+      };
+    },
+  },
+  {
+    id: 'PIPE-02', version: 1, area: 'pipeline', severity: 'high', thresholds: { yellow: 0.05, red: 0.15 },
+    title: 'Open deals whose close date is already in the past',
+    finding: 'open deals have a close date in the past',
+    measure: (ctx) => ({ eligible: ctx.open, affected: ctx.open.filter(d => known(d.close_date) && t(d.close_date) < ctx.now) }),
+  },
+  {
+    id: 'PIPE-03', version: 1, area: 'pipeline', severity: 'medium', thresholds: { yellow: 0.05, red: 0.2 },
+    title: 'Open deals with no close date or no amount',
+    finding: 'open deals have no close date or no amount',
+    measure: (ctx) => ({ eligible: ctx.open, affected: ctx.open.filter(d => !known(d.close_date) || !(Number(d.amount) > 0)) }),
+  },
+  {
+    id: 'PIPE-04', version: 1, area: 'pipeline', severity: 'medium', thresholds: { yellow: 0.2, red: 0.5 },
+    title: 'Deals lost in the last 12 months with no lost reason',
+    finding: 'lost deals in the last 12 months have no reason',
+    measure: (ctx) => {
+      const eligible = ctx.deals.filter(d => isLost(d) && withinDays(d.close_date, 365, ctx.now));
+      return { eligible, affected: eligible.filter(d => !d.lost_reason || !String(d.lost_reason).trim()) };
+    },
+  },
+  {
+    id: 'PIPE-05', version: 1, area: 'renewals', severity: 'high', thresholds: { yellow: 0.01, red: 0.05 },
+    title: 'Renewals or upsells sitting in a new-business pipeline (by deal name)',
+    finding: 'open deals in a new-business pipeline look like renewals or upsells',
+    measure: (ctx) => {
+      // A pipeline is new business when most of its deals do not read as renewals. A renewals pipeline is not a finding.
+      const byPipe = new Map();
+      for (const d of ctx.deals) {
+        const k = d.pipeline_id ?? '_';
+        if (!byPipe.has(k)) byPipe.set(k, { n: 0, ren: 0 });
+        const p = byPipe.get(k); p.n++; if (RENEWAL_NAME.test(d.name ?? '')) p.ren++;
+      }
+      const newBusiness = (d) => { const p = byPipe.get(d.pipeline_id ?? '_'); return p && p.ren / p.n < 0.5; };
+      const eligible = ctx.open.filter(newBusiness);
+      return { eligible, affected: eligible.filter(d => RENEWAL_NAME.test(d.name ?? '')) };
+    },
+  },
+  {
+    id: 'PIPE-06', version: 1, area: 'pipeline', severity: 'medium', thresholds: { yellow: 0.1, red: 0.25 },
+    title: 'Open deals stuck in their stage for more than twice that stage\'s usual time',
+    finding: 'open deals are stuck in their stage',
+    measure: (ctx) => {
+      if (!ctx.periods.length) return { status: 'not_assessed', reason: 'No stage history in this snapshot, so time in stage cannot be measured.' };
+      const eligible = ctx.open.filter(d => ctx.currentEntry.has(d.id) && ctx.medianByStage.has(ctx.currentEntry.get(d.id).stage_label));
+      const affected = eligible.filter(d => {
+        const p = ctx.currentEntry.get(d.id);
+        const days = (ctx.now - p.entered) / DAY;
+        return days >= 14 && days > 2 * ctx.medianByStage.get(p.stage_label);
+      });
+      return { eligible, affected, extra: { stage_medians_days: Object.fromEntries([...ctx.medianByStage].map(([k, v]) => [k, Math.round(v)])) } };
+    },
+  },
+  {
+    id: 'PIPE-07', version: 1, area: 'pipeline', severity: 'low', thresholds: { yellow: 0.6, red: 0.8 },
+    title: 'One owner holds most of the quiet deals, well beyond their share of the pipeline',
+    finding: 'quiet deals sit with one owner',
+    measure: (ctx) => {
+      if (ctx.stallDays == null || ctx.touchCoverage < 0.5) return { status: 'not_assessed', reason: 'Depends on PIPE-01, which could not be assessed.' };
+      if (ctx.stale.length < 3) return { eligible: ctx.stale.length ? ctx.stale : [], affected: [] };
+      const count = (xs) => xs.reduce((m, d) => m.set(d.owner_id ?? null, (m.get(d.owner_id ?? null) ?? 0) + 1), new Map());
+      const staleBy = count(ctx.stale); const openBy = count(ctx.open);
+      const [owner, n] = [...staleBy].sort((a, b) => b[1] - a[1])[0];
+      const shareOfStale = n / ctx.stale.length;
+      const shareOfOpen = (openBy.get(owner) ?? 0) / ctx.open.length;
+      const concentrated = owner != null && shareOfStale >= 0.6 && shareOfStale - shareOfOpen >= 0.15;
+      return {
+        eligible: ctx.stale,
+        affected: concentrated ? ctx.stale.filter(d => (d.owner_id ?? null) === owner) : [],
+        extra: { owner_id: owner, share_of_stale: shareOfStale, share_of_open: shareOfOpen },
+      };
+    },
+  },
+  {
+    id: 'ACT-01', version: 1, area: 'activity', severity: 'high', thresholds: { yellow: 0.2, red: 0.5 },
+    title: 'Open deals with no email, call or meeting linked to them',
+    finding: 'open deals have no activity linked to them',
+    measure: (ctx) => ({ eligible: ctx.open, affected: ctx.open.filter(d => !known(d.last_touch_at)) }),
+  },
+  {
+    id: 'PROC-04', version: 1, area: 'process', severity: 'medium', thresholds: { yellow: 0.15, red: 0.35 },
+    title: 'Won deals created within a day of closing, so logged at signature rather than worked in the CRM',
+    finding: 'won deals were created within a day of closing',
+    measure: (ctx) => {
+      const eligible = ctx.deals.filter(d => isWon(d) && known(d.opened_at) && known(d.close_date) && withinDays(d.close_date, 365, ctx.now));
+      return { eligible, affected: eligible.filter(d => Math.abs(t(d.close_date) - t(d.opened_at)) <= DAY) };
+    },
+  },
+  {
+    id: 'DQ-01', version: 1, area: 'data_hygiene', severity: 'high', thresholds: { yellow: 0.02, red: 0.1 },
+    title: 'Open deals with no owner',
+    finding: 'open deals have no owner',
+    measure: (ctx) => ({ eligible: ctx.open, affected: ctx.open.filter(d => !d.owner_id) }),
+  },
+  {
+    id: 'DQ-02', version: 1, area: 'data_hygiene', severity: 'medium', thresholds: { yellow: 0.05, red: 0.15 },
+    title: 'Open deals not linked to a company',
+    finding: 'open deals are not linked to a company',
+    measure: (ctx) => ({ eligible: ctx.open, affected: ctx.open.filter(d => !d.account_id) }),
+  },
+  {
+    id: 'DQ-03', version: 1, area: 'data_hygiene', severity: 'medium', thresholds: { yellow: 0.02, red: 0.08 },
+    title: 'Duplicate company candidates: more than one company on the same domain',
+    finding: 'companies share a domain with another company (candidates, not confirmed duplicates)',
+    measure: (ctx) => {
+      const eligible = ctx.accounts.filter(a => normDomain(a.domain));
+      const n = new Map();
+      for (const a of eligible) n.set(normDomain(a.domain), (n.get(normDomain(a.domain)) ?? 0) + 1);
+      return { eligible, affected: eligible.filter(a => n.get(normDomain(a.domain)) > 1) };
+    },
+  },
+  {
+    id: 'DQ-04', version: 1, area: 'data_hygiene', severity: 'low', thresholds: { yellow: 0.1, red: 0.3 },
+    title: 'Companies with no name or no domain',
+    finding: 'companies have no name or no domain',
+    measure: (ctx) => ({ eligible: ctx.accounts, affected: ctx.accounts.filter(a => !a.name || !normDomain(a.domain)) }),
+  },
+  {
+    id: 'DQ-05', version: 1, area: 'data_hygiene', severity: 'medium', thresholds: { yellow: 0.1, red: 0.25 },
+    title: 'Companies with no owner',
+    finding: 'companies have no owner',
+    measure: (ctx) => ({ eligible: ctx.accounts, affected: ctx.accounts.filter(a => !a.owner_id) }),
+  },
+];
+
+// ── the engine ──────────────────────────────────────────────────────────────
+
+function ragFor(rate, { yellow, red }) {
+  if (rate == null) return null;
+  if (rate >= red) return 'red';
+  if (rate >= yellow) return 'yellow';
+  return 'green';
+}
+
+const sample = (r) => ({ id: r.id, name: r.name ?? null, ...(r.amount != null ? { amount: r.amount } : {}) });
+
+/**
+ * The register over the counts the user's agent sent (count mode, GET-1677). Each counted check is
+ * scored here, against the same thresholds as records mode; the rest say not assessed with what would
+ * assess them. Checks Root answers itself (the Brain's ICP) run as usual. One result per rule.
+ */
+export function runCounts(snapshot, { rules = RULES, now = Date.now() } = {}) {
+  const own = runChecks({ icp: snapshot.icp, deals: [], accounts: [], stage_history: [] }, { rules: rules.filter(r => FROM_ROOT.has(r.id)), now });
+  return rules.map((rule) => {
+    if (FROM_ROOT.has(rule.id)) return own.find(r => r.id === rule.id);
+    const head = { id: rule.id, version: rule.version, area: rule.area, severity: rule.severity, title: rule.title, thresholds: rule.thresholds };
+    const c = snapshot.checks?.[rule.id];
+    if (!c) {
+      const why = NOT_COUNTABLE[rule.id];
+      return { ...head, status: 'not_assessed', reason: why ? `Count mode cannot check this: it ${why}` : 'Not counted in this run.', eligible: null, affected: null, rate: null, rag: null, samples: [] };
+    }
+    if (!c.eligible) return { ...head, status: 'not_applicable', eligible: 0, affected: 0, rate: null, rag: null, samples: [] };
+    const rate = c.affected / c.eligible;
+    return {
+      ...head, status: 'ok', eligible: c.eligible, affected: c.affected, rate, rag: ragFor(rate, rule.thresholds),
+      finding: c.affected ? `${c.affected} of ${c.eligible} ${rule.finding}` : null,
+      samples: (c.sample_ids ?? []).map(id => ({ id, name: null })),
+    };
+  });
+}
+
+/** Run the register over a snapshot. One result per rule, in register order. */
+export function runChecks(snapshot, { rules = RULES, now = Date.now() } = {}) {
+  const ctx = contextFor(snapshot, now);
+  return rules.map((rule) => {
+    const head = { id: rule.id, version: rule.version, area: rule.area, severity: rule.severity, title: rule.title, thresholds: rule.thresholds };
+    let m;
+    try { m = rule.measure(ctx); } catch (e) {
+      return { ...head, status: 'not_assessed', reason: `The check failed to run: ${e?.message ?? e}`, eligible: null, affected: null, rate: null, rag: null, samples: [] };
+    }
+    if (m.status === 'not_assessed') return { ...head, status: 'not_assessed', reason: m.reason, eligible: null, affected: null, rate: null, rag: null, samples: [] };
+    const eligible = new Set(m.eligible.map(r => r.id)).size;
+    const affectedRows = [...new Map(m.affected.map(r => [r.id, r])).values()];
+    if (!eligible) return { ...head, status: 'not_applicable', eligible: 0, affected: 0, rate: null, rag: null, samples: [], ...(m.extra ? { extra: m.extra } : {}) };
+    if (m.judge) {
+      return { ...head, status: 'ok', eligible, affected: affectedRows.length, rate: null, rag: m.judge.rag, finding: m.judge.finding, samples: [], ...(m.extra ? { extra: m.extra } : {}) };
+    }
+    const rate = affectedRows.length / eligible;
+    const samples = [...affectedRows].sort((a, b) => (Number(b.amount) || 0) - (Number(a.amount) || 0)).slice(0, SAMPLE_CAP).map(sample);
+    return {
+      ...head, status: 'ok', eligible, affected: affectedRows.length, rate, rag: ragFor(rate, rule.thresholds),
+      finding: affectedRows.length ? `${affectedRows.length} of ${eligible} ${rule.finding}` : null,
+      samples, ...(m.extra ? { extra: m.extra } : {}),
+    };
+  });
+}
+
+// Every area of the revenue system the audit scores (GET-1672), in the order the scorecard shows them.
+// An area no check covers yet still gets its row, marked not checked, so silence never reads as
+// health. The interview colours the areas only people can answer (interview.mjs).
+export const AREAS = [
+  { area: 'icp', label: 'Ideal customer profile' },
+  { area: 'pipeline', label: 'Pipeline discipline' },
+  { area: 'process', label: 'Sales process' },
+  { area: 'data_hygiene', label: 'Data hygiene' },
+  { area: 'activity', label: 'Activity capture' },
+  { area: 'reporting', label: 'Reporting and forecast' },
+  { area: 'renewals', label: 'Renewals and handoffs' },
+  { area: 'ai', label: 'AI readiness' },
+  { area: 'lead_flow', label: 'Lead flow and routing', not_checked: 'Speed to lead and routing are not checked yet.' },
+  { area: 'outbound', label: 'Outbound', not_checked: 'Outbound campaigns are not checked yet.' },
+  { area: 'arr', label: 'ARR and contracts', not_checked: 'ARR against billing is not checked yet.' },
+];
+const RAG_RANK = { green: 0, yellow: 1, red: 2 };
+
+/**
+ * One row per area. The colour is the worst assessed rule's; the headline is that rule's finding.
+ * hygiene_score is a severity-weighted pass rate (high 3, medium 2, low 1) over assessed rules, shown
+ * with its weights, never a sum of rates.
+ */
+export function scorecard(results) {
+  return AREAS.map(({ area, label, not_checked }) => {
+    const rows = results.filter(r => r.area === area);
+    const assessed = rows.filter(r => r.status === 'ok');
+    const worst = [...assessed].sort((a, b) => (RAG_RANK[b.rag] - RAG_RANK[a.rag]) || (WEIGHT[b.severity] - WEIGHT[a.severity]) || ((b.rate ?? 0) - (a.rate ?? 0)))[0] ?? null;
+    const w = assessed.reduce((a, r) => a + WEIGHT[r.severity], 0);
+    // A judged check (a comparison, not a defect rate) counts as passed when green, half when yellow.
+    const pass = (r) => (r.rate != null ? 1 - r.rate : r.rag === 'green' ? 1 : r.rag === 'yellow' ? 0.5 : 0);
+    const score = w ? Math.round((100 * assessed.reduce((a, r) => a + WEIGHT[r.severity] * pass(r), 0)) / w) : null;
+    return {
+      area, label,
+      rag: worst?.rag ?? null,
+      headline: worst && worst.rag !== 'green' && worst.finding ? worst.finding : (assessed.length ? 'Nothing found by the checks that could run.' : null),
+      hygiene_score: score,
+      score_weights: WEIGHT,
+      checks: { assessed: assessed.length, not_assessed: rows.filter(r => r.status === 'not_assessed').length, not_applicable: rows.filter(r => r.status === 'not_applicable').length },
+      ...(not_checked && !rows.length ? { not_checked } : {}),
+    };
+  });
+}

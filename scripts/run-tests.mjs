@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-// Run an app's tests: the public ones in tests/ and Cloud's in src/cloud/tests/ (GET-754).
+// Run an app's tests: the public ones in tests/ and the hosted ones in src/hosted/tests/ (GET-1722).
 // packages/core keeps its tests in test/, test/features/ and test/hosted/.
 //
-// Cloud tests live in cloud folders so the open-source export, which drops those, drops them
+// Hosted tests live in hosted folders so the open-source export, which drops those, drops them
 // with the code they test. A glob that matches nothing must not fail the public build, so
 // this lists what exists and hands node --test the files, never a pattern.
 //
@@ -13,7 +13,7 @@ import { join } from 'node:path';
 
 const app = process.cwd();
 const files = [];
-for (const dir of ['tests', 'src/cloud/tests', 'src/hosted/tests', 'test', 'test/features', 'test/hosted']) {
+for (const dir of ['tests', 'src/hosted/tests', 'test', 'test/features', 'test/hosted']) {
   const abs = join(app, dir);
   if (!existsSync(abs)) continue;
   for (const f of readdirSync(abs).sort()) if (f.endsWith('.test.mjs')) files.push(join(dir, f));

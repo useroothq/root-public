@@ -1,0 +1,86 @@
+# Root — distributed Slack app manifest.
+#
+# This is the PRODUCTION app (public "Add to Slack" distribution), not the Socket
+# Mode PoC. Create it once at https://api.slack.com/apps → From a manifest, then
+# customers install it into their own workspace via OAuth (Root → Settings →
+# Integrations → Slack). Replace api.useroothq.com if your API runs elsewhere.
+#
+# Required env on the API:
+#   SLACK_CLIENT_ID, SLACK_CLIENT_SECRET   — OAuth (Basic Information)
+#   SLACK_SIGNING_SECRET                   — request signing (Basic Information)
+#   SLACK_REDIRECT_URI (optional)          — defaults to $API_URL/api/oauth/slack/callback
+
+display_information:
+  name: Root
+  description: Cited answers about your accounts, in the channel where the work happens.
+  background_color: "#0b0b0f"
+
+features:
+  bot_user:
+    display_name: Root
+    always_online: true
+  slash_commands:
+    - command: /root
+      url: https://api.useroothq.com/slack/commands
+      description: Link this channel to an account, or check what it's linked to
+      usage_hint: link acme.com
+      should_escape: false
+
+oauth_config:
+  redirect_urls:
+    - https://api.useroothq.com/api/oauth/slack/callback
+  scopes:
+    bot:
+      - app_mentions:read
+      - chat:write
+      - reactions:write
+      - commands
+      - channels:read
+      - channels:history
+      - groups:read
+      - groups:history
+      - users:read
+      - users:read.email
+      # DMs = the person scope: a private line to your agent (no @mention needed).
+      - im:history
+      - im:write
+      # NOT GRANTED YET (GET-901): channels:join lets a job's post join a PUBLIC channel the bot is
+      # not in and retry (automationSlack.mjs). The code only tries when the install's bot_scope lists
+      # it. To turn it on: add channels:join here AND to the live app's bot scopes, add it to
+      # BOT_SCOPES in oauthSlack.mjs, and have each workspace reconnect Slack. Until then a public
+      # channel says "Invite @Root to #channel", like a private one.
+    user:
+      # The personal "Slack messages" connection (GET-985) asks for im:history, im:read, mpim:history,
+      # mpim:read (group DMs, GET-1012), users:read and users:read.email only. The rest stay listed so
+      # grants made before it keep validating.
+      - channels:history
+      - channels:read
+      - groups:history
+      - groups:read
+      - im:history
+      - im:read
+      - mpim:history
+      - mpim:read
+      - users:read
+      - users:read.email
+      - team:read
+
+settings:
+  event_subscriptions:
+    request_url: https://api.useroothq.com/slack/events
+    bot_events:
+      - app_mention
+      - message.channels
+      - message.groups
+      - message.im
+      # GET-901: the workspace is told when the app is uninstalled or its bot token revoked. Neither
+      # needs a scope; add them to the live app's Event Subscriptions too.
+      - app_uninstalled
+      - tokens_revoked
+  interactivity:
+    # Send / Discard buttons on a drafted action land here (routes/slackInteractions.mjs).
+    is_enabled: true
+    request_url: https://api.useroothq.com/slack/interactions
+  org_deploy_enabled: false
+  socket_mode_enabled: false
+  token_rotation_enabled: false

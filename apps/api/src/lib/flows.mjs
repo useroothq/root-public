@@ -64,7 +64,7 @@ export const INTERNAL_STEP_TYPES = new Set();
 
 /**
  * Step types the engine's extension adds (GET-868, GET-874, GET-910): a flow may hold them, and they
- * are internal: only the system writes them. Cloud registers its own at boot (cloud/index.mjs).
+ * are internal: only the system writes them. Cloud registers its own at boot (hosted/index.mjs).
  */
 export function registerInternalStepTypes(types) {
   for (const t of types) { STEP_TYPES.add(t); INTERNAL_STEP_TYPES.add(t); }

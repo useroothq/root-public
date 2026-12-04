@@ -1,5 +1,5 @@
 // /v2/gtm-brain — the GTM Brain for agents (GET-1400; markdown files since GET-1410): the MCP `brain`
-// tool's door. Key auth. (/v2/brain and /v2/brains are the old page brain's, Cloud's, and stay as they are.)
+// tool's door. Key auth. (/v2/brain and /v2/brains are the old page brain's, and stay as they are.)
 //
 //   GET  /v2/gtm-brain                     { root, brain_md, personal, personal_md, files, folders, text }   read BRAIN.md first
 //   GET  /v2/gtm-brain/files?folder=       { files }

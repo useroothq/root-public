@@ -186,7 +186,7 @@ export async function agentSetupPlan(supabase, workspaceId, userId) {
 
 /**
  * Turn shared buyer evidence and closed deals into suggested updates now (the worker does the same
- * daily). The ICP part reads the learned model: Cloud's export when this build has it, else core's
+ * daily). The ICP part reads the learned model: the learned export when there is one, else core's
  * (the same computeIcpModel, GET-1414). -> { proposed, merged, skipped, by }
  */
 export async function learnNow(supabase, workspaceId) {

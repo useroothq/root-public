@@ -1,7 +1,7 @@
 // Self-integration: hit our own public API so every signup/plan-change lands
 // in our own Root workspace as a person + timeline event. Same code path as
 // any external customer — best-effort, never blocks the caller.
-import { HAS_CLOUD } from './cloud.mjs';
+import { HAS_HOSTED } from './hosted.mjs';
 
 const API_URL = process.env.ROOT_INTERNAL_API_URL || 'https://api.useroothq.com';
 const API_KEY = process.env.ROOT_INTERNAL_API_KEY || null;
@@ -10,8 +10,8 @@ function configured() {
   // Never phone home from a self-hosted instance — a self-hoster's signups and
   // plan changes must not land in our cloud Root workspace, even if they happen
   // to set ROOT_INTERNAL_API_KEY.
-  // An open-source build (no src/cloud/, GET-754) is self-hosted whatever SELF_HOSTED says.
-  if (process.env.SELF_HOSTED === 'true' || !HAS_CLOUD) return false;
+  // An open-source build (no src/hosted/, GET-754) is self-hosted whatever SELF_HOSTED says.
+  if (process.env.SELF_HOSTED === 'true' || !HAS_HOSTED) return false;
   return !!API_KEY;
 }
 

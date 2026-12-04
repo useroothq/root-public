@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { classifyCustomers, registerUpgradeStages } from '../src/lib/csHealth.mjs';
 
 // A CRM's upgrade-stage labels are the customer's own words, registered per deployment. These
-// are invented; the Cloud set lives in src/cloud/lib/upgradeStages.mjs.
+// are invented; the Cloud set lives in src/hosted/lib/upgradeStages.mjs.
 registerUpgradeStages({
   'Under Discussion': 'live',
   'Quote Out': 'live',

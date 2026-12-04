@@ -15,11 +15,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, statSync, existsSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const SCAN = ['apps/api/src', 'apps/api/scripts', 'apps/worker/src', 'apps/worker/scripts', 'packages/core/src'];
-const CLOUD_EXCEPTIONS = 'apps/api/src/cloud/modelDoorExceptions.mjs';
 
 // file → why it may talk to a provider SDK directly.
 const ALLOWED = {
@@ -28,11 +27,9 @@ const ALLOWED = {
   'packages/core/src/llm/claudeRoute.mjs': 'routes Claude clients to OpenRouter (or Anthropic direct): maps the model id and passes the call through (GET-885)',
   'apps/api/src/lib/llm.mjs': "registers the API's instrumented Anthropic client with the door",
   'apps/worker/src/lib/llm.mjs': "registers the worker's instrumented Anthropic client with the door",
-  'apps/api/src/cloud/lib/playgroundAgent.mjs': 'tool-using agent loops; the Anthropic branch runs only when lib/model.mjs resolves an Anthropic model',
-  'apps/api/src/cloud/lib/sandboxExecutor.mjs': 'tool-using sandbox agent loop (Anthropic tool protocol), routed through OpenRouter by claudeRoute (GET-885)',
-  'apps/api/src/cloud/lib/harness.mjs': 'tool-using agent loop against OpenAI-compatible /chat/completions (routed by lib/model.mjs)',
-  // Cloud's own exceptions for its Cloud-only features, kept with them (GET-924); none on an open-source build.
-  ...(existsSync(join(ROOT, CLOUD_EXCEPTIONS)) ? (await import(pathToFileURL(join(ROOT, CLOUD_EXCEPTIONS)).href)).MODEL_DOOR_EXCEPTIONS : {}),
+  'apps/api/src/lib/playgroundAgent.mjs': 'tool-using agent loops; the Anthropic branch runs only when lib/model.mjs resolves an Anthropic model',
+  'apps/api/src/lib/sandboxExecutor.mjs': 'tool-using sandbox agent loop (Anthropic tool protocol), routed through OpenRouter by claudeRoute (GET-885)',
+  'apps/api/src/lib/harness.mjs': 'tool-using agent loop against OpenAI-compatible /chat/completions (routed by lib/model.mjs)',
 };
 
 const PATTERNS = [
@@ -71,16 +68,16 @@ test('no model call bypasses the door', () => {
   assert.deepEqual(offenders, [], `Model calls must go through createMessage (lib/llm.mjs → @useroothq/core):\n  ${offenders.join('\n  ')}`);
 });
 
-// An open-source build has no src/cloud/ (GET-754): a Cloud exception is stale only when its
-// app's cloud folder is there and the file is not.
-const cloudMissing = (rel) => {
-  const m = /^(apps\/[^/]+\/src\/cloud)\//.exec(rel);
+// An open-source build has no src/hosted/ (GET-1722): a hosted exception is stale only when its
+// app's hosted folder is there and the file is not.
+const hostedMissing = (rel) => {
+  const m = /^(apps\/[^/]+\/src\/hosted)\//.exec(rel);
   return !!m && !existsSync(join(ROOT, m[1]));
 };
 
 test('every allowed file still exists (a stale exception is a hole)', () => {
   for (const rel of Object.keys(ALLOWED)) {
-    if (cloudMissing(rel)) continue;
+    if (hostedMissing(rel)) continue;
     assert.doesNotThrow(() => statSync(join(ROOT, rel)), `${rel} is allow-listed but gone — remove it from ALLOWED`);
   }
 });

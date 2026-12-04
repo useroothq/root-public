@@ -11,8 +11,8 @@ import { listNotes, systemReadContext, TIER_META, IMPACT_LABEL, RATIO_CAP, summa
 // This module computes that learned model (computeIcpModel), finds the file to
 // write it into (findIcpSourcePath), and renders the block (renderIcpBlock).
 // readIcpModel puts the three together for GET /v2/workspace/icp/model and GET /v2/icp
-// (routes/v2/workspaceStatus.mjs reaches it through lib/icpScorer.mjs). Cloud-only: the
-// learned half is Root Cloud's model (GET-754 slice 8).
+// (routes/v2/workspaceStatus.mjs reaches it through lib/icpScorer.mjs). The learned half
+// is open source since GET-1722.
 
 // The default file Root reads/writes when the user has no existing ICP file and
 // the agent creates one during onboarding. Convention-aligned (context/ is where

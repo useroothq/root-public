@@ -1,7 +1,7 @@
 // The automation steps that need the API's own connections (GET-543). The step runner lives in
 // core and runs in the worker as well as here; Slack's bot token is decrypted only here. So the API
 // registers the handler for itself at boot, and the worker reaches the same handler through
-// POST /internal/automation-steps/slack (routes/automationSteps.mjs). Slack itself is Cloud's.
+// POST /internal/automation-steps/slack (routes/automationSteps.mjs). Slack itself is lib/automationSlack.mjs.
 import { createFollowUpDraft } from '../services/gmailDraft.mjs';
 import { sendGmailEmail, deleteGmailDraft } from '../services/gmailSend.mjs';
 import { trackLlmUsage } from './llmUsage.mjs';
@@ -29,7 +29,7 @@ export function automationGmailDeleteDraft({ supabase, workspaceId, userId, draf
   return deleteGmailDraft(supabase, { workspaceId, userId, draftId, connectionId });
 }
 
-// Slack is Cloud's (GET-754): cloud/lib/automationSlack.mjs posts with the workspace's bot and
+// Slack (GET-754): lib/automationSlack.mjs posts with the workspace's bot and
 // registers itself here at boot, for POST /internal/automation-steps/slack. Without it the step
 // stops with the same reason the step runner gives when no Slack handler exists.
 let slackPoster = null;

@@ -4,7 +4,7 @@
 //
 //   GET /preview/slack-blocks         the page
 //   GET /preview/slack-blocks.json    { <format>: { content, message: { blocks, text } } }
-import { TEMPLATE_NAMES, renderSlackMessage } from "../../api/src/cloud/lib/slackBlocks.mjs";
+import { TEMPLATE_NAMES, renderSlackMessage } from "../../api/src/lib/slackBlocks.mjs";
 
 const RUN = "33333333-3333-4333-8333-333333333333";
 const META = { runId: RUN, stepId: "post", accountId: "acc-northwind", appUrl: "http://localhost:8080" };

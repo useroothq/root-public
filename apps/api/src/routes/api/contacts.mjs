@@ -33,8 +33,8 @@ import { hasListRows, listRows, accountCountries, domainsForAccounts, photosForP
 import { logView } from '../../lib/viewLog.mjs';
 import { personAffiliations } from '../../lib/affiliationsRead.mjs';
 
-// Pulling a missing profile photo over Unipile (LinkedIn) is Cloud's: cloud/index.mjs registers
-// it at boot (GET-754). Without it the record loads without one, as it does with no LinkedIn.
+// Pulling a missing profile photo over Unipile (LinkedIn) is registered at boot by src/index.mjs
+// (GET-754). Without it (or without UNIPILE_API_KEY) the record loads without one, as it does with no LinkedIn.
 let contactPhotoHook = null;
 export function registerContactPhotoHook(fn) { contactPhotoHook = fn; }
 

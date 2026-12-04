@@ -13,7 +13,7 @@ import { registerBrainRepoSync } from './lib/brainRepo.mjs';
 // registerCrmPushHandler(pushActivityToAllCrms);
 void registerCrmPushHandler; void pushActivityToAllCrms;
 // Automation steps that need this process's connections (GET-543). Slack posts with the bot token
-// are Cloud's, registered by cloud/index.mjs (GET-754).
+// are registered below with the rest of the Slack wiring.
 registerStepHandler('gmail_draft', automationGmailDraft);
 registerStepHandler('gmail_send', automationGmailSend);
 registerStepHandler('gmail_delete_draft', automationGmailDeleteDraft);
@@ -58,7 +58,7 @@ import { verifySupabaseAuth } from './middleware/supabaseAuth.mjs';
 import { verifyAuthEither } from './middleware/authEither.mjs';
 import { requireAdmin } from './middleware/requireAdmin.mjs';
 import { logV2Op } from './middleware/opLogger.mjs';
-import { requireFeature, blockOnSelfHost } from './lib/access.mjs';
+import { requireFeature } from './lib/access.mjs';
 import { opsAlert } from './lib/opsAlert.mjs';
 import { buildAuthConfig } from './lib/authConfig.mjs';
 import { initSentry, captureException as sentryCapture } from './lib/sentry.mjs';
@@ -177,13 +177,87 @@ import { inboxRouter } from './routes/api/inbox.mjs';
 import { playsRouter } from './routes/api/plays.mjs';
 import { brainRouter } from './routes/api/brain.mjs';
 import { oauthGoogleRouter } from './routes/api/oauthGoogle.mjs';
-import { loadCloud, HAS_CLOUD } from './lib/cloud.mjs';
+// Open source since GET-1722 (were the Workspace layer in src/cloud/): stripe connect, the in-app
+// agent (routines, motion, skills, secrets, models), in-app workflows, workspace signals, tasks,
+// studio, home, reporting, customer success, Slack, LinkedIn, WhatsApp, the meeting bot, the Mind,
+// the GTM brain's /v2 routes, Code Mode and the metrics behind /v2/report.
+import { stripeConnectWebhookHandler } from './routes/stripeConnectWebhook.mjs';
+import { stripeConnectRouter } from './routes/api/stripeConnect.mjs';
+import { memberNotificationsRouter } from './routes/memberNotifications.mjs';
+import { routinesRouter, routinesInternalRouter } from './routes/api/routines.mjs';
+import { motionInternalRouter, motionRouter } from './routes/motion.mjs';
+import { skillsRouter } from './routes/api/skills.mjs';
+import { secretsRouter } from './routes/api/secrets.mjs';
+import { modelsRouter } from './routes/api/models.mjs';
+import { agentActionsRouter } from './routes/api/agentActions.mjs';
+import { slackEventsHandler, slackCommandHandler } from './routes/slackEvents.mjs';
+import { runRoutine } from './lib/routineRunner.mjs';
+import { teamWorkflowsRouter } from './routes/api/teamWorkflows.mjs';
+import { generateOnboardingReports } from './lib/onboardingReports.mjs';
+import { registerRoutineRunner } from './routes/v2/workflows.mjs';
+import { registerOnboardingReportRunner } from './routes/api/onboarding.mjs';
+import { workspaceSignalsRouter } from './routes/api/workspaceSignals.mjs';
+import { startCustomSignalRuntime } from './lib/customSignalRuntime.mjs';
+import { retiredBoxJobsRule } from './lib/retiredBoxJobs.mjs';
+import { registerRoutineAccess } from './lib/routineAccess.mjs';
+import { registerEmailVoices, registerSignalResearch } from './lib/detectorDrafts.mjs';
+import { makeSignalResearch } from './lib/signalResearch.mjs';
+import { builtinEmailVoices } from '@useroothq/core/features';
+import { reportV2Router } from './routes/v2/report.mjs';
+import { customerSuccessApiRouter } from './routes/api/customerSuccess.mjs';
+import { feedbackRouter } from './routes/api/feedback.mjs';
+import { tasksRouter } from './routes/api/tasks.mjs';
+import { studioRouter } from './routes/api/studio.mjs';
+import { reportsApiRouter as campaignReportsRouter } from './routes/api/campaignReports.mjs';
+import { reportsOverviewApiRouter } from './routes/api/reportsOverview.mjs';
+import { homeApiRouter } from './routes/api/home.mjs';
+import { followUpsApiRouter } from './routes/api/followUps.mjs';
+import { oauthSlackRouter, oauthSlackPersonalRouter } from './routes/api/oauthSlack.mjs';
+import { oauthWhatsAppRouter } from './routes/api/oauthWhatsApp.mjs';
+import { slackInteractionsHandler } from './routes/slackInteractions.mjs';
+import { slackChannelsRouter } from './routes/api/slackChannels.mjs';
+import { meetingBotRouter } from './routes/api/meetingBot.mjs';
+import { meetingsRouter } from './routes/api/meetings.mjs';
+import { slackTargetsRouter } from './routes/api/slackTargets.mjs';
+import { postAutomationSlack } from './lib/automationSlack.mjs';
+import { registerAutomationSlack } from './lib/automationSteps.mjs';
+import { linkedinRouter } from './routes/api/linkedin.mjs';
+import { registerLinkedInRoutes, backfillContactPhoto } from './services/linkedin.mjs';
+import { sendLinkedInAction } from './services/linkedinSend.mjs';
+import { registerActionSender } from './services/actionSend.mjs';
+import { registerContactPhotoHook } from './routes/api/contacts.mjs';
+import { mindRouter } from './routes/api/mind.mjs';
+import { brainsV2Router, brainV2Router } from './routes/v2/brains.mjs';
+import { codeV2Router } from './routes/v2/code.mjs';
+import { brainsRouter } from './routes/api/brains.mjs';
+import { loadHosted, HAS_HOSTED } from './lib/hosted.mjs';
 
-// The Workspace (Cloud) layer, GET-754: src/cloud/index.mjs when this checkout has it, else null
-// (the open-source build). Its hooks run at fixed points below; each is optional.
-const cloud = await loadCloud();
-const cloudDeps = { verifyApiKey, verifySupabaseAuth, verifyAuthEither, requireAdmin, requireFeature, blockOnSelfHost, logV2Op, getSupabaseClient };
-cloud?.register?.({ registerStepHandler, registerActivityHook, registerCommitteeProvider });
+// Boot-time wiring of the features above.
+// Automation steps that post to Slack (GET-543) with the workspace's bot token. Core's step runner
+// calls it here; the worker reaches it via /internal/automation-steps/slack.
+registerStepHandler('slack', postAutomationSlack);
+registerAutomationSlack(postAutomationSlack);
+// An approved LinkedIn draft goes out through Unipile (POST /api/actions/:id/approve, Slack's button).
+registerActionSender('linkedin', sendLinkedInAction);
+// A contact with a LinkedIn identity and no photo gets one pulled over Unipile on load.
+registerContactPhotoHook(backfillContactPhoto);
+// POST /v2/workflows/:id/run on an agent workflow runs the in-app agent.
+registerRoutineRunner(runRoutine);
+// A retired RevBox job (GET-1763) is not an automation the automation routes list or open; the
+// built-in drafters write in the email voice a workspace's box kept (GET-902).
+registerRoutineAccess(retiredBoxJobsRule);
+registerEmailVoices(builtinEmailVoices);
+// A stakeholder signal's play finds out who the person is on the web (GET-944, EXA_API_KEY).
+registerSignalResearch(makeSignalResearch());
+// POST /api/onboarding/reports: the agent writes the first reports when a backfill lands.
+registerOnboardingReportRunner(generateOnboardingReports);
+
+// The hosted layer (GET-754, GET-1722): src/hosted/index.mjs when this checkout has it, else null
+// (the open-source build). Only running Root Cloud lives there: billing, Clerk, the operator's
+// admin routes. Its hooks run at fixed points below; each is optional.
+const hosted = await loadHosted();
+const hostedDeps = { verifySupabaseAuth, requireAdmin };
+hosted?.register?.();
 
 const app = express();
 
@@ -216,7 +290,14 @@ app.post('/api/personal/github/webhook/:token', express.raw({ type: 'application
 // The company repo behind Knowledge (GET-1037): GitHub signs the raw body.
 app.post('/api/context-repo/webhook/:token', express.raw({ type: 'application/json' }), contextRepoWebhookHandler);
 
-cloud?.mountRaw?.(app, cloudDeps);
+// Stripe CONNECT webhook (customers' connected accounts): raw, for the signature.
+app.post('/stripe/connect/webhook', express.raw({ type: 'application/json' }), stripeConnectWebhookHandler);
+// Slack Events + slash command likewise verify a signature over the RAW body, so they too must be
+// mounted before express.json(). Events are JSON; slash commands and interactions are urlencoded.
+app.post('/slack/events',       express.raw({ type: 'application/json' }),                  slackEventsHandler);
+app.post('/slack/commands',     express.raw({ type: 'application/x-www-form-urlencoded' }), slackCommandHandler);
+app.post('/slack/interactions', express.raw({ type: 'application/x-www-form-urlencoded' }), slackInteractionsHandler);
+hosted?.mountRaw?.(app, hostedDeps);
 
 // A workflow's own webhook address (GET-1212) reads its body here, capped at 256 KB, and answers a
 // body it cannot read itself: the generic error handler would report the URL, and its token, to
@@ -409,7 +490,7 @@ app.use('/v2/attention',       verifyApiKey,     logV2Op, attentionV2Router);
 // The semantic layer (GET-1660): what every number means in this workspace.
 app.use('/v2/metrics',         verifyApiKey,     logV2Op, metricsV2Router);
 app.use('/v2/inbox',           verifyApiKey,     logV2Op, inboxV2Router);
-// The GTM Brain for agents (GET-1400): the MCP `brain` tool. /v2/brain is the old page brain's (Cloud).
+// The GTM Brain for agents (GET-1400): the MCP `brain` tool. /v2/brain is the old page brain's.
 app.use('/v2/gtm-brain',       verifyApiKey,     logV2Op, gtmBrainV2Router);
 // Reporting reads — reachable by API key (agents/MCP, unchanged) AND by a browser
 // session (the in-app reporting surfaces). verifyAuthEither routes key-shaped auth
@@ -452,7 +533,7 @@ app.use('/v2/action-items',    verifyApiKey,     logV2Op, actionItemsV2Router);
 app.use('/v2/unresolved',      verifyApiKey,     logV2Op, unresolvedV2Router);
 app.use('/v2/crm-agent',       verifyApiKey,     logV2Op, crmAgentV2Router);
 // Organization: members (invite/remove are admin-key only, in the router), the ICP in one place.
-// The GTM brain's /v2/brain and /v2/brains are Cloud's, mounted by cloud/index.mjs (GET-839).
+// The GTM brain's /v2/brain and /v2/brains are mounted further down, with the other agent routes (GET-839).
 // Usage is NOT ops-gated: an out-of-ops workspace must still be able to read where it stands. Nor is the ICP: set_icp is an onboarding write, and it was
 // ungated before (GET-544). Workflows are the automation flows engine (GET-523).
 app.use('/v2/members',         verifyApiKey,     logV2Op, membersV2Router);
@@ -513,9 +594,17 @@ app.use('/api/flags',                 flagsApiRouter);
 app.use('/api/graph',                 graphApiRouter);
 // publicSignalExtraction gates the authenticated setup/configuration routes.
 // The public ingest endpoint stays open (its own HMAC token guards it).
-// Cloud's routes that share a public prefix and must come first (cloud/index.mjs mountEarly): its
-// workspace signals on /api/signals (GET-862, GET-910), and Slack OAuth before /api/workflow-providers.
-cloud?.mountEarly?.(app, cloudDeps);
+// Workspace signals (GET-862) on /api/signals before the signals router below: it guards its own
+// routes (auth) and lets everything else (/webhook-url) fall through.
+app.use('/api/signals',               workspaceSignalsRouter);
+// Slack OAuth MUST be mounted BEFORE the generic /api/workflow-providers mount. Slack's callback
+// redirect carries no JWT; if the authed generic mount matched first, verifySupabaseAuth would
+// short-circuit with auth_required and the callback handler would never run.
+app.use('/api/workflow-providers/slack/oauth', oauthSlackRouter);
+// A teammate's own Slack DMs (GET-985): the generic Connect path for the personal provider.
+app.use('/api/workflow-providers/slack_personal/oauth', oauthSlackPersonalRouter);
+// A teammate's own WhatsApp (GET-1354): Unipile's notify and the popup's return carry no session.
+app.use('/api/workflow-providers/whatsapp/oauth', oauthWhatsAppRouter);
 app.use('/api/signals',               verifySupabaseAuth, requireFeature('publicSignalExtraction'), signalsRouter);
 app.use('/api/public/signals',        publicSignalsRouter);
 app.use('/api/public/skill-downloads', skillDownloadsRouter);
@@ -564,7 +653,7 @@ app.use('/api/img',                   imgProxyRouter);
 app.use('/api/claims',                claimContextRouter());
 app.use('/api/claims',                claimsApiRouter);
 app.use('/api/webhooks',              verifySupabaseAuth, webhooksRouter);
-// (Cloud's Slack OAuth, which must precede /api/workflow-providers, is in mountEarly above.)
+// (Slack's and WhatsApp's OAuth, which must precede /api/workflow-providers, are mounted above.)
 // Linear's callback carries no session, so it must precede the authed generic mount (GET-825).
 app.use('/api/workflow-providers/linear/oauth',      oauthLinearRouter);
 app.use('/api/workflow-providers/wispr/oauth',       oauthWisprRouter);
@@ -584,7 +673,7 @@ app.use('/api/workflow-providers',    verifySupabaseAuth, workflowProvidersRoute
 // (its callback keeps working) and ALSO gets the conventional one (its authorize
 // button starts working). Slack's authorize was unreachable for exactly this
 // reason: the button called the convention, the router only answered the legacy
-// path, and every click 404'd. Both Slack mounts are Cloud's (cloud/index.mjs, GET-754).
+// path, and every click 404'd. The legacy Slack mount is below, with the rest of Slack.
 //
 // Google (Gmail + Calendar) connects through Composio on Cloud. Composio connect is one door for
 // both the CLI (pk_ key) and the Integrations panel (clerk session); workspace/composio is
@@ -595,27 +684,70 @@ app.use('/api/workspace/composio',                   verifySupabaseAuth, workspa
 // GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET / GOOGLE_OAUTH_REDIRECT_URI and leave Composio
 // unconfigured. Mounted on open-source builds only, so Cloud's route table does not change; the
 // Integrations page asks /mode and falls back to Composio when it 404s.
-if (!HAS_CLOUD) app.use('/api/oauth/google',         oauthGoogleRouter);
+if (!HAS_HOSTED) app.use('/api/oauth/google',         oauthGoogleRouter);
 app.use('/api/workflow-providers/airtable/oauth',    oauthAirtableRouter);
 app.use('/api/workflow-providers/salesforce/oauth',  oauthSalesforceRouter);
 
-cloud?.mount?.(app, cloudDeps);
+// In-app workflows (GET-1438), on our OpenRouter models on Cloud; a self-hosted install runs them on
+// its own OPENROUTER_API_KEY, and without one a run says the model is not configured.
+app.use('/api/team-workflows',        verifyAuthEither, teamWorkflowsRouter);
+app.use('/v2/report',                 verifyApiKey,     logV2Op, reportV2Router);
+// The GTM brain (GET-431) for agents and the app.
+app.use('/v2/brains',                 verifyAuthEither, logV2Op, brainsV2Router);
+app.use('/v2/brain',                  verifyApiKey,     logV2Op, brainV2Router);
+// Code Mode (GET-1636): each api call inside a script loops back through its own /v2 route, key and meter.
+app.use('/v2/code',                   verifyApiKey,     logV2Op, codeV2Router);
+app.use('/api/brains',                verifySupabaseAuth, brainsRouter);
+app.use('/api/stripe-connect',        stripeConnectRouter);
+// Internal worker→api endpoints (secret-guarded, dormant unless WORKER_INTERNAL_SECRET / WORKER_SECRET set).
+app.use('/internal/member-notifications', memberNotificationsRouter);
+app.use('/internal/motion',           motionInternalRouter);
+// The scheduler tick. Unauthenticated by mount and guarded by WORKER_SECRET inside, like its
+// siblings above: under /api it sat behind verifySupabaseAuth and 401'd the worker forever.
+app.use('/internal/routines',         routinesInternalRouter);
+app.use('/api/customer-success',      customerSuccessApiRouter);
+app.use('/api/feedback',              feedbackRouter);
+// The learned ICP scorer's Mind (scorecard, calibration, closed deals).
+app.use('/api/mind',                  verifySupabaseAuth, mindRouter);
 
-// An open-source build has no Workspace layer, so these paths are not mounted at all. Answer
-// 403 cloud_only_feature (what CLOUD_ONLY_FEATURES promises) instead of a bare 404 not_found,
-// so an API client or agent knows the feature lives on Root Cloud rather than guessing a typo.
-if (!HAS_CLOUD) {
-  for (const [path, feature] of [
-    ['/api/tasks', 'tasks'],
-    ['/api/skills', 'skills'],
-    ['/api/routines', 'inAppAgent'],
-    ['/api/reports', 'reports'],
-    ['/v2/report', 'reports'],
-    ['/api/slack', 'slack'],
-    ['/api/oauth/slack', 'slack'],
-    ['/api/workflow-providers/slack/oauth', 'slack'],
-  ]) app.use(path, blockOnSelfHost(feature));
-}
+// The in-app agent. verifySupabaseAuth comes first because requireFeature resolves the team from
+// req.user and these routers apply their auth internally: without it the gate would run before
+// anyone is logged in, and every request would 500. requireFeature meters Cloud's plans and passes
+// a self-hosted install, which runs the agent on its own model keys.
+app.use('/api/routines',              verifySupabaseAuth, requireFeature('inAppAgent'), routinesRouter);
+app.use('/api/models',                verifySupabaseAuth, modelsRouter);
+app.use('/api/agent-actions',         verifySupabaseAuth, agentActionsRouter);
+app.use('/api/motion',                motionRouter);
+app.use('/api/skills',                verifySupabaseAuth, requireFeature('skills'), skillsRouter);
+app.use('/api/secrets',               verifySupabaseAuth, requireFeature('skills'), secretsRouter);
+app.use('/api/tasks',                 verifySupabaseAuth, requireFeature('tasks'), tasksRouter);
+app.use('/api/studio',                verifySupabaseAuth, studioRouter);
+// The Reports page's business read. Before the campaign reports, whose GET /:id would take
+// "overview" for a report id.
+app.use('/api/reports/overview',      verifySupabaseAuth, requireFeature('tasks'), reportsOverviewApiRouter);
+// Campaign reports (GET / and GET /:id after the Intelligence report's own routes, mounted above).
+app.use('/api/reports',               campaignReportsRouter);
+app.use('/api/home',                  homeApiRouter);
+// Gated as Home is (auth inside the router, no plan gate): the cards are Home's own list.
+app.use('/api/follow-ups',            followUpsApiRouter);
+
+// LinkedIn action endpoints: invite/message/sync (Supabase JWT, workspaceId in body),
+// send-invite/send-message/post-comment (API key or Supabase JWT), and the Unipile OAuth callback
+// (no auth, redirected from Unipile). MUST be registered BEFORE the /api/linkedin app.use mount
+// below, or its verifySupabaseAuth would short-circuit the non-JWT calls with auth_required.
+registerLinkedInRoutes(app, getSupabaseClient(), verifySupabaseAuth, verifyAuthEither);
+app.use('/api/linkedin',              verifySupabaseAuth, linkedinRouter);
+
+// Slack's legacy OAuth callback (registered on Slack's side under /api/oauth/*); the conventional
+// /api/workflow-providers/slack/oauth mount is above.
+app.use('/api/oauth/slack',           oauthSlackRouter);
+app.use('/api/slack/channels',        slackChannelsRouter);
+app.use('/api/meeting-bot',           meetingBotRouter());
+app.use('/api/meetings',              meetingsRouter());
+app.use('/api/slack',                 slackTargetsRouter);
+
+// Running Root Cloud (billing, admin), only where src/hosted/ exists.
+hosted?.mount?.(app, hostedDeps);
 
 // ── 404 catch-all ─────────────────────────────────────────────────────────────
 app.use((_req, res) => res.status(404).json({ error: 'not_found' }));
@@ -673,8 +805,17 @@ async function bootstrapProviders() {
     console.error('[BOOTSTRAP] provider catalogue sync failed:', err.message);
   }
 
-  // Cloud's boot work (seeding the agent's built-in skills), only when serving — GET-754.
-  await cloud?.bootstrap?.({ getSupabaseClient });
+  // The built-in skills are files in this repo (src/skills/<name>/SKILL.md). Mirroring them into the
+  // DB on every boot means shipping a skill is shipping a file. Never fatal: an agent with no skills
+  // still answers questions.
+  try {
+    const { seedBuiltinSkills, retirePluginSkills } = await import('./lib/skills.mjs');
+    await seedBuiltinSkills(getSupabaseClient());
+    // The old plugin library is retired: the RevOps skills replaced it (GET-1668).
+    await retirePluginSkills(getSupabaseClient());
+  } catch (err) {
+    console.warn('[BOOTSTRAP] skill seed skipped:', err.message);
+  }
 }
 
 // Only start the server when run directly, not when imported by tests
@@ -682,8 +823,8 @@ import { fileURLToPath } from 'url';
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const PORT = process.env.PORT ?? 3000;
   bootstrapProviders();
-  // Cloud's own workers that run with the server (cloud/index.mjs start, GET-910).
-  cloud?.start?.({ getSupabaseClient });
+  // The workspace signals' extraction (GET-892), with the server, never when a test imports this file.
+  startCustomSignalRuntime(getSupabaseClient());
   // The playbook library into the database (GET-1376): the repo's files are the source, the table a copy.
   import('./lib/workflowPlaybooks.mjs').then(({ syncPlaybooks }) => syncPlaybooks(getSupabaseClient())).catch((e) => console.warn('[playbooks] sync skipped:', e?.message ?? e));
   app.listen(PORT, () => console.log(`Root API running on :${PORT}`));

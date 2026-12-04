@@ -37,9 +37,8 @@ import { isMissingFlowColumn } from '../../lib/flows.mjs';
 import { isOwnedRoutine, ownerColumnMissing, onlyOrdinaryRoutines } from '../../lib/routineAccess.mjs';
 import { stampRunStarter } from '../../lib/approvalGuard.mjs';
 
-// Run-now on an agent workflow runs the in-app agent, which is Cloud's (cloud/lib/routineRunner.mjs).
-// Cloud registers the runner at boot (GET-754); without it run-now answers 403 cloud_only_feature,
-// which is what a self-hosted install already got from the plan gate.
+// Run-now on an agent workflow runs the in-app agent (lib/routineRunner.mjs), registered at boot by
+// src/index.mjs. A test that mounts this router without booting the app has none: run-now answers 503.
 let routineRunner = null;
 export function registerRoutineRunner(fn) { routineRunner = fn; }
 
@@ -558,10 +557,9 @@ workflowsV2Router.post('/:id/run', allowQueryParams([]), wrap('POST /v2/workflow
   const { plan } = await resolveTeamAndPlan(req);
   try { assertFeature(plan.id, 'inAppAgent'); }
   catch (e) {
-    if (e.code === 'cloud_only_feature') return res.status(403).json({ error: 'cloud_only_feature', feature: 'inAppAgent' });
     return res.status(402).json({ error: 'feature_not_in_plan', feature: 'inAppAgent', current_plan: plan.id, upgrade_url: '/settings?section=billing' });
   }
-  if (!routineRunner) return res.status(403).json({ error: 'cloud_only_feature', feature: 'inAppAgent' });
+  if (!routineRunner) return res.status(503).json({ error: 'agent_runner_unavailable', feature: 'inAppAgent' });
 
   // A manual run is its own occurrence, stamped with the moment it was asked for.
   const dedupeKey = `manual|${new Date().toISOString()}`;

@@ -18,7 +18,7 @@ import { domainMatches } from '../../lib/domainJoin.mjs';
 import { addMemberToTeam } from '../../lib/joinTeam.mjs';
 import { canClaimByEmailMatch } from '../../lib/authProvider/index.mjs';
 
-// The onboarding reports are the in-app agent's work, which is Cloud's (cloud/lib/onboardingReports.mjs).
+// The onboarding reports are the in-app agent's work (lib/onboardingReports.mjs), registered at boot by src/index.mjs.
 // Cloud registers the runner at boot (GET-754); without it POST /reports starts nothing.
 let onboardingReportRunner = null;
 export function registerOnboardingReportRunner(fn) { onboardingReportRunner = fn; }

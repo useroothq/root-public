@@ -103,7 +103,7 @@ test('custom: the same shape as a workflow, refused when it could never deliver'
   assert.equal(notLive.status, 409);
   assert.equal(notLive.body.webhook_event, 'deal.stalled');
   const slack = await call('POST', '/', { description: 'Every won deal, posted to Slack.', trigger: { type: 'deal_closed_won' }, steps: [{ type: 'agent', prompt: 'x' }, { type: 'slack', channel: '#wins' }] });
-  // Slack delivery is on the API tier (GET-1087). Refused only where Slack does not exist: self-host.
+  // Slack delivery is on every plan (GET-1087) and on a self-hosted install (GET-1722).
   assert.equal(slack.status, 201);
   assert.equal(customRefusal({ when: 'deal_closed_won', steps: [{ type: 'slack' }] }, { slack: false }).body.error, 'slack_not_in_plan');
   const nowhere = await call('POST', '/', { trigger: { type: 'clock', frequency: 'daily' }, steps: [{ type: 'agent', prompt: 'x' }] });

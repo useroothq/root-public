@@ -5,12 +5,12 @@
  *
  * Email is per mailbox: a filed message names its connection in gmail_copies. One filed before that
  * belongs to its owner's oldest mailbox, the only one anyone could have had then. A meeting is per
- * tool. Slack messages are per connection: its held history (Cloud's). A source a backfill does not
+ * tool. Slack messages are per connection: its held history. A source a backfill does not
  * read (a CRM, the Slack bot) has no line.
  */
 import { READABLE_MEETING_SOURCES, filedMeetingRef, loadFiledMeetingRows, loadReadMeetingRefs } from '@useroothq/core';
 import { withDeadline } from './lastSynced.mjs';
-import { loadCloud } from '../lib/cloud.mjs';
+import { heldSlackCounts } from '../lib/slackHeld.mjs';
 
 export const READ_WINDOW_DAYS = 180;
 const MAILBOX_PROVIDERS = new Set(['gmail_oauth', 'gmail']);
@@ -87,13 +87,11 @@ export async function readProgressByConnection(supabase, workspaceId, conns, { d
   return out;
 }
 
-/** Slack messages connection id → { percent, read, total } of its held history. Empty without Cloud. */
+/** Slack messages connection id → { percent, read, total } of its held history. */
 export async function slackHeldByConnection(supabase, workspaceId, conns) {
   const out = new Map();
-  const counts = (await loadCloud())?.slackBackfill?.heldCounts;
-  if (!counts) return out;
   for (const c of (conns ?? []).filter(c => providerOf(c) === 'slack_personal')) {
-    const { total, read } = await counts(supabase, { workspaceId, connectionId: c.id }).catch(() => ({ total: 0, read: 0 }));
+    const { total, read } = await heldSlackCounts(supabase, { workspaceId, connectionId: c.id }).catch(() => ({ total: 0, read: 0 }));
     out.set(c.id, line(read, total));
   }
   return out;

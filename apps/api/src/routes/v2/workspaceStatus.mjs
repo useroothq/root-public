@@ -14,7 +14,7 @@ import {
   toolsFor,
 } from '@useroothq/core';
 import { requireAdminKey } from '../../lib/v2Query.mjs';
-import { learnedIcpModel, cloudOnlyIcp } from '../../lib/icpScorer.mjs';
+import { learnedIcpModel } from '../../lib/icpScorer.mjs';
 import { markWorkspaceActivated } from '../../lib/onboardingState.mjs';
 import { hasLiveWebhook } from '../../lib/webhookStatus.mjs';
 import { resolveWhoami } from '../../lib/whoami.mjs';
@@ -22,7 +22,6 @@ import { loadWhoamiSetup } from '../../lib/whoamiSetup.mjs';
 import { setupSteps, identityToConfirm } from '../../lib/setupSteps.mjs';
 import { normalizeWebsite, setWorkspaceIdentity } from '../../lib/workspaceIdentity.mjs';
 import { appUrl } from '../../lib/oauth.mjs';
-import { toolsOnThisBuild } from '../../lib/cloud.mjs';
 import { requireFeature, resolveTeamAndPlan, resolveRequestTeam, hasFeature, isSelfHosted } from '../../lib/access.mjs';
 import { loadTeamUsage, usageBudget } from '../../lib/usageSummary.mjs';
 import { runClosedDeals } from '../../lib/closedDealsRecord.mjs';
@@ -538,7 +537,6 @@ workspaceStatusV2Router.get('/status', async (req, res) => {
 workspaceStatusV2Router.post('/scoring-model', requireAdminKey, requireFeature('icpScoring'), async (req, res) => {
   try {
     const learned = await learnedIcpModel();
-    if (!learned) return cloudOnlyIcp(res);
     const supabase = getSupabaseClient();
     const force = req.body?.force === true;
     const r = await learned.seedScorecardFromMemory(supabase, req.workspaceId, { force });
@@ -634,7 +632,7 @@ async function answerWhoami(req, res) {
     }), {});
     // What this caller's role can use, so MCP lists only that (GET-1111).
     // Only the tools this build serves: a self-hosted (open-source) install has no Cloud tools (GET-1716).
-    const tools = toolsOnThisBuild(toolsFor(principalFromReq(req)));
+    const tools = toolsFor(principalFromReq(req));
     // Names the sign-up made from the email address, for whoami to ask about first (GET-1739).
     const setup = { ...answer.setup, ...more, identity: answer.you?.user_id ? identityToConfirm({ workspaceName: answer.workspace?.name, you: answer.you }) : null };
     // Where setup stands and the one thing to do next (GET-1666). None on a workspace that is set up.
@@ -753,8 +751,7 @@ export async function recordClosedDeals(req, res) {
 // learned scoring model (signals + lift + calibration) rendered as the fenced
 // <!-- root:icp --> block, plus the target file path Root recorded at import.
 // The agent writes the block back into that file with its native editor.
-// The model is the learned scorer's (lib/icpModel.mjs, open source since 2026-10-29; Cloud turns it on, GET-754 slice 8). Without it there
-// is no learned model: GET /v2/icp reports has_model false, and this endpoint is Cloud-only.
+// The model is the learned scorer's (lib/icpModel.mjs). Until one is learned, GET /v2/icp reports has_model false.
 const NO_LEARNED_MODEL = Object.freeze({
   has_model: false, has_outcomes: false, target_path: null, block: null, block_start: null, block_end: null,
   signals: [], calibration: null, quality: null, model_version: null,
@@ -768,7 +765,6 @@ export async function readIcpModel(supabase, workspaceId) {
 
 workspaceStatusV2Router.get('/icp/model', async (req, res) => {
   try {
-    if (!await learnedIcpModel()) return cloudOnlyIcp(res);
     return res.json(await readIcpModel(getSupabaseClient(), req.workspaceId));
   } catch (err) {
     console.error('[GET /v2/workspace/icp/model]', err);

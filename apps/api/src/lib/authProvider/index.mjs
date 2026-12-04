@@ -4,9 +4,9 @@
 // plain Supabase Auth, so an operator needs nothing beyond the Supabase project
 // they already run the database on. Everything outside this folder talks to the
 // provider through the functions below and never imports a provider SDK itself:
-// `cloud/lib/authProvider/clerk.mjs` is the ONLY file in the API that imports
-// `@clerk/backend`, and this file only reaches it through the cloud loader
-// (lib/cloud.mjs), so the open-source export, which has no src/cloud/, still boots
+// `hosted/lib/authProvider/clerk.mjs` is the ONLY file in the API that imports
+// `@clerk/backend`, and this file only reaches it through the hosted loader
+// (lib/hosted.mjs), so the open-source export, which has no src/hosted/, still boots
 // on the supabase path.
 //
 // Selection: AUTH_PROVIDER=clerk|supabase. Unset, it follows the deployment:
@@ -25,11 +25,11 @@
 //   createSignInLink({ authUserId, email, appUrl, expiresInSeconds }) → url string | null
 //   findOrCreateUserByEmail({ email, name }) → { authUserId }
 
-import { HAS_CLOUD, loadCloud } from '../cloud.mjs';
+import { HAS_HOSTED, loadHosted } from '../hosted.mjs';
 
 const PROVIDERS = new Set(['clerk', 'supabase']);
 
-/** Which provider this process uses. Pure: reads only the env passed in (and whether this build has src/cloud/). */
+/** Which provider this process uses. Pure: reads only the env passed in (and whether this build has src/hosted/). */
 export function resolveAuthProviderName(env = process.env) {
   const explicit = String(env.AUTH_PROVIDER || '').trim().toLowerCase();
   if (explicit) {
@@ -38,8 +38,8 @@ export function resolveAuthProviderName(env = process.env) {
     // default, loudly, rather than throw at import time and take the API down.
     console.warn(`[authProvider] AUTH_PROVIDER="${env.AUTH_PROVIDER}" is not one of clerk|supabase — using the default.`);
   }
-  // An open-source build (no src/cloud/, GET-754) has no Clerk: always Supabase.
-  return env.SELF_HOSTED === 'true' || !HAS_CLOUD ? 'supabase' : 'clerk';
+  // An open-source build (no src/hosted/, GET-754) has no Clerk: always Supabase.
+  return env.SELF_HOSTED === 'true' || !HAS_HOSTED ? 'supabase' : 'clerk';
 }
 
 export function authProviderName() {
@@ -63,13 +63,13 @@ const loaded = new Map();
 
 export function getAuthProvider(name = authProviderName()) {
   if (!loaded.has(name)) {
-    // Clerk is Cloud's (src/cloud/lib/authProvider/clerk.mjs), reached only through the cloud
-    // loader so an open-source build, which has no cloud/, still links (GET-754).
+    // Clerk is the hosted layer's (src/hosted/lib/authProvider/clerk.mjs), reached only through the hosted
+    // loader so an open-source build, which has no hosted/, still links (GET-754, GET-1722).
     const p = name === 'supabase'
       ? import('./supabase.mjs')
-      : loadCloud().then((cloud) => {
-        const load = cloud?.authProviders?.[name];
-        if (!load) throw new Error(`auth provider "${name}" is part of the Workspace (Cloud) layer, which this build does not include. Use AUTH_PROVIDER=supabase.`);
+      : loadHosted().then((hosted) => {
+        const load = hosted?.authProviders?.[name];
+        if (!load) throw new Error(`auth provider "${name}" is part of Root Cloud's hosted layer, which this build does not include. Use AUTH_PROVIDER=supabase.`);
         return load();
       });
     // Don't cache a failed import (e.g. a missing optional dependency) forever.

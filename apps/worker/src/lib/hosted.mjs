@@ -3,7 +3,7 @@
 // Every feature is open source. What stays private lives under src/hosted/: pricing, billing and
 // running Root Cloud (billing reconcile, usage-limit emails, the onboarding drip). The open-source
 // export is this repo minus that folder, so nothing outside src/hosted/ imports from it
-// (scripts/check-cloud-imports.mjs enforces that). This file is the only place that reaches in,
+// (scripts/check-hosted-imports.mjs enforces that). This file is the only place that reaches in,
 // and it checks the folder exists first: without it, loadHosted() resolves to null and the worker
 // runs as a plain self-hosted install.
 import { existsSync } from 'node:fs';

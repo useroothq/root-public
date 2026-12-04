@@ -1,25 +1,26 @@
-// The learned ICP scorer's door in the API — GET-754 slice 8.
+// The learned ICP scorer's door in the API (GET-754 slice 8, open source since GET-1722).
 //
 // A workspace's accounts are scored by Root's learned scorecard or by the workspace's own model,
-// posted to POST /v2/scores (GET-586). The learned half is Root Cloud's: building the scorecard
-// from the ICP (cloud/lib/scorecardSeed.mjs), learning from closed deals, the learned-model export
-// (lib/icpModel.mjs, whose code is open source since 2026-10-29), and the POST /v2/score verb
-// (cloud/lib/scoreIdentifier.mjs). Public
-// routes that offer those reach them through learnedIcpModel(), which is null on an open-source
-// build; there they answer cloudOnlyIcp() or skip the step, and the workspace scores for itself.
+// posted to POST /v2/scores (GET-586). The learned half: building the scorecard from the ICP
+// (lib/scorecardSeed.mjs), learning from closed deals (lib/closedDealsLearn.mjs), the learned-model
+// export (lib/icpModel.mjs) and the POST /v2/score verb (lib/scoreIdentifier.mjs). They load on
+// first use, so a route that never scores never pays for them.
 // Core's half (staking, re-scoring) has its own door: packages/core/src/services/icpScorer.ts.
-import { loadCloud } from './cloud.mjs';
 
-/** The learned ICP model's API half (cloud/index.mjs `icpModel`), or null without src/cloud/. */
-export async function learnedIcpModel() {
-  return (await loadCloud())?.icpModel ?? null;
-}
-
-/** 403 for a route that needs the learned scorer, on a build without it. */
-export function cloudOnlyIcp(res) {
-  return res.status(403).json({
-    error: 'cloud_only_feature',
-    feature: 'icpScoring',
-    message: "Root's learned ICP scorer is available on Root Cloud only. Score accounts with your own model and post the results to POST /v2/scores.",
-  });
+let loading = null;
+/** The learned ICP model's API half. Loaded once. */
+export function learnedIcpModel() {
+  loading ??= Promise.all([
+    import('./scorecardSeed.mjs'),
+    import('./icpModel.mjs'),
+    import('./closedDealsLearn.mjs'),
+    import('./scoreIdentifier.mjs'),
+  ]).then(([seed, model, learn, score]) => ({
+    seedScorecardFromMemory: seed.seedScorecardFromMemory,
+    readIcpModel: model.readIcpModel,
+    learnFromClosedDeals: learn.learnFromClosedDeals,
+    scoreIdentifier: score.scoreIdentifier,
+    scoreLeadsInline: score.scoreLeadsInline,
+  }));
+  return loading;
 }
