@@ -168,6 +168,8 @@ export function forecastFromSnapshot(snapshot, { period = {}, now = Date.now() }
       id: d.id, name: d.name, stage: d.stage_label ?? d.stage, amount, close_date: d.close_date, owner_id: d.owner_id ?? null,
       p_win: pWin, p_win_basis: crmP != null ? 'crm_stage_probability' : (prior.share != null ? 'snapshot_win_rate' : 'none'),
       p_close: pClose, contribution: Math.round(contribution), past_due: pastDue, currency: d.currency ?? null,
+      // The rep's own call and next step, as the CRM holds them (GET-1749).
+      forecast_category: d.forecast_category ?? null, next_step: d.next_step ?? null, next_step_at: d.next_step_at ?? null,
       ...(caveat(amount, close) ? { caveat: caveat(amount, close) } : {}),
     };
   });

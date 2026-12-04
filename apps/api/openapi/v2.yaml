@@ -1143,6 +1143,9 @@ components:
         amount: { type: [number, 'null'] }
         currency: { type: [string, 'null'] }
         close_date: { type: [string, 'null'] }
+        forecast_category: { type: [string, 'null'], description: "The rep's forecast category as the CRM holds it (HubSpot hs_manual_forecast_category). Read only." }
+        next_step: { type: [string, 'null'], description: 'The next step the rep typed in the CRM.' }
+        next_step_at: { type: [string, 'null'], description: 'When the CRM last changed the next step.' }
         owner: { $ref: '#/components/schemas/Owner' }
         pipeline:
           type: [object, 'null']

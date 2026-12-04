@@ -23,7 +23,8 @@ function snapshot() {
       { id: 'l2', name: 'Quayside - New Business', amount: 5000, stage: 'lost', is_closed: true, is_won: false, close_date: '2026-11-01', opened_at: '2026-09-01', lost_reason: 'Went with a competitor' },
       { id: 'l3', name: 'Old Mill - New Business', amount: 8000, stage: 'lost', is_closed: true, is_won: false, close_date: '2025-01-01', opened_at: '2024-11-01' },
       // Open: one closing this month with the CRM's own probability, one next quarter, one past due, one with no amount.
-      { id: 'o1', name: 'Harborline - Expansion', amount: 30000, stage: 'contract', stage_probability: 0.9, is_closed: false, close_date: '2026-12-20', opened_at: '2026-09-01' },
+      { id: 'o1', name: 'Harborline - Expansion', amount: 30000, stage: 'contract', stage_probability: 0.9, is_closed: false, close_date: '2026-12-20', opened_at: '2026-09-01',
+        forecast_category: 'COMMIT', next_step: 'Order form   to legal', next_step_at: '2026-11-30' },
       { id: 'o2', name: 'Fernpoint - Platform', amount: 40000, stage: 'demo', stage_probability: 20, is_closed: false, close_date: '2027-02-15', opened_at: '2026-10-01' },
       { id: 'o3', name: 'Quayside - Renewal', amount: 12000, stage: 'proposal', is_closed: false, close_date: '2026-11-10', opened_at: '2026-06-01' },
       { id: 'o4', name: 'Lumen Labs - Pilot', stage: 'demo', is_closed: false, close_date: '2026-12-28', opened_at: '2026-11-01' },
@@ -39,6 +40,22 @@ test('the CRM stage probability is kept, in 0..1, and a percentage is read as on
   assert.equal(s.deals.find(d => d.id === 'o2').stage_probability, 0.2);
   assert.equal(s.deals.find(d => d.id === 'o3').stage_probability, null);
   const bad = validateAgentSnapshot({ deals: [{ id: 'x', stage: 'a', stage_probability: 140 }] }, { now: NOW });
+  assert.equal(bad.ok, false);
+});
+
+test("the rep's forecast category and next step ride along on the snapshot and the forecast rows (GET-1749)", () => {
+  const s = snapshot();
+  const o1 = s.deals.find(d => d.id === 'o1');
+  assert.equal(o1.forecast_category, 'COMMIT');
+  assert.equal(o1.next_step, 'Order form to legal');
+  assert.equal(o1.next_step_at, '2026-11-30T00:00:00.000Z');
+  assert.equal(s.deals.find(d => d.id === 'o2').forecast_category, null);
+  const f = forecastFromSnapshot(s, { period: { period: 'month' }, now: NOW });
+  const row = f.deals.find(d => d.id === 'o1');
+  assert.equal(row.forecast_category, 'COMMIT');
+  assert.equal(row.next_step, 'Order form to legal');
+  assert.equal(row.next_step_at, '2026-11-30T00:00:00.000Z');
+  const bad = validateAgentSnapshot({ deals: [{ id: 'x', stage: 'a', next_step_at: 'someday' }] }, { now: NOW });
   assert.equal(bad.ok, false);
 });
 

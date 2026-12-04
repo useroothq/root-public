@@ -237,6 +237,11 @@ export function shapeListDeal(d) {
     amount: d.amount ?? null,
     currency: d.currency ?? null,
     close_date: d.close_date ?? null,
+    // The rep's forecast category and next step as the CRM holds them, with when the CRM last changed
+    // the next step (GET-1749). Records only: Root reads them, never writes them back.
+    forecast_category: d.forecast_category ?? null,
+    next_step: d.next_step ?? null,
+    next_step_at: d.next_step_at ?? null,
     owner: d.owner_name || d.owner_email ? { name: d.owner_name ?? null, email: d.owner_email ?? null } : null,
     pipeline: d.pipeline_id || d.pipeline ? { id: d.pipeline_id ?? null, name: d.pipeline ? String(d.pipeline).trim() : null } : null,
     health: d.health ?? null,
@@ -373,6 +378,68 @@ export function attachOdds(deals, odds) {
   }
 }
 
+// The rep's call on a deal, as the CRM sync records it (dealStateFacts, GET-1749).
+const DEAL_CALL_PROPS = ['forecast_category', 'next_step', 'next_step_at'];
+
+/** Current claims for some deals: deal id → { property: value }. */
+async function dealClaimFields(supabase, workspaceId, dealIds, props) {
+  const out = new Map();
+  for (let i = 0; i < dealIds.length; i += 100) {
+    const { data } = await supabase.from('claims').select('entity_id, property, value')
+      .eq('workspace_id', workspaceId).in('entity_id', dealIds.slice(i, i + 100))
+      .in('property', props).is('invalid_at', null);
+    for (const r of data ?? []) {
+      const e = out.get(r.entity_id) ?? {};
+      e[r.property] = str(r.value);
+      out.set(r.entity_id, e);
+    }
+  }
+  return out;
+}
+
+/** The rep's forecast category and next step for some CRM deals: deal id → { forecast_category, next_step, next_step_at }. */
+export async function dealCallFields(supabase, workspaceId, dealIds) {
+  return dealClaimFields(supabase, workspaceId, dealIds, DEAL_CALL_PROPS);
+}
+
+/**
+ * The open CRM deals of some accounts, with the rep's call on each (GET-1749): account id →
+ * [{ id, name, amount, currency, forecast_category, next_step, next_step_at }]. The forecast's rows
+ * are accounts, so this is how a row reaches its deals. A deal belongs to its account by the
+ * `belongs_to` edge; open as the deal list reads it (crmDealState).
+ */
+export async function openCrmDealsByAccount(supabase, workspaceId, accountIds) {
+  const accountOf = new Map();
+  for (let i = 0; i < accountIds.length; i += 100) {
+    const { data } = await supabase.from('relationships').select('from_entity_id, to_entity_id')
+      .eq('workspace_id', workspaceId).eq('type', 'belongs_to').in('to_entity_id', accountIds.slice(i, i + 100)).is('valid_to', null);
+    for (const r of data ?? []) accountOf.set(r.from_entity_id, r.to_entity_id);
+  }
+  const candidates = [...accountOf.keys()];
+  const isDeal = new Set();
+  for (let i = 0; i < candidates.length; i += 100) {
+    const { data } = await supabase.from('entities').select('id')
+      .eq('workspace_id', workspaceId).eq('type', 'deal').in('id', candidates.slice(i, i + 100));
+    for (const r of data ?? []) isDeal.add(r.id);
+  }
+  const dealIds = candidates.filter((id) => isDeal.has(id));
+  const facts = await dealClaimFields(supabase, workspaceId, dealIds, ['name', 'value', 'currency', 'status', 'stage', ...DEAL_CALL_PROPS]);
+  const out = new Map();
+  for (const id of dealIds) {
+    const f = facts.get(id) ?? {};
+    if (crmDealState({ status: f.status ?? null, stage: f.stage ?? null }) !== 'open') continue;
+    const amount = f.value == null ? null : Number(f.value);
+    const row = {
+      id, name: f.name ?? null, amount: Number.isFinite(amount) ? amount : null, currency: f.currency ?? null,
+      forecast_category: f.forecast_category ?? null, next_step: f.next_step ?? null, next_step_at: f.next_step_at ?? null,
+    };
+    const acc = accountOf.get(id);
+    (out.get(acc) ?? out.set(acc, []).get(acc)).push(row);
+  }
+  for (const list of out.values()) list.sort((a, b) => (b.amount ?? 0) - (a.amount ?? 0));
+  return out;
+}
+
 /**
  * What only the page needs, read for the page: each CRM deal's account health (the stored
  * deal_health of its account — a list never recomputes health per deal; GET /v2/deals/:id does),
@@ -393,7 +460,7 @@ export async function enrichDealPage(supabase, workspaceId, deals) {
   for (let i = 0; i < dealIds.length; i += 100) {
     const { data } = await supabase.from('claims').select('entity_id, property, value')
       .eq('workspace_id', workspaceId).in('entity_id', dealIds.slice(i, i + 100))
-      .in('property', ['currency', 'owner_email']).is('invalid_at', null);
+      .in('property', ['currency', 'owner_email', ...DEAL_CALL_PROPS]).is('invalid_at', null);
     for (const r of data ?? []) {
       const e = extra.get(r.entity_id) ?? {};
       e[r.property] = str(r.value);
@@ -405,6 +472,7 @@ export async function enrichDealPage(supabase, workspaceId, deals) {
     const e = extra.get(d.id) ?? {};
     if (!d.currency) d.currency = e.currency ?? null;
     if (!d.owner_email) d.owner_email = e.owner_email ?? null;
+    for (const k of DEAL_CALL_PROPS) if (d[k] == null) d[k] = e[k] ?? null;
   }
   return deals;
 }
@@ -488,6 +556,7 @@ export async function loadPublicDeal(supabase, req, workspaceId, resolved, { wit
   const canonical = implied ? d.stage : resolver.canonical(d.stage, d.pipeline_id, d.status);
   const o = d.status === 'open' && withOdds ? (await loadWinOdds(supabase, workspaceId)).byAccount.get(company.id) : null;
   const health = shapeHealth(full.health, { full: true });
+  const call = implied ? {} : ((await dealCallFields(supabase, workspaceId, [dealId])).get(dealId) ?? {});
 
   // Who decides, from what was SAID about them (the committee's one rule, roleFromAuthorityClaims).
   const notes = full.notes ?? [];
@@ -525,6 +594,7 @@ export async function loadPublicDeal(supabase, req, workspaceId, resolved, { wit
     company_domain: company.domain ?? null,
     stage: implied ? resolver.labelFor(canonical) : d.stage, canonical_stage: canonical, status: d.status,
     amount: d.value ?? null, currency: d.currency ?? null, close_date: d.close_date ?? null,
+    ...call,
     owner_name: d.owner_name ?? d.owners?.[0]?.name ?? null, owner_email: d.owner_email ?? null,
     pipeline_id: d.pipeline_id ?? null, pipeline: d.pipeline ?? null,
     health: full.health?.score ?? null,
@@ -574,9 +644,12 @@ export async function shapeAccountDeals(supabase, workspaceId, company, out) {
       .eq('workspace_id', workspaceId).eq('kind', 'deal').in('entity_id', crmIds.slice(0, 100));
     for (const r of data ?? []) activityById.set(r.entity_id, r.last_activity_at ?? null);
   }
+  // The rep's forecast category and next step on each CRM deal (GET-1749).
+  const calls = crmIds.length ? await dealCallFields(supabase, workspaceId, crmIds) : new Map();
   return (out.deals ?? []).map((d) => {
     const canonical = d.implied ? d.stage : resolver.canonical(d.stage, d.pipeline_id, d.status);
     return shapeListDeal({
+      ...(d.implied ? {} : calls.get(d.id) ?? {}),
       id: d.id, implied: !!d.implied, name: d.name, company_id: company.id, company_name: company.name ?? null,
       company_domain: company.domain ?? null,
       stage: d.implied ? resolver.labelFor(canonical) : d.stage, canonical_stage: canonical, status: d.status,

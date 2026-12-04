@@ -34,6 +34,26 @@ test('the reading carries the number, its band, what it rests on, and the deals 
   assert.equal(r.since_last_snapshot, null, 'no snapshot yet: no diff, and no invented one');
 });
 
+test("an account row carries its open CRM deal's forecast category and next step, or lists several (GET-1749)", () => {
+  const crm = new Map([
+    ['a', [{ id: 'd1', name: 'Harborline expansion', amount: 30000, forecast_category: 'COMMIT', next_step: 'Order form to legal', next_step_at: '2026-11-30T00:00:00.000Z' }]],
+    ['c', [{ id: 'd2', name: 'Lumen platform', amount: 9000, forecast_category: 'BEST_CASE', next_step: null, next_step_at: null },
+           { id: 'd3', name: 'Lumen pilot', amount: 4000, forecast_category: 'PIPELINE', next_step: null, next_step_at: null }]],
+  ]);
+  const r = forecastReading(run([deal('a', 'Harborline', 30000), deal('b', 'Fernpoint', 20000), deal('c', 'Lumen', 13000)]), null, { crmDeals: crm });
+  const a = r.deals.find(d => d.entity_id === 'a');
+  assert.equal(a.crm_deal_id, 'd1');
+  assert.equal(a.forecast_category, 'COMMIT');
+  assert.equal(a.next_step, 'Order form to legal');
+  assert.equal(a.next_step_at, '2026-11-30T00:00:00.000Z');
+  assert.equal(a.crm_deals, undefined);
+  const b = r.deals.find(d => d.entity_id === 'b');
+  assert.equal(b.forecast_category, null, 'none recorded: null, never guessed');
+  const c = r.deals.find(d => d.entity_id === 'c');
+  assert.equal(c.forecast_category, null, 'several deals: no one category stands for them');
+  assert.deepEqual(c.crm_deals.map(x => x.forecast_category), ['BEST_CASE', 'PIPELINE']);
+});
+
 test('deals are capped to the ones that carry the number, with the total kept', () => {
   const many = Array.from({ length: 40 }, (_, i) => deal(`d${i}`, `Deal ${i}`, 1000 - i));
   const r = forecastReading(run(many), null, { dealCap: 25 });

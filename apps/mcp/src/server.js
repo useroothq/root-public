@@ -293,6 +293,13 @@ const ordinal = (n) => { const t = n % 100; return `${n}${t >= 11 && t <= 13 ? "
 const stageText = (stage, canonical) =>
   stage && canonical && String(stage).toLowerCase() !== canonical.replace(/_/g, " ") ? `${stage} (${canonical})` : (stage ?? canonical ?? null);
 
+// The rep's own call and next step, as the CRM holds them (GET-1749). The date is when the CRM last
+// changed the next step, so "set", never "due".
+const repCallBits = (d) => [
+  d.forecast_category && `rep forecast ${d.forecast_category}`,
+  d.next_step && `next step "${String(d.next_step).replace(/\s+/g, " ").trim().slice(0, 120)}"${d.next_step_at ? ` (set ${day(d.next_step_at)})` : ""}`,
+];
+
 /** One deal (the public deal shape, GET /v2/deals) as one line. */
 function dealLine(d) {
   const bits = [
@@ -301,6 +308,7 @@ function dealLine(d) {
     d.status,
     fmtMoney(d.amount, d.currency),
     d.close_date && `closes ${day(d.close_date)}`,
+    ...repCallBits(d),
     fmtRowOdds(d) ?? (d.win_probability != null && `win ${fmtOdds(d.win_probability)}${d.close_within_30d != null ? ` (${fmtOdds(d.close_within_30d)} in 30d)` : ""}`),
     d.health != null && `health ${d.health}`,
     d.owner && `owner ${d.owner.name ?? d.owner.email}`,
@@ -353,6 +361,7 @@ function dealBlockLines(d) {
     d.status,
     fmtMoney(d.amount, d.currency),
     d.close_date && `closes ${day(d.close_date)}`,
+    ...repCallBits(d),
     d.health != null && `health ${d.health}`,
     d.owner && `owner ${d.owner.name ?? d.owner.email}`,
     d.pipeline?.name && `pipeline ${d.pipeline.name}`,

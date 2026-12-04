@@ -19,7 +19,8 @@ const { peopleV2Router } = await import('../src/routes/v2/people.mjs');
 const { accountsV2Router } = await import('../src/routes/v2/accounts.mjs');
 const { dealsV2Router } = await import('../src/routes/v2/deals.mjs');
 const { contextV2Router } = await import('../src/routes/v2/context.mjs');
-const { __setOutlookRunnerForTests, parsePaging, unknownParams, stageResolver } = await import('../src/lib/publicApi.mjs');
+const { __setOutlookRunnerForTests, parsePaging, unknownParams, stageResolver, openCrmDealsByAccount } = await import('../src/lib/publicApi.mjs');
+const { getSupabaseClient } = await import('@useroothq/core');
 
 // ── fake PostgREST ───────────────────────────────────────────────────────────
 let tables = {};
@@ -233,7 +234,8 @@ beforeEach(() => {
       { id: 'r6', workspace_id: WS, from_entity_id: BOB, to_entity_id: GLOBEX, type: 'works_at', valid_to: null },
     ],
     claims: [
-      ...dealClaims(D_OPEN, { name: 'Acme expansion', stage: 'Contract Sent', status: 'open', value: 50000, close_date: day(20), owner_email: 'chris@us.com', owner_name: 'Chris Black', currency: 'USD' }),
+      ...dealClaims(D_OPEN, { name: 'Acme expansion', stage: 'Contract Sent', status: 'open', value: 50000, close_date: day(20), owner_email: 'chris@us.com', owner_name: 'Chris Black', currency: 'USD',
+        forecast_category: 'COMMIT', next_step: 'Security review with procurement', next_step_at: '2026-11-28T09:00:00Z' }),
       ...dealClaims(D_WON, { name: 'Acme pilot', stage: 'Closed Won', status: 'won', value: 20000, close_date: day(-100), owner_email: 'chris@us.com' }),
       ...dealClaims(D_OTHER, { name: 'Initech renewal', stage: 'Upsell Talk', status: 'open', value: 9000, close_date: day(90) }),
       noteClaim('n-obj', SARAH, 'objection', 'Worried about the migration effort', ['obs-call']),
@@ -453,6 +455,8 @@ test('accounts/:id: keeps the record and adds people and deals in the list shape
   const open = r.body.deals[0];
   assert.equal(open.canonical_stage, 'negotiation');
   assert.equal(open.implied, false);
+  assert.equal(open.forecast_category, 'COMMIT', "the account's Deals tab carries the rep's call (GET-1749)");
+  assert.equal(open.next_step, 'Security review with procurement');
   assert.deepEqual(open.account, { entity_id: ACME, name: 'Acme', domain: 'acme.com' });
   assert.equal(open.pipeline, null, 'listAccountDeals reads the pipeline off observations, none seeded here');
   assert.equal(open.last_activity_at, tables.entity_list_rows.find((x) => x.entity_id === D_OPEN).last_activity_at);
@@ -495,6 +499,8 @@ test('deals list: CRM deals and implied deals, in one shape', async () => {
     id: D_OPEN, name: 'Acme expansion', account: { entity_id: ACME, name: 'Acme', domain: 'acme.com' },
     stage: 'Contract Sent', canonical_stage: 'negotiation', status: 'open', amount: 50000, currency: 'USD',
     close_date: day(20), owner: { name: 'Chris Black', email: 'chris@us.com' },
+    // The rep's own call and next step as the CRM holds them (GET-1749).
+    forecast_category: 'COMMIT', next_step: 'Security review with procurement', next_step_at: '2026-11-28T09:00:00Z',
     pipeline: { id: 'default', name: 'Sales Pipeline' }, health: 74, win_probability: 0.62, close_within_30d: 0.31,
     // No fitted win model in the mock, so the odds are a rank (GET-832): Acme leads 3 open deals.
     win_rank: 1, win_rank_of: 3, odds_basis: 'rank',
@@ -506,6 +512,7 @@ test('deals list: CRM deals and implied deals, in one shape', async () => {
   assert.equal(implied.canonical_stage, 'negotiation');
   assert.equal(implied.status, 'open');
   assert.equal(implied.pipeline, null);
+  assert.equal(implied.forecast_category, null, 'an implied deal has no CRM category');
   assert.equal(implied.win_probability, 0.2);
   assert.equal(implied.win_rank, 3);
   assert.equal(r.body.deals.find((d) => d.id === D_WON).win_probability, null, 'a closed deal carries no odds');
@@ -575,6 +582,17 @@ test('deals list: an MCP client before 0.76 gets the outlook even with no within
   assert.ok(!('ranked_by' in rest.body));
 });
 
+test("the forecast's account rows reach their open CRM deals, with the rep's call on each (GET-1749)", async () => {
+  const m = await openCrmDealsByAccount(getSupabaseClient(), WS, [ACME, INITECH]);
+  assert.deepEqual(m.get(ACME).map((d) => d.id), [D_OPEN], 'the won deal is not open');
+  const d = m.get(ACME)[0];
+  assert.equal(d.amount, 50000);
+  assert.equal(d.forecast_category, 'COMMIT');
+  assert.equal(d.next_step_at, '2026-11-28T09:00:00Z');
+  assert.deepEqual(m.get(INITECH).map((x) => x.id), [D_OTHER]);
+  assert.equal(m.get(INITECH)[0].forecast_category, null);
+});
+
 test('deals/:id: a CRM deal in full', async () => {
   const r = await call('GET', `/v2/deals/${D_OPEN}`);
   assert.equal(r.status, 200, JSON.stringify(r.body));
@@ -583,6 +601,9 @@ test('deals/:id: a CRM deal in full', async () => {
   assert.equal(d.canonical_stage, 'negotiation');
   assert.equal(d.win_probability, 0.62);
   assert.equal(d.currency, 'USD');
+  assert.equal(d.forecast_category, 'COMMIT');
+  assert.equal(d.next_step, 'Security review with procurement');
+  assert.equal(d.next_step_at, '2026-11-28T09:00:00Z');
   assert.equal(typeof d.health, 'number');
   assert.ok(d.health_detail && 'band' in d.health_detail);
   assert.deepEqual(d.stakeholders, [{ entity_id: SARAH, name: 'Sarah Lee', title: 'VP Sales', role: 'champion', conversations: 2 }]);
@@ -654,6 +675,8 @@ test('context: a deal focus resolves to its account and leads with the deal', as
   assert.equal(r.body.deal.stakeholders[0].entity_id, SARAH);
   assert.deepEqual(r.body.deal.claims.objections.map((c) => c.content), ['Worried about the migration effort']);
   assert.equal(r.body.deal.stage_history, undefined, 'the block is the list shape + people + claims');
+  assert.equal(r.body.deal.forecast_category, 'COMMIT', "the rep's forecast category (GET-1749)");
+  assert.equal(r.body.deal.next_step, 'Security review with procurement');
 
   const implied = await call('POST', '/v2/context', { focus: `implied:${GLOBEX}` });
   assert.equal(implied.status, 200, JSON.stringify(implied.body));

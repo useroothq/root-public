@@ -104,6 +104,12 @@ export interface CrmDeal {
    *  confirmed CRM profile names (GET-1381). Testimony, like the reasons above. */
   competitor_stated?: string | null;
   churn_reason_stated?: string | null;
+  /** The rep's forecast category as the CRM holds it (HubSpot `hs_manual_forecast_category`: PIPELINE,
+   *  BEST_CASE, COMMIT, CLOSED, OMIT) and the next step the rep typed, with when the CRM last
+   *  changed it (`hs_next_step_updated_at`). Records only, never written back (GET-1749). */
+  forecast_category?: string | null;
+  next_step?: string | null;
+  next_step_at?: string | null;
   /** The raw properties of the extra ones the read asked for (FetchOpts.extraProperties). */
   extra_props?: Record<string, unknown> | null;
   /** Root company entity UUID, resolved during sync so the deal links to its account. */
@@ -215,6 +221,12 @@ export interface FetchResult<T> {
 // here is invisible to the sync. Verified live 2026-09-09: a request with an empty list
 // yields createdate/lastmodifieddate/hs_object_id and nothing else. The portal's full
 // schema, custom properties included, is discovered separately (fetchHubspotProperties).
+/** Free text on one line, or null when empty. */
+const oneLine = (v: unknown): string | null => {
+  const t = v == null ? '' : String(v).replace(/\s+/g, ' ').trim();
+  return t || null;
+};
+
 const HUBSPOT_PROPS = {
   contacts:  ['firstname', 'lastname', 'email', 'company', 'phone', 'jobtitle', 'lifecyclestage',
               'hs_lead_status', 'hubspot_owner_id', 'lastmodifieddate'],
@@ -239,6 +251,12 @@ const HUBSPOT_PROPS = {
               // and the common `lost_reason` dropdown portals add. Asking for a property a portal
               // doesn't have returns null, not an error.
               'closed_lost_reason', 'closed_won_reason', 'lost_reason',
+              // THE REP'S CALL (GET-1749): the forecast category and the next step as typed, and when
+              // the next step last changed, so "a dated next step" can be checked. A portal without
+              // `hs_next_step_updated_at` returns null for it, not an error. Read only, never written.
+              // The category is `hs_manual_forecast_category` (label "Forecast category"): confirmed on a live
+              // portal 2026-12-04, where `hs_forecast_category` does not exist (404).
+              'hs_manual_forecast_category', 'hs_next_step', 'hs_next_step_updated_at',
               'hubspot_owner_id', 'hs_lastmodifieddate'],
 };
 
@@ -372,6 +390,11 @@ export const hubspot = {
       lost_reason_stated: p.lost_reason ?? null,
       lost_reason_note: p.closed_lost_reason ?? null,
       won_reason_stated: p.closed_won_reason ?? null,
+      forecast_category: p.hs_manual_forecast_category || null,
+      // One line, as typed. Empty while the CRM dates a change means the rep cleared it: '' so the
+      // sync writes the clearing instead of keeping the old step (a portal that never had one writes nothing).
+      next_step: oneLine(p.hs_next_step) ?? (p.hs_next_step_updated_at ? '' : null),
+      next_step_at: p.hs_next_step_updated_at || null,
       owner_external_id: p.hubspot_owner_id ?? null,
       // HubSpot's /search endpoint does not return associations, and a HubSpot deal carries
       // no company-name property either. So there is NOTHING to name-match on here: the
@@ -2210,6 +2233,49 @@ export function stakeholderEdges(
   return rows;
 }
 
+// What the rep typed is testimony, not an observation of what happened: marked so every reader
+// can keep it apart from the evidence. The forecast category is the rep's own call (GET-1749).
+const REP_STATED_DEAL_FACTS = new Set(['lost_reason_stated', 'lost_reason_note', 'won_reason_stated', 'competitor_stated',
+  'churn_reason_stated', 'forecast_category', 'next_step']);
+
+/** A deal's current state as the facts the sync records, empty values left out. */
+export function dealStateFacts(d: CrmDeal): Array<{ property: string; value: unknown; method: 'rep_stated' | 'crm_sync' }> {
+  const facts: Array<[string, unknown]> = [
+    ['name',       d.name],
+    ['value',      d.value],
+    ['currency',   d.currency],
+    ['stage',      d.stage],
+    ['close_date', d.close_date],
+    ['opened_date', d.opened_date],
+    ['owner_name', d.owner_name],
+    ['owner_email', d.owner_email],
+    // The provider's explicit outcome and the raw stage id, alongside the label in `stage`.
+    ['status',     d.status],
+    ['stage_id',   d.stage_external_ref],
+    ['pipeline',   d.pipeline_name],
+    // The id beside the name: the stable key every reader should filter on.
+    ['pipeline_id', d.pipeline_id],
+    ['lost_reason_stated', d.lost_reason_stated],
+    ['lost_reason_note',   d.lost_reason_note],
+    ['won_reason_stated',  d.won_reason_stated],
+    // From the properties the team's confirmed CRM profile names (GET-1381).
+    ['competitor_stated',  d.competitor_stated],
+    ['churn_reason_stated', d.churn_reason_stated],
+    // The rep's forecast category and next step, and when the CRM last changed the next step (GET-1749).
+    ['forecast_category', d.forecast_category],
+    ['next_step',          d.next_step],
+    ['next_step_at',       d.next_step_at],
+    // When the CRM last changed this deal: the freshness the record shows ("CRM updated N days ago")
+    // and what "the CRM is behind the conversations" is measured against.
+    ['crm_updated_at', d.updated_at],
+  ];
+  return facts
+    // An empty next step is kept: it is the rep clearing the step (the mapper sends '' only then),
+    // and it must replace the old one rather than leave it standing.
+    .filter(([p, v]) => v != null && (v !== '' || p === 'next_step'))
+    .map(([property, value]) => ({ property, value, method: REP_STATED_DEAL_FACTS.has(property) ? 'rep_stated' as const : 'crm_sync' as const }));
+}
+
 async function upsertDeal(
   supabase: SupabaseClient,
   workspaceId: string,
@@ -2247,51 +2313,21 @@ async function upsertDeal(
   }
 
   // Write current state as observations (the claim engine will derive claims).
-  const facts: Array<[string, unknown]> = [
-    ['name',       d.name],
-    ['value',      d.value],
-    ['currency',   d.currency],
-    ['stage',      d.stage],
-    ['close_date', d.close_date],
-    ['opened_date', d.opened_date],
-    ['owner_name', d.owner_name],
-    ['owner_email', d.owner_email],
-    // The provider's explicit outcome and the raw stage id, alongside the label in `stage`.
-    ['status',     d.status],
-    ['stage_id',   d.stage_external_ref],
-    ['pipeline',   d.pipeline_name],
-    // The id beside the name: the stable key every reader should filter on.
-    ['pipeline_id', d.pipeline_id],
-    ['lost_reason_stated', d.lost_reason_stated],
-    ['lost_reason_note',   d.lost_reason_note],
-    ['won_reason_stated',  d.won_reason_stated],
-    // From the properties the team's confirmed CRM profile names (GET-1381).
-    ['competitor_stated',  d.competitor_stated],
-    ['churn_reason_stated', d.churn_reason_stated],
-    // When the CRM last changed this deal: the freshness the record shows ("CRM updated N days ago")
-    // and what "the CRM is behind the conversations" is measured against.
-    ['crm_updated_at', d.updated_at],
-  ];
-  const REP_STATED = new Set(['lost_reason_stated', 'lost_reason_note', 'won_reason_stated', 'competitor_stated', 'churn_reason_stated']);
-  const inputs: ObservationInput[] = facts
-    .filter(([, v]) => v != null && v !== '')
-    .map(([property, value]) => ({
-      workspaceId,
-      entityId: entityId as string,
-      kind: 'state' as const,
-      property,
-      value,
-      source: provider,
-      // A reason the rep typed is testimony, not an observation of what happened: marked so every
-      // reader can keep it apart from the evidence.
-      method: REP_STATED.has(property) ? 'rep_stated' : 'crm_sync',
-      observedAt: d.updated_at ?? new Date().toISOString(),
-      // One row per deal version and value: re-reading the same version writes nothing.
-      externalId: crmFactExternalId(provider, 'deals', d.id, property, d.updated_at, value) ?? undefined,
-      // Same raw shape as the history rows (dealHistoryFacts), so the current-state stage and
-      // the historical stages read as one timeline with a won/lost verdict on every hop.
-      raw: property === 'stage' ? { stage_id: d.stage_external_ref ?? null, status: d.status ?? null } : null,
-    }));
+  const inputs: ObservationInput[] = dealStateFacts(d).map(({ property, value, method }) => ({
+    workspaceId,
+    entityId: entityId as string,
+    kind: 'state' as const,
+    property,
+    value,
+    source: provider,
+    method,
+    observedAt: d.updated_at ?? new Date().toISOString(),
+    // One row per deal version and value: re-reading the same version writes nothing.
+    externalId: crmFactExternalId(provider, 'deals', d.id, property, d.updated_at, value) ?? undefined,
+    // Same raw shape as the history rows (dealHistoryFacts), so the current-state stage and
+    // the historical stages read as one timeline with a won/lost verdict on every hop.
+    raw: property === 'stage' ? { stage_id: d.stage_external_ref ?? null, status: d.status ?? null } : null,
+  }));
   if (inputs.length) await recordObservations(supabase, inputs).then(() => {}, () => {});
 
   // The link that was missing. Idempotent on (workspace, from, to, type), so a re-sync

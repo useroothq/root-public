@@ -20,7 +20,13 @@ const MOVE_SHARE = 0.1;
 
 const round = (n) => (n == null ? null : Math.round(Number(n)));
 
-function dealRow(d) {
+const CRM_DEALS_CAP = 5;
+
+// `crmDeals`: the open CRM deals on this row's account, with the rep's forecast category and next step
+// (GET-1749). A row is an account: with one open CRM deal its call is the row's; with several they are
+// listed, since no one category stands for them all.
+function dealRow(d, crmDeals = null) {
+  const one = crmDeals?.length === 1 ? crmDeals[0] : null;
   return {
     entity_id: d.entityId,
     name: d.name ?? null,
@@ -29,6 +35,15 @@ function dealRow(d) {
     p_win: d.pWin == null ? null : +Number(d.pWin).toFixed(3),
     p_close: d.pClose == null ? null : +Number(d.pClose).toFixed(3),
     contribution: round(d.contribution),
+    crm_deal_id: one?.id ?? null,
+    forecast_category: one?.forecast_category ?? null,
+    next_step: one?.next_step ?? null,
+    next_step_at: one?.next_step_at ?? null,
+    ...(crmDeals?.length > 1 ? {
+      crm_deals: crmDeals.slice(0, CRM_DEALS_CAP).map((c) => ({
+        id: c.id, name: c.name, amount: c.amount, forecast_category: c.forecast_category, next_step: c.next_step, next_step_at: c.next_step_at,
+      })),
+    } : {}),
     ...(d.caveat ? { caveat: d.caveat } : {}),
   };
 }
@@ -81,8 +96,11 @@ export function sinceSnapshot(run, previous) {
   };
 }
 
-/** The roll-up shaped for an agent, with the diff against `previous` (a forecast_snapshots row) or null. */
-export function forecastReading(run, previous, { dealCap = DEFAULT_DEAL_CAP } = {}) {
+/**
+ * The roll-up shaped for an agent, with the diff against `previous` (a forecast_snapshots row) or null.
+ * `crmDeals`: account id → its open CRM deals with the rep's call on each (publicApi openCrmDealsByAccount).
+ */
+export function forecastReading(run, previous, { dealCap = DEFAULT_DEAL_CAP, crmDeals = null } = {}) {
   const deals = [...(run.deals ?? [])].sort((a, b) => (b.contribution ?? 0) - (a.contribution ?? 0));
   return {
     period: run.period,
@@ -108,7 +126,7 @@ export function forecastReading(run, previous, { dealCap = DEFAULT_DEAL_CAP } = 
     // Whether Root holds any CRM deal (GET-1777): false sends the route to the agent's CRM snapshot.
     crm_deals: run.crm_deals ?? null,
     deals_total: deals.length,
-    deals: deals.slice(0, dealCap).map(dealRow),
+    deals: deals.slice(0, dealCap).map((d) => dealRow(d, crmDeals?.get(d.entityId) ?? null)),
     since_last_snapshot: sinceSnapshot(run, previous),
   };
 }

@@ -13,6 +13,7 @@ import { latestRecordsSnapshot, winLossFromSnapshot, forecastFromSnapshot } from
 import { loadMetricSettings } from '@useroothq/core';
 import { sqlScopeFor } from './sql.mjs';
 import { requestBook } from '../../lib/visibility.mjs';
+import { openCrmDealsByAccount } from '../../lib/publicApi.mjs';
 
 export const reportV2Router = Router();
 
@@ -45,7 +46,11 @@ async function crmSynced(supabase, workspaceId) {
 async function buildForecastReading(supabase, workspaceId, { period, now }) {
   const run = await runForecast(supabase, workspaceId, { period, now });
   const previous = await lastSnapshotFor(supabase, workspaceId, run.period.start, now).catch(() => null);
-  return forecastReading(run, previous);
+  // A row is an account: its open CRM deals carry the rep's forecast category and next step (GET-1749).
+  // Best effort: the number stands without them.
+  const ids = (run.deals ?? []).map((d) => d.entityId).filter(Boolean);
+  const crmDeals = ids.length ? await openCrmDealsByAccount(supabase, workspaceId, ids).catch(() => null) : null;
+  return forecastReading(run, previous, { crmDeals });
 }
 
 const DEFAULT_BUILDERS = {

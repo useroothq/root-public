@@ -38,10 +38,14 @@ const ID_MAX = 128;
 const NAME_MAX = 300;
 const SHORT_MAX = 128;
 const LOST_REASON_MAX = 200;
+const NEXT_STEP_MAX = 300;
 const MAX_ERRORS = 25;
 
 const DEAL_FIELDS = ['id', 'name', 'amount', 'currency', 'pipeline_id', 'stage', 'stage_label', 'stage_probability', 'is_closed', 'is_won',
-  'close_date', 'opened_at', 'owner_id', 'account_id', 'lost_reason', 'archived', 'last_touch_at'];
+  'close_date', 'opened_at', 'owner_id', 'account_id', 'lost_reason', 'archived', 'last_touch_at',
+  // The rep's forecast category and next step as the CRM holds them, and when the CRM last changed the
+  // next step (HubSpot hs_manual_forecast_category, hs_next_step, hs_next_step_updated_at). GET-1749.
+  'forecast_category', 'next_step', 'next_step_at'];
 const HISTORY_FIELDS = ['deal_id', 'stage', 'stage_label', 'changed_at'];
 const CLOSE_FIELDS = ['deal_id', 'close_date', 'changed_at'];
 const ACCOUNT_FIELDS = ['id', 'name', 'domain', 'owner_id', 'archived'];
@@ -177,6 +181,9 @@ export function validateAgentSnapshot(input, { now = Date.now() } = {}) {
       lost_reason: text(r.lost_reason, `${p}.lost_reason`, LOST_REASON_MAX),
       archived: flag(r.archived, `${p}.archived`) === true,
       last_touch_at: date(r.last_touch_at, `${p}.last_touch_at`),
+      forecast_category: text(r.forecast_category, `${p}.forecast_category`, SHORT_MAX),
+      next_step: text(r.next_step, `${p}.next_step`, NEXT_STEP_MAX),
+      next_step_at: date(r.next_step_at, `${p}.next_step_at`),
     });
   });
 

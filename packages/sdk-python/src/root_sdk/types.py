@@ -173,6 +173,9 @@ class Deal(TypedDict, total=False):
     amount: Optional[float]
     currency: Optional[str]
     close_date: Optional[str]
+    forecast_category: Optional[str]
+    next_step: Optional[str]
+    next_step_at: Optional[str]
     owner: Optional[Owner]
     pipeline: Optional[JSON]
     health: Any
