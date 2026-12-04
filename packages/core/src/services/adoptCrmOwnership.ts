@@ -86,9 +86,14 @@ export async function adoptCrmOwnership(
         .select('from_entity_id, to_entity_id')
         .eq('workspace_id', workspaceId).eq('type', 'belongs_to')
         .in('from_entity_id', dealIds.slice(i, i + 200));
-      for (const l of links ?? []) accounts.add((l as { to_entity_id: string }).to_entity_id);
-      // A deal-shaped claim can sit on the account itself (a workspace with no deal entities).
-      for (const id of dealIds.slice(i, i + 200)) if (!accounts.has(id)) accounts.add(id);
+      const linked = new Set<string>();
+      for (const l of (links ?? []) as { from_entity_id: string; to_entity_id: string }[]) {
+        accounts.add(l.to_entity_id);
+        linked.add(l.from_entity_id);
+      }
+      // A deal-shaped claim can sit on the account itself (a workspace with no deal entities). A deal
+      // that belongs to an account is not an account of its own (GET-1770).
+      for (const id of dealIds.slice(i, i + 200)) if (!linked.has(id)) accounts.add(id);
     }
     out.accounts += accounts.size;
     if (apply) {

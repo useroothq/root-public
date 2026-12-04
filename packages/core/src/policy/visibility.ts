@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { inTouchEntityIds } from '../db/relationshipOwner.js';
+import { bookAnchors } from '../db/relationshipOwner.js';
 import { getWorkspaceEntityId } from '../db/notes.js';
 import { effectiveRole } from './actions.mjs';
 import type { Principal } from './principal.js';
@@ -150,9 +150,12 @@ export async function getVisibilityScope(supabase: SupabaseClient, workspaceId: 
 }
 
 // The accounts a restricted member may see: the people they are in touch with (their
-// relationship_owner membership), plus the companies those people belong to.
+// relationship_owner membership), plus the companies those people belong to, plus the people who
+// work at an account they OWN (the CRM owner or a manual assignment, GET-1770). A touch widens up to
+// the company, never down to its other people.
 export async function memberVisibleAccounts(supabase: SupabaseClient, workspaceId: string, viewerUserId: string | null | undefined) {
-  const contactIds = await inTouchEntityIds(supabase, workspaceId, viewerUserId);
+  const { inTouch, owned } = await bookAnchors(supabase, workspaceId, viewerUserId);
+  const contactIds = new Set(inTouch);
   const companyIds = new Set<string>();
   // A company entity the member is directly attributed to is visible too.
   for (const id of contactIds) companyIds.add(id);
@@ -165,6 +168,15 @@ export async function memberVisibleAccounts(supabase: SupabaseClient, workspaceI
       if (error) throw new AccessReadFailed('book', error);
       for (const c of (data ?? []) as { company_id: string | null }[]) if (c.company_id) companyIds.add(c.company_id);
     }
+  }
+  const accounts = [...owned];
+  for (let i = 0; i < accounts.length; i += 200) {
+    const { data, error } = await supabase
+      .from('relationships').select('from_entity_id')
+      .eq('workspace_id', workspaceId).eq('type', 'works_at').is('valid_to', null)
+      .in('to_entity_id', accounts.slice(i, i + 200));
+    if (error) throw new AccessReadFailed('book', error);
+    for (const r of (data ?? []) as { from_entity_id: string }[]) contactIds.add(r.from_entity_id);
   }
   return { contactIds, companyIds };
 }

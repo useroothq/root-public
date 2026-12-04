@@ -130,12 +130,27 @@ test('HubSpot: owner adoption gives Rex the account and its deal, and nothing to
   assert.equal(await sees(db, MINA, F.company), false);
 });
 
-// GET-1770: owning an account in the CRM brings in its deals, not yet its people.
-test('HubSpot: the CRM owner also sees the people at the account they own', { todo: 'GET-1770' }, async () => {
+test('HubSpot: the CRM owner also sees the people at the account they own (GET-1770)', async () => {
   const db = world();
   await adoptCrmOwnership(db, WS, REX);
   assert.equal(await sees(db, REX, F.person), true, 'Otto works at Fernpoint, which Rex owns');
   assert.equal(await sees(db, MINA, F.person), false);
+  const deal = db.tables.claims.find(c => c.entity_id === F.deal && c.property === 'relationship_owner');
+  assert.equal(deal, undefined, 'a deal on an account is not attributed as an account of its own');
+});
+
+test('a touch widens up to the company, never down to its other people (GET-1770)', async () => {
+  const db = world();
+  db.tables.entities.push({ id: 'p0000000-0000-4000-8000-0000000000a2', workspace_id: WS, type: 'person', name: 'Noor Ash' });
+  db.tables.relationships.push({ workspace_id: WS, from_entity_id: 'p0000000-0000-4000-8000-0000000000a2', to_entity_id: H.company, type: 'works_at', valid_to: null });
+  await attributeRelationship(db, WS, H.person, MINA, { at: '2026-11-20T15:00:00.000Z' });
+  assert.equal(await sees(db, MINA, H.company), true);
+  assert.equal(await sees(db, MINA, 'p0000000-0000-4000-8000-0000000000a2'), false, 'one email with Iris does not open Noor');
+  // Assigned the account by hand: now Mina owns it, and its people come with it.
+  db.tables.claims.find(c => c.entity_id === H.company && c.property === 'relationship_owner')
+    ?? db.tables.claims.push({ workspace_id: WS, entity_id: H.company, property: 'relationship_owner', value: { primary: MINA, members: [], assigned: MINA } });
+  assert.equal(await sees(db, MINA, 'p0000000-0000-4000-8000-0000000000a2'), true, 'an assigned owner sees the people at the account');
+  assert.equal(await sees(db, REX, 'p0000000-0000-4000-8000-0000000000a2'), false);
 });
 
 test('HubSpot: a logged email is the rep\'s; adoption stamps it and never takes one already owned', async () => {

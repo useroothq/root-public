@@ -254,8 +254,34 @@ export async function inTouchEntityIds(
   workspaceId: string,
   viewerUserId: string | null | undefined,
 ): Promise<Set<string>> {
-  const out = new Set<string>();
-  if (!viewerUserId) return out;
+  return (await bookAnchors(supabase, workspaceId, viewerUserId)).inTouch;
+}
+
+/**
+ * Is this member the OWNER of the account, not only in touch with it (GET-1770)? The CRM names them
+ * as its owner (owner adoption labels the membership `crm_owner`), or someone assigned it to them by
+ * hand. Owning an account brings in the people who work there; a touch does not, or one email with
+ * one person would open everyone at their company. Pure.
+ */
+export function ownsAccount(v: RelationshipOwner | null | undefined, viewerUserId: string): boolean {
+  if (!v) return false;
+  if (v.assigned === viewerUserId) return true;
+  const members = Array.isArray(v.members) ? v.members : [];
+  return members.some(m => m.user_id === viewerUserId && m.label === 'crm_owner');
+}
+
+/**
+ * One read of the relationship claims for a member's book: every entity they are in touch with
+ * (`inTouch`, see above) and, among them, the accounts they own (`owned`, see ownsAccount).
+ */
+export async function bookAnchors(
+  supabase: SupabaseClient,
+  workspaceId: string,
+  viewerUserId: string | null | undefined,
+): Promise<{ inTouch: Set<string>; owned: Set<string> }> {
+  const inTouch = new Set<string>();
+  const owned = new Set<string>();
+  if (!viewerUserId) return { inTouch, owned };
 
   const { data, error } = await supabase
     .from('claims')
@@ -269,11 +295,12 @@ export async function inTouchEntityIds(
     const v = row.value;
     if (!v) continue;
     const members = Array.isArray(v.members) ? v.members : [];
-    if (v.primary === viewerUserId || members.some(m => m.user_id === viewerUserId)) {
-      out.add(row.entity_id);
+    if (v.primary === viewerUserId || v.assigned === viewerUserId || members.some(m => m.user_id === viewerUserId)) {
+      inTouch.add(row.entity_id);
     }
+    if (ownsAccount(v, viewerUserId)) owned.add(row.entity_id);
   }
-  return out;
+  return { inTouch, owned };
 }
 
 /** Whether this viewer is in touch with ONE account — the single-entity form of
