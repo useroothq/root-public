@@ -21,7 +21,7 @@ const DEALS = [
   ...Array.from({ length: 12 }, () => deal()),
   deal({ close_date: ago(10) }), deal({ close_date: ago(40) }), deal({ close_date: ago(2), owner_id: null }),
   deal({ amount: null }), deal({ amount: 0 }), deal({ close_date: null }),
-  deal({ last_touch_at: null }), deal({ last_touch_at: null, owner_id: null }),
+  deal({ last_touch_at: null }), deal({ last_touch_at: null, owner_id: null }), deal({ last_touch_at: ago(100) }),
   deal({ stage: 'closed_lost', close_date: ago(30), lost_reason: 'Price' }),
   deal({ stage: 'closed_lost', close_date: ago(60) }), deal({ stage: 'closed_lost', close_date: ago(400) }),
   deal({ stage: 'closed_won', close_date: ago(20) }),
@@ -38,7 +38,7 @@ const RECORDS = { as_of: new Date(NOW).toISOString(), source: 'agent_connector',
 const TERMINAL = new Set(['closed_won', 'closed_lost']);
 const hsDeal = (d) => ({ hs_object_id: d.id, hs_is_closed: String(TERMINAL.has(d.stage)), hs_is_closed_won: String(d.stage === 'closed_won'),
   closedate: d.close_date ? String(Date.parse(d.close_date)) : null, amount: d.amount == null ? null : String(d.amount),
-  closed_lost_reason: d.lost_reason, hubspot_owner_id: d.owner_id, notes_last_contacted: d.last_touch_at });
+  closed_lost_reason: d.lost_reason, hubspot_owner_id: d.owner_id, notes_last_contacted: d.last_touch_at ? String(Date.parse(d.last_touch_at)) : null });
 const hsCompany = (a) => ({ hs_object_id: a.id, name: a.name, domain: a.domain, hubspot_owner_id: a.owner_id });
 const PORTAL = { deals: DEALS.map(hsDeal), companies: ACCOUNTS.map(hsCompany) };
 
@@ -49,6 +49,7 @@ function matches(row, f) {
     case 'LT': return v != null && Number(v) < Number(f.value);
     case 'GTE': return v != null && Number(v) >= Number(f.value);
     case 'NOT_HAS_PROPERTY': return v == null || v === '';
+    case 'HAS_PROPERTY': return v != null && v !== '';
     default: throw new Error(`operator ${f.operator} not in the fixture search`);
   }
 }
@@ -144,7 +145,7 @@ test('answers re-run on the kept counts when the warehouse is empty', async () =
   const m = memoryStore();
   await runAgentAudit(null, 'ws', { counts: agentRuns(countPlan(RULES, { crm: 'hubspot', now: NOW })) }, { now: NOW, store: m.store });
   const load = auditSnapshotLoader({ warehouse: async () => ({ source: 'warehouse', deals: [], accounts: [] }), kept: m.store.latestKeptSnapshot });
-  const r = await answerGtmAudit(null, 'ws', { answers: [{ question_id: 'Q-FORECAST', choice: 'spreadsheet' }] },
+  const r = await answerGtmAudit(null, 'ws', { answers: [{ question_id: 'Q-FORECAST', choice: 'spreadsheet' }], full: true },
     { now: NOW, load, store: m.store, save: async () => {} });
   assert.equal(r.status, 200);
   assert.equal(r.body.results.find(x => x.id === 'PIPE-02').affected, 3);

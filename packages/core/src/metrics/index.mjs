@@ -36,7 +36,7 @@
 import { METRIC_SETTINGS_DEFAULTS, metricSettings, WIN_RATE_DEFINITION, WIN_RATE_DECIDED_DEFINITION, CREATED_TO_WON_DEFINITION } from './rates.mjs';
 
 // The rate maths and the settings live in ./rates.mjs (no imports, so the app can load it too).
-export { METRIC_SETTINGS_DEFAULTS, metricSettings, pct1, winRate, winRateDecided, outcomeCounts, winRateOf, createdToWon } from './rates.mjs';
+export { METRIC_SETTINGS_DEFAULTS, metricSettings, pct1, winRate, winRateDecided, outcomeCounts, winRateOf, createdToWon, monthsBefore, MONTHS_WINDOW_DEFINITION } from './rates.mjs';
 
 // The stage vocabulary the `stage` field's definition names. Handed in by core's index (pipeline.ts)
 // when core loads, not imported: this file is plain JS that tests load from src/, where a .ts module

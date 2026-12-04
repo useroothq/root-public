@@ -86,6 +86,15 @@ export async function listReadings(supabase, workspaceId, { limit = 12 } = {}) {
   return data ?? [];
 }
 
+/** The reading kept for one day and rubric version, or null: what a later run that day would replace. */
+export async function readingOn(supabase, workspaceId, takenOn, rubricVersion) {
+  const { data, error } = await supabase.from('gtm_audit_readings')
+    .select('taken_on, source, counts')
+    .eq('workspace_id', workspaceId).eq('taken_on', takenOn).eq('rubric_version', rubricVersion).limit(1);
+  if (error) throw error;
+  return data?.[0] ?? null;
+}
+
 /** Keep today's reading. One per day and rubric version; a later run the same day replaces it. */
 export async function saveReading(supabase, workspaceId, reading) {
   const { error } = await supabase.from('gtm_audit_readings')

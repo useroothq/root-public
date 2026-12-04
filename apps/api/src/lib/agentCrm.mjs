@@ -14,7 +14,7 @@
 // Every number goes through the metrics registry or the forecast's own simulation, as the synced
 // versions do.
 
-import { winRate, winRateDecided, outcomeCounts } from '@useroothq/core';
+import { winRate, winRateDecided, outcomeCounts, monthsBefore } from '@useroothq/core';
 import { resolvePeriod, simulateForecast, FORECAST_MODEL_VERSION } from '@useroothq/core/features';
 import { repCause } from './winLoss.mjs';
 
@@ -67,7 +67,8 @@ function sourceBlock(snapshot) {
  * rep_stated, supports, provenance), with only what records can carry.
  */
 export function winLossFromSnapshot(snapshot, { months = 6, settings = undefined, now = Date.now() } = {}) {
-  const from = now - months * 30 * DAY;
+  // Calendar months (the metrics registry's window), the window the audit's checks read too (GET-1778).
+  const from = monthsBefore(now, months);
   const closed = (snapshot.deals ?? []).filter(d => !d.archived && isClosed(d))
     .filter(d => { const t = time(d.close_date); return Number.isFinite(t) && t >= from && t <= now; })
     .map(d => ({ ...d, outcome: outcomeOf(d) }));
@@ -145,7 +146,7 @@ export function forecastFromSnapshot(snapshot, { period = {}, now = Date.now() }
   const p = resolvePeriod(period, new Date(now));
   const end = p.end.getTime();
   const all = (snapshot.deals ?? []).filter(d => !d.archived);
-  const yearAgo = now - 365 * DAY;
+  const yearAgo = monthsBefore(now, 12);
   const decided = all.filter(d => (isWon(d) || isLost(d)) && time(d.close_date) >= yearAgo)
     .map(d => ({ outcome: outcomeOf(d) }));
   // Past due means before today (UTC): a deal closing today still counts today.

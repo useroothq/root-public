@@ -8,7 +8,7 @@
 import { RULES, RUBRIC_VERSION, runChecks, runCounts, scorecard, isOpen } from './rules.mjs';
 import { countPlan, validateCounts, COUNT_CRMS } from './countPlan.mjs';
 import { loadWarehouseSnapshot } from './snapshot.mjs';
-import { readingFromAudit, compareReadings, lastReadingBefore, listReadings, saveReading, saveRoadmap, lastRoadmapBefore } from './readings.mjs';
+import { readingFromAudit, compareReadings, lastReadingBefore, listReadings, saveReading, readingOn, saveRoadmap, lastRoadmapBefore } from './readings.mjs';
 import { buildRoadmap, roadmapForReading, compareRoadmaps, buildReadout } from './roadmap.mjs';
 import { roadmapGate } from '../setupSteps.mjs';
 import { interviewAudit, answerError } from './interview.mjs';
@@ -58,7 +58,7 @@ export function auditSnapshot(snapshot, { now = Date.now(), area = null } = {}) 
 export function isAuditArea(a) { return AREAS.has(a); }
 export const AUDIT_AREAS = Object.freeze([...AREAS]);
 
-const DEFAULT_STORE = { loadIcpCriteria, lastReadingBefore, listReadings, saveReading, loadAnswers, keepSnapshot, latestKeptSnapshot, workspaceIcp, saveRoadmap, lastRoadmapBefore };
+const DEFAULT_STORE = { loadIcpCriteria, lastReadingBefore, listReadings, saveReading, readingOn, loadAnswers, keepSnapshot, latestKeptSnapshot, workspaceIcp, saveRoadmap, lastRoadmapBefore };
 
 /**
  * The snapshot to audit: Root's warehouse when it holds the CRM, else the newest snapshot the user's own
@@ -69,6 +69,11 @@ export function auditSnapshotLoader({ warehouse = loadWarehouseSnapshot, kept = 
   return async (supabase, workspaceId, opts = {}) => {
     const snap = await warehouse(supabase, workspaceId, opts);
     if ((snap.deals ?? []).length || (snap.accounts ?? []).length) return snap;
+    // The agent's snapshot is the whole CRM, held to no one's book: only a workspace-wide read falls back to it.
+    const sc = opts.scope ?? {};
+    if (sc.member || sc.book || (sc.hidden ?? []).length) {
+      return { ...snap, caveats: [...(snap.caveats ?? []), 'The CRM snapshot your agent sent covers the whole CRM, so it is read only with workspace-wide access.'] };
+    }
     const agent = await kept(supabase, workspaceId);
     return agent ?? snap;
   };
@@ -79,11 +84,13 @@ export function auditSnapshotLoader({ warehouse = loadWarehouseSnapshot, kept = 
  * A one-area run is neither compared nor kept: a reading is the whole register. Keeping the reading
  * never fails the audit; if it could not be kept the answer says so.
  */
-export async function runGtmAudit(supabase, workspaceId, { scope = {}, now = Date.now(), area = null, load = loadWarehouseSnapshot, store = DEFAULT_STORE } = {}) {
+export async function runGtmAudit(supabase, workspaceId, { scope = {}, now = Date.now(), area = null, load = null, store = DEFAULT_STORE, criteria = true } = {}) {
+  // The warehouse, or with nothing synced the snapshot the user's agent sent last (records before counts).
+  load ??= auditSnapshotLoader({ warehouse: store.loadWarehouse ?? loadWarehouseSnapshot, kept: store.latestKeptSnapshot ?? latestKeptSnapshot });
   const snapshot = await load(supabase, workspaceId, { scope, now });
   // Each ICP criterion judged by the closed deals (GET-1680), beside the ICP checks. Never fails the audit.
   const withCriteria = async (audit) => {
-    if (area && area !== 'icp') return audit;
+    if (!criteria || (area && area !== 'icp')) return audit;
     try {
       audit.icp_criteria = await (store.loadIcpCriteria ?? loadIcpCriteria)(supabase, workspaceId);
     } catch {
@@ -105,11 +112,26 @@ export async function runGtmAudit(supabase, workspaceId, { scope = {}, now = Dat
   } catch {
     audit.since_last_reading = null;
   }
-  try {
-    await store.saveReading(supabase, workspaceId, reading);
-    readings.kept = true;
-  } catch (e) {
-    readings.reason = 'This reading could not be kept, so the next run will not be able to compare against it.';
+  // One reading a day. A count run never replaces the day's reading from records, which carries more
+  // (GET-1778): the count run answers as usual, and says why it was not kept.
+  let replacesRecords = false;
+  if (audit.snapshot?.counts?.mode === 'counts' && store.readingOn) {
+    try {
+      const today = await store.readingOn(supabase, workspaceId, reading.taken_on, reading.rubric_version);
+      // Records means a reading that read any: an empty warehouse reading (nothing synced yet) is not one.
+      const records = today && today.counts?.mode !== 'counts' && ((today.counts?.deals ?? 0) > 0 || (today.counts?.companies ?? 0) > 0);
+      replacesRecords = Boolean(records);
+    } catch { /* no way to tell: keep it as before */ }
+  }
+  if (replacesRecords) {
+    readings.reason = 'Today\'s reading came from the records your agent sent, which carry more than counts, so it stays and this count run is not kept.';
+  } else {
+    try {
+      await store.saveReading(supabase, workspaceId, reading);
+      readings.kept = true;
+    } catch (e) {
+      readings.reason = 'This reading could not be kept, so the next run will not be able to compare against it.';
+    }
   }
   try {
     readings.past = (await store.listReadings(supabase, workspaceId, { limit: 12 })).map(r => ({ taken_on: r.taken_on, rubric_version: r.rubric_version, scorecard: r.scorecard }));
@@ -143,14 +165,27 @@ export async function answerGtmAudit(supabase, workspaceId, input, {
   const clean = answers.map(a => ({ question_id: a.question_id, choice: a.choice, text: a.text ? String(a.text).slice(0, 2000) : null, by: a.by ? String(a.by).slice(0, 120) : null, round: interview.next_round }));
   await (save ?? saveAnswers)(supabase, workspaceId, clean, { now, rubricVersion: RUBRIC_VERSION });
 
-  const audit = await runGtmAudit(supabase, workspaceId, { scope, now, load: async () => snapshot, store: { ...store, loadAnswers: async () => [...clean.map(a => ({ ...a, at: new Date(now).toISOString() })), ...before] } });
+  const full = input?.full === true;
+  const audit = await runGtmAudit(supabase, workspaceId, { scope, now, criteria: full, load: async () => snapshot, store: { ...store, loadAnswers: async () => [...clean.map(a => ({ ...a, at: new Date(now).toISOString() })), ...before] } });
   const asked = new Set(clean.map(a => a.question_id));
   const proposed = [];
   for (const p of audit.interview?.brain_proposals ?? []) {
     if (!asked.has(p.question_id) || !propose) continue;
     try { await propose(p); proposed.push({ path: p.path, block: p.block }); } catch { /* a proposal never fails the answers */ }
   }
-  return { status: 200, body: { kept: clean.length, round: interview.next_round, brain_proposed: proposed, ...audit } };
+  if (full) return { status: 200, body: { kept: clean.length, round: interview.next_round, brain_proposed: proposed, ...audit } };
+  // An answer round changes the interview and the scorecard, not the records: those, not the whole register
+  // and the ICP criteria again (GET-1778). full: true answers with everything.
+  const { rubric_version, snapshot: read, scorecard, interview: next, since_last_reading = null, not_yet_checked, readings } = audit;
+  return {
+    status: 200,
+    body: {
+      kept: clean.length, round: interview.next_round, brain_proposed: proposed,
+      rubric_version, snapshot: read, scorecard, interview: next, since_last_reading, not_yet_checked,
+      readings: readings ? { kept: readings.kept, ...(readings.reason ? { reason: readings.reason } : {}) } : undefined,
+      full_audit: 'Every check with its records and the ICP criteria: metrics { kind: "audit" }.',
+    },
+  };
 }
 
 /**

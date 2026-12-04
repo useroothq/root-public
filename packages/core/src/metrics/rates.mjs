@@ -69,3 +69,20 @@ export function createdToWon({ won_usd, created_usd } = {}) {
   const w = Number(won_usd) || 0, c = Number(created_usd) || 0;
   return { value_pct: pct1(w, c), definition: CREATED_TO_WON_DEFINITION() };
 }
+
+// ── windows (GET-1778) ──
+//
+// "The last N months" is calendar months, counted back from now to the same day of the month (a day
+// past the end of a shorter month falls on its last day), never N x 30 days. Win/loss, the audit's
+// 12 and 18 month windows and count mode's date filters all start their window here, so the same
+// deals fall inside wherever the window is read.
+
+export const MONTHS_WINDOW_DEFINITION = 'The last N months are calendar months: from the same day and time N months ago (the last day of a shorter month) up to now.';
+
+/** The start of the last `months` calendar months before `now` (epoch ms, UTC). */
+export function monthsBefore(now, months) {
+  const d = new Date(now);
+  const y = d.getUTCFullYear(), m = d.getUTCMonth() - Math.trunc(Number(months) || 0);
+  const lastDay = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+  return Date.UTC(y, m, Math.min(d.getUTCDate(), lastDay), d.getUTCHours(), d.getUTCMinutes(), d.getUTCSeconds(), d.getUTCMilliseconds());
+}

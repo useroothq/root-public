@@ -1,5 +1,5 @@
-import { winRateDecided } from '@useroothq/core';
-import { NOT_COUNTABLE, FROM_ROOT } from './countPlan.mjs';
+import { winRateDecided, monthsBefore } from '@useroothq/core';
+import { NOT_COUNTABLE, FROM_ROOT, QUIET_DAYS_DEFAULT } from './countPlan.mjs';
 // The GTM audit's check register (GET-1670). Open source since GET-1722 (it was kept
 // private as the RevOps method, principle 6, until every feature was opened).
 //
@@ -26,7 +26,7 @@ import { NOT_COUNTABLE, FROM_ROOT } from './countPlan.mjs';
 //   - time thresholds come from this workspace's own deals, not a universal number of days.
 //   - a duplicate is a candidate until a person says otherwise.
 
-export const RUBRIC_VERSION = '2026.12.3';
+export const RUBRIC_VERSION = '2026.12.4';
 
 const DAY = 86_400_000;
 const TERMINAL = new Set(['closed_won', 'closed_lost', 'disqualified', 'churned']);
@@ -35,14 +35,15 @@ const SAMPLE_CAP = 10;
 // The product's tier cut-offs (core db/scorecard.ts). A score under tier_3 is outside the ICP. The
 // workspace's own cut-offs ride on snapshot.icp.thresholds when it has set them.
 const DEFAULT_TIER_THRESHOLDS = { tier_1: 85, tier_2: 70, tier_3: 50 };
-const ICP_WINDOW_DAYS = 548; // 18 months
+const ICP_WINDOW_MONTHS = 18;
 
 const t = (v) => (v ? Date.parse(v) : NaN);
 const known = (v) => Number.isFinite(t(v));
 export const isOpen = (d) => !d.archived && !TERMINAL.has(d.stage);
 export const isWon = (d) => !d.archived && d.stage === 'closed_won';
 export const isLost = (d) => !d.archived && d.stage === 'closed_lost';
-const withinDays = (iso, days, now) => known(iso) && now - t(iso) <= days * DAY && t(iso) <= now;
+// The last N calendar months (the metrics registry's window, GET-1778), the same window win/loss reads.
+const withinMonths = (iso, months, now) => known(iso) && t(iso) >= monthsBefore(now, months) && t(iso) <= now;
 
 function median(xs) {
   const v = xs.filter(Number.isFinite).sort((a, b) => a - b);
@@ -137,7 +138,10 @@ const valueShare = (part, whole) => {
   const v = (xs) => xs.reduce((a, d) => a + (Number(d.amount) || 0), 0);
   return v(whole) > 0 ? v(part) / v(whole) : null;
 };
-const UNSCORED = { status: 'not_assessed', reason: 'The companies in this snapshot carry no ICP score from Root yet, so fit against the ICP cannot be measured.' };
+// A snapshot from the user's own agent (records or counts) holds names and domains, not the firmographics Root
+// scores a company on, so neither mode carries a score (GET-1778). Only a CRM synced to Root does.
+export const UNSCORED_REASON = 'The companies your agent sent carry no ICP score: Root scores a company from what it knows about it, not from a name and a domain. Fit against the ICP is measured once the CRM is synced to Root.';
+const UNSCORED = { status: 'not_assessed', reason: UNSCORED_REASON };
 const pctText = (x) => `${Math.round(x * 100)}%`;
 
 const RENEWAL_NAME = /\b(renewal|renew|renewals|verl[aä]ngerung|upsell|up-sell|expansion|expand)\b/i;
@@ -159,7 +163,7 @@ export const RULES = [
     finding: 'won deals in the last 18 months went to companies outside the ICP',
     measure: (ctx) => {
       if (!ctx.icp.scored) return UNSCORED;
-      const eligible = ctx.deals.filter(d => isWon(d) && withinDays(d.close_date, ICP_WINDOW_DAYS, ctx.now) && icpScoreOf(ctx, d) != null);
+      const eligible = ctx.deals.filter(d => isWon(d) && withinMonths(d.close_date, ICP_WINDOW_MONTHS, ctx.now) && icpScoreOf(ctx, d) != null);
       const affected = eligible.filter(d => !insideIcp(ctx, icpScoreOf(ctx, d)));
       return { eligible, affected, extra: { value_share: valueShare(affected, eligible), icp_line: ctx.icp.thresholds.tier_3 } };
     },
@@ -172,7 +176,7 @@ export const RULES = [
       if (!ctx.icp.scored) return UNSCORED;
       // The decided-deals win rate (GET-1660 registry): won / (won + lost). A comparison of two groups, so a
       // no-decision is neither side, whatever the workspace's headline win-rate setting.
-      const decided = ctx.deals.filter(d => (isWon(d) || isLost(d)) && withinDays(d.close_date, ICP_WINDOW_DAYS, ctx.now) && icpScoreOf(ctx, d) != null);
+      const decided = ctx.deals.filter(d => (isWon(d) || isLost(d)) && withinMonths(d.close_date, ICP_WINDOW_MONTHS, ctx.now) && icpScoreOf(ctx, d) != null);
       const inside = decided.filter(d => insideIcp(ctx, icpScoreOf(ctx, d)));
       const outside = decided.filter(d => !insideIcp(ctx, icpScoreOf(ctx, d)));
       if (inside.length < 5 || outside.length < 5) {
@@ -245,7 +249,7 @@ export const RULES = [
     title: 'Deals lost in the last 12 months with no lost reason',
     finding: 'lost deals in the last 12 months have no reason',
     measure: (ctx) => {
-      const eligible = ctx.deals.filter(d => isLost(d) && withinDays(d.close_date, 365, ctx.now));
+      const eligible = ctx.deals.filter(d => isLost(d) && withinMonths(d.close_date, 12, ctx.now));
       return { eligible, affected: eligible.filter(d => !d.lost_reason || !String(d.lost_reason).trim()) };
     },
   },
@@ -282,18 +286,23 @@ export const RULES = [
     },
   },
   {
-    id: 'PIPE-07', version: 1, area: 'pipeline', severity: 'low', thresholds: { yellow: 0.6, red: 0.8 },
+    id: 'PIPE-07', version: 2, area: 'pipeline', severity: 'low', thresholds: { yellow: 0.6, red: 0.8 },
     title: 'One owner holds most of the quiet deals, well beyond their share of the pipeline',
     finding: 'quiet deals sit with one owner',
     measure: (ctx) => {
       if (ctx.stallDays == null || ctx.touchCoverage < 0.5) return { status: 'not_assessed', reason: 'Depends on PIPE-01, which could not be assessed.' };
+      // No open deal has an owner: there is no one the quiet deals could sit with (DQ-01 says it). GET-1778.
+      if (!ctx.open.some(d => d.owner_id)) return { eligible: [], affected: [] };
       if (ctx.stale.length < 3) return { eligible: ctx.stale.length ? ctx.stale : [], affected: [] };
       const count = (xs) => xs.reduce((m, d) => m.set(d.owner_id ?? null, (m.get(d.owner_id ?? null) ?? 0) + 1), new Map());
       const staleBy = count(ctx.stale); const openBy = count(ctx.open);
-      const [owner, n] = [...staleBy].sort((a, b) => b[1] - a[1])[0];
+      // The unowned are nobody's book (DQ-01 counts them): the concentration is judged among real owners.
+      const owned = [...staleBy].filter(([o]) => o != null);
+      if (!owned.length) return { eligible: [], affected: [] };
+      const [owner, n] = owned.sort((a, b) => b[1] - a[1])[0];
       const shareOfStale = n / ctx.stale.length;
       const shareOfOpen = (openBy.get(owner) ?? 0) / ctx.open.length;
-      const concentrated = owner != null && shareOfStale >= 0.6 && shareOfStale - shareOfOpen >= 0.15;
+      const concentrated = shareOfStale >= 0.6 && shareOfStale - shareOfOpen >= 0.15;
       return {
         eligible: ctx.stale,
         affected: concentrated ? ctx.stale.filter(d => (d.owner_id ?? null) === owner) : [],
@@ -312,7 +321,7 @@ export const RULES = [
     title: 'Won deals created within a day of closing, so logged at signature rather than worked in the CRM',
     finding: 'won deals were created within a day of closing',
     measure: (ctx) => {
-      const eligible = ctx.deals.filter(d => isWon(d) && known(d.opened_at) && known(d.close_date) && withinDays(d.close_date, 365, ctx.now));
+      const eligible = ctx.deals.filter(d => isWon(d) && known(d.opened_at) && known(d.close_date) && withinMonths(d.close_date, 12, ctx.now));
       return { eligible, affected: eligible.filter(d => Math.abs(t(d.close_date) - t(d.opened_at)) <= DAY) };
     },
   },
@@ -379,12 +388,24 @@ export function runCounts(snapshot, { rules = RULES, now = Date.now() } = {}) {
       const why = NOT_COUNTABLE[rule.id];
       return { ...head, status: 'not_assessed', reason: why ? `Count mode cannot check this: it ${why}` : 'Not counted in this run.', eligible: null, affected: null, rate: null, rag: null, samples: [] };
     }
+    // Quiet deals in count mode (GET-1778): the CRM's last-contacted date against a default threshold, since a
+    // count cannot carry this team's own typical gap. As in records mode, fewer than half the open deals with a
+    // date means quiet cannot be told from unrecorded, and none with a date is the worst case of it.
+    let extra;
+    if (rule.id === 'PIPE-01') {
+      const open = ['PIPE-02', 'ACT-01', 'PIPE-03', 'DQ-01'].map(k => snapshot.checks?.[k]?.eligible).find(Number.isFinite);
+      if (open > 0 && (c.eligible ?? 0) / open < 0.5) {
+        return { ...head, status: 'not_assessed', reason: `Only ${c.eligible} of ${open} open deals have a last contacted date in the CRM, so quiet cannot be told from unrecorded. Connect email, calendar or a note-taker, or log activity on the deals.`, eligible: null, affected: null, rate: null, rag: null, samples: [] };
+      }
+      extra = { threshold_days: QUIET_DAYS_DEFAULT, threshold_basis: `a default of ${QUIET_DAYS_DEFAULT} days: count mode cannot read this team's own typical gap, which records mode uses` };
+    }
     if (!c.eligible) return { ...head, status: 'not_applicable', eligible: 0, affected: 0, rate: null, rag: null, samples: [] };
     const rate = c.affected / c.eligible;
     return {
       ...head, status: 'ok', eligible: c.eligible, affected: c.affected, rate, rag: ragFor(rate, rule.thresholds),
       finding: c.affected ? `${c.affected} of ${c.eligible} ${rule.finding}` : null,
       samples: (c.sample_ids ?? []).map(id => ({ id, name: null })),
+      ...(extra ? { extra } : {}),
     };
   });
 }

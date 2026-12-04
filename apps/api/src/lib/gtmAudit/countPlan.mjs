@@ -8,7 +8,7 @@
 // against its own thresholds, which never leave Root: the plan carries queries only.
 //
 // What a filter and a total can answer is here. What needs history, joins across records or
-// conversations (stuck in stage, quiet deals, ICP win rate, duplicates) is listed as not countable,
+// conversations (stuck in stage, ICP win rate, duplicates) is listed as not countable,
 // with the reason, and the audit says not assessed for it.
 //
 // HubSpot: CRM search API bodies (POST /crm/v3/objects/{object}/search). filterGroups are ORed, the
@@ -18,8 +18,13 @@
 // ... LIMIT 5 for the samples. Not yet verified against a live connector in Claude or ChatGPT: the
 // first real run should confirm each query returns a total (GET-1677, before building on it).
 
+import { monthsBefore } from '@useroothq/core';
+
 const DAY = 86_400_000;
 export const SAMPLE_MAX = 5;
+// When an open deal counts as gone quiet in count mode (PIPE-01, GET-1778). Records mode reads this team's
+// own typical gap (twice the median, kept between 30 and 90 days); a count cannot, so it takes the middle.
+export const QUIET_DAYS_DEFAULT = 60;
 export const COUNT_CRMS = Object.freeze(['hubspot', 'salesforce']);
 
 const hsOpen = [{ propertyName: 'hs_is_closed', operator: 'EQ', value: 'false' }];
@@ -36,8 +41,21 @@ const hs = (object, ...groups) => ({ object, body: { filterGroups: groups.map(fi
  */
 export function countableChecks(now = Date.now()) {
   const today = new Date(now).toISOString().slice(0, 10);
-  const yearAgo = now - 365 * DAY;
+  // The last 12 calendar months, the window the rules and win/loss read (metrics registry).
+  const yearAgo = monthsBefore(now, 12);
+  const yearAgoDate = new Date(yearAgo).toISOString().slice(0, 10);
+  const quietSince = now - QUIET_DAYS_DEFAULT * DAY;
   return {
+    'PIPE-01': {
+      hubspot: {
+        eligible: hs('deals', [...hsOpen, { propertyName: 'notes_last_contacted', operator: 'HAS_PROPERTY' }]),
+        affected: hs('deals', [...hsOpen, { propertyName: 'notes_last_contacted', operator: 'LT', value: String(quietSince) }]),
+      },
+      salesforce: {
+        eligible: 'SELECT COUNT() FROM Opportunity WHERE IsClosed = false AND LastActivityDate != null',
+        affected: `SELECT COUNT() FROM Opportunity WHERE IsClosed = false AND LastActivityDate < LAST_N_DAYS:${QUIET_DAYS_DEFAULT}`,
+      },
+    },
     'PIPE-02': {
       hubspot: { eligible: hs('deals', hsOpen), affected: hs('deals', [...hsOpen, { propertyName: 'closedate', operator: 'LT', value: String(now) }]) },
       salesforce: { eligible: 'SELECT COUNT() FROM Opportunity WHERE IsClosed = false', affected: 'SELECT COUNT() FROM Opportunity WHERE IsClosed = false AND CloseDate < TODAY' },
@@ -52,8 +70,8 @@ export function countableChecks(now = Date.now()) {
     'PIPE-04': {
       hubspot: { eligible: hs('deals', hsLost(yearAgo)), affected: hs('deals', [...hsLost(yearAgo), { propertyName: 'closed_lost_reason', operator: 'NOT_HAS_PROPERTY' }]) },
       salesforce: {
-        eligible: 'SELECT COUNT() FROM Opportunity WHERE IsClosed = true AND IsWon = false AND CloseDate = LAST_N_DAYS:365',
-        affected: 'SELECT COUNT() FROM Opportunity WHERE IsClosed = true AND IsWon = false AND CloseDate = LAST_N_DAYS:365 AND <lost reason field> = null',
+        eligible: `SELECT COUNT() FROM Opportunity WHERE IsClosed = true AND IsWon = false AND CloseDate >= ${yearAgoDate}`,
+        affected: `SELECT COUNT() FROM Opportunity WHERE IsClosed = true AND IsWon = false AND CloseDate >= ${yearAgoDate} AND <lost reason field> = null`,
         note: 'Salesforce has no standard lost-reason field. Use the field your org fills on a lost deal; if there is none, every lost deal counts as affected, and say so.',
       },
     },
@@ -85,11 +103,10 @@ export function countableChecks(now = Date.now()) {
 const NEEDS = {
   history: 'needs each deal\'s stage history, which a count cannot carry. Send the records (records mode) or a CSV export with the stage history, or connect the CRM to Root.',
   joins: 'compares records with each other, which a filter and a total cannot do. Send the records (records mode) or a CSV export.',
-  activity: 'needs the deals\' activity over time. Connect email and a note-taker to Root, or send the records.',
-  scores: 'needs Root\'s ICP score on every company, which only a sync or records mode gives.',
+  scores: 'needs Root\'s ICP score on every company. A snapshot from your agent carries none, in count mode or records mode: Root scores a company from what it knows about it, not from a name and a domain. Fit against the ICP is measured once the CRM is synced to Root.',
 };
 export const NOT_COUNTABLE = Object.freeze({
-  'PIPE-01': NEEDS.activity, 'PIPE-06': NEEDS.history, 'PIPE-07': NEEDS.activity, 'PROC-04': NEEDS.joins,
+  'PIPE-06': NEEDS.history, 'PIPE-07': NEEDS.joins, 'PROC-04': NEEDS.joins,
   'PIPE-05': NEEDS.joins, 'DQ-02': NEEDS.joins, 'DQ-03': NEEDS.joins,
   'ICP-02': NEEDS.scores, 'ICP-03': NEEDS.scores, 'ICP-05': NEEDS.scores, 'ICP-06': NEEDS.scores,
 });

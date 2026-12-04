@@ -24,6 +24,7 @@
 
 import { auditSnapshot } from './index.mjs';
 import { isOpen, isWon } from './rules.mjs';
+import { monthsBefore } from '@useroothq/core';
 
 export const MAX_ROUNDS = 3;
 const PER_ROUND = 8;
@@ -100,8 +101,15 @@ export const STANDING = [
   },
 ];
 
-// The causes worth offering for a red check. 'other' takes the person's words.
-const CAUSES = {
+// The causes worth offering for a red check. 'other' takes the person's words. Every rule a cause question
+// can be asked about has real choices here (GET-1778), never only 'other' and 'unknown'.
+export const CAUSES = {
+  'ICP-01': ['never_written_down', 'written_outside_root', 'other', UNKNOWN],
+  'ICP-03': ['icp_is_wrong', 'icp_scores_wrong', 'icp_changed', 'other', UNKNOWN],
+  'ICP-05': ['companies_added_after_scoring', 'companies_created_by_an_integration', 'other', UNKNOWN],
+  'ACT-01': ['work_happens_outside_tracked_channels', 'email_and_calls_not_connected', 'deals_are_dead_not_closed', 'other', UNKNOWN],
+  'DQ-04': ['companies_created_from_contacts', 'imports_without_required_fields', 'fields_not_required', 'other', UNKNOWN],
+  'DQ-05': ['no_account_ownership_rule', 'owner_left_the_company', 'companies_created_by_an_integration', 'other', UNKNOWN],
   'PIPE-01': ['deals_are_dead_not_closed', 'work_happens_outside_tracked_channels', 'too_many_deals_per_rep', 'other', UNKNOWN],
   'PIPE-02': ['dates_never_updated', 'deals_are_dead_not_closed', 'date_is_a_placeholder', 'other', UNKNOWN],
   'PIPE-03': ['fields_not_required', 'deals_created_too_early', 'other', UNKNOWN],
@@ -133,7 +141,7 @@ export function outlierQuestions(snapshot, { now = Date.now() } = {}) {
   const deals = (snapshot.deals ?? []).filter(d => !d.archived && Number(d.amount) > 0);
   const m = median(deals.map(d => Number(d.amount)));
   if (deals.length < MIN_AMOUNTS || !m) return [];
-  const recent = (d) => isOpen(d) || (isWon(d) && Number.isFinite(Date.parse(d.close_date ?? '')) && now - Date.parse(d.close_date) <= 548 * DAY);
+  const recent = (d) => isOpen(d) || (isWon(d) && Number.isFinite(Date.parse(d.close_date ?? '')) && Date.parse(d.close_date) >= monthsBefore(now, 18));
   return deals.filter(d => recent(d) && Number(d.amount) >= OUTLIER_X * m)
     .sort((a, b) => Number(b.amount) - Number(a.amount)).slice(0, MAX_OUTLIERS)
     .map(d => {
@@ -240,6 +248,7 @@ export function interviewAudit(snapshot, answers = [], { now = Date.now() } = {}
   if (out.size) audit.snapshot.caveats = [...(audit.snapshot.caveats ?? []), `Left out on purpose, as the team said: pipeline ${[...out].join(', ')}.`];
 
   const standing = STANDING.filter(q => !q.skip?.(audit.results)).map(q => ({ ...q, kind: 'standing' }));
+  audit.not_yet_checked = notYetChecked(audit.not_yet_checked, got);
   const causes = causeQuestions(audit.results);
   const all = [...traps, ...standing, ...causes];
   const byId = new Map(all.map(q => [q.id, q]));
@@ -358,6 +367,19 @@ export function interviewAudit(snapshot, answers = [], { now = Date.now() } = {}
     },
     questionFor: (id) => byId.get(id) ?? null,
   };
+}
+
+// What only people can say, in the order auditSnapshot lists it, and the question that answers each part.
+const PEOPLE_ITEMS = [['Q-EXIT', 'written exit criteria'], ['Q-FORECAST', 'where the forecast is built'], ['Q-REVIEW', 'a weekly pipeline review']];
+export const PEOPLE_PREFIX = 'what only people can say: ';
+
+/**
+ * not_yet_checked once the interview has answered some of it (GET-1778): an answered part leaves the list,
+ * and the line goes when nothing is left. "I don't know" is still open (it is in unknowns), so it stays. Pure.
+ */
+export function notYetChecked(list = [], got = new Map()) {
+  const open = PEOPLE_ITEMS.filter(([id]) => !got.has(id) || got.get(id)?.choice === UNKNOWN).map(([, what]) => what);
+  return list.flatMap(x => (!String(x).startsWith(PEOPLE_PREFIX) ? [x] : open.length ? [`${PEOPLE_PREFIX}${open.join(', ')}`] : []));
 }
 
 /** The business consequence, only where the check measured one: the share of open value affected. */

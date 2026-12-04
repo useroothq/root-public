@@ -24,6 +24,7 @@
 
 import { getTierThresholds } from '@useroothq/core';
 import { readIcpWritten } from './snapshot.mjs';
+import { latestRecordsSnapshot } from '../agentCrm.mjs';
 
 export const SOURCE = 'agent_connector';
 
@@ -220,7 +221,7 @@ export function validateAgentSnapshot(input, { now = Date.now() } = {}) {
   const strippedFields = Object.fromEntries(Object.entries(drop).filter(([, s]) => s.size).map(([k, s]) => [k, [...s].sort()]));
   const caveats = [
     'Read by your own agent through its CRM connector, not synced by Root: the counts are as complete as what the agent sent.',
-    'Companies sent by your agent carry no Root ICP score yet, so the checks that need one say not assessed.',
+    'Companies sent by your agent carry no ICP score (Root scores a company from what it knows about it, not a name and a domain), so the checks that need one say not assessed until the CRM is synced to Root.',
   ];
   if (!cleanHistory.length) caveats.push('No stage history was sent, so time in stage is not assessed.');
   if (!cleanDeals.some(d => d.last_touch_at)) caveats.push('No last activity dates were sent, so quiet deals are not assessed.');
@@ -262,8 +263,14 @@ export async function keepSnapshot(supabase, workspaceId, snapshot, { now = Date
   return data?.id ?? null;
 }
 
-/** The newest snapshot an agent sent for this workspace, or null. Never throws. */
+/**
+ * The snapshot a re-run reads (the interview's answers, the roadmap): the newest records snapshot when one
+ * exists, since records carry more than counts (PIPE-01's own threshold, PIPE-05, stage history); else the
+ * newest count snapshot (GET-1778). Null when the agent sent none. Never throws.
+ */
 export async function latestKeptSnapshot(supabase, workspaceId) {
+  const records = await latestRecordsSnapshot(supabase, workspaceId);
+  if (records) return records;
   try {
     const { data, error } = await supabase.from('gtm_audit_snapshots').select('id, taken_at, snapshot')
       .eq('workspace_id', workspaceId).order('taken_at', { ascending: false }).limit(1);

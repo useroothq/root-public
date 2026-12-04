@@ -35,7 +35,7 @@
 // first — the same both-directions `works_at` walk the outcome ledger needed.
 
 import { isTouch } from './activityKinds.mjs';
-import { filterDerivedForViewer, TEAM_VIEWER, CLOSE_RECORD_PROPERTY, summarizeClosePaths, winRate, loadMetricSettings } from '@useroothq/core';
+import { filterDerivedForViewer, TEAM_VIEWER, CLOSE_RECORD_PROPERTY, summarizeClosePaths, winRate, loadMetricSettings, monthsBefore } from '@useroothq/core';
 import { pageAll } from './pageAll.mjs';
 
 const DAY = 86400000;
@@ -123,7 +123,8 @@ export const repCause = (text) => {
  */
 export async function buildWinLossPayload(supabase, workspaceId, { months = 6, viewer = TEAM_VIEWER } = {}) {
   const to = Date.now();
-  const from = to - months * 30 * DAY;
+  // Calendar months (the metrics registry's window, GET-1778), the same window as the snapshot's win/loss and the audit.
+  const from = monthsBefore(to, months);
   const fromIso = new Date(from).toISOString();
 
   const deals = await pageAll(() => supabase.from('deal_outcomes')
