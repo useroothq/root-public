@@ -3,7 +3,6 @@ import { writeTeamMentions } from '../memory/sourceMentions.mjs';   // memory (G
 import { createHash } from 'node:crypto';
 import { activityByExternalId, refreshActivityEvidence, recordObservation, CREDIT_SCALE, ownModelActive, roomPlan } from '@useroothq/core';
 import { extractActivitySignals, extractConversationActionItems } from './index.mjs';
-import { extractCallInsights } from './insights.mjs';
 import { routeCall } from './relationship.mjs';
 import { logActivity } from '../utils/activity.mjs';
 import { noteCreditsSpent } from '../lib/creditGate.mjs';
@@ -33,16 +32,15 @@ export function prepareSlackConversation({ source, messages, authors, conversati
 }
 
 // `owner` is set for a teammate's own DM (GET-985): { userId }. The conversation is then theirs:
-// its messages are slack_dm (private, like their email), the snapshot is owned by them, and
-// workspace insights (which quote what was said) are not written from it. Facts and tasks still
-// are, and they are the team's; their quotes follow the message.
+// its messages are slack_dm (private, like their email) and the snapshot is owned by them. Facts
+// and tasks are still the team's; their quotes follow the message.
 export async function extractSlackConversation({ supabase, source, messages, authors, conversationId, dryRun = false, insightsEnabled = true, owner = null }, {
-  signals = extractActivitySignals, insights = extractCallInsights, activity = logActivity, existingActivity = activityByExternalId,
+  signals = extractActivitySignals, activity = logActivity, existingActivity = activityByExternalId,
   observation = recordObservation, refreshActivity = refreshActivityEvidence, actionItems = extractConversationActionItems,
   route = routeCall,
 } = {}) {
   const prepared = prepareSlackConversation({ source, messages, authors, conversationId });
-  if (!prepared.external.length) return { ...prepared, facts: [], insights: 0, skipped: 'no_confirmed_external_author' };
+  if (!prepared.external.length) return { ...prepared, facts: [], skipped: 'no_confirmed_external_author' };
   const type = owner ? 'slack_dm' : 'slack_message';
   const mailbox = owner ? { mailbox_owner_ids: [owner.userId] } : {};
   // The timeline preview is short; the extraction input remains the full text.
@@ -98,7 +96,7 @@ export async function extractSlackConversation({ supabase, source, messages, aut
       type, source: 'slack', summary: prepared.transcript,
       sourceRef: prepared.sourceRef, occurredAt: mine.at(-1).occurredAt,
       evidenceMessages: prepared.evidence, dryRun, strict: true,
-      // Claims about us follow the source's insights switch, as the insight read does (GET-969).
+      // Claims about us follow the source's insights switch (GET-969).
       aboutUs: insightsEnabled,
       ...(reader ? { group: reader.group, decisions: plan.decisions } : {}),
     }));
@@ -107,18 +105,6 @@ export async function extractSlackConversation({ supabase, source, messages, aut
   if (plan?.teamOnly) writeTeamMentions({ supabase, workspaceId: source.workspace_id, text: prepared.transcript, type, source: 'slack', sourceRef: prepared.sourceRef,
     activityIds: prepared.external.map(m => m.activityId).filter(Boolean), participants: people, ourNames: plan.ourNames, occurredAt: prepared.occurredAt, dryRun,
     ...(owner ? { ownerUserId: owner.userId } : {}) }).catch(err => console.warn('[MEMORY_MENTIONS_ERROR]', err?.message ?? err));
-  let count = 0;
-  if (!dryRun && insightsEnabled && !owner && (!plan || plan.insights) && prepared.transcript.length >= 20) {
-    let result;
-    count = await insights({ supabase, workspaceId: source.workspace_id,
-      transcript: prepared.transcript, attendees: [...new Set(prepared.external.map(m => m.speaker))],
-      sourceLabel: `Slack #${source.slack_channel_id}`, sourceRef: prepared.sourceRef,
-      sourceSystem: 'slack', occurredAt: prepared.occurredAt, evidenceMessages: prepared.evidence,
-      structuredOnly: true, onResult: r => { result = r; },
-      minTranscriptChars: 20,
-    });
-    if (!result?.ok) throw new Error(`slack_insights_${result?.reason ?? 'incomplete'}`);
-  }
   // Asks and promises go through the shared action-item store the Tasks page and Next step read
   // (GET-976). Part of this conversation's one read, so no extra credit.
   let tasks = [];
@@ -135,10 +121,10 @@ export async function extractSlackConversation({ supabase, source, messages, aut
     const read = await observation(supabase, { workspaceId: source.workspace_id, entityId: prepared.external[0].contactId,
       kind: 'state', property: 'noema.read', source: 'slack', method: 'extraction',
       externalId: `slack_read_${prepared.fingerprint}`, value: { kind: 'message', credits: 1,
-        source_ref: prepared.sourceRef, claims: facts.length, insights: count, tasks: tasks.length, messages: prepared.external.length,
+        source_ref: prepared.sourceRef, claims: facts.length, tasks: tasks.length, messages: prepared.external.length,
         ...(own ? { own_model: true } : {}) },
     });
     if (read && !own) noteCreditsSpent(source.workspace_id, CREDIT_SCALE);
   }
-  return { ...prepared, facts, insights: count, tasks };
+  return { ...prepared, facts, tasks };
 }

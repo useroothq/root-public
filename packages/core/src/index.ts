@@ -92,7 +92,6 @@ export * from './db/pipelineStageStats.js';
 export * from './db/pipelineWeek.js';
 export * from './services/crmAgent.js';
 export * from './services/followUps.js';
-export * from './db/linearIssueLinks.js';
 export * from './db/triggers.js';
 export * from './db/webhookDeliveries.js';
 export * from './db/managedWebhooks.js';
@@ -181,7 +180,7 @@ export { TOKENED_PROVIDERS, inboundToken, inboundTokenValid } from './webhooks/i
 export {
   PRIVATE_MESSAGE_TYPES, isPrivateMessageType, messageParticipants, canReadMessage, messageDirection,
   redactedMessageLabel, redactObservationForViewer, redactActivityForViewer,
-  applyMessagePrivacyToObservations, applyMessagePrivacyToActivities, loadMessageViewer, messageViewerForContext,
+  applyMessagePrivacyToActivities, loadMessageViewer, messageViewerForContext,
   redactObservationRowsForViewer, canReadMeetingRaw, contentOpenOn, forgetMessageViewers, MESSAGE_CONTENT_VALUES,
   // What was derived from a message follows the message (GET-253).
   TEAM_VIEWER, derivedSources, loadDerivedSources, loadConversationCards, canReadDerived, isDerivedProperty,
@@ -218,7 +217,7 @@ export { locateQuote, speakerOf } from './extraction/quoteContext.mjs';
 // The automation engine. Both apps run it — the worker on a cron, the API for a test run —
 // so it lives here rather than in either of them (GET-426).
 export {
-  runAutomationDailyPoll, runAutomationsForWorkspace, makeArtifactForTest, resendAutomationDocument,
+  runAutomationDailyPoll, runAutomationsForWorkspace, makeArtifactForTest,
   emitDealEventsPoll, emitStalledDealsPoll, emitIcpEventsPoll, emitPeopleAddedPoll, icpChanges, previewAutomationVars, composeAutomationEmail, automationEmailPreview, automationContextPreview, searchAutomationAccounts, CONTEXT_PARTS,
   processAccountSignals, detectNextStepSignalsPoll, listAccountSignals, SIGNAL_LABEL, SIGNAL_KINDS, runCallEndedAutomations, CALL_TRANSCRIPT_CHARS, registerStepHandler, rulesPass, rulePasses, decideAutomationRun, listAutomationApprovals, getAutomationRun, documentOutput, describeDone, reasonWords, startTestRun, latestTestTrigger, sendRunEmail, runScheduledFlow, flowRunsSteps, scheduledRead, ownerMaySee, agentColumnsOf, JOB_PROMPTS, processHubspotFieldChanges, runFieldChangeAutomation, processPostHogEvents, runPostHogEventAutomation, saveApprovalChoices, testTriggers,
   // What an extension's steps reach (GET-910).
@@ -243,7 +242,7 @@ export {
 // Monitor workflows (GET-1261): a trigger that watches a source (Reddit first) and files what it finds.
 export {
   MONITOR_SOURCES, MONITOR_CADENCES, MONITOR_SCOPES, MONITOR_FINDINGS_PER_RUN, monitorConfig, monitorConfigProblem, nextMonitorRunAt,
-  describeMonitor, keywordHit, matchAccount, inMonitorScope, findingSignal, findingText, findingsVars, runMonitor, tickMonitors,
+  keywordHit, matchAccount, inMonitorScope, findingSignal, findingText, findingsVars, runMonitor, tickMonitors,
   startMonitorTestRun, SOURCE_PROBLEM, MONITOR_EVERY,
 } from './services/monitors.mjs';
 export { MONITOR_TABLE, ensureMonitorTable, pickPrompt, parsePicks, pickValues, pickedList, runPickStep } from './services/monitorPick.mjs';
@@ -271,7 +270,7 @@ export { SLACK_FORMATS, slackFormatOf, structuredSlackFormat, slackFormatInstruc
 // Record events (GET-559): every detector emits through one door; the trigger worker delivers.
 export { emitEvent, buildEventRecord, eventEnvelope, EVENT_API_VERSION } from './services/events.mjs';
 // The event log (GET-939): every event once, for the Events page and GET /v2/events.
-export { listEvents, getLoggedEvent, pruneEventLog, EVENT_LOG_RETENTION_DAYS, EVENTS_PAGE_MAX } from './db/eventLog.mjs';
+export { listEvents, getLoggedEvent, EVENT_LOG_RETENTION_DAYS, EVENTS_PAGE_MAX } from './db/eventLog.mjs';
 // HubSpot fields as automation variables (GET-567): listed from the stored schema, read live.
 export { hubspotFieldList, hubspotTemplateVars, hubspotPropsIn } from './services/hubspotVars.mjs';
 export {
@@ -312,7 +311,7 @@ import { PIPELINE_LADDER as STAGE_LADDER, TERMINAL_STAGES as STAGE_TERMINALS } f
 registerStages(STAGE_LADDER, STAGE_TERMINALS);
 export { isEngagementEvent, engagementTrend, medianBuyerResponseDays, multiThread, windowedCounts, ENGAGEMENT_DEFS,
   EVIDENCE_SNAPSHOT_TYPES, isEvidenceSnapshot, activityOutbound, isInboundActivity, isOutboundActivity, isDirectParticipation, isBuyerResponse } from './services/engagement.mjs';
-export { DECISION_ROLES, isTwoWay, decisionMakers, committeeRating, computeAccountHealth, selectNextStep, loadAccountHealthScore,
+export { DECISION_ROLES, isTwoWay, decisionMakers, committeeRating, computeAccountHealth, selectNextStep,
   isTwoWayTouch, twoWayTouches, engagementWindows, GRADE_METER, gradeMeter, loadEngagementActivity } from './services/accountHealthScore.mjs';
 export { claimValidAt, accountHealthAsOf, backfillAccountHealth, buildHealthSeries, snapshotPoint, snapshotObservation, hasHistory, recordAccountHealthSnapshot, loadAccountHealthSnapshots, loadAccountHealthTrend, loadAccountCalls, loadCustomerForHealth } from './services/accountHealthHistory.mjs';
 // The decision loop, shared the same way: the API writes proposals and verdicts, the worker
@@ -345,7 +344,7 @@ export {
 // Stated preferences — what someone said, or what one correction made obvious. The sibling of
 // ri_observations: those are mined and need n, these were told to us and need none.
 export {
-  addPreference, listPreferences, removePreference, renderPreferences,
+  addPreference, listPreferences, renderPreferences,
 } from './db/preferences.mjs';
 // Rules — what a rep said their deals must do (GET-846). Guidance reaches the agent; a checked
 // rule is evaluated in the background against the check catalogue.

@@ -28,69 +28,6 @@ function featuresFromSnapshot(snap: Record<string, { value?: unknown }> | null):
   return features;
 }
 
-/**
- * Backfill `predictions.fired_signals` for predictions staked before we started
- * recording it.
- *
- * The scorer has always known WHICH signals fired on an account — `scoreLead` returns
- * them — and `scoreToPrediction` threw the list away, keeping only the count. So the
- * column has sat at its `'[]'` default on every row ever written, and the
- * account-to-driver join, the single most useful thing the model knows, was discarded
- * at the point of writing.
- *
- * This recomputes it from each prediction's stored `feature_snapshot`, which is exactly
- * what the rescorer does, and writes NOTHING ELSE. It cannot move a score, because it
- * never touches `predicted_value`. It cannot corrupt a bet, because resolved rows are
- * never selected.
- *
- * It is a one-off. `scoreAndStake` and `rescoreOpenPredictions` both write the drivers
- * now, so nothing staked from here on needs it.
- *
- * Note the column is NOT NULL with a `'[]'` default, which means an unwritten row and
- * an account on which genuinely zero signals fired are indistinguishable. That is why
- * this is a deliberate pass rather than a guard inside the rescorer: such a guard could
- * never terminate.
- */
-export async function backfillFiredSignals(
-  supabase: SupabaseClient,
-  workspaceId: string,
-  opts: { limit?: number; dryRun?: boolean } = {},
-): Promise<{ scanned: number; written: number; withSignals: number; noSignals: number }> {
-  const signals: ScorecardSignal[] = await listSignals(supabase, workspaceId);
-
-  const { data, error } = await supabase
-    .from('predictions')
-    .select('id, feature_snapshot, fired_signals, model_version')
-    .eq('workspace_id', workspaceId)
-    .eq('kind', 'icp_fit')
-    .is('resolved_at', null)
-    .limit(opts.limit ?? 5000);
-  if (error) throw error;
-
-  let written = 0, withSignals = 0, noSignals = 0;
-  for (const p of data || []) {
-    if (isExternalModelVersion(p.model_version)) continue; // their score, not our signals
-    const already = Array.isArray(p.fired_signals) && p.fired_signals.length > 0;
-    if (already) continue; // nothing to do; never clobber a real value
-
-    const features = featuresFromSnapshot(p.feature_snapshot);
-    const { firedSignals } = scoreToPrediction(features, signals);
-
-    if (firedSignals.length) withSignals++; else noSignals++;
-    if (opts.dryRun) continue;
-
-    // fired_signals ONLY. Not predicted_value, not model_version, not confidence.
-    const { error: e } = await supabase
-      .from('predictions')
-      .update({ fired_signals: firedSignals })
-      .eq('id', p.id);
-    if (e) throw new Error(`backfill failed on ${p.id}: ${e.message}`);
-    written++;
-  }
-
-  return { scanned: (data || []).length, written, withSignals, noSignals };
-}
-
 export async function rescoreOpenPredictions(
   supabase: SupabaseClient,
   workspaceId: string,

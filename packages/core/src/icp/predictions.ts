@@ -210,7 +210,7 @@ export async function scoreAndStake(
       workspace_id: workspaceId,
       entity_id: entityId,
       kind: 'icp_fit',
-      // The segment it was scored in (GET-1593): Intelligence · Map reads it as the account's Brain cell.
+      // The segment it was scored in (GET-1593), the account's Brain cell.
       predicted_value: { score, fit, reason, tier, segment_label: segmentLabel ?? null },
       predicted_confidence: score / 100,
       feature_snapshot: snapshot,

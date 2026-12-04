@@ -56,12 +56,6 @@ const HAS_CLOUD_SCORER = existsSync(fileURLToPath(CLOUD_ENTRY));
 let registered: LearnedIcpScorer | null = null;
 let loading: Promise<LearnedIcpScorer | null> | null = null;
 
-/** Plug in a learned scorer by hand. Without one, the cloud folder's is used when it exists. */
-export function registerIcpScorer(scorer: LearnedIcpScorer | null): void {
-  registered = scorer;
-  loading = null;
-}
-
 /** True when a learned scorer is available: this build carries src/cloud/, or one was registered. */
 export function hasLearnedIcpScorer(): boolean {
   return !!registered || HAS_CLOUD_SCORER;

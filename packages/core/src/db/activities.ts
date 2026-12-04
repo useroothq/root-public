@@ -610,21 +610,3 @@ export function activityDirection(r: ActivityRow): 'sent' | 'received' {
   if (/^you:\s*/i.test(r.summary ?? '')) return 'sent';
   return 'received';
 }
-
-/** Redact other people's message content for a viewer — the synchronous, conservative form.
- *
- *  Prefer `applyMessagePrivacyToActivities(rows, await loadMessageViewer(...))`, which also lets a
- *  viewer read messages they were a participant on. Without the viewer's addresses this can only
- *  honour ownership and mailbox copies, so it under-shares rather than guessing.
- *
- *  GET-244 removed two things this used to do: the "in touch" exception (anyone who had ever
- *  touched an account read every teammate's email with it) and the subject in the redacted
- *  header. `inTouchWith` is accepted for old callers and ignored. */
-export function redactActivitiesForViewer(
-  rows: ActivityRow[],
-  ctx?: ReadContext,
-  _inTouchWith?: Set<string>,
-): ActivityRow[] {
-  if (!ctx || !ctx.viewerUserId) return rows;
-  return applyMessagePrivacyToActivities(rows, { userId: ctx.viewerUserId, emails: new Set<string>() }) as ActivityRow[];
-}

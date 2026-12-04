@@ -199,32 +199,3 @@ export async function getCoachingRubric(
   }
   return defaultRubric(role, callType);
 }
-
-/** Create or replace the rubric for a (workspace, role). Bumps version on each save. */
-export async function upsertCoachingRubric(
-  supabase: SupabaseClient,
-  workspaceId: string,
-  role: string,
-  input: { methodology?: string; dimensions: RubricDimension[]; updatedBy?: string | null },
-): Promise<CoachingRubric> {
-  const err = validateRubric(input.dimensions);
-  if (err) throw new Error(err);
-
-  const { data: existing } = await supabase
-    .from('coaching_rubrics')
-    .select('version')
-    .eq('workspace_id', workspaceId).eq('role', role).maybeSingle();
-  const version = (existing?.version ?? 0) + 1;
-
-  const row = {
-    workspace_id: workspaceId,
-    role,
-    methodology: input.methodology || 'meddicc',
-    dimensions: input.dimensions,
-    version,
-    updated_by: input.updatedBy ?? null,
-    updated_at: new Date().toISOString(),
-  };
-  await supabase.from('coaching_rubrics').upsert(row, { onConflict: 'workspace_id,role' });
-  return { role, methodology: row.methodology, dimensions: input.dimensions, version };
-}

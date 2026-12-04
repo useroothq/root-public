@@ -71,15 +71,6 @@ export async function listPreferences(supabase, workspaceId, { userId = null, ap
     .filter((p) => !appliesTo || !p.applies_to || p.applies_to === appliesTo);
 }
 
-export async function removePreference(supabase, workspaceId, id, removedBy = null) {
-  const { data, error } = await supabase.from('ri_preferences')
-    .update({ removed_at: new Date().toISOString(), removed_by: removedBy })
-    .eq('workspace_id', workspaceId).eq('id', id)
-    .select('*').maybeSingle();
-  if (error) throw error;
-  return data;
-}
-
 /**
  * Preferences as lines for a prompt.
  *

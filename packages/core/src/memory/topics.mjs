@@ -1070,29 +1070,6 @@ export function parseTagReply(text, beliefs) {
   return out;
 }
 
-/** Tag the workspace's untagged points, a batch per model call (GET-1298). Returns counts. */
-export async function tagBeliefs(db, ws, { ask, batch = 40, all = false, log = () => {} } = {}) {
-  const [beliefs, topics, company] = await Promise.all([loadCurrentBeliefs(db, ws), loadTopics(db, ws), companyName(db, ws)]);
-  const nameOf = new Map(topics.map(t => [t.id, t.name]));
-  const todo = beliefs.filter(b => all || b.tags == null || !b.tags.length).map(b => ({ ...b, topic: nameOf.get(b.topic_id) }));
-  const counts = { points: todo.length, tagged: 0, failed: 0 };
-  for (let i = 0; i < todo.length; i += batch) {
-    const part = todo.slice(i, i + batch);
-    const tags = parseTagReply(await ask(buildTagPrompt(part, { company: company || 'our company' }), 'memory-topics-tags'), part);
-    if (!tags) { counts.failed += part.length; log(`tag batch ${i / batch + 1} failed`); continue; }
-    // Objection only when a buyer said it (GET-1386): the point's facts decide, not the point's wording.
-    const asked = part.filter(b => (tags.get(b.id) ?? []).includes('objection'));
-    const facts = asked.length ? await loadFactsById(db, ws, asked.flatMap(b => b.source_claim_ids ?? [])) : new Map();
-    for (const [id, raw] of tags) {
-      const b = part.find(x => x.id === id);
-      const t = raw.includes('objection') ? guardTags(raw, (b?.source_claim_ids ?? []).map(x => facts.get(x)).filter(Boolean)) : raw;
-      must(await db.from('memory_beliefs').update({ tags: t }).eq('id', id)); if (t.length) counts.tagged++;
-    }
-    log(`tag batch ${i / batch + 1}: ${part.length} points`);
-  }
-  return counts;
-}
-
 // ---- Topic pages (GET-1276) ----
 //
 // A topic's page reads like a mental model: where it stands across everyone, what changed lately,

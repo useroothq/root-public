@@ -3,8 +3,8 @@
 // The revenue-concept builder (computeConcepts.mjs) used two Haiku passes to extract
 // entities and merge synonyms. This does the same job — resolve thousands of claims
 // into a handful of named patterns per category — using ONLY data that already exists:
-// each claim's category (goal / pain / objection / …) and its embedding (all note.*
-// claims are embedded by the embeddings worker). So it costs zero AI credits.
+// each claim's category (goal / pain / objection / …) and its embedding (note.* claims
+// are embedded when saved; a claim with none is skipped). So it costs zero AI credits.
 //
 // The model the user asked for (Obsidian-style): every claim maps to a pattern node,
 // nothing dropped; the graph's VIEW lenses ARE the claim categories; picking a category

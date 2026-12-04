@@ -409,16 +409,6 @@ export async function listEntityMemory(
     .map(r => ({ ...r, about_entity_id: String(r.resolved_entity_id) }));
 }
 
-/** One conversation's mentions, for the router and the eval: every tier, owner-filtered. */
-export async function listSourceMentions(
-  supabase: SupabaseClient, workspaceId: string, sourceId: string, opts: { viewerUserId: string | null },
-): Promise<MemoryRow[]> {
-  const { data, error } = await supabase.from('memory_mentions').select('*')
-    .eq('workspace_id', workspaceId).eq('source_id', sourceId).order('line_start', { ascending: true, nullsFirst: false });
-  if (error) throw error;
-  return ((data ?? []) as MemoryRow[]).filter(r => r.visibility === 'shared' || (!!opts.viewerUserId && r.owner_user_id === opts.viewerUserId));
-}
-
 /** One record a review row offers: who it is, in one short line. */
 export interface ReviewCandidate { id: string; kind: MemoryEntityKind; name: string; profile: string; domain?: string | null }
 

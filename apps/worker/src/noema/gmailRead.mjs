@@ -31,7 +31,6 @@ import { read, parseArray, acceptsArray } from './read.mjs';
 import { theirSideOf, sideBlocks, groundQuote } from './grounding.mjs';
 import { renderThread, lastAt } from './emailThreads.mjs';
 import { extractFactsFromText, persistFacts, loadSubject, loadPositionsOnFile } from '../signals/index.mjs';
-import { extractCallInsights } from '../signals/insights.mjs';
 import { screenFeatureRequests } from '../signals/alreadyHave.mjs';
 import { loadAccountBrief } from '../signals/accountBrief.mjs';
 import { saveOurSideFacts } from '../signals/ourSide.mjs';
@@ -548,34 +547,8 @@ export async function readGmailThread({ supabase, workspaceId, thread, dryRun = 
   }
   await saveCauseLinks(supabase, workspaceId, causes, { dryRun });
 
-  // INSIGHTS — the half that was never wired. Claims are about THEM; insights are about US, and
-  // the Gmail Read filed only the first. Every market signal, product ask and positioning
-  // correction in hundreds of threads went nowhere, because this call did not exist. The meeting path has
-  // always made it.
-  //
-  // The whole thread, not theirSideOf: an insight about us is legitimately drawn from what we
-  // wrote as well as what they answered — that is the section-4 guard's other half, and the reason
-  // it narrows claims and not this.
-  //
-  // AWAITED, unlike the meeting path, which fires it into setImmediate. A backfill has to be able
-  // to say what it wrote — the read marker records the count, and a marker that says "read" while
-  // the insight pass was still running is the same unverifiable claim the marker exists to end.
-  // Failure is caught and counted as zero, so a thread never loses its claims to a slow insight.
-  let insights = 0;
-  let insightStatus = null;
-  if (!dryRun && !commitmentsOnly && !unread && (!plan || plan.insights)) {
-    insights = await extractCallInsights({
-      onResult: (r) => { insightStatus = r; },
-      supabase, workspaceId,
-      transcript: text.slice(0, 60_000),
-      sourceLabel: [contact.name, contact.company].filter(Boolean).join(', ') || null,
-      attendees: [contact.name].filter(Boolean),
-      occurredAt: lastAt(thread),
-      sourceRef, sourceSystem: SOURCE,
-      // A quote must be in what THEY wrote (GET-974): our own lines are not their evidence.
-      groundAgainst: theirSideOf(text),
-    }).catch(err => { console.warn('[GMAIL] insight pass failed:', err.message); insightStatus = { ok: false, reason: 'error' }; return 0; });
-  }
+  // The insight pass is retired (GET-1302); the marker still records a count, always 0.
+  const insights = 0;
 
   let commitments = [];
   let commitmentStatus = null;
@@ -597,7 +570,7 @@ export async function readGmailThread({ supabase, workspaceId, thread, dryRun = 
   // A commitments-only pass does not re-mark the thread: the marker records what the full read
   // produced, and overwriting it with "0 claims, 0 insights" would make a fully-read thread look
   // unread to the next resume (GET-356's shape).
-  const markable = shouldMarkThreadRead({ insights: insightStatus, commitments: commitmentStatus });
+  const markable = shouldMarkThreadRead({ commitments: commitmentStatus });
   if (!dryRun && !commitmentsOnly && !markable) {
     console.warn(`[GMAIL] thread ${threadId(thread)}: a model step was unavailable — not marked read, the next run reads it again`);
   }

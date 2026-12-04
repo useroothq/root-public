@@ -230,22 +230,3 @@ export function cleanInput(input = {}) {
   const body = input.body == null ? null : String(input.body).replace(/\r\n/g, '\n').trim().slice(0, 20_000);
   return { ok: true, value: { section: section.key, key, title, body, fields: cleanFields(section.key, input.fields), evidence: cleanEvidence(input.evidence) } };
 }
-
-/** The brain as text for an agent: each section with its items, a body cut short. Pure. */
-export function brainText(sections, { bodyChars = 600 } = {}) {
-  const out = [];
-  for (const s of sections) {
-    const items = s.items ?? [];
-    out.push(`## ${s.label} (${items.length}${s.proposed ? `, ${plural(s.proposed, 'suggested update')}` : ''})`);
-    if (!items.length) { out.push('(empty)'); continue; }
-    for (const it of items) {
-      out.push(`### ${it.title}  [id ${it.id}]`);
-      const f = Object.entries(it.fields ?? {}).map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join('; ') : v}`);
-      if (f.length) out.push(f.join('\n'));
-      if (it.body) { const b = String(it.body).trim(); out.push(b.length > bodyChars ? `${b.slice(0, bodyChars - 1)}…` : b); }
-      const ev = evidenceLine(it.evidence);
-      if (ev) out.push(`Evidence: ${ev}`);
-    }
-  }
-  return out.join('\n');
-}

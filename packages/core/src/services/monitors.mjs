@@ -105,14 +105,6 @@ export function nextMonitorRunAt(cfg, from = new Date(), zone = 'UTC') {
   return new Date(+from + (MONITOR_CADENCES[cfg?.every] ?? MONITOR_CADENCES.daily));
 }
 
-/** "Reddit · every day · 2 keywords", for a card. Pure. */
-export function describeMonitor(raw) {
-  const c = monitorConfig(raw);
-  const every = c.every === 'times' ? `at ${c.times.join(', ')}` : { hourly: 'every hour', daily: 'every day', weekly: 'every week' }[c.every];
-  const what = [c.keywords.length && `${c.keywords.length} keyword${c.keywords.length === 1 ? '' : 's'}`, c.subreddits.length && c.subreddits.map(s => `r/${s}`).join(', ')].filter(Boolean).join(' in ');
-  return [SOURCE_LABEL[c.source] ?? c.source, every, what].filter(Boolean).join(' · ');
-}
-
 // ── Matching ────────────────────────────────────────────────────────────────
 
 const haystack = (f) => `${f?.title ?? ''}\n${f?.text ?? ''}`;

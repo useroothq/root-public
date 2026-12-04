@@ -383,8 +383,7 @@ const CATEGORIES = ['competitor', 'objection', 'objections', 'pain', 'goal', 'bu
 
 /**
  * The facts the brain may learn from: shared (team reader), business, said by a buyer, and our side's
- * apart. `categories` and `columns` let Intelligence · Map (mapTouches.mjs, GET-1593) read its own set
- * under the same rules; `verdict` replaces buyerVerdict in tests. `oursByConversation`: our side's lines
+ * apart. `categories` and `columns` let a caller read its own set under the same rules; `verdict` replaces buyerVerdict in tests. `oursByConversation`: our side's lines
  * carry no conversation class or frame of their own (ourSide.mjs ourSideMetadata), so they are kept when
  * the same conversation (source_ref) gave a shared buyer fact: the conversation was business, with a buyer.
  */

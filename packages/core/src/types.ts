@@ -101,27 +101,6 @@ export interface ListContactsParams {
   linkedin_url?: string;
 }
 
-export interface CreateContactParams {
-  email: string;
-  first_name?: string;
-  last_name?: string;
-  company?: string;
-  job_title?: string;
-  phone?: string;
-  linkedin_url?: string;
-  notes?: string;
-}
-
-export interface UpdateContactParams {
-  first_name?: string;
-  last_name?: string;
-  company?: string;
-  job_title?: string;
-  phone?: string;
-  linkedin_url?: string;
-  notes?: string;
-}
-
 // ── The Scorecard (Adaptive Lead Scoring) ────────────────────────────────────
 
 export interface ScorecardSignalRule {

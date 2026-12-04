@@ -153,7 +153,7 @@ export async function extractCase(c) {
     });
   } else {
     facts = await extractMeetingSignals({
-      supabase: db, workspaceId, source: 'eval', summary: text, dryRun: true, occurredAt, ourNames, insights: false, onOurs,
+      supabase: db, workspaceId, source: 'eval', summary: text, dryRun: true, occurredAt, ourNames, onOurs,
       // The cases are sales calls: read as a prospect call, with no read of who it is with (GET-1147).
       group: DEFAULT_EXTRACTION_GROUPS.find(g => g.key === (c.input.group ?? 'prospect')),
       participants: people.map(p => ({ contactId: p.id, activityId: null, name: p.name, company: account.name, companyId })),

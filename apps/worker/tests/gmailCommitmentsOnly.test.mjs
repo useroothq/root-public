@@ -9,11 +9,10 @@ import { readFile } from 'node:fs/promises';
 
 const strip = (s) => s.replace(/\/\/[^\n]*/g, '').replace(/\/\*[\s\S]*?\*\//g, '');
 
-test('a commitments-only read skips claims and insights, and runs the commitments pass', async () => {
+test('a commitments-only read skips claims, and runs the commitments pass', async () => {
   const src = strip(await readFile(new URL('../src/noema/gmailRead.mjs', import.meta.url), 'utf8'));
-  // An unread thread (GET-1152) skips claims the same way; a plan can also switch insights off.
+  // An unread thread (GET-1152) skips claims the same way.
   assert.match(src, /commitmentsOnly(?: \|\| unread)? \? \{ facts: \[\], offered: 0, grounded: 0 \}/, 'claims are skipped');
-  assert.match(src, /!dryRun && !commitmentsOnly[^{]*\)\s*\{\s*insights = await extractCallInsights/s, 'insights are skipped');
   assert.match(src, /\(treatment === 'live'[^|]*\) \|\| commitmentsOnly\)/, 'the commitments pass runs regardless of treatment');
 });
 

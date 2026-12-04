@@ -53,25 +53,6 @@ test('claim extraction reports its cost', () => {
   assert.ok(block.includes('meterLLM'), 'and onCall has to actually meter');
 });
 
-test('the insight half is wired — claims are about them, insights are about us', () => {
-  // It was not. readGmailThread filed claims and commitments and never called the insight pass,
-  // so every market signal, product ask and positioning correction in hundreds of threads went nowhere.
-  // The meeting path has always made this call; the Gmail path simply did not have it.
-  assert.ok(SRC.includes("from '../signals/insights.mjs'"), 'the extractor must be imported');
-  assert.ok(callSites(SRC, 'extractCallInsights').length > 0,
-    'extractCallInsights is imported and never called — the insight half is missing again');
-});
-
-test('insights read the WHOLE thread, and rest on their side', () => {
-  // The model reads the whole thread: an insight about us is understood from what we wrote as well as
-  // what they answered, so the transcript is never narrowed. What an insight may REST ON is narrowed
-  // (GET-974): its quote is the customer's words, so it is checked against their side only. A line we
-  // wrote is not their evidence about us.
-  const call = SRC.slice(SRC.indexOf('extractCallInsights({'), SRC.indexOf('let commitments'));
-  assert.ok(/transcript:\s*text\b/.test(call), 'the whole rendered thread is the transcript');
-  assert.ok(/groundAgainst:\s*theirSideOf\(text\)/.test(call), 'the quote is checked against their side');
-});
-
 test('commitment extraction reports its cost too', () => {
   // read() meters via meterAs; this pins that it is still passed.
   assert.ok(/feature: 'gmail-thread-commitments'[\s\S]{0,200}meterAs:/.test(SRC),

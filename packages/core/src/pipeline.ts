@@ -109,11 +109,11 @@ const ALL_SET: ReadonlySet<string> = new Set<string>(ALL_PIPELINE_STAGES);
  * proposals alike. Mapping all of it to `discovery` would invent calls that
  * never happened, so the default here is the conservative `interested` and the
  * migration upgrades an account to meeting_booked/discovery only when its own
- * history actually shows a meeting. See resolveLegacyEvaluating().
+ * history actually shows a meeting.
  */
 export const LEGACY_STAGE_MAP: Record<string, Stage> = {
   aware: 'identified',        // opens and visits are not a funnel position
-  evaluating: 'interested',   // conservative default — see resolveLegacyEvaluating
+  evaluating: 'interested',   // conservative default
   proposal: 'negotiation',    // folded in
   client: 'closed_won',       // renamed
   lost: 'closed_lost',        // renamed
@@ -168,11 +168,6 @@ export function planAccountStage(
   return [...moves.values()];
 }
 
-/** True if `v` is a stage in the current funnel. */
-export function isPipelineStage(v: unknown): v is Stage {
-  return typeof v === 'string' && ALL_SET.has(v);
-}
-
 /** True if `v` is one of the three exits. */
 export function isTerminalStage(v: unknown): boolean {
   return typeof v === 'string' && TERMINAL_SET.has(v);
@@ -194,23 +189,6 @@ export function normalizeStage(v: unknown): Stage | null {
 export function stageRank(v: unknown): number {
   const s = normalizeStage(v);
   return s ? STAGE_RANK[s] : 0;
-}
-
-/**
- * Where a legacy `evaluating` account really belongs, given what actually
- * happened on it. The one place the migration and any back-compat read agree.
- *
- *   a call was held        → discovery
- *   a meeting is booked    → meeting_booked
- *   neither (pricing view,
- *   trial, proposal sent)  → interested
- */
-export function resolveLegacyEvaluating(
-  history: { hasMeetingHeld: boolean; hasMeetingBooked: boolean },
-): Stage {
-  if (history.hasMeetingHeld) return 'discovery';
-  if (history.hasMeetingBooked) return 'meeting_booked';
-  return 'interested';
 }
 
 /** The default stage for a contact that has none. Every new record starts here. */

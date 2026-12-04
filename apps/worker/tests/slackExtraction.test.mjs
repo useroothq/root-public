@@ -69,16 +69,15 @@ test('unknown authors and deleted messages are absent from model context', () =>
   assert.match(prepared.transcript, /Dana:/);
 });
 
-test('Slack calls the same signal and insight readers with checked-author evidence', async () => {
+test('Slack calls the signal reader with checked-author evidence', async () => {
   const calls = [];
   const out = await extractSlackConversation({ supabase: {}, source, messages, authors }, {
     activity: async (_db, p) => { calls.push(['activity', p]); return { id: 'observation-2' }; },
     observation: async (_db, p) => { calls.push([p.property === 'noema.read' ? 'read' : 'snapshot', p]); return { id: 'snapshot' }; },
     signals: async p => { calls.push(['signals', p]); return [{ content: 'SSO blocker' }]; },
-    insights: async p => { calls.push(['insights', p]); p.onResult({ ok: true }); return 1; },
     actionItems: async p => { calls.push(['tasks', p]); return [{ property: 'action_item.slack_x_0' }]; },
   });
-  assert.deepEqual(calls.map(([name]) => name), ['activity', 'snapshot', 'signals', 'insights', 'tasks', 'read']);
+  assert.deepEqual(calls.map(([name]) => name), ['activity', 'snapshot', 'signals', 'tasks', 'read']);
   // The snapshot is provenance, never an interaction a timeline or engagement reader counts.
   assert.equal(calls.find(([n]) => n === 'snapshot')[1].property, 'evidence.slack_conversation');
   const tasks = calls.find(([n]) => n === 'tasks')[1];
@@ -91,32 +90,20 @@ test('Slack calls the same signal and insight readers with checked-author eviden
   assert.equal(calls.find(([n]) => n === 'read')[1].value.credits, 1);
   assert.equal(calls.find(([n]) => n === 'read')[1].value.tasks, 1);
   const signal = calls.find(([n]) => n === 'signals')[1];
-  const insight = calls.find(([n]) => n === 'insights')[1];
   assert.equal(signal.strict, true);
   assert.equal(signal.contactId, 'person-2');
   assert.equal(signal.type, 'slack_message');
   assert.deepEqual(signal.sourceActivityIds, ['observation-2']);
-  assert.equal(signal.evidenceMessages, insight.evidenceMessages);
   assert.equal(signal.evidenceMessages.find(m => m.id === '2').activityId, 'observation-2');
   assert.equal(signal.sourceRef, calls.find(([n]) => n === 'snapshot')[1].sourceRef);
-  assert.deepEqual(insight.attendees, ['Dana']);
-  assert.equal(insight.structuredOnly, true);
   assert.equal(out.facts.length, 1);
-  assert.equal(out.insights, 1);
 });
 
 test('internal-only/unknown conversations do not call models or write activity', async () => {
   const fail = async () => { throw new Error('must not run'); };
   const out = await extractSlackConversation({ source, messages: messages.filter(m => m.author_id !== 'U2'), authors },
-    { signals: fail, insights: fail, activity: fail, observation: fail });
+    { signals: fail, activity: fail, observation: fail });
   assert.equal(out.skipped, 'no_confirmed_external_author');
-});
-
-test('an insight model failure is retriable instead of marking a thread done', async () => {
-  await assert.rejects(extractSlackConversation({ supabase: {}, source, messages, authors }, {
-    activity: async () => ({ id: 'activity' }), observation: async () => ({ id: 'snapshot' }), signals: async () => [],
-    insights: async p => { p.onResult({ ok: false, reason: 'unavailable' }); return 0; },
-  }), /slack_insights_unavailable/);
 });
 
 test('an activity already inserted before a failed run is recovered on retry', async () => {
@@ -170,14 +157,13 @@ test('activity mention labels preserve original Slack evidence and link only res
   assert.deepEqual(saved.rawData.slack_mentions.U4, { name: 'Morgan', personId: 'person-4' });
 });
 
-test("a teammate's own DM is filed as theirs: private type, owned snapshot, no workspace insights, tasks still read (GET-985)", async () => {
+test("a teammate's own DM is filed as theirs: private type, owned snapshot, tasks still read (GET-985)", async () => {
   const calls = [];
   const dmSource = { ...source, slack_channel_id: 'D1', channel_visibility: 'dm', owner_user_id: 'member-1' };
   await extractSlackConversation({ supabase: {}, source: dmSource, messages, authors, owner: { userId: 'member-1' } }, {
     activity: async (_db, p) => { calls.push(['activity', p]); return { id: 'observation-2' }; },
     observation: async (_db, p) => { calls.push([p.property === 'noema.read' ? 'read' : 'snapshot', p]); return { id: 'snapshot' }; },
     signals: async p => { calls.push(['signals', p]); return []; },
-    insights: async () => { throw new Error('a DM must never write workspace insights'); },
     actionItems: async p => { calls.push(['tasks', p]); return []; },
   });
   assert.deepEqual(calls.map(([name]) => name), ['activity', 'snapshot', 'signals', 'tasks', 'read']);
@@ -202,7 +188,6 @@ test("a teammate's group DM is filed as theirs like a DM, but never guesses a ta
     activity: async (_db, p) => { calls.push(['activity', p]); return { id: 'observation-2' }; },
     observation: async () => ({ id: 'snapshot' }),
     signals: async () => [],
-    insights: async () => { throw new Error('a group DM must never write workspace insights'); },
     actionItems: async p => { calls.push(['tasks', p]); return []; },
   });
   const activity = calls.find(([n]) => n === 'activity')[1];
@@ -216,7 +201,7 @@ test('read on the person\'s own plan, the read marker is not a credit (GET-1087)
   const deps = {
     activity: async () => ({ id: 'observation-2' }),
     observation: async (_db, p) => { if (p.property === 'noema.read') reads.push(p.value); return { id: 'x' }; },
-    signals: async () => [], insights: async p => { p.onResult({ ok: true }); return 0; }, actionItems: async () => [],
+    signals: async () => [], actionItems: async () => [],
   };
   await extractSlackConversation({ supabase: {}, source, messages, authors }, deps);
   await withOwnModel(async () => ({ text: '' }), () => extractSlackConversation({ supabase: {}, source, messages, authors }, deps));
@@ -230,12 +215,11 @@ const quietDeps = (calls, verdict) => ({
   activity: async () => ({ id: 'observation-2' }),
   observation: async () => ({ id: 'snapshot' }),
   signals: async p => { calls.push(['signals', p]); return []; },
-  insights: async p => { calls.push(['insights', p]); p.onResult({ ok: true }); return 0; },
   actionItems: async () => [],
   route: async (args) => { calls.push(['route', args]); return verdict; },
 });
 
-test('Slack reads who each person is first: a teammate is not read as a buyer, a candidate gets no insights', async () => {
+test('Slack reads who each person is first: a teammate is not read as a buyer', async () => {
   const { mergeGroups } = await import('@useroothq/core');
   const groups = mergeGroups([]);
   const calls = [];
@@ -247,7 +231,6 @@ test('Slack reads who each person is first: a teammate is not read as a buyer, a
   const read = calls.filter(([n]) => n === 'signals').map(([, p]) => p);
   assert.deepEqual(read.map(p => p.contactId), ['person-3'], 'the teammate on a personal address is not read');
   assert.equal(read[0].group.key, 'candidate');
-  assert.equal(calls.some(([n]) => n === 'insights'), false, 'a candidate gets no insights');
 });
 
 test('no verdict (paused, filing only, a failed read) reads everyone as before', async () => {

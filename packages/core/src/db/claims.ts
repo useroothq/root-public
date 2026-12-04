@@ -330,27 +330,6 @@ export function deriveClaimsFromObservations(
   return out;
 }
 
-/**
- * Reconstruct an entity's derived claims as they stood at `asOf` (ISO). Re-derives from the
- * immutable observation history up to that instant — point-in-time is free because
- * observations are append-only. `ctx` scopes the raw layer to the viewer (a member only
- * reconstructs from rows they could see). Read-only; never writes the claims table.
- */
-export async function reconstructClaimsAsOf(
-  supabase: SupabaseClient,
-  workspaceId: string,
-  entityId: string,
-  asOf: string,
-  ctx?: ReadContext,
-): Promise<{ property: string; derived: DerivedClaim }[]> {
-  const observations = await getObservations(supabase, workspaceId, entityId, { asOf, limit: 5000 }, ctx);
-  // Load authority maps only for the authority-axis properties actually present.
-  const authAxes = [...new Set(observations.map(o => o.property).filter((p): p is string => !!p && isAuthorityAxis(p)))];
-  const authorityByProperty: Record<string, Record<string, AuthorityInfo>> = {};
-  for (const p of authAxes) authorityByProperty[p] = await loadAuthority(supabase, workspaceId, p);
-  return deriveClaimsFromObservations(observations, authorityByProperty);
-}
-
 /** Recompute and persist the claim for one (entity, property). The self-healing step. */
 export async function recomputeClaim(
   supabase: SupabaseClient,

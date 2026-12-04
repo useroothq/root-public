@@ -151,73 +151,6 @@ export async function resolveBackfillCutoffMs(supabase, workspaceId, overrideDay
   }
 }
 
-// Should the APP run the one-time history backfill for this workspace?
-//
-// The API plan is bring-your-own-agent: the user's OWN agent (the plugin) walks their tool
-// history and extracts it on their tokens — richer than the server's extractor (full
-// transcript, the categorization discipline, per-person attribution). So the app must NOT
-// also pull tool history for an 'api' workspace, or the same meetings get extracted twice,
-// worse, server-side. The managed 'headless'/custom plans have no agent, so the app IS the
-// backfiller for them. This gate is ONLY about the one-time historical pull on connect —
-// ONGOING webhook ingestion (claims, insights, identity resolution) still runs for EVERY
-// plan. Self-hosted = own key, own data → app backfills. Fails OPEN (true) so a lookup
-// glitch never silently skips a paying custom workspace's history.
-// How recently an API key must have been used for us to treat the plugin as live here.
-// Long enough to cover a weekend and a holiday; short enough that a key someone made once,
-// years ago, and abandoned does not silently switch the app's backfill off forever.
-const PLUGIN_SEAT_WINDOW_MS = 30 * 24 * 60 * 60_000;
-
-export async function appOwnsHistoryBackfill(supabase, workspaceId) {
-  // THE SERVER BACKFILLS EVERY PLAN NOW (GET-514). The plugin's own six-month backfill is retired:
-  // one backfill, one estimate, one allowance, the same three windows for API and Workspace. The
-  // reasoning below — the agent owns history on the API plan or when a plugin seat is live — is
-  // kept for the record and no longer applies.
-  if (process.env.APP_BACKFILL_DEFERS_TO_PLUGIN !== 'true') return true;
-  if (isSelfHosted()) return true;
-  try {
-    const { data: ws } = await supabase.from('workspaces').select('team_id').eq('id', workspaceId).maybeSingle();
-    if (!ws?.team_id) return true;
-    const { data: sub } = await supabase.from('subscriptions').select('plan_id, status').eq('team_id', ws.team_id).maybeSingle();
-    const dead = sub && (sub.status === 'canceled' || sub.status === 'incomplete_expired' || sub.status === 'past_due');
-    // A metered plan (every level but Enterprise, GET-1445) → the agent backfills; the app does not.
-    if (!dead && sub && normalizeLevelPlanId(sub.plan_id) && normalizeLevelPlanId(sub.plan_id) !== 'enterprise') return false;
-
-    // The plan is the wrong axis on its own.
-    //
-    // A CUSTOM-plan workspace that also runs the revenue plugin used to get BOTH backfills:
-    // this server-side pull AND the plugin's /root:backfill over the same tools and the
-    // same window. Double extraction, double credit burn, and the server extractor is the
-    // weaker of the two (no full transcript, no per-person attribution). The plan never said
-    // anything about it because a plugin seat is not a plan, it is a choice a user makes.
-    //
-    // So ask the real question — is a plugin seat live on this workspace — and the signal
-    // already exists. An API key is only ever the programmatic surface: the app itself
-    // authenticates with Clerk, never with one of these. A key used recently means someone is
-    // driving this graph from their own machine, and the richer agent should own the history.
-    //
-    // Ongoing webhook ingestion is untouched either way; this decides ONLY the one-time
-    // historical pull.
-    const { data: keys } = await supabase
-      .from('api_keys')
-      .select('last_used_at')
-      .eq('workspace_id', workspaceId)
-      .is('revoked_at', null)
-      .not('last_used_at', 'is', null)
-      .order('last_used_at', { ascending: false })
-      .limit(1);
-    const lastUsed = keys?.[0]?.last_used_at ? new Date(keys[0].last_used_at).getTime() : 0;
-    if (lastUsed && Date.now() - lastUsed < PLUGIN_SEAT_WINDOW_MS) {
-      console.log(`[BACKFILL_SKIP] ws=${workspaceId} a plugin seat is live (key used ${new Date(lastUsed).toISOString().slice(0, 10)}) — the agent owns history, skipping the in-app pull`);
-      return false;
-    }
-
-    return true;
-  } catch {
-    // Fails OPEN. A lookup glitch must never silently skip a paying workspace's history.
-    return true;
-  }
-}
-
 // THE SYNC WINDOW (GET-1087): twelve months on every plan. It carries no reading, so it answers to
 // no backfill window and no watermark. KEEP IN SYNC with SYNC_WINDOW_DAYS in apps/api/src/lib/historyBackfill.mjs.
 export const SYNC_WINDOW_DAYS = 365;
@@ -1533,14 +1466,8 @@ async function enrichOneRun(supabase, workspaceId, input, jobId, opts) {
   const allowEmpty = opts.allowEmpty === true;
   if (!input?.length && !allowEmpty) return { enriched: 0, activitiesLogged: 0 };
 
-  // API plan → the user's own agent backfills history (richer, on their tokens). The app
-  // must not also pull it. Ongoing webhooks still ingest for every plan; this is only the
-  // one-time historical pull. A sync reads nothing, so it is not that pull (GET-1087).
+  // A sync reads nothing (GET-1087). The server runs the history backfill on every plan (GET-514).
   const syncOnly = isSyncOnly();
-  if (!syncOnly && !(await appOwnsHistoryBackfill(supabase, workspaceId))) {
-    console.log(`[BACKFILL_SKIP] ws=${workspaceId} on the API plan — history backfill is the agent's job, skipping in-app pull`);
-    return { enriched: 0, activitiesLogged: 0, skipped: 'api_agent_backfill' };
-  }
 
   // opts.windowDays  — override the plan's default backfill window (a deep-backfill job
   //                    passes the full plan window; an incremental job passes ~30).

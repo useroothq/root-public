@@ -536,15 +536,6 @@ export async function rejectReviewGroup(
   return { rejectedEntityId: cand };
 }
 
-/** How many open mentions an owner has, not counting the quiet ones (not on file). */
-export async function countOpenMentions(supabase: SupabaseClient, workspaceId: string, ownerUserId: string): Promise<number> {
-  const { count, error } = await supabase.from('memory_mentions').select('id', { count: 'exact', head: true })
-    .eq('workspace_id', workspaceId).eq('owner_user_id', ownerUserId).in('tier', ['probably', 'unresolved'])
-    .neq('method', 'confirmed').not('standing', 'in', '(joke,hypothetical,agenda)').neq('not_on_file', true);
-  if (error) throw error;
-  return count ?? 0;
-}
-
 export interface MemoryReviewCounts {
   /** Real decisions: Probably rows plus open groups that propose a record. What "N to review" says. */
   toReview: number;

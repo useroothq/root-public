@@ -16,6 +16,3 @@ export * from './merge.mjs';
 export * from './tidy.mjs';
 // The ICP's segments (GET-1551), for the scorecard builder in the API.
 export { brainSegments, headcountRange, brainCellsText } from './read.mjs';
-export * from './mapTouches.mjs';
-export * from './resonance.mjs';
-export * from './learnTouches.mjs';

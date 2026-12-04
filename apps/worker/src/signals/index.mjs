@@ -18,7 +18,6 @@ import { listNotes, saveNote, corroborateNote, searchClaims, listActivities, rec
   resolveDuePhrase, dueDateAgreeingWith, getWorkspaceTimezone, activityDirection, claimSubtagsFor, claimFreeTextFor,
   violatesPronounRule, isTitleOnlyFact, TITLE_ONLY_REASON, emptyTaskProvenance, provenanceFromModel, dealForTask, companyOfContact, isIntelClaim,
   isoDateIn, resolveSaidAt, isOurSideCategory } from '@useroothq/core';
-import { extractCallInsights } from './insights.mjs';
 import { classifyCall } from './relationship.mjs';
 import { screenFeatureRequests } from './alreadyHave.mjs';
 import { recomputeEntityStage } from '../workers/stageDerivation.mjs';
@@ -80,7 +79,7 @@ export function extractionSkipReason({ type, text }) {
 
 // ── Note dedup ────────────────────────────────────────────────────────────────
 // Semantic search across `note.*` claims via the v2 search_claims RPC.
-// Embeddings are filled in by the embeddings worker; if none yet, we degrade
+// Embeddings are written when a note is saved (saveNote); if none, we degrade
 // to no-dedup (always ADD), which is safe but slightly noisier.
 
 // How many times in this process the duplicate check could not run. Read by the backfill so a run
@@ -785,8 +784,7 @@ Rate every fact's "importance": "high" — it changes what we do next or whether
 // other, so one sentence landed in both places: a customer's feedback on our account summary filed
 // on their record as "pain", a view about AI agents filed as an "objection" against us. Measured on
 // one real account: a large share of 204 live claims were feedback on our product or market views.
-// The claim extractor now says where each statement belongs, and routeFacts files only claims; the
-// insight extractor (signals/insights.mjs) is where the rest is captured, typed.
+// The claim extractor now says where each statement belongs, and routeFacts files only claims.
 
 const ROUTING_RULES = `WHERE EACH STATEMENT BELONGS — tag every fact with "home":
 - "claim": a fact about THEM — the person, their company, or this deal — that changes how we sell to or work with them. Only these are recorded here.
@@ -1905,9 +1903,6 @@ export async function extractMeetingSignals({
   // The names on OUR side of the call, as the transcript labels them (GET-417). A fact whose quote
   // was spoken by one of them is the rep's pitch or the rep's guess, not the customer's fact.
   ourNames = [],
-  // The call-insights pass. Off for a backfill: a meeting re-read months later would
-  // file its insights again beside the ones ingest already filed.
-  insights = true,
   // ⭐ WHERE this call is, not what it is called. `sourceLabel` below is a display string
   // ("Harborline, Quillfield") assembled from participant names; it cannot be resolved back to
   // anything. This is the pointer, and its absence is the whole reason insights could never
@@ -1980,26 +1975,9 @@ export async function extractMeetingSignals({
         .catch(err => console.warn('[MEETING_TASK_CLOSE_ERROR]', err?.message ?? err)));
     }
 
-    // Insights about US, mined from this call, in parallel with the facts about
-    // THEM. Runs once per call regardless of attendee count (so it sits above the
-    // 1:1 branch below), never blocks the fact extraction, and lands in the
-    // workspace Insights docs, not on any contact. Skipped on dry runs, and when no one on it gets them.
-    if (!dryRun && insights && plan.insights) {
-      const sourceLabel = [...new Set(
-        participants.map(p => p.company || p.name).filter(Boolean),
-      )].join(', ') || null;
-      const attendees = [...new Set(participants.map(p => p.name).filter(Boolean))];
-      setImmediate(() =>
-        // Bounded as ingest bounded it before facts learned to read long calls in parts:
-        // insights run on a larger model and read the transcript in one pass.
-        extractCallInsights({ supabase, workspaceId, transcript: summary.slice(0, 60_000), sourceLabel, attendees, occurredAt, sourceRef, sourceSystem: source, groundAgainst: summary, ourNames })
-          .catch(err => console.warn('[INSIGHT_HOOK_ERROR]', err.message)),
-      );
-    }
-
     // Someone marked personal (or at a personal company) is someone we know, not a deal (GET-1014).
-    // The call still taught us something, so the insights pass above read it; what it never yields
-    // is a buying signal, an objection or a stakeholder about them. A call with only them stops here.
+    // What the call never yields about them is a buying signal, an objection or a stakeholder.
+    // A call with only them stops here.
     // Only the people whose group is read (GET-1147), each carrying it: a teammate is ours now, and a
     // friend or a candidate is not read at all.
     participants = await withoutPersonal(supabase, workspaceId, plan.readers);

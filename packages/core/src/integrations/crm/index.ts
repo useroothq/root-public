@@ -2535,67 +2535,6 @@ export async function resolveHubspotScope(token: string, companyIds: string[]): 
 }
 
 /**
- * The companies worth importing from a HubSpot portal (GET-281).
- *
- * A portal is not a customer list. One customer's holds tens of thousands of companies, of which under
- * a fifth are a customer, carry a deal, or have been spoken to in the last year — the rest are scraped rows,
- * duplicates and dead ends nobody sells to. Importing all of them costs hours, fills the account
- * list with noise and teaches the ICP model from records that were never a deal.
- *
- * So: a company qualifies if ANY of these is true (HubSpot treats filterGroups as OR):
- *   · lifecycle stage is customer — they pay us, whatever else is true
- *   · it has at least one deal — someone worked it
- *   · it was contacted inside the window — it is live now
- *
- * Read-only. Returns every matching id, windowing past the 10k search ceiling by object id.
- */
-export async function hubspotImportScope(
-  token: string,
-  { months = 12 }: { months?: number } = {},
-): Promise<{ companyIds: string[]; total: number }> {
-  const since = Date.now() - months * 30 * 24 * 60 * 60 * 1000;
-  const groups = [
-    { filters: [{ propertyName: 'lifecyclestage', operator: 'EQ', value: 'customer' }] },
-    { filters: [{ propertyName: 'num_associated_deals', operator: 'GTE', value: 1 }] },
-    { filters: [{ propertyName: 'notes_last_contacted', operator: 'GTE', value: since }] },
-  ];
-  const seen = new Set<string>();
-  let afterId: string | null = null;
-  // Search stops at 10k results per query, so each window asks for ids above the last one seen.
-  // A window that adds NOTHING NEW ends it: `hs_object_id GT` is a string comparison on HubSpot's
-  // side, so a window can hand back rows it has already given us, and counting rows rather than
-  // new ids turned that into a silent 5,000-request spin (GET-283).
-  for (let window = 0; window < 20; window++) {
-    const before = seen.size;
-    let cursor: string | null = null;
-    let lastId: string | null = null;
-    for (let page = 0; page < 100; page++) {
-      const body: any = {
-        filterGroups: afterId
-          ? groups.map(g => ({ filters: [...g.filters, { propertyName: 'hs_object_id', operator: 'GT', value: afterId }] }))
-          : groups,
-        properties: ['hs_object_id'],
-        sorts: [{ propertyName: 'hs_object_id', direction: 'ASCENDING' }],
-        limit: 100,
-        ...(cursor ? { after: cursor } : {}),
-      };
-      const res = await hubspotFetch('https://api.hubapi.com/crm/v3/objects/companies/search', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-      }, token);
-      if (!res.ok) throw new Error(`HubSpot company scope ${res.status} — ${await res.text().catch(() => '')}`);
-      const d: any = await res.json();
-      for (const r of d.results ?? []) { seen.add(String(r.id)); lastId = String(r.id); }
-      cursor = d.paging?.next?.after ?? null;
-      if (!cursor) break;
-    }
-    if (!cursor || !lastId || seen.size === before) break;
-    afterId = lastId;
-  }
-  const companyIds = [...seen];
-  return { companyIds, total: companyIds.length };
-}
-
-/**
  * Which companies the sync reads (crm_sync_configs.company_scope, 2026-10-06). Since 2026-11-17 a
  * HubSpot sync no longer reads the column: it always takes the verdict scope (customers_and_deals,
  * kept to customers and linked companies, see HUBSPOT_CLOSED_DEAL_MONTHS below).

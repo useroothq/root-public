@@ -10,7 +10,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  parseCallScoreJson, computeOverall, summarizeScorecards, buildCallScorePrompt,
+  parseCallScoreJson, computeOverall, buildCallScorePrompt,
 } from '../dist/services/callScoring.js';
 import { callPageSections, callPageSeries, callSourceLabel } from '../dist/services/callPage.js';
 import { defaultRubric, validateRubric } from '../dist/db/coachingRubric.js';
@@ -166,20 +166,6 @@ test('a call versions under its own series', () => {
   assert.equal(callPageSeries('Granola', 'not_1'), 'call:granola:not_1');
   assert.notEqual(callPageSeries('granola', 'not_1'), callPageSeries('granola', 'not_2'));
   assert.equal(callSourceLabel('fathom'), 'Fathom');
-});
-
-test('Coaching counts only scorecards graded against the current rubric', () => {
-  const current = parseCallScoreJson(salesAnswer, rubric);
-  const rows = [
-    { meeting_id: 'new', entity_id: null, overall: current.overall, next_step_secured: false, occurred_at: '2026-09-14T10:00:00Z', scores: current.scores, document_id: 'doc-1' },
-    { meeting_id: 'old', entity_id: null, overall: 0, next_step_secured: false, occurred_at: '2026-09-01T10:00:00Z',
-      scores: [{ key: 'discovery_depth', label: 'Discovery depth', weight: 25, score: 0, note: '', moment: '' }] },
-  ];
-  const sum = summarizeScorecards(rows, rubric);
-  assert.equal(sum.count, 1);
-  assert.equal(sum.overall_avg, 7.3);
-  assert.equal(sum.dims.find(d => d.key === 'discovery').avg, 8);
-  assert.equal(sum.recent_calls[0].document_id, 'doc-1');
 });
 
 test('a call page is titled with what it is, the call name and the day', async () => {

@@ -235,25 +235,3 @@ export async function tagClaimMentions(
     value: { ...value, metadata: { ...metadata, mentions: [...byId.values()] } },
   }).eq('id', claimId);
 }
-
-/**
- * Resolve an AMBIGUOUS mention to the account a human picked. Upserts the KNOWS edge
- * as `resolved` to that entity, and tags the pick onto the claim's metadata.mentions.
- * The human-in-the-loop completion: the system never guessed, the human chose.
- */
-export async function resolveMentionToEntity(
-  supabase: SupabaseClient,
-  workspaceId: string,
-  p: { subjectEntityId: string; subjectLabel: string; objectEntityId: string; objectLabel: string; sourceClaimId?: string | null },
-): Promise<void> {
-  await upsertKnowsEdge(supabase, workspaceId, {
-    subjectEntityId: p.subjectEntityId, subjectLabel: p.subjectLabel,
-    objectId: p.objectEntityId, objectLabel: p.objectLabel,
-    sourceMemoryId: p.sourceClaimId ?? null, status: 'resolved',
-  });
-  if (p.sourceClaimId) {
-    await tagClaimMentions(supabase, p.sourceClaimId, [
-      { label: p.objectLabel, entity_id: p.objectEntityId, status: 'resolved' },
-    ]);
-  }
-}

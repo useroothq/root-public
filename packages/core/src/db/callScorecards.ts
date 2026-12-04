@@ -174,20 +174,3 @@ export async function getLatestScorecard(
   const sharedReps = ctx && rows.length ? await loadSharedMeetingOwners(supabase, workspaceId) as Set<string> : new Set<string>();
   return rows.find(r => scorecardReadable(r as Parameters<typeof scorecardReadable>[0], ctx, sharedReps)) ?? null;
 }
-
-/** A rep's scorecards over a window — the raw material for the trend + radar. */
-export async function listScorecardsForRep(
-  supabase: SupabaseClient,
-  workspaceId: string,
-  repUserId: string,
-  limit = 50,
-): Promise<Record<string, unknown>[]> {
-  const { data } = await supabase
-    .from('call_scorecards')
-    .select('*')
-    .eq('workspace_id', workspaceId)
-    .eq('rep_user_id', repUserId)
-    .order('occurred_at', { ascending: false })
-    .limit(limit);
-  return data ?? [];
-}

@@ -60,16 +60,3 @@ export function readIntentBand(value: unknown): string | null {
 export function intentBandOr(value: unknown, fallback = 'Dormant'): string {
   return readIntentBand(value) ?? fallback;
 }
-
-/**
- * The score that may ride along inside the object shape. The string shape
- * carries none, so this returns null there and the caller keeps using the
- * separate `intent_score` claim.
- */
-export function readIntentScore(value: unknown): number | null {
-  if (value && typeof value === 'object') {
-    const n = Number((value as { score?: unknown }).score);
-    if (Number.isFinite(n)) return n;
-  }
-  return null;
-}

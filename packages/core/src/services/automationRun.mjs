@@ -1323,33 +1323,6 @@ export const templateVarsForTest = (...args) => templateVars(...args);
 export const tidyBodyForTest = (text) => tidyBody(text);
 export const textToHtmlForTest = (text) => textToHtml(text);
 
-/**
- * Send a document an automation already wrote, again — no rewrite, no new run.
- *
- * The recipients are read NOW, from the automation, so a resend reaches whoever is on it at
- * the moment it goes out (people added since the first send included). The date in the
- * subject is the deal's close date, as the first send had it.
- */
-export async function resendAutomationDocument(supabase, workspaceId, { automationId, documentId }) {
-  const [{ data: a, error: ae }, { data: doc, error: de }] = await Promise.all([
-    supabase.from('agent_routines').select('*').eq('workspace_id', workspaceId).eq('id', automationId).maybeSingle(),
-    supabase.from('documents').select('id, title, headline, sections, subject_entity_id, created_at')
-      .eq('workspace_id', workspaceId).eq('id', documentId).is('deleted_at', null).maybeSingle(),
-  ]);
-  if (ae || !a) throw new Error(`automation ${automationId} not found${ae ? `: ${ae.message}` : ''}`);
-  if (de || !doc) throw new Error(`document ${documentId} not found${de ? `: ${de.message}` : ''}`);
-  const stage = /closed lost/i.test(doc.title ?? '') ? 'closed_lost' : /closed won/i.test(doc.title ?? '') ? 'closed_won' : null;
-  let at = null;
-  if (stage && doc.subject_entity_id) {
-    const { data: d } = await supabase.from('deal_outcomes').select('closed_at')
-      .eq('workspace_id', workspaceId).eq('entity_id', doc.subject_entity_id)
-      .eq('outcome', stage === 'closed_won' ? 'won' : 'lost')
-      .order('closed_at', { ascending: false }).limit(1).maybeSingle();
-    at = d?.closed_at ?? null;
-  }
-  return deliver(a, doc, { stage, at, ctx: { supabase, workspaceId, entityId: doc.subject_entity_id, dealId: null } });
-}
-
 // ── The email the person wrote (GET-551) ────────────────────────────────────
 //
 // An email step carries To, Cc, Subject and Body. To and Cc have always reached the send, via

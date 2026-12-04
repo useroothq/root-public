@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Run an app's tests: the public ones in tests/ and Cloud's in src/cloud/tests/ (GET-754).
-// packages/core keeps its tests in test/ and Cloud's in test/cloud/ (slice 8).
+// packages/core keeps its tests in test/, test/features/ and test/hosted/.
 //
 // Cloud tests live in cloud folders so the open-source export, which drops those, drops them
 // with the code they test. A glob that matches nothing must not fail the public build, so

@@ -19,7 +19,6 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { systemLabel, readableProperty, gist } from './evidence.js';
-import { listConflicts } from './db/conflicts.js';
 import type { EpistemicClass, Freshness } from './db/claims.js';
 import type { ReadContext } from './db/readContext.js';
 import {
@@ -184,42 +183,4 @@ export async function getClaimProvenance(
     sources,
     disputed_by: disputed,
   };
-}
-
-/**
- * Provenance for several claims at once, for a record view that renders a chip per field.
- *
- * Sequential would be one round trip per field and a record has dozens; `Promise.all` here is
- * the difference between a page that renders with its evidence and a page that renders and
- * then fills in.
- */
-export async function getClaimProvenanceBatch(
-  supabase: SupabaseClient,
-  workspaceId: string,
-  entityId: string,
-  properties: string[],
-  ctx?: ReadContext,
-): Promise<Record<string, ClaimProvenance>> {
-  const out: Record<string, ClaimProvenance> = {};
-  const results = await Promise.all(
-    properties.slice(0, 24).map(p =>
-      getClaimProvenance(supabase, workspaceId, entityId, p, ctx).catch(() => null),
-    ),
-  );
-  results.forEach(r => { if (r) out[r.property] = r; });
-  return out;
-}
-
-/** Open conflicts on an entity, for the "contradicting evidence" line on a record header. */
-export async function countOpenConflicts(
-  supabase: SupabaseClient,
-  workspaceId: string,
-  entityId: string,
-): Promise<number> {
-  try {
-    const conflicts = await listConflicts(supabase, workspaceId, { statuses: ['open'], limit: 100 });
-    return conflicts.filter(c => c.entity_id === entityId).length;
-  } catch {
-    return 0;
-  }
 }

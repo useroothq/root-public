@@ -1,6 +1,6 @@
-// Normalize an email touch (Gmail rawData) into a clean markdown thread. The Gmail
-// poller puts the body in observations.raw as { message_id, subject, from, to, body_text,
-// body_html } (apps/worker/src/pollers/gmail.mjs).
+// Normalize an email touch (Gmail rawData) into a clean markdown thread. Gmail ingest puts the
+// body in observations.raw as { message_id, subject, from, to, body_text, body_html }
+// (services/gmailSync.mjs, webhooks/handlers/gmailBody.mjs).
 export function normalizeEmail(rawData, { type } = {}) {
   const r = rawData || {};
   const subject = r.subject || '(no subject)';

@@ -223,7 +223,6 @@ test('wiring: the job routes a sync before the credit gate, and the enricher ski
   const SRC = readFileSync(new URL('../src/services/contactHistoryEnricher.mjs', import.meta.url), 'utf8');
   assert.ok(JOBS.indexOf('job.state?.sync_only') < JOBS.indexOf('const preflight = await backfillCreditState'));
   assert.match(SRC, /connections\.linkedin\?\.account_id && !syncOnly/);
-  assert.match(SRC, /!syncOnly && !\(await appOwnsHistoryBackfill/, 'the api tier syncs');
 });
 
 test('a lapsed trial\'s pushes are dropped with a 200; everyone else, and a handshake, go through', async () => {

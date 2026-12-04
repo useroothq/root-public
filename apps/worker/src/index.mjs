@@ -8,7 +8,6 @@ import { keepSelfPages } from './workers/selfPages.mjs';
 import { advanceBrainSetups, kickBrainSetup } from './workers/brainSetup.mjs';
 import { logDueForDeletion } from './workers/dataDeletionList.mjs';
 import { learnBrains } from './workers/brainLearn.mjs';
-import { mapBrains, brainMapOn } from './workers/brainMap.mjs';
 import { retryUnreadMeetings } from './workers/retryUnreadMeetings.mjs';
 import './bootEnv.mjs'; // first — normalizes APP_URL/API_URL from domains before any module reads them
 import express from 'express';
@@ -53,12 +52,10 @@ import { runRoutingRereads } from './workers/routingRereads.mjs';
 import { matchUnresolvedByName } from './workers/unmatchedByName.mjs';
 import { runReadLedger } from './workers/readLedger.mjs';
 import { computeClaimPatternsCron } from './computeClaimPatterns.mjs';
-import { processEmbeddings } from './workers/embeddings.mjs';
 import { runCrmAutoSync, runCrmDealSync } from './workers/crmSync.mjs';
 import { runCrmHygieneSweep } from './workers/crmHygiene.mjs';
 import { runRuleChecks } from './workers/ruleChecks.mjs';
 import { runStageDerivation } from './workers/stageDerivation.mjs';
-import { runWentQuietNightly } from './workers/wentQuiet.mjs';
 import { runMemoryNightly } from './memory/coldStart.mjs';
 import { runApiNotificationEmails } from './workers/apiNotificationEmails.mjs';
 import { runAuditSweep } from './workers/auditSweep.mjs';
@@ -458,15 +455,6 @@ cron.schedule('40 4 * * *', () => learnBrains(getSupabaseClient())
   .catch((err) => console.error('[BRAIN_LEARN] failed', err.message)), { timezone: 'UTC' });
 console.log('[WORKER] GTM Brain updates — daily');
 
-// Intelligence · Map (GET-1593): new claims tagged to the Brain hourly; a changed Brain re-maps 90 days.
-// Off until the tagging is measured on a hand-checked sample: BRAIN_MAP=on.
-if (brainMapOn()) {
-  cron.schedule('25 * * * *', () => mapBrains(getSupabaseClient())
-    .then((r) => { if (r.facts || r.settled) console.log(`[BRAIN_MAP] ${r.tagged}/${r.facts} claim(s) tagged, ${r.settled} outcome(s) settled across ${r.workspaces} workspace(s)`); })
-    .catch((err) => console.error('[BRAIN_MAP] failed', err.message)), { timezone: 'UTC' });
-  console.log('[WORKER] Intelligence · Map — hourly at :25');
-}
-
 // ── Fireflies + Fathom pollers — every 15 min, self-host (GET-854) ───────────
 // Cloud gets these meetings by webhook. A self-hosted install usually has no public address
 // for the webhook to reach, so it polls instead. NOTETAKER_POLLING=true turns it on anywhere
@@ -536,10 +524,6 @@ async function runPipelineDecay() {
 }
 
 cron.schedule('0 3 * * *', runPipelineDecay, { timezone: 'UTC' });
-// Deals from discovery up with no answer from their side in 60 days close as went_quiet (GET-1028),
-// in the workspaces WENT_QUIET_WORKSPACES lists.
-// After the decay, before the deal-health refresh reads the stages.
-cron.schedule('20 3 * * *', () => runWentQuietNightly().catch(err => console.error('[WENT_QUIET] failed', err.message)), { timezone: 'UTC' });
 console.log('[WORKER] Pipeline decay — daily at 03:00 UTC');
 
 // ── Task closure — daily at 03:40 UTC ───────────────────────────────────────
@@ -864,33 +848,6 @@ console.log('[WORKER] Intent score — every 6 hours');
 
 // Forecast snapshots (weekly, Monday 06:00 UTC, after the fit) are Cloud's too, with the revenue
 // forecast they record (src/cloud/index.mjs, GET-843).
-
-// ── Embedding worker — every 2 minutes, OFF unless switched on ───────────────
-// Fills claim and observation embeddings so semantic search (the Context API retrieve step)
-// works. No-op without OPENAI_API_KEY.
-//
-// OFF BY DEFAULT since 2026-09-21. This worker took production down twice over: it ran every
-// two minutes with no overlap guard, each sweep asked a question no index could answer, and a
-// single run reached nearly three minutes. Three would stack and all three would die on the
-// statement timeout, while the Accounts page queued behind them. The hour after the 02:00 CRM sync
-// spent almost all of its time here, against a baseline of a few minutes.
-//
-// Both faults are fixed (an overlap guard in the worker, partial queue indexes in
-// 2026_09_21_embedding_queue_indexes.sql), but the flag stays default-off so that turning it
-// back on is a deliberate act taken in the right order:
-//
-//   1. apply 2026_09_21_embedding_queue_indexes.sql   (CONCURRENTLY, safe on a live database)
-//   2. deploy this worker                             (still off — nothing changes)
-//   3. set EMBEDDINGS_ENABLED=true, restart the worker
-//   4. watch worker_runs for `embeddings`: sub-second durations, no errors
-//
-// Flipping it on before step 1 reintroduces a scan of up to minutes on every tick.
-if (process.env.EMBEDDINGS_ENABLED === 'true') {
-  cron.schedule('*/2 * * * *', processEmbeddings);
-  console.log('[WORKER] Embedding worker — every 2 minutes');
-} else {
-  console.log('[WORKER] Embedding worker — DISABLED (set EMBEDDINGS_ENABLED=true to enable; see 2026_09_21_embedding_queue_indexes.sql first)');
-}
 
 // ── CRM auto-sync — twice daily at 02:00 and 14:00 UTC, HubSpot deals hourly ──
 // For every workspace with auto_sync=true on a CRM config, pulls what changed since the cursor and

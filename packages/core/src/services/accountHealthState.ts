@@ -1,4 +1,3 @@
-import type { SupabaseClient } from '@supabase/supabase-js';
 import type { AccountHealth } from './accountHealth.js';
 import { claimDomainOf } from '../db/claimCategories.js';
 
@@ -128,33 +127,6 @@ export function healthSignalsToSave(
   return out;
 }
 
-/**
- * A departure is a risk, and it is the one risk that arrives without a health read.
- *
- * Every other signal here comes from a business review or a training call — someone sat down and
- * read the account. A staff change arrives in the middle of any conversation ("Torvald left last
- * month"), and it is the classic churn signal: the person who chose us is gone, and the person who
- * replaced them did not.
- *
- * Only `left` counts. A new hire is training demand and a reorganisation resets relationships;
- * neither should turn an account red, and treating them as risk would make the standing useless
- * within a week.
- *
- * It decays on the risk window like everything else, which is right: a departure does not un-happen,
- * but its risk fades as the relationship re-forms. If this proves noisy the refinement is to count
- * only departures of people who held authority — that needs the claim-to-claim link from GET-326,
- * and is deliberately not guessed at here.
- */
-function departureAsRisk(value: any, fallbackAt: string | null): HealthDriver | null {
-  if (String(value?.category ?? '') !== 'staff_change') return null;
-  const meta = value?.metadata ?? {};
-  if (String(meta.change ?? '') !== 'left') return null;
-  const text = String(value?.content ?? '').trim();
-  const at = String(meta.occurred_at ?? fallbackAt ?? '');
-  if (!text || !at) return null;
-  return { kind: 'risk', text, quote: String(meta.quote ?? '').trim(), at, sourceRef: meta.source_ref ? String(meta.source_ref) : null };
-}
-
 const KIND_BY_TAG: Record<string, HealthSignalKind> = {
   [HEALTH_SIGNAL.risk]: 'risk',
   [HEALTH_SIGNAL.expansion]: 'expansion',
@@ -195,42 +167,3 @@ export function healthKindOf(value: any): HealthSignalKind | null {
 
 /** The category each kind was filed under before GET-401 — the only non-customer rows the tag may read. */
 const LEGACY_CATEGORY_FOR: Record<HealthSignalKind, string> = { risk: 'pain', expansion: 'buying_signal', adoption: 'status_quo' };
-
-/**
- * THE reader. Every surface — the account page, the Accounts list, the weekly digest, the agent —
- * answers "how is this account doing" through this and nothing else.
- */
-export async function getAccountHealth(
-  supabase: SupabaseClient,
-  workspaceId: string,
-  entityId: string,
-  { now = new Date() }: { now?: Date } = {},
-): Promise<DerivedHealth> {
-  const { data } = await supabase
-    .from('claims')
-    .select('value, last_observed_at')
-    .eq('workspace_id', workspaceId)
-    .eq('entity_id', entityId)
-    .like('property', 'note.%')
-    .is('invalid_at', null)
-    .is('value->metadata->>side', null)   // GET-1052: what we said is never a health driver
-    .limit(1000);
-
-  const signals: HealthDriver[] = [];
-  for (const row of (data as { value: any; last_observed_at: string | null }[] | null) ?? []) {
-    const meta = row?.value?.metadata ?? {};
-    // A departure counts even though no health read produced it.
-    const departure = departureAsRisk(row?.value, row.last_observed_at);
-    if (departure) { signals.push(departure); continue; }
-    const kind = healthKindOf(row?.value);
-    if (!kind) continue;
-    signals.push({
-      kind,
-      text: String(row.value?.content ?? '').trim(),
-      quote: String(meta.quote ?? '').trim(),
-      at: String(meta.occurred_at ?? row.last_observed_at ?? ''),
-      sourceRef: meta.source_ref ? String(meta.source_ref) : null,
-    });
-  }
-  return deriveAccountHealth(signals.filter(s => s.text && s.at), now);
-}

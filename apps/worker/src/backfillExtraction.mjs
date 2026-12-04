@@ -233,7 +233,7 @@ async function main() {
     if (why) return { id: unitId(unit), skipped: why };
     const facts = await extractMeetingSignals({
       supabase, workspaceId: WORKSPACE, participants, summary: text, source,
-      occurredAt: unit.observations[0].observed_at, dryRun: !APPLY, insights: false,
+      occurredAt: unit.observations[0].observed_at, dryRun: !APPLY,
     });
     return { id: unitId(unit), kind: 'meeting', type: 'meeting_held', person: participants.map(p => p.name).join(', '), company: participants[0].company, chars: text?.length ?? 0, text: text?.slice(0, 600) ?? '', facts };
   }

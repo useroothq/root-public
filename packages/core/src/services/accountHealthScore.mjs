@@ -19,7 +19,6 @@
 import { readTitle } from './titleRead.js';
 import { COMMITTEE_ROLE_RANK } from './committee.js';
 import { engagementTrend, isEvidenceSnapshot, activityOutbound, isChatMessage, EVIDENCE_SNAPSHOT_TYPES } from './engagement.mjs';
-import { loadHealthInputs, loadNextSteps } from './dealHealth.mjs';
 
 const DAY = 86_400_000;
 
@@ -676,19 +675,4 @@ export async function loadEngagementActivity(supabase, workspaceId, entityIds, {
     }
   }
   return out.sort((a, b) => String(b.occurred_at).localeCompare(String(a.occurred_at)));
-}
-
-/**
- * Account health and the next step for one company, from the same team-readable inputs the stored
- * deal-health score uses, with the engagement windows read from the full 120 days of activity on
- * the company and its people. A caller that already holds the inputs (the account page) calls
- * `computeAccountHealth` / `selectNextStep` directly instead.
- */
-export async function loadAccountHealthScore(supabase, workspaceId, companyId, { customer = null, calls = [], now = Date.now() } = {}) {
-  const { notes, stakeholders, nextSteps } = await loadHealthInputs(supabase, workspaceId, companyId);
-  const activity = await loadEngagementActivity(supabase, workspaceId, [companyId, ...stakeholders.map(s => s.id)],
-    { since: new Date(now - 120 * DAY).toISOString() });
-  const health = computeAccountHealth({ notes, activity, calls, stakeholders, customer, now });
-  const steps = nextSteps ?? await loadNextSteps(supabase, workspaceId, [companyId]);
-  return { ...health, next_step: selectNextStep({ activity, calls, nextSteps: steps, now }) };
 }

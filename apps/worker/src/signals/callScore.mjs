@@ -488,7 +488,7 @@ export async function scoreCall({
 
       // The signals become ordinary claims on the account — the same path extraction writes facts
       // through — so they accumulate across calls, carry their own evidence, and decay. Standing is
-      // DERIVED from them (getAccountHealth), never stamped: a risk resolves by not being said
+      // DERIVED from them (healthKindOf), never stamped: a risk resolves by not being said
       // again, instead of being overwritten by the next unrelated training call (GET-290).
       if (subjectEntityId) {
         // THIS READ REPLACES THE LAST ONE. A meeting read twice doubled its risks and expansion

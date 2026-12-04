@@ -17,16 +17,12 @@ async function brainWorkspaces(sb, limit = 500) {
 }
 
 /** One pass. -> { workspaces, proposed } */
-export async function learnBrains(sb, { learn = gtmBrain.learnFromMemory, touches = gtmBrain.learnFromTouches, now = Date.now() } = {}) {
+export async function learnBrains(sb, { learn = gtmBrain.learnFromMemory, now = Date.now() } = {}) {
   let proposed = 0;
   const list = await brainWorkspaces(sb);
   for (const ws of list) {
     try { const r = await learn(sb, ws, { now }); proposed += r.proposed ?? 0; }
     catch (err) { console.warn(`[BRAIN_LEARN] ${ws}: ${err.message}`); }
-    // Adherence × resonance (GET-1595): proven and not-landing pillars, lines worth promoting. Nothing to do
-    // until Intelligence · Map has settled touches (BRAIN_MAP=on).
-    try { const r = await touches(sb, ws, { now }); proposed += r.proposed ?? 0; }
-    catch (err) { console.warn(`[BRAIN_LEARN] touches ${ws}: ${err.message}`); }
   }
   return { workspaces: list.length, proposed };
 }

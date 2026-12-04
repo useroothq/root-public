@@ -30,36 +30,11 @@ export interface InternalIdentity {
   label: string | null;   // the member's name, for display
 }
 
-/** Every seated member's login email on this workspace, normalised to lowercase. */
-export async function getWorkspaceMemberEmails(
-  supabase: SupabaseClient,
-  workspaceId: string,
-): Promise<string[]> {
-  const { data, error } = await supabase
-    .from('workspace_members')
-    .select('users:user_id(email)')
-    .eq('workspace_id', workspaceId);
-  if (error) throw new Error(`failed to load workspace members: ${error.message}`);
-
-  const emails = new Set<string>();
-  for (const row of (data as { users?: { email?: string | null } | { email?: string | null }[] } []) ?? []) {
-    // PostgREST returns the joined row as an object (to-one) but can type it as
-    // an array — normalise both shapes.
-    const users = Array.isArray(row.users) ? row.users : row.users ? [row.users] : [];
-    for (const u of users) {
-      const email = u?.email?.trim().toLowerCase();
-      if (email) emails.add(email);
-    }
-  }
-  return [...emails];
-}
-
 /**
  * Every identity that belongs to a team member: their login email, the address
  * of any mailbox they connected (Gmail/SMTP), and any LinkedIn account they own.
  * Each identity carries the member's user id so a touch through it can later be
- * attributed to the right rep. This is the full "internal identity set", a
- * superset of getWorkspaceMemberEmails (login only).
+ * attributed to the right rep. This is the full "internal identity set".
  */
 export async function getInternalIdentities(
   supabase: SupabaseClient,

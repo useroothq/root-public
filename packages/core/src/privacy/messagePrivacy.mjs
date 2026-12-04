@@ -223,11 +223,6 @@ export function redactActivityForViewer(a, viewer) {
   };
 }
 
-export function applyMessagePrivacyToObservations(rows, viewer) {
-  if (!viewer || !viewer.userId) return rows;
-  return (rows || []).map((o) => redactObservationForViewer(o, viewer));
-}
-
 export function applyMessagePrivacyToActivities(rows, viewer) {
   if (!viewer || !viewer.userId) return rows;
   return (rows || []).map((a) => redactActivityForViewer(a, viewer));

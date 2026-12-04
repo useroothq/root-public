@@ -42,14 +42,6 @@ export async function manualClientAliases(supabase: SupabaseClient, workspaceId:
   try { const m = JSON.parse(body || '{}'); return m && typeof m === 'object' ? m : {}; } catch { return {}; }
 }
 
-/** Save the hand-set names as the next version of their hidden page. */
-export async function saveManualClientAliases(supabase: SupabaseClient, workspaceId: string, brain: Brain, aliases: Record<string, string>): Promise<void> {
-  await writeDocument(supabase, workspaceId, {
-    kind: 'brain_page', title: 'Client aliases', sections: [{ label: 'Client aliases', body: JSON.stringify(aliases) }],
-    writtenBy: 'user', brainId: brain.id, brainPath: CLIENT_ALIASES_PATH,
-  });
-}
-
 /** Every insight point from every internal meeting, by scope and topic, oldest first. */
 export async function collectInsightPoints(
   supabase: SupabaseClient, workspaceId: string,

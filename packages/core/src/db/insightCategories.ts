@@ -84,84 +84,8 @@ export function normalizeInsightCategory(input?: string | null): string | null {
   return null;
 }
 
-export function isValidInsightCategory(input?: string | null): boolean {
-  return !!input && KEY_SET.has(String(input).trim().toLowerCase());
-}
-
 export function insightCategoryLabel(key: string): string {
   return INSIGHT_CATEGORIES.find(c => c.key === key)?.label ?? key;
-}
-
-/**
- * The category block injected into the insight-extractor prompt, generated from
- * the taxonomy so the prompt and the validator never drift.
- */
-export function insightCategoryPromptBlock(): string {
-  return INSIGHT_CATEGORIES.map(c => `- ${c.key} — ${c.description} e.g. "${c.example}"`).join('\n');
-}
-
-// ── TEAM insights ────────────────────────────────────────────────────────────
-//
-// The mirror of the four above, but for INTERNAL calls — a founders' sync, a team
-// standup. Those calls never produced anything before (extraction was gated on there
-// being an outside attendee). This taxonomy captures what an internal conversation is
-// actually for: what the team DECIDED, what is BLOCKING them, and what they LEARNED.
-// Stored as insight_items with source='team', kept out of the customer-facing pipeline.
-
-export const TEAM_INSIGHT_CATEGORIES: InsightCategoryDef[] = [
-  {
-    key: 'decisions',
-    label: 'Decisions',
-    description:
-      'A choice the team made or is committing to — direction, priority, pricing, scope, who owns what.',
-    example: 'We are leading pricing with the flat plan and retiring the usage meter.',
-  },
-  {
-    key: 'blockers',
-    label: 'Blockers',
-    description:
-      'Something stuck or at risk — a dependency, a gap, a thing slowing the team down. If it threatens a specific deal or account, say which.',
-    example: 'No SOC 2 yet is now blocking two enterprise deals from moving forward.',
-  },
-  {
-    key: 'learnings',
-    label: 'Learnings',
-    description:
-      'Something the team figured out or realized internally — a process, a technical fix, a strategic read. Not a customer insight.',
-    example: 'The reasoning-model extractor needs the thinking budget or it drops the JSON.',
-  },
-];
-
-export const TEAM_INSIGHT_CATEGORY_KEYS: string[] = TEAM_INSIGHT_CATEGORIES.map(c => c.key);
-
-const TEAM_KEY_SET = new Set(TEAM_INSIGHT_CATEGORY_KEYS);
-
-const TEAM_ALIASES: Record<string, string> = {
-  decision: 'decisions',
-  choice: 'decisions',
-  blocker: 'blockers',
-  risk: 'blockers',
-  blocked: 'blockers',
-  learning: 'learnings',
-  learned: 'learnings',
-  insight: 'learnings',
-  takeaway: 'learnings',
-};
-
-export function normalizeTeamCategory(input?: string | null): string | null {
-  if (!input) return null;
-  const raw = String(input).trim().toLowerCase();
-  if (TEAM_KEY_SET.has(raw)) return raw;
-  if (TEAM_ALIASES[raw]) return TEAM_ALIASES[raw];
-  return null;
-}
-
-export function teamInsightCategoryLabel(key: string): string {
-  return TEAM_INSIGHT_CATEGORIES.find(c => c.key === key)?.label ?? key;
-}
-
-export function teamInsightCategoryPromptBlock(): string {
-  return TEAM_INSIGHT_CATEGORIES.map(c => `- ${c.key} — ${c.description} e.g. "${c.example}"`).join('\n');
 }
 
 // Statuses no read shows or counts: the source was deleted (a Slack message removed), or the insight

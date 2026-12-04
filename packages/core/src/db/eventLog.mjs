@@ -4,10 +4,8 @@
 // feedView, which leaves out what is private to one member.
 
 /** How recent an event must be to be logged when it is first emitted: an import of old history must
- *  not land on top of the feed as news. Logged events are kept for good (GET-1032); pruneEventLog is
- *  no longer scheduled. */
+ *  not land on top of the feed as news. Logged events are kept for good (GET-1032). */
 export const EVENT_LOG_RETENTION_DAYS = 30;
-const DAY_MS = 86_400_000;
 export const EVENTS_PAGE_MAX = 100;
 // Logged, and sent to a webhook that listens, but not on the feed. A next step agreed (before
 // GET-967) is a task, never shown; people added is plumbing (GET-1014), shown only when asked for
@@ -199,12 +197,4 @@ export async function getLoggedEvent(supabase, workspaceId, id, { visibleEntityI
   if (error) throw error;
   if (visibleEntityIds instanceof Set && data?.entity_id != null && !visibleEntityIds.has(data.entity_id)) return null;
   return data?.payload ? feedView(data.payload) : null;
-}
-
-/** Drop events older than the retention. Daily, from the worker. Rows removed, or null on failure. */
-export async function pruneEventLog(supabase, now = Date.now()) {
-  const cutoff = new Date(now - EVENT_LOG_RETENTION_DAYS * DAY_MS).toISOString();
-  const { error, count } = await supabase.from('event_log').delete({ count: 'exact' }).lt('created_at', cutoff);
-  if (error) { console.warn('[event_log] prune failed:', error.message); return null; }
-  return count ?? 0;
 }

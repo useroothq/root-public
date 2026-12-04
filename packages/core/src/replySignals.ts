@@ -46,30 +46,3 @@ export function replySignalToSentiment(signal: ReplySignal): 'positive' | 'neutr
       return 'neutral'; // neutral, objection, auto_reply
   }
 }
-
-// Map the legacy `reply_outcome` vocabulary (interested/objection/wrong_fit/
-// unsubscribe) and the legacy sentiment vocabulary (positive/neutral/negative)
-// onto the canonical taxonomy. Used by the consolidation step and the data
-// migration so no historical row is lost.
-export function fromLegacyReplyOutcome(outcome: string | null | undefined): ReplySignal | null {
-  switch (outcome) {
-    case 'interested':
-      return 'positive';
-    case 'objection':
-      return 'objection';
-    case 'wrong_fit':
-      return 'negative';
-    case 'unsubscribe':
-      return 'unsubscribe';
-    // Already-canonical values pass through.
-    case 'positive':
-    case 'negative':
-    case 'neutral':
-    case 'do_not_contact':
-    case 'bounce':
-    case 'auto_reply':
-      return outcome;
-    default:
-      return null;
-  }
-}

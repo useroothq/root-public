@@ -57,18 +57,6 @@ export interface HygieneProposalRow {
   updated_at: string;
 }
 
-// Which CRM field maps to which graph claim. Behavior is enforced by the engine;
-// this is the shared contract the reconcile pass (Phase 1b) and the UI read from.
-export const HYGIENE_FIELD_MAP: { field: string; claim: string; behavior: 'fill_or_update' | 'fill_only' }[] = [
-  { field: 'job_title',      claim: 'job_title',      behavior: 'fill_or_update' },
-  { field: 'seniority',      claim: 'seniority',      behavior: 'fill_or_update' },
-  { field: 'company',        claim: 'company',        behavior: 'fill_or_update' },
-  { field: 'industry',       claim: 'industry',       behavior: 'fill_or_update' },
-  { field: 'employee_count', claim: 'employee_count', behavior: 'fill_only' },
-  { field: 'linkedin_url',   claim: 'linkedin_url',   behavior: 'fill_only' },
-  { field: 'phone',          claim: 'phone',          behavior: 'fill_only' },
-];
-
 /** Insert a batch of proposals. Returns the number written. */
 export async function insertHygieneProposals(
   supabase: SupabaseClient,

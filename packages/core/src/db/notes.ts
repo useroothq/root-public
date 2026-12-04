@@ -11,10 +11,8 @@ import type { Freshness } from './claims.js';
 import { normalizeClaimCategory, ACCOUNT_ROLLUP_CATEGORIES, isIntelClaim, isOurSideClaim, claimLabel } from './claimCategories.js';
 import { resolveClaimMarketEntity } from './marketEntities.js';
 
-// Build the text we embed for a note claim. MUST match the embeddings worker's
-// rowText() (apps/worker/src/workers/embeddings.mjs) so sync + backfill produce
-// comparable vectors: human title/category + content, with a larger budget for
-// documents (briefs/transcripts) than plain notes.
+// Build the text we embed for a note claim: human title/category + content, with a
+// larger budget for documents (briefs/transcripts) than plain notes.
 function noteEmbedText(value: {
   category?: string;
   content?: string;
@@ -521,9 +519,8 @@ export async function saveNote(
   const saved = data ? noteFromClaim(data as unknown as Record<string, unknown>) : null;
 
   // Embed synchronously (best-effort) so the note is findable by semantic search
-  // (search_notes / get_context) in the SAME session — instead of waiting up to
-  // ~2min for the embedding worker's sweep. Falls back silently if there's no
-  // OPENAI_API_KEY or the call fails; the worker backfills it on its next pass.
+  // (search_notes / get_context) in the SAME session. Falls back silently if there's
+  // no OPENAI_API_KEY or the call fails; the note then has no vector.
   if (saved) {
     try {
       const vec = await embed(noteEmbedText(value));
@@ -535,7 +532,7 @@ export async function saveNote(
           .eq('workspace_id', workspaceId);
       }
     } catch {
-      // non-fatal — the embeddings worker will pick this row up later
+      // non-fatal: the note is still saved, just not found by semantic search
     }
   }
   return saved;
