@@ -6,6 +6,11 @@
 // (works_at) and its roster's (stakeholder_of), the same rule the revenue report uses, so the two never
 // disagree about whether a deal went quiet.
 //
+// PIPE-08 and PIPE-09 (GET-1747) read two more things for the open deals: the stored close-date history (the
+// same `close_date` observations crm_coverage reads, the CRM's property history plus each sync's current
+// value) and the dated timings buyers stated on calls and in email (timeline facts that carry their own
+// date, occurred_start, GET-1051).
+//
 // buildSnapshot is pure; loadWarehouseSnapshot only reads.
 
 import { runReadonlySql, SQL_MAX_LIMIT, getTierThresholds } from '@useroothq/core';
@@ -32,7 +37,58 @@ export function rowsToObjects(run) {
  * worksAt: [{ from_entity_id (person), to_entity_id (company) }]
  * stakeholders: [{ from_entity_id (person), to_entity_id (deal) }]
  */
-export function buildSnapshot({ dealRows = [], historyRows = [], accountRows = [], observations = [], worksAt = [], stakeholders = [], icpPredictions = [], icpWritten = null, tierThresholds = null, now = Date.now(), source = 'warehouse', caveats = [] }) {
+/** YYYY-MM-DD and a real calendar day (the shape extraction stores, occurredDates.mjs), else null. */
+function strictIsoDate(v) {
+  if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v.trim())) return null;
+  const d = new Date(`${v.trim()}T12:00:00Z`);
+  return Number.isFinite(d.getTime()) && d.toISOString().slice(0, 10) === v.trim() ? v.trim() : null;
+}
+
+const val = (v) => (v && typeof v === 'object' && 'value' in v ? v.value : v);
+
+/**
+ * The dated timings buyers stated, each on the open deal it is about (GET-1747). A timeline fact is an event
+ * with its own date (value.metadata.occurred_start). Its deal: the one its source conversation was filed on
+ * (observation_deals), else the deal it sits on, else, for a fact on a company or on someone who works there,
+ * the company's only open deal. A company with several open deals and no filing gives none: never a guess.
+ * Pure.
+ */
+export function buyerTimingRows({ claims = [], openDeals = [], worksAt = [], observationDeals = [] }) {
+  const open = new Set(openDeals.map(d => d.entity_id));
+  const openByAccount = new Map();
+  for (const d of openDeals) {
+    if (!d.account_entity_id) continue;
+    if (!openByAccount.has(d.account_entity_id)) openByAccount.set(d.account_entity_id, []);
+    openByAccount.get(d.account_entity_id).push(d.entity_id);
+  }
+  const companyOf = new Map(worksAt.map(e => [e.from_entity_id, e.to_entity_id]));
+  const filedOn = new Map();
+  for (const o of observationDeals) {
+    if (!filedOn.has(o.observation_id)) filedOn.set(o.observation_id, new Set());
+    filedOn.get(o.observation_id).add(o.deal_entity_id);
+  }
+  const out = [];
+  for (const c of claims) {
+    const v = c.value ?? {}; const m = v.metadata ?? {};
+    if (String(v.category ?? '').toLowerCase() !== 'timeline' || m.fact_kind === 'state') continue;
+    const starts = strictIsoDate(m.occurred_start);
+    if (!starts) continue;
+    const ends = strictIsoDate(m.occurred_end) ?? starts;
+    // Filed on a deal: that deal, and only while it is open. A conversation filed on a closed deal is about that
+    // deal, never handed to another one at the company.
+    const filed = [...new Set((c.supporting_observation_ids ?? []).flatMap(id => [...(filedOn.get(id) ?? [])]))];
+    let deals = filed.filter(id => open.has(id));
+    if (!filed.length && open.has(c.entity_id)) deals = [c.entity_id];
+    if (!filed.length && !deals.length) {
+      const only = openByAccount.get(openByAccount.has(c.entity_id) ? c.entity_id : companyOf.get(c.entity_id)) ?? [];
+      if (only.length === 1) deals = only;
+    }
+    for (const id of deals) out.push({ deal_id: id, starts_on: starts, ends_on: ends, said_at: c.valid_from ?? null, claim_id: c.id ?? null, filed: filed.length > 0 });
+  }
+  return out;
+}
+
+export function buildSnapshot({ dealRows = [], historyRows = [], accountRows = [], observations = [], worksAt = [], stakeholders = [], icpPredictions = [], icpWritten = null, tierThresholds = null, now = Date.now(), source = 'warehouse', caveats = [], closeDateRows = [], timingClaims = null, observationDeals = [] }) {
   // The latest ICP score per company (rows arrive newest first; the first one wins).
   const icpScore = new Map();
   for (const p of icpPredictions) {
@@ -80,7 +136,11 @@ export function buildSnapshot({ dealRows = [], historyRows = [], accountRows = [
     icp_score: icpScore.get(a.entity_id) ?? null,
   }));
   const icp = { written: icpWritten, ...(tierThresholds ? { thresholds: tierThresholds } : {}) };
-  return { as_of: new Date(now).toISOString(), source, deals, stage_history, accounts, icp, caveats };
+  const close_date_history = closeDateRows.filter(r => r.entity_id && r.observed_at).map(r => ({ deal_id: r.entity_id, close_date: val(r.value) ?? null, changed_at: r.observed_at }));
+  // Null claims means they could not be read: PIPE-09 then says not assessed rather than nothing found.
+  const openDeals = dealRows.filter(r => r.entity_id && r.archived !== true && !['closed_won', 'closed_lost', 'disqualified', 'churned'].includes(r.stage));
+  const timing = timingClaims == null ? {} : { buyer_timing: buyerTimingRows({ claims: timingClaims, openDeals, worksAt, observationDeals }) };
+  return { as_of: new Date(now).toISOString(), source, deals, stage_history, accounts, icp, caveats, close_date_history, ...timing };
 }
 
 /**
@@ -134,8 +194,60 @@ export async function loadWarehouseSnapshot(supabase, workspaceId, { scope = {},
   }
   caveats.push(`Last touch is read from the conversations Root holds for the last ${TOUCH_LOOKBACK_DAYS} days: the deal, its company, the company's people and the deal's roster.`);
 
+  const dealRows = rowsToObjects(dealsRun);
+  const { closeDateRows, timingClaims, observationDeals } = await loadDealEvidence(supabase, workspaceId, { dealRows, worksAt, caveats });
   return buildSnapshot({
-    dealRows: rowsToObjects(dealsRun), historyRows: rowsToObjects(historyRun), accountRows: rowsToObjects(accountsRun),
+    dealRows, historyRows: rowsToObjects(historyRun), accountRows: rowsToObjects(accountsRun),
     observations, worksAt, stakeholders, icpPredictions, icpWritten, tierThresholds, now, source: 'warehouse', caveats,
+    closeDateRows, timingClaims, observationDeals,
   });
+}
+
+const BATCH = 200;
+const batches = (xs) => Array.from({ length: Math.ceil(xs.length / BATCH) }, (_, i) => xs.slice(i * BATCH, (i + 1) * BATCH));
+
+/**
+ * For the open deals: their stored close-date history, the timeline facts on them, their companies and the
+ * people there, and the deals those facts' conversations were filed on (GET-1747). Read by id in batches,
+ * never a workspace scan. A read that fails leaves its check not assessed, with a caveat.
+ */
+async function loadDealEvidence(supabase, workspaceId, { dealRows, worksAt, caveats }) {
+  const open = dealRows.filter(r => r.entity_id && !['closed_won', 'closed_lost', 'disqualified', 'churned'].includes(r.stage));
+  const dealIds = open.map(r => r.entity_id);
+  const accountIds = [...new Set(open.map(r => r.account_entity_id).filter(Boolean))];
+  const atAccounts = new Set(accountIds);
+  const people = [...new Set(worksAt.filter(e => atAccounts.has(e.to_entity_id)).map(e => e.from_entity_id))];
+  let closeDateRows = [];
+  try {
+    closeDateRows = await inTurn(dealIds, ids => pageAll(() => supabase.from('observations')
+      .select('id, entity_id, value, observed_at').eq('workspace_id', workspaceId).eq('property', 'close_date').in('entity_id', ids)
+      .order('observed_at', { ascending: true }).order('id', { ascending: true })));
+  } catch {
+    caveats.push('The close-date history could not be read, so close dates moved twice is not assessed.');
+  }
+  let timingClaims = null, observationDeals = [];
+  try {
+    const ids = [...dealIds, ...accountIds, ...people];
+    // Half-open range on property: the note claims, as an index scan (crmCoverage.mjs).
+    const claims = await inTurn(ids, b => pageAll(() => supabase.from('claims')
+      .select('id, entity_id, value, valid_from, supporting_observation_ids').eq('workspace_id', workspaceId).is('invalid_at', null)
+      .gte('property', 'note.').lt('property', 'note/').in('entity_id', b)
+      .order('id', { ascending: true })));
+    timingClaims = claims.filter(c => String(c.value?.category ?? '').toLowerCase() === 'timeline' && c.value?.metadata?.occurred_start);
+    const obsIds = [...new Set(timingClaims.flatMap(c => c.supporting_observation_ids ?? []))];
+    observationDeals = await inTurn(obsIds, b => pageAll(() => supabase.from('observation_deals')
+      .select('observation_id, deal_entity_id').eq('workspace_id', workspaceId).in('observation_id', b)
+      .order('observation_id', { ascending: true }).order('deal_entity_id', { ascending: true })));
+  } catch {
+    timingClaims = null;
+    caveats.push('What buyers said about timing could not be read, so buyer timing against the close date is not assessed.');
+  }
+  return { closeDateRows, timingClaims, observationDeals };
+}
+
+/** The batches one after another, so a big pipeline never opens dozens of reads at once. */
+async function inTurn(xs, read) {
+  const out = [];
+  for (const b of batches(xs)) out.push(...await read(b));
+  return out;
 }

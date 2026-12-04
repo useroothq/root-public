@@ -46,6 +46,9 @@ note-taker connected.
   behind it that are red or yellow, each with how many deals fail and one sample. A check marked
   `not_assessed` was not checked: say so and why, never fill it in. Run on one area, the reading is not
   kept; the trend over time comes from the full GTM audit's readings.
+- **Ask what the data cannot show.** The pipeline run also returns `interview_questions`: where the forecast
+  is built, whether there is a weekly review, and whether the forecast categories are defined. Ask the ones
+  with `answered: null` once, and send the answers with `audit_answers`.
 - **What good looks like.** The hygiene score, totals and how they moved against last week, then Moved forward, Slipped (close
   date pushed, stage back, no reply in 14 days), At risk (an objection, a competitor, the champion quiet),
   and Work these this week (five deals, one next step each).

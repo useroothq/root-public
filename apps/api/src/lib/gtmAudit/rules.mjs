@@ -12,11 +12,14 @@ import { NOT_COUNTABLE, FROM_ROOT, QUIET_DAYS_DEFAULT } from './countPlan.mjs';
 // our warehouse (loadWarehouseSnapshot), a snapshot the user's own agent read through its CRM
 // connector (GET-1677), or a fixture in a test.
 //
-//   snapshot = { as_of, source, deals[], stage_history[], accounts[] }
+//   snapshot = { as_of, source, deals[], stage_history[], accounts[], close_date_history?[], buyer_timing?[] }
 //   deal     = { id, name, amount, currency, pipeline_id, stage, stage_label, close_date, opened_at,
 //                owner_id, account_id, lost_reason, archived, last_touch_at }
 //   stage_history row = { deal_id, stage, stage_label, changed_at }
 //   account  = { id, name, domain, owner_id, archived }
+//   close_date_history row = { deal_id, close_date, changed_at }   (GET-1747: the CRM's property history)
+//   buyer_timing row = { deal_id, starts_on, ends_on, said_at, claim_id }   (GET-1747: a dated timing a buyer
+//                      stated on a call or in email; only Root's own graph carries it, never an agent snapshot)
 //
 // Measurement rules (Five Dots' published method, which is right, plus ours):
 //   - rate = affected eligible ÷ eligible, over distinct records.
@@ -26,7 +29,7 @@ import { NOT_COUNTABLE, FROM_ROOT, QUIET_DAYS_DEFAULT } from './countPlan.mjs';
 //   - time thresholds come from this workspace's own deals, not a universal number of days.
 //   - a duplicate is a candidate until a person says otherwise.
 
-export const RUBRIC_VERSION = '2026.12.4';
+export const RUBRIC_VERSION = '2026.12.5';
 
 const DAY = 86_400_000;
 const TERMINAL = new Set(['closed_won', 'closed_lost', 'disqualified', 'churned']);
@@ -77,6 +80,27 @@ export function stallThresholdDays(openDeals, now) {
   return Math.min(90, Math.max(30, Math.round(2 * m)));
 }
 
+/** A date as its calendar day (YYYY-MM-DD, UTC), from ISO or epoch milliseconds (HubSpot). Null when unreadable. */
+function dayOf(v) {
+  if (v == null || v === '') return null;
+  const s = String(v).trim();
+  const ms = /^\d{10,13}$/.test(s) ? Number(s) * (s.length === 10 ? 1000 : 1) : Date.parse(s);
+  return Number.isFinite(ms) ? new Date(ms).toISOString().slice(0, 10) : null;
+}
+
+/**
+ * How many times one deal's close date moved (GET-1747): a change of day between consecutive entries of its
+ * history, in the order they changed. The first value is not a move, and a sync writing the same date again
+ * is not one either. Pure. rows: [{ close_date, changed_at }].
+ */
+export function closeDateMoves(rows = []) {
+  const days = [...rows].filter(r => known(r.changed_at)).sort((a, b) => t(a.changed_at) - t(b.changed_at))
+    .map(r => dayOf(r.close_date)).filter(Boolean);
+  let moves = 0;
+  for (let i = 1; i < days.length; i++) if (days[i] !== days[i - 1]) moves++;
+  return { moves, first: days[0] ?? null, last: days[days.length - 1] ?? null };
+}
+
 /** Each deal's stage periods from its history: [{ deal_id, stage_label, entered, left }]. */
 function stagePeriods(history) {
   const byDeal = new Map();
@@ -120,7 +144,27 @@ function contextFor(snapshot, now) {
   // scored: false when the companies came without Root's ICP scores (a snapshot the user's agent sent,
   // GET-1677): the checks that need a score say not assessed rather than count every company as unscored.
   const icp = { written: snapshot.icp?.written ?? null, thresholds: snapshot.icp?.thresholds ?? DEFAULT_TIER_THRESHOLDS, scored: snapshot.icp?.scored !== false };
-  return { now, deals, open, periods, medianByStage, currentEntry, stallDays, touchCoverage, stale, accounts, accountById, icp };
+  // Close-date history by deal (PIPE-08), null when the snapshot carries none.
+  const closeHistory = Array.isArray(snapshot.close_date_history) && snapshot.close_date_history.length ? new Map() : null;
+  for (const h of closeHistory ? snapshot.close_date_history : []) {
+    if (!closeHistory.has(h.deal_id)) closeHistory.set(h.deal_id, []);
+    closeHistory.get(h.deal_id).push(h);
+  }
+  // The latest dated timing a buyer stated, by deal (PIPE-09). Undefined when the snapshot cannot carry it.
+  const buyerTiming = Array.isArray(snapshot.buyer_timing) ? new Map() : null;
+  // Only timing said since the deal was opened is about this deal; one filed on the deal beats one read from its
+  // company, then the latest said wins.
+  const openedOf = new Map(open.map(d => [d.id, d.opened_at]));
+  const rank = (b) => [b.filed ? 1 : 0, t(b.said_at) || 0];
+  for (const b of buyerTiming ? snapshot.buyer_timing : []) {
+    if (!dayOf(b.starts_on) || !openedOf.has(b.deal_id)) continue;
+    const opened = openedOf.get(b.deal_id);
+    if (known(opened) && known(b.said_at) && t(b.said_at) < t(opened)) continue;
+    const prev = buyerTiming.get(b.deal_id);
+    const [f, s] = rank(b), [pf, ps] = prev ? rank(prev) : [-1, -1];
+    if (f > pf || (f === pf && s > ps)) buyerTiming.set(b.deal_id, b);
+  }
+  return { now, source: snapshot.source ?? null, deals, open, periods, medianByStage, currentEntry, stallDays, touchCoverage, stale, accounts, accountById, icp, closeHistory, buyerTiming };
 }
 
 // ── the register ────────────────────────────────────────────────────────────
@@ -307,6 +351,48 @@ export const RULES = [
         eligible: ctx.stale,
         affected: concentrated ? ctx.stale.filter(d => (d.owner_id ?? null) === owner) : [],
         extra: { owner_id: owner, share_of_stale: shareOfStale, share_of_open: shareOfOpen },
+      };
+    },
+  },
+  {
+    id: 'PIPE-08', version: 1, area: 'pipeline', severity: 'medium', thresholds: { yellow: 0.1, red: 0.25 },
+    title: 'Open deals whose close date moved twice or more',
+    finding: 'open deals had their close date moved twice or more',
+    measure: (ctx) => {
+      if (!ctx.closeHistory) {
+        return {
+          status: 'not_assessed',
+          reason: ctx.source === 'warehouse'
+            ? 'Root holds no close-date history for these deals: the CRM sync may not carry property history for this portal.'
+            : 'No close-date history in this snapshot, so moves cannot be counted. Send each deal\'s close date changes as close_date_history (the closedate property history), or sync the CRM to Root, which keeps it.',
+        };
+      }
+      // Judged only where there is a history to judge: a deal with none is unknown, not steady.
+      const eligible = ctx.open.filter(d => ctx.closeHistory.has(d.id));
+      const movesOf = new Map(eligible.map(d => [d.id, closeDateMoves(ctx.closeHistory.get(d.id)).moves]));
+      return { eligible, affected: eligible.filter(d => movesOf.get(d.id) >= 2), extra: { min_moves: 2 } };
+    },
+  },
+  {
+    id: 'PIPE-09', version: 1, area: 'pipeline', severity: 'medium', thresholds: { yellow: 0.1, red: 0.25 },
+    title: 'Open deals where the buyer\'s own stated timing is later than the CRM close date',
+    finding: 'open deals have a buyer who stated a timing later than the close date',
+    measure: (ctx) => {
+      if (!ctx.buyerTiming) {
+        return { status: 'not_assessed', reason: 'Needs what buyers said about timing on calls and in email, which a CRM snapshot does not carry. Root reads it once email and a note-taker are connected and the CRM is synced to Root.' };
+      }
+      const eligible = ctx.open.filter(d => dayOf(d.close_date) && ctx.buyerTiming.has(d.id));
+      if (!ctx.buyerTiming.size || !eligible.length) {
+        return { status: 'not_assessed', reason: 'No buyer has stated a dated timing on a call or in email for an open deal with a close date yet.' };
+      }
+      // Later means the buyer's timing starts after the close date: "Q1" against a close date in February is not later.
+      // A day of slack: a CRM stores a close date as an instant, so in a portal east or west of UTC its calendar day
+      // can read one off. Only a timing that starts after the day after the close date is later.
+      const dayAfter = (v) => new Date(Date.parse(`${dayOf(v)}T00:00:00Z`) + DAY).toISOString().slice(0, 10);
+      const later = eligible.filter(d => dayOf(ctx.buyerTiming.get(d.id).starts_on) > dayAfter(d.close_date));
+      return {
+        eligible, affected: later,
+        extra: { later: later.slice(0, SAMPLE_CAP).map(d => { const b = ctx.buyerTiming.get(d.id); return { deal_id: d.id, close_date: dayOf(d.close_date), buyer_says: dayOf(b.starts_on), claim_id: b.claim_id ?? null }; }) },
       };
     },
   },

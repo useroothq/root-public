@@ -174,7 +174,7 @@ export async function postAgentAudit(body, { supabase, workspaceId, keyCapabilit
 
 // POST /v2/report/audit — the audit on the CRM records the user's own agent read through its connector
 // (GET-1677, records mode). Root does not sync the CRM; the agent sends
-//   { snapshot: { as_of?, deals: [...], stage_history?: [...], accounts?: [...] } }
+//   { snapshot: { as_of?, deals: [...], stage_history?: [...], close_date_history?: [...], accounts?: [...] } }
 // in the shape the rules read (lib/gtmAudit/agentSnapshot.mjs documents every field). Records and dates
 // only: any other field is dropped before reading. Caps: 5,000 deals, 20,000 stage history rows, 10,000
 // companies (413 above that, pointing at count mode). Root keeps the snapshot (source agent_connector)

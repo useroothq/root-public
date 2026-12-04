@@ -103,10 +103,12 @@ export function countableChecks(now = Date.now()) {
 const NEEDS = {
   history: 'needs each deal\'s stage history, which a count cannot carry. Send the records (records mode) or a CSV export with the stage history, or connect the CRM to Root.',
   joins: 'compares records with each other, which a filter and a total cannot do. Send the records (records mode) or a CSV export.',
+  closeHistory: 'needs each deal\'s close-date history, which a count cannot carry. Send the records with close_date_history (records mode), or sync the CRM to Root, which keeps it.',
+  conversations: 'needs what buyers said about timing on calls and in email, which no CRM count or snapshot carries. Root reads it once email and a note-taker are connected and the CRM is synced to Root.',
   scores: 'needs Root\'s ICP score on every company. A snapshot from your agent carries none, in count mode or records mode: Root scores a company from what it knows about it, not from a name and a domain. Fit against the ICP is measured once the CRM is synced to Root.',
 };
 export const NOT_COUNTABLE = Object.freeze({
-  'PIPE-06': NEEDS.history, 'PIPE-07': NEEDS.joins, 'PROC-04': NEEDS.joins,
+  'PIPE-06': NEEDS.history, 'PIPE-08': NEEDS.closeHistory, 'PIPE-09': NEEDS.conversations, 'PIPE-07': NEEDS.joins, 'PROC-04': NEEDS.joins,
   'PIPE-05': NEEDS.joins, 'DQ-02': NEEDS.joins, 'DQ-03': NEEDS.joins,
   'ICP-02': NEEDS.scores, 'ICP-03': NEEDS.scores, 'ICP-05': NEEDS.scores, 'ICP-06': NEEDS.scores,
 });

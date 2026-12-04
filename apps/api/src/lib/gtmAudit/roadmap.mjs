@@ -123,12 +123,17 @@ export const FIXES = [
   },
   {
     id: 'FIX-FORECAST', title: 'Build the forecast from the CRM',
-    closes: ['Q-FORECAST'], area: 'reporting', owner: 'Forecast owner', effort: 'medium', depends_on: ['FIX-REVIEW'],
+    closes: ['Q-FORECAST', 'Q-CATEGORIES', 'PIPE-08', 'PIPE-09'], area: 'reporting', owner: 'Forecast owner', effort: 'medium', depends_on: ['FIX-REVIEW'],
     what: [
       'After the weekly review, the forecast is read from the deals in the CRM, not kept in a spreadsheet.',
+      'Commit, Best case and Pipeline are written down once, the same for every rep. A close date is the date the buyer gave, and a deal whose date keeps moving is questioned in the review, not pushed again.',
       'Root grades it every Monday (metrics kind forecast), so the team sees how close it was.',
     ],
-    done_when: 'The Friday forecast is read from the CRM four weeks in a row.',
+    by_cause: {
+      deals_pushed_instead_of_closed_lost: 'Agree in the review that a deal pushed a third time is closed lost with a reason, or gets a date the buyer said.',
+      close_date_not_updated_after_the_call: 'After a call where the buyer named a date, the rep moves the close date to it the same day.',
+    },
+    done_when: 'The Friday forecast is read from the CRM four weeks in a row, and no open deal\'s close date has moved twice.',
   },
   {
     id: 'FIX-WORKED-IN-CRM', title: 'Open deals when the work starts, not at signature',

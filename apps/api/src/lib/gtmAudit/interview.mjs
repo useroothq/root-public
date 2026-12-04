@@ -76,6 +76,19 @@ export const STANDING = [
     brain: { weekly: { path: HOW_WE_SELL, title: 'Pipeline review' } },
   },
   {
+    // PIPE-11 (GET-1688, GET-1747): with where the forecast is built and the weekly review, the third question
+    // only people can answer about the forecast.
+    id: 'Q-CATEGORIES', area: 'reporting', severity: 'medium', who: 'whoever builds the forecast',
+    ask: 'Are the forecast categories (Commit, Best case, Pipeline) defined in writing, the same for every rep? What does each mean?',
+    choices: ['defined', 'not_defined', 'no_categories', UNKNOWN],
+    gap: {
+      not_defined: 'Forecast categories are not defined, so each rep decides what Commit means.',
+      no_categories: 'Deals are not put into forecast categories, so there is no commit to hold anyone to.',
+    },
+    working: { defined: 'Forecast categories are defined the same for everyone.' },
+    brain: { defined: { path: HOW_WE_SELL, title: 'Forecast categories' } },
+  },
+  {
     id: 'Q-HANDOFF', area: 'renewals', severity: 'medium', who: 'the revenue leader',
     ask: 'Who owns each handoff: marketing to sales, sales to onboarding, customer success to renewal?',
     choices: ['all_owned', 'some_owned', 'none_owned', UNKNOWN],
@@ -116,6 +129,8 @@ export const CAUSES = {
   'PIPE-04': ['field_not_required', 'lost_deals_closed_in_bulk', 'reps_skip_it', 'other', UNKNOWN],
   'PIPE-05': ['one_pipeline_for_everything', 'reps_pick_the_wrong_pipeline', 'other', UNKNOWN],
   'PIPE-06': ['no_exit_criteria', 'deals_are_dead_not_closed', 'stage_is_a_waiting_room', 'other', UNKNOWN],
+  'PIPE-08': ['close_date_is_a_guess', 'deals_pushed_instead_of_closed_lost', 'buyer_keeps_delaying', 'other', UNKNOWN],
+  'PIPE-09': ['close_date_not_updated_after_the_call', 'rep_sets_the_date_not_the_buyer', 'quarter_end_pressure', 'other', UNKNOWN],
   'PROC-04': ['deals_logged_at_signature', 'crm_adopted_recently', 'other', UNKNOWN],
   'DQ-01': ['owner_left_the_company', 'deals_created_by_an_integration', 'other', UNKNOWN],
   'DQ-02': ['deals_created_by_an_integration', 'reps_skip_it', 'other', UNKNOWN],
@@ -370,7 +385,20 @@ export function interviewAudit(snapshot, answers = [], { now = Date.now() } = {}
 }
 
 // What only people can say, in the order auditSnapshot lists it, and the question that answers each part.
-const PEOPLE_ITEMS = [['Q-EXIT', 'written exit criteria'], ['Q-FORECAST', 'where the forecast is built'], ['Q-REVIEW', 'a weekly pipeline review']];
+const PEOPLE_ITEMS = [['Q-EXIT', 'written exit criteria'], ['Q-FORECAST', 'where the forecast is built'], ['Q-REVIEW', 'a weekly pipeline review'], ['Q-CATEGORIES', 'defined forecast categories']];
+
+// The questions a one-area run lists beside its checks (GET-1747): the pipeline area is what the forecast and
+// pipeline review skills open with, and PIPE-11 is these three.
+const AREA_QUESTIONS = { pipeline: ['Q-FORECAST', 'Q-REVIEW', 'Q-CATEGORIES'] };
+
+/** The standing questions for one area, each with the answer already given (or null). Pure. */
+export function areaQuestions(area, answers = [], { now = Date.now() } = {}) {
+  const ids = AREA_QUESTIONS[area];
+  if (!ids) return null;
+  const got = currentAnswers(answers, { now });
+  return ids.map(id => STANDING.find(q => q.id === id)).filter(Boolean)
+    .map(q => ({ id: q.id, ask: q.ask, who: q.who, choices: q.choices, answered: got.get(q.id)?.choice ?? null }));
+}
 export const PEOPLE_PREFIX = 'what only people can say: ';
 
 /**

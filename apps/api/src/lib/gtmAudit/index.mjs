@@ -11,7 +11,7 @@ import { loadWarehouseSnapshot } from './snapshot.mjs';
 import { readingFromAudit, compareReadings, lastReadingBefore, listReadings, saveReading, readingOn, saveRoadmap, lastRoadmapBefore } from './readings.mjs';
 import { buildRoadmap, roadmapForReading, compareRoadmaps, buildReadout } from './roadmap.mjs';
 import { roadmapGate } from '../setupSteps.mjs';
-import { interviewAudit, answerError } from './interview.mjs';
+import { interviewAudit, answerError, areaQuestions } from './interview.mjs';
 import { loadAnswers, saveAnswers } from './answers.mjs';
 import { loadIcpCriteria } from './icpCriteria.mjs';
 import { validateAgentSnapshot, keepSnapshot, latestKeptSnapshot, workspaceIcp, snapshotCounts, AUDIT_INPUT_MODES } from './agentSnapshot.mjs';
@@ -49,8 +49,8 @@ export function auditSnapshot(snapshot, { now = Date.now(), area = null } = {}) 
     // What this version of the register does not check yet, so a reader does not read silence as health.
     not_yet_checked: [
       'retention and expansion inside vs outside the ICP', 'lead flow and speed to lead', 'pricing and discounts',
-      'renewals', 'close dates moved more than once', 'outbound campaigns', 'reporting and ARR',
-      'what only people can say: written exit criteria, where the forecast is built, a weekly pipeline review',
+      'renewals', 'outbound campaigns', 'reporting and ARR',
+      'what only people can say: written exit criteria, where the forecast is built, a weekly pipeline review, defined forecast categories',
     ],
   };
 }
@@ -98,7 +98,14 @@ export async function runGtmAudit(supabase, workspaceId, { scope = {}, now = Dat
     }
     return audit;
   };
-  if (area) return withCriteria(auditSnapshot(snapshot, { now, area }));
+  if (area) {
+    const one = auditSnapshot(snapshot, { now, area });
+    // The questions only people can answer for this area (PIPE-11 for the pipeline), with what was said.
+    const answersSoFar = areaQuestions(area) ? await (store.loadAnswers ?? (async () => []))(supabase, workspaceId, { now }).catch(() => []) : [];
+    const qs = areaQuestions(area, answersSoFar, { now });
+    if (qs) one.interview_questions = qs;
+    return withCriteria(one);
+  }
   // The interview (GET-1671): the answers so far shape the register (a pipeline kept apart on purpose
   // leaves it) and decide the next round's questions.
   const answers = await (store.loadAnswers ?? (async () => []))(supabase, workspaceId, { now }).catch(() => []);

@@ -8,13 +8,14 @@
 // What the agent may send is exactly the shape the rules read (rules.mjs header), plus is_closed and
 // is_won so a CRM's own stage ids map onto Root's closed_won / closed_lost:
 //
-//   snapshot = { as_of?, deals: [deal], stage_history?: [row], accounts?: [account] }
+//   snapshot = { as_of?, deals: [deal], stage_history?: [row], close_date_history?: [change], accounts?: [account] }
 //   deal     = { id, name, amount, currency, pipeline_id, stage, stage_label, stage_probability, is_closed,
 //                is_won, close_date, opened_at, owner_id, account_id, lost_reason, archived, last_touch_at }
 //
 // stage_probability is the CRM's own win probability for the deal's stage (HubSpot: the pipeline
 // stage's probability), 0..1 or a percentage. The forecast weighs open deals by it (GET-1777).
 //   row      = { deal_id, stage, stage_label, changed_at }
+//   change   = { deal_id, close_date, changed_at }   (the closedate property history, PIPE-08, GET-1747)
 //   account  = { id, name, domain, owner_id, archived }
 //
 // Records and dates only, never content. Any field not in these lists is dropped before anything is
@@ -31,7 +32,7 @@ export const SOURCE = 'agent_connector';
 /** How an agent can hand the audit its CRM. Only records mode exists; count mode is next (GET-1677). */
 export const AUDIT_INPUT_MODES = Object.freeze(['records', 'counts']);
 
-export const LIMITS = Object.freeze({ deals: 5000, stage_history: 20000, accounts: 10000 });
+export const LIMITS = Object.freeze({ deals: 5000, stage_history: 20000, close_date_history: 20000, accounts: 10000 });
 
 const ID_MAX = 128;
 const NAME_MAX = 300;
@@ -42,8 +43,9 @@ const MAX_ERRORS = 25;
 const DEAL_FIELDS = ['id', 'name', 'amount', 'currency', 'pipeline_id', 'stage', 'stage_label', 'stage_probability', 'is_closed', 'is_won',
   'close_date', 'opened_at', 'owner_id', 'account_id', 'lost_reason', 'archived', 'last_touch_at'];
 const HISTORY_FIELDS = ['deal_id', 'stage', 'stage_label', 'changed_at'];
+const CLOSE_FIELDS = ['deal_id', 'close_date', 'changed_at'];
 const ACCOUNT_FIELDS = ['id', 'name', 'domain', 'owner_id', 'archived'];
-const TOP_FIELDS = ['as_of', 'deals', 'stage_history', 'accounts'];
+const TOP_FIELDS = ['as_of', 'deals', 'stage_history', 'close_date_history', 'accounts'];
 
 // Root's terminal stages (rules.mjs TERMINAL). A CRM's own closed stage ids map here through
 // is_closed / is_won, or by HubSpot's default ids when those flags are missing.
@@ -86,23 +88,25 @@ export function validateAgentSnapshot(input, { now = Date.now() } = {}) {
     return { ok: false, status: 400, body: { error: 'snapshot_required', detail: 'Send { snapshot: { deals: [...], stage_history?: [...], accounts?: [...] } }.' } };
   }
   const deals = input.deals, history = input.stage_history ?? [], accounts = input.accounts ?? [];
+  const closeHistory = input.close_date_history ?? [];
   if (!Array.isArray(deals) || !deals.length) return { ok: false, status: 400, body: { error: 'deals_required', detail: 'snapshot.deals must be a non-empty array.' } };
   if (!Array.isArray(history)) return { ok: false, status: 400, body: { error: 'invalid_snapshot', errors: [{ path: 'stage_history', error: 'must be an array' }] } };
+  if (!Array.isArray(closeHistory)) return { ok: false, status: 400, body: { error: 'invalid_snapshot', errors: [{ path: 'close_date_history', error: 'must be an array' }] } };
   if (!Array.isArray(accounts)) return { ok: false, status: 400, body: { error: 'invalid_snapshot', errors: [{ path: 'accounts', error: 'must be an array' }] } };
 
-  const over = [['deals', deals], ['stage_history', history], ['accounts', accounts]].filter(([k, xs]) => xs.length > LIMITS[k]);
+  const over = [['deals', deals], ['stage_history', history], ['close_date_history', closeHistory], ['accounts', accounts]].filter(([k, xs]) => xs.length > LIMITS[k]);
   if (over.length) {
     return { ok: false, status: 413, body: {
       error: 'snapshot_too_large', limits: { ...LIMITS },
-      sent: Object.fromEntries([['deals', deals.length], ['stage_history', history.length], ['accounts', accounts.length]]),
-      detail: `Records mode reads at most ${LIMITS.deals} deals, ${LIMITS.stage_history} stage history rows and ${LIMITS.accounts} companies. `
+      sent: Object.fromEntries([['deals', deals.length], ['stage_history', history.length], ['close_date_history', closeHistory.length], ['accounts', accounts.length]]),
+      detail: `Records mode reads at most ${LIMITS.deals} deals, ${LIMITS.stage_history} stage history rows, ${LIMITS.close_date_history} close date changes and ${LIMITS.accounts} companies. `
         + 'This CRM is bigger than that: use count mode (filter queries with totals) or a CSV export instead of sending every record.',
     } };
   }
 
   const errors = [];
   const err = (path, error) => { if (errors.length < MAX_ERRORS) errors.push({ path, error }); };
-  const drop = { snapshot: new Set(), deals: new Set(), stage_history: new Set(), accounts: new Set() };
+  const drop = { snapshot: new Set(), deals: new Set(), stage_history: new Set(), close_date_history: new Set(), accounts: new Set() };
   stripped(input, TOP_FIELDS, drop.snapshot);
 
   const id = (v, path, { required = true } = {}) => {
@@ -194,6 +198,15 @@ export function validateAgentSnapshot(input, { now = Date.now() } = {}) {
     });
   });
 
+  const cleanClose = [];
+  closeHistory.forEach((r, i) => {
+    const p = `close_date_history[${i}]`;
+    if (!obj(r, p)) return;
+    stripped(r, CLOSE_FIELDS, drop.close_date_history);
+    if (r.changed_at == null || r.changed_at === '') err(`${p}.changed_at`, 'required');
+    cleanClose.push({ deal_id: id(r.deal_id, `${p}.deal_id`), close_date: date(r.close_date, `${p}.close_date`), changed_at: date(r.changed_at, `${p}.changed_at`) });
+  });
+
   const seenAccounts = new Set();
   const cleanAccounts = [];
   accounts.forEach((r, i) => {
@@ -224,6 +237,8 @@ export function validateAgentSnapshot(input, { now = Date.now() } = {}) {
     'Companies sent by your agent carry no ICP score (Root scores a company from what it knows about it, not a name and a domain), so the checks that need one say not assessed until the CRM is synced to Root.',
   ];
   if (!cleanHistory.length) caveats.push('No stage history was sent, so time in stage is not assessed.');
+  if (!cleanClose.length) caveats.push('No close-date history was sent, so close dates moved twice is not assessed.');
+  caveats.push('Buyer timing against the close date needs calls and email, which a CRM snapshot does not carry, so it is not assessed.');
   if (!cleanDeals.some(d => d.last_touch_at)) caveats.push('No last activity dates were sent, so quiet deals are not assessed.');
   if (Object.keys(strippedFields).length) caveats.push('Fields outside the audit\'s list were dropped before reading: records and dates only, never content.');
 
@@ -232,7 +247,7 @@ export function validateAgentSnapshot(input, { now = Date.now() } = {}) {
     stripped_fields: strippedFields,
     snapshot: {
       as_of: new Date(asOf).toISOString(), source: SOURCE,
-      deals: cleanDeals, stage_history: cleanHistory, accounts: cleanAccounts,
+      deals: cleanDeals, stage_history: cleanHistory, close_date_history: cleanClose, accounts: cleanAccounts,
       icp: { written: null, scored: false }, caveats,
     },
   };
@@ -240,7 +255,7 @@ export function validateAgentSnapshot(input, { now = Date.now() } = {}) {
 
 /** The fields records mode accepts, for an error and for the tool description. */
 export function allowedFields() {
-  return { snapshot: TOP_FIELDS, deals: DEAL_FIELDS, stage_history: HISTORY_FIELDS, accounts: ACCOUNT_FIELDS };
+  return { snapshot: TOP_FIELDS, deals: DEAL_FIELDS, stage_history: HISTORY_FIELDS, close_date_history: CLOSE_FIELDS, accounts: ACCOUNT_FIELDS };
 }
 
 export function snapshotCounts(snapshot) {
