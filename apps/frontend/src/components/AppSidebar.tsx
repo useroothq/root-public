@@ -4,13 +4,11 @@ import { VersionWidget } from "@/components/VersionWidget";
 import {
   Home as HomeIcon,
   Inbox,
-  ListChecks,
   Search,
   PanelLeft,
   Building2,
   Workflow,
   UserRound,
-  Layers,
   Brain,
   Database,
   ChevronRight,
@@ -34,8 +32,6 @@ import { NavLink } from "@/components/NavLink";
 import { useAuth } from "@/contexts/AuthContext";
 import { SidebarWorkspaceSelector } from "@/components/SidebarWorkspaceSelector";
 import { usePref } from "@/hooks/usePref";
-import { useFields } from "@/hooks/useFields";
-import { objectIcon } from "@/components/table/fieldIcons";
 import { RAIL_STROKE, RAIL_TINT, railActive, railGroupLabel, railIcon, railIconActive, railIdle, railLabel, railLabelActive, railRow } from "@/components/shell/rail";
 import { UserAvatar } from "@/components/ui/character-avatar";
 import { useT, type TKey } from "@/i18n";
@@ -47,23 +43,13 @@ type NavItem = { title: string; url: string; icon: React.ElementType; end?: bool
  *  (GET-1154). Settings mounts the sidebar itself and hands them in; given the sidebar's
  *  collapsed state and tooltip so the rows collapse with it. */
 
-/** The Database group (workspace tables) is hidden from the sidebar for now (Bennet, 2026-11-17). */
-const SHOW_DATABASE = false;
-/** Artifacts and Tasks are hidden from the sidebar for now, to keep the app to one job
- *  (Bennet, 2026-11-22, GET-1489). Nothing is removed: both pages still open at their own URLs,
- *  the docs still describe Artifacts, and each comes back by flipping its flag. */
-export const SHOW_ARTIFACTS = false;
-export const SHOW_TASKS = false;
 export type SidebarSettingsSlot = (ctx: { collapsed: boolean; withTip: (node: React.ReactNode, label: string) => React.ReactNode }) => React.ReactNode;
 
 const NAV_KEYS: Record<string, TKey> = {
   "/companies": "shell.nav.companies",
   "/contacts": "shell.nav.people",
   "/": "shell.nav.home",
-  "/memory": "shell.nav.memory",
   // No "/brain" key: that row is named after the workspace, not translated (GET-1495).
-  "/graph": "shell.nav.graph",
-  "/wiki": "shell.nav.wiki",
   "/workflows": "shell.nav.workflows",
 };
 
@@ -82,13 +68,11 @@ export function AppSidebar({ settings }: { settings?: SidebarSettingsSlot } = {}
   // from the rail for now; its routes still open by link. Home is a row; the Workspace group keeps its
   // foldable heading.
   // The main rail (Bennet, 2026-11-20, GET-1456): Home, Inbox, then
-  // the Brain group: the workspace's own name (GTM Brain), then Companies and People. No Deals; Database,
-  // Tasks and Artifacts stay hidden (GET-1489); Skills live inside Artifacts.
+  // the Brain group: the workspace's own name (GTM Brain), then Companies and People.
   const navItems: NavItem[] = [
     { title: "Home", url: "/", icon: HomeIcon, end: true },
     // Who to go back to, and why (GET-1399).
     { title: "Inbox", url: "/inbox", icon: Inbox },
-    ...(SHOW_TASKS && can("tasks") ? [{ title: "Tasks", url: "/tasks", icon: ListChecks }] : []),
   ];
   // The Build group (GET-1612), under Brain and folding: what you build GTM systems on. The Data model
   // (GET-1617): every table the workspace has and its records, built-in, its own and synced; Plays
@@ -113,18 +97,9 @@ export function AppSidebar({ settings }: { settings?: SidebarSettingsSlot } = {}
     // foldable Companies group any more (Bennet, 2026-11-25).
     { title: "Companies", url: "/companies", icon: Building2 },
     { title: "People", url: "/contacts", icon: UserRound },
-    ...(SHOW_ARTIFACTS && (can("knowledge") || can("dashboards")) ? [{ title: "Artifacts", url: "/artifacts", icon: Layers }] : []),
   ];
   const { signOut } = useAuth();
   const { mode, setMode } = useTheme();
-  // Database (GET-1372): the workspace's own tables (objects other than the built-in organizations,
-  // contacts and deals), e.g. what a workflow saves rows to. Always shown (Bennet, 2026-11-16): with no
-  // tables yet it says so, since tables are made by your agent's workflows, not here.
-  const fieldsState = useFields();
-  const databaseItems: NavItem[] = (can("accounts") ? fieldsState.data?.object_list ?? [] : [])
-    .filter((o) => !o.standard && !o.archived_at && !["company", "companies", "organization", "organizations", "person", "contact", "contacts", "deal", "deals"].includes(o.key))
-    .map((o) => ({ title: o.plural || o.label, url: `/objects/${o.key}`, icon: objectIcon(o.icon) }));
-  const [databaseOpen, setDatabaseOpen] = usePref<boolean>("sidebar.database.open", true, (v): v is boolean => typeof v === "boolean");
 
   // A choice you made sticks. With no choice yet, a narrow window starts collapsed: the open rail
   // is 232px, which on a phone leaves the page about a third of the screen.
@@ -186,7 +161,7 @@ export function AppSidebar({ settings }: { settings?: SidebarSettingsSlot } = {}
     ) : node;
 
   const renderOpenItem = (item: NavItem) => {
-    const active = item.url === "/artifacts" ? ["/artifacts", "/wiki", "/knowledge", "/dashboards"].some(path => isItemActive(path)) : isItemActive(item.url, item.end);
+    const active = isItemActive(item.url, item.end);
     return (
       <li key={item.url} className={item.action && !collapsed ? "group relative" : undefined}>
         {withTip(
@@ -328,11 +303,6 @@ export function AppSidebar({ settings }: { settings?: SidebarSettingsSlot } = {}
           {/* Build folds and remembers it; the icon rail always shows its rows. */}
           {sectionLabel("Build", { open: buildOpen || collapsed, toggle: () => setBuildOpen(o => !o) })}
           {(buildOpen || collapsed) && <nav aria-label="Build"><ul className="flex flex-col gap-0.5">{buildItems.map(i => renderOpenItem(i))}</ul></nav>}
-          {/* Database is hidden from the sidebar for now (Bennet, 2026-11-17); tables still open at /objects/:key. */}
-          {SHOW_DATABASE && can("accounts") && sectionLabel("Database", { open: databaseOpen || collapsed, toggle: () => setDatabaseOpen(o => !o) })}
-          {SHOW_DATABASE && can("accounts") && (databaseOpen || collapsed) && (databaseItems.length > 0
-            ? <nav aria-label="Database"><ul className="flex flex-col gap-0.5">{databaseItems.map(i => renderOpenItem(i))}</ul></nav>
-            : !collapsed && <p className="px-2 pb-1 pt-0.5 text-[12.5px] leading-tight text-muted-foreground">No tables yet</p>)}
         </>}
 
       </div>

@@ -6,7 +6,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  filterMemory, memoryCounts, memoryWhen, mentionStanding, newestFirst, quoteTitle, sourceHref, sourceSystem, sourceTitle,
+  filterMemory, memoryCounts, memoryWhen, mentionStanding, newestFirst, quoteTitle, sourceSystem, sourceTitle,
   type MemoryRowView,
 } from "../src/components/memory/memoryModel.ts";
 
@@ -42,12 +42,6 @@ test("the source shows its tool and its title", () => {
   assert.equal(sourceSystem({ kind: "activity", id: "a1", channel: "agent", title: null }), "Agent");
   assert.equal(sourceTitle({ kind: "activity", id: "a1", channel: "email", title: null }), "Email");
   assert.equal(sourceTitle(row().source), "Renewal sync");
-});
-
-test("a row opens its document at the lines; without one it opens nothing", () => {
-  assert.equal(sourceHref(row()), "/artifacts/pages/d1#L41");
-  assert.equal(sourceHref(row({ lines: null })), "/artifacts/pages/d1");
-  assert.equal(sourceHref(row({ source: { kind: "activity", id: "a1", channel: "email", title: null } })), null);
 });
 
 test("the full quote on hover, with who and where; the date as the Signals table writes it", () => {

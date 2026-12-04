@@ -5,9 +5,7 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useLocation, useSearchParams } from "react-router-dom";
 import {
-  Activity, BarChart3, Building2, Columns3, FileText, Inbox,
-  Home as HomeIcon, KeyRound, MessageCircle, Plug, Radio, Webhook, Workflow, Layers, UserRound, Trophy,
-  Flag, Atom, Brain, ListChecks,
+  BarChart3, Building2, Inbox, Home as HomeIcon, KeyRound, Plug, Radio, Webhook, Workflow, UserRound, Brain,
 } from "lucide-react";
 import { PageTopBar, type Crumb } from "@/components/ui/page-top-bar";
 import { apiTopBarRoute } from "@/components/shell/ApiTopBar";
@@ -65,20 +63,11 @@ export function useTopBarCrumbs(crumbs: Crumb[] | null) {
 
 // Most specific first. The icon is the section's; the label its rail name.
 const SECTIONS: { prefix: string; icon: typeof HomeIcon; label: string }[] = [
-  { prefix: "/artifacts", icon: Layers, label: "Artifacts" },
-  { prefix: "/dashboards", icon: BarChart3, label: "Artifacts" },
-  { prefix: "/pipeline", icon: Columns3, label: "Pipeline" },
   { prefix: "/companies", icon: Building2, label: "Organizations" },
   { prefix: "/contacts", icon: UserRound, label: "Contacts" },
-  { prefix: "/memory", icon: Atom, label: "Context Graph" },
   { prefix: "/brain", icon: Brain, label: "Brain" },
   { prefix: "/inbox", icon: Inbox, label: "Inbox" },
-  { prefix: "/tasks", icon: ListChecks, label: "Tasks" },
-  { prefix: "/priorities", icon: Flag, label: "Priorities" },
-  { prefix: "/win-loss", icon: Trophy, label: "Win/loss" },
   { prefix: "/workflows", icon: Workflow, label: "Plays" },
-  { prefix: "/activity", icon: Activity, label: "Activity" },
-  { prefix: "/wiki", icon: FileText, label: "Wiki" },
   { prefix: "/integrations", icon: Plug, label: "Integrations" },
   // The pages both plans share (GET-660): the API plan's bar names them the same way.
   { prefix: "/company-sources", icon: Plug, label: "Integrations" },
@@ -95,20 +84,17 @@ export function AppTopBar() {
   const [params] = useSearchParams();
   const dealPages = useDealPages();
 
-  const inChat = pathname === "/" && ["thread", "ask", "chat"].some((k) => params.has(k));
   const section = SECTIONS.find((s) => pathname === s.prefix || pathname.startsWith(s.prefix + "/"));
-  const Icon = inChat ? MessageCircle : section?.icon ?? HomeIcon;
+  const Icon = section?.icon ?? HomeIcon;
   // Home says Companies and People; Company Brain (?space=company) says Organizations and Contacts.
   const personal = params.get("space") !== "company";
   // Translated here (GET-1216); a page's own crumbs (an account's name) are its data and are not.
   const label = shellLabel(personal && section?.prefix === "/companies" ? "Companies" : personal && section?.prefix === "/contacts" ? "People" : section?.label ?? "");
-  const fallback: Crumb[] = inChat
-    ? [{ label: shellLabel("Chats") }]
-    : section
-      ? pathname === section.prefix
-        ? [{ label }]
-        : [{ label, href: section.prefix }, { label: shellLabel(dealPages && pathname.includes("/deals/") ? "Deal" : "Details") }]
-      : [{ label: pathname === "/" ? shellLabel("Home") : "Root" }];
+  const fallback: Crumb[] = section
+    ? pathname === section.prefix
+      ? [{ label }]
+      : [{ label, href: section.prefix }, { label: shellLabel(dealPages && pathname.includes("/deals/") ? "Deal" : "Details") }]
+    : [{ label: pathname === "/" ? shellLabel("Home") : "Root" }];
   const crumbs = ctx?.override?.crumbs ?? fallback;
   // The API plan's pages draw their own bar (ApiTopBar, GET-621) with the same title; two bars
   // naming the page twice is one too many (polish pass, GET-657). Its other paths keep this one.
@@ -124,7 +110,7 @@ export function AppTopBar() {
   if (apiBar || ownsHeader(pathname)) return null;
   return (
     <PageTopBar
-      icon={<Icon className={inChat ? undefined : railTintFor(pathname) ?? undefined} />}
+      icon={<Icon className={railTintFor(pathname) ?? undefined} />}
       crumbs={crumbs}
       after={ctx ? <span ref={ctx.setSlot} className="contents" /> : undefined}
       actions={ctx ? <span ref={ctx.setActionsSlot} className="contents" /> : undefined}

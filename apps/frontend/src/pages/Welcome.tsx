@@ -39,8 +39,6 @@ import { useOnboardingChecklist } from "@/hooks/useOnboardingChecklist";
 import { Logo, ToolRow } from "@/components/connect/ToolRow";
 import { activeTeam } from "@/lib/activeTeam";
 import { faviconUrl } from "@/lib/externalImages";
-import { AUTO_FLAG } from "@/lib/branding/auto";
-import { BRANDING_ENABLED } from "@/lib/branding/apply";
 import { CALENDAR, MAIL, NOTES, toolName } from "@/lib/getStarted";
 import { cleanDomain, currentStep, firstRunSteps, HISTORY_CHOICES, nameFromDomain, SETUP_MAX_MS, setupLines, setupStepMs } from "@/lib/firstRun";
 import { contactUrl } from "@/config/contact";
@@ -318,8 +316,6 @@ export default function Welcome() {
                 try { sessionStorage.setItem(`root_setup_nudged:${workspace.id}`, "1"); sessionStorage.setItem("getstarted.shown", "1"); } catch { /* private mode */ }
                 // The welcome on Home, once (GET-1735): the trial, what it includes, what next, who to reach.
                 try { localStorage.setItem(welcomeArmedKey(userId), "1"); } catch { /* private mode */ }
-                // The workspace they just made brands itself from its logo on the next load (GET-1232).
-                if (BRANDING_ENABLED && liveRun.creator && workspace.id) try { localStorage.setItem(AUTO_FLAG(workspace.id), "1"); } catch { /* private mode */ }
                 refreshUserData();
                 // The GTM Brain was researched at step 2 (GET-1418), so everyone goes Home.
                 navigate("/", { replace: true });

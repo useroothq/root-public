@@ -12,7 +12,7 @@
 import http from "node:http";
 import { loadPlaybooks, playbookCard } from '../../api/src/lib/workflowPlaybooks.mjs';
 import { systemSkills, skillText, fullText, teamSkillsOnly } from '../../api/src/lib/systemSkills.mjs';
-import { handleDashboardsPreview, addPreviewObjects, addPreviewLinks } from "./dashboards.mjs";
+import { handleFieldsPreview, addPreviewObjects, addPreviewLinks } from "./fields.mjs";
 import { brainRoutes } from "./fixtures/brain.mjs";
 import { playRoutes } from "./fixtures/plays.mjs";
 import { builtInLinks, builtInObjects, dataModelRoutes } from "./fixtures/dataModel.mjs";
@@ -183,22 +183,6 @@ const INBOX_SIGNALS = [
     deal: null, last: { title: null, at: new Date(Date.now() - 7 * 864e5).toISOString(), talks: 3 }, icp: null },
 ];
 
-// ── Meeting bot (GET-1413): its card in Settings › Integrations. Installed and on, with calls. ──
-const previewBot = { configured: true, enabled: true, is_admin: true, on_plan: true, seat_enabled: true, installed: true, installed_at: "2026-11-02T10:00:00Z", calls: [
-  { id: "bc1", title: "Northwind Logistics · pricing follow-up", start_at: "2026-11-19T15:00:00Z", status: "scheduled", failure_reason: null },
-  { id: "bc2", title: "Meridian Analytics · security review", start_at: "2026-11-17T16:00:00Z", status: "done", failure_reason: null },
-  { id: "bc3", title: "Cobalt Labs · intro", start_at: "2026-11-14T14:00:00Z", status: "failed", failure_reason: "timeout_exceeded_waiting_room" },
-] };
-const botRoutes = [
-  ["GET", /^\/api\/meeting-bot$/, () => previewBot],
-  ["PUT", /^\/api\/meeting-bot\/settings$/, async (_m, _q, req) => { previewBot.enabled = !!(await readBody(req)).enabled; return { enabled: previewBot.enabled }; }],
-  ["PUT", /^\/api\/meeting-bot\/seat$/, async (_m, _q, req) => { previewBot.seat_enabled = !!(await readBody(req)).enabled; return { enabled: previewBot.seat_enabled }; }],
-  ["POST", /^\/api\/meeting-bot\/install$/, () => { Object.assign(previewBot, { installed: true, enabled: true }); return { installed: true, enabled: true }; }],
-  ["POST", /^\/api\/meeting-bot\/uninstall$/, () => { Object.assign(previewBot, { installed: false, enabled: false }); return { installed: false, enabled: false }; }],
-  ["POST", /^\/api\/meeting-bot\/calls\/([^/]+)\/skip$/, (m) => { const c = previewBot.calls.find((x) => x.id === m[1]); if (c) c.status = "skipped"; return { ok: true }; }],
-];
-
-
 // Thumbs on a Play's leads in the preview (GET-1524): playId -> Map(entityId -> { verdict, note }).
 const PREVIEW_THUMBS = new Map();
 function previewLeadFeedback(playId, ids) {
@@ -236,7 +220,7 @@ const ICP_BUYER_ROWS = [
     values: { title: "Director, Sales \"Lumen\" Programs", linkedin_url: "linkedin.com/in/maryann-okafor", company: "Brightwell Labs, Inc.", domain: "brightwell.example", found_as: 1, company_fit: "Uses Lumen Desk today, renewal in Q1" } },
 ];
 let previewFieldReads = 0;
-// The fields list itself is dashboards.mjs's; this adds the built-in objects (GET-1617) and the table to it.
+// The fields list itself is fields.mjs's; this adds the built-in objects (GET-1617) and the table to it.
 addPreviewObjects(() => {
   previewFieldReads += 1;
   return [...builtInObjects(), ...(process.env.PREVIEW_LATE_TABLE === "1" && previewFieldReads === 1 ? [] : [ICP_BUYER_OBJECT])];
@@ -245,7 +229,6 @@ addPreviewObjects(() => {
 addPreviewLinks(builtInLinks);
 
 const routes = [
-  ...botRoutes,
   ["GET", /^\/api\/fields\/records\/icp_buyer$/, () => ({ records: ICP_BUYER_ROWS, total: ICP_BUYER_ROWS.length })],
   // The GTM Brain (GET-1400): fixtures/brain.mjs.
   ...brainRoutes,
@@ -1066,7 +1049,7 @@ const server = http.createServer(async (req, res) => {
 
   const url = new URL(req.url, `http://localhost:${PORT}`);
   const path = url.pathname;
-  if (await handleDashboardsPreview(req, res, url, json)) return;
+  if (await handleFieldsPreview(req, res, url, json)) return;
   if (path === "/api/revboxes/win-loss") return json(res, WIN_LOSS);
   if (cloudPreview?.handle && (await cloudPreview.handle(req, res, url, json))) return;
   if (slackBlocksPreview && (await slackBlocksPreview(req, res, url))) return;

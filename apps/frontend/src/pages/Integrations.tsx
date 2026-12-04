@@ -34,7 +34,6 @@ import { cloud } from "@/lib/cloud";
 import { appLocale } from "@/i18n/languages";
 
 const IntegrationSetup = cloud.integrationSetup;
-const IntegrationCards = cloud.integrationCards;
 const apiUrl = import.meta.env.VITE_API_URL ?? "";
 
 // Shown for providers whose API can't create a webhook for us (Fireflies, HubSpot).
@@ -1320,10 +1319,6 @@ export default function Integrations({ embedded = false, connectProvider, chrome
         })
       : [];
     const conns = side === "personal" ? personalConns : companyConns;
-    // Built-in cards from the Workspace layer (the Meeting bot, GET-1413); none on self-host.
-    const builtinCards = IntegrationCards && workspaceId
-      ? <Suspense fallback={null}><IntegrationCards token={token} workspaceId={workspaceId} side={side} /></Suspense>
-      : null;
     // In Settings the section already has its Personal / Shared tabs and its own scroll: just the
     // grid, with the + card to add one.
     if (embedded) return (
@@ -1337,7 +1332,6 @@ export default function Integrations({ embedded = false, connectProvider, chrome
           <SourceGrid>
             {linkedinCards}
             {conns.map(connCard)}
-            {builtinCards}
             <AddSourceCard onClick={addFromHere} />
           </SourceGrid>
         )}
@@ -1360,7 +1354,6 @@ export default function Integrations({ embedded = false, connectProvider, chrome
             <SourceGrid>
               {linkedinCards}
               {conns.map(connCard)}
-              {builtinCards}
               <AddSourceCard onClick={addFromHere} />
             </SourceGrid>
           )}

@@ -35,12 +35,6 @@ test("only AI steps are touched", () => {
   assert.equal(stepMarkModel({ type: "slack", config: { model: "root" } }), "root");
 });
 
-test("the card and every step mark go through it", () => {
+test("the card goes through it", () => {
   assert.match(src("lib/flows.ts"), /if \(s\.type === "agent"\) return agentVendor\(s\.config, MODEL_LABEL\);/);
-  // The canvas editor and its panels are gone (GET-1371, removed 2026-11-17); the marks remain.
-  for (const f of ["components/AutomationMarks.tsx"]) {
-    const s = src(f);
-    assert.doesNotMatch(s, /model=\{(s|st|step)\.config\.model\}/, f);
-    assert.match(s, /model=\{stepMarkModel\((s|st|step)\)\}/, f);
-  }
 });

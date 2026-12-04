@@ -10,7 +10,6 @@
 // typechecks, builds and boots: `cloud` is simply {}.
 import type { ComponentType, ReactNode } from "react";
 import type { ExtraSettingsRow } from "@/components/settings/settingsNav";
-import type { InboxRead } from "@/components/priorities/inboxModel";
 import type { SignInFormProps, SignUpFormProps, InviteSignUpProps, AccountSecurityProps } from "@/contexts/auth/slotTypes";
 
 /** A lazily loaded component, the shape React.lazy takes. Keeps cloud pages out of the main chunk. */
@@ -33,7 +32,7 @@ export interface CloudSettingsSectionProps {
 /** A variant the public page may warm ahead of rendering it (see lib/preloadable.ts). */
 export type { Preloadable } from "@/lib/preloadable";
 
-/** A small link on a Priorities item to where the job that made it lives (cloud.shell.priorities). */
+/** A small link to where a built-in job lives (cloud/shell/revboxScopes, which goes with the RevBoxes). */
 export type ItemChip = { name: string; href: string; title: string };
 
 /** A Workspace-layer object the Accounts list can be narrowed to (the API's account scope). */
@@ -63,9 +62,6 @@ export interface CloudRegistry {
 
   /** Optional setup controls below an integration's connection status. */
   integrationSetup?: ComponentType<{ provider: string; token: string; workspaceId: string; canManage: boolean }>;
-  /** Built-in cards in the Integrations grid, before the add card (the Meeting bot, GET-1413). Each
-   *  renders nothing on a tab or a server where it does not apply. */
-  integrationCards?: ComponentType<{ token: string; workspaceId: string; side: "personal" | "company" }>;
   /** <Route> elements mounted inside the app shell (sidebar and top bar). */
   routes?: ReactNode;
   /** In-app workflows on the Team plan (GET-1438): the Workflows list and /workflows/:id. Absent, the
@@ -73,37 +69,14 @@ export interface CloudRegistry {
   workflows?: { List: Loader; Route: Loader };
   /** <Route> elements mounted signed in but outside the app shell (the admin tools). */
   fullScreenRoutes?: ReactNode;
-  /** <Route> elements mounted at the app root, outside sign-in (the /live dashboard). */
-  publicRoutes?: ReactNode;
-  /** Cloud versions of public pages; public code renders its own fallback when absent. */
-  variants?: Partial<Record<"home" | "reporting", CloudComponent>>;
-  /**
-   * Settings > Knowledge's Cloud parts. The page itself is open source since 2026-10-29
-   * (components/knowledge: the library, the company repo bar, Intelligence with the ICP). Absent →
-   * every Intelligence card opens its file, and there is no "Rebuild ICP scoring".
-   */
-  knowledge?: {
-    /** The Settings pages an Intelligence card opens in place (?page=…): Cloud has "icp" and "win-loss". */
-    pages?: readonly string[];
-    /** The learned ICP scorer is turned on, so the ICP file's menu offers "Rebuild ICP scoring" (GET-878). */
-    learnedScoring?: boolean;
-  };
   settings?: {
     /** Section id → the whole section. "billing" is the workspace plans' Billing section. */
     sections?: Record<string, ComponentType<CloudSettingsSectionProps>>;
     navRows?: CloudSettingsRow[];
-    /** Groups appended to Settings → General (Cloud: Brains, GET-839). */
-    generalGroups?: ComponentType[];
     /** Whether this sign-in email is the operator's (Cloud's Admin row). Absent → nobody is. */
     isOwner?: (email: string) => boolean;
   };
   shell?: {
-    /** Priorities' "After your meetings": Home's read (/api/home). Absent → only "To approve".
-     *  `useItemChip` (a hook): where the built-in job that made an item lives, as a small link. */
-    priorities?: {
-      meetings: (args: { ws: string; scope: string; token?: string }) => Promise<InboxRead>;
-      useItemChip?: (args: { ws: string; token: string; open: boolean }) => (builtinKey: string | null) => ItemChip | null;
-    };
     /** Workspace-layer pages that draw their own top bar (GET-864). */
     ownsTopBar?: (pathname: string) => boolean;
   };
@@ -115,8 +88,6 @@ export interface CloudRegistry {
   accounts?: { scope?: AccountScope };
   /** Where "Contact us" goes (config/contact.ts). Absent → VITE_CONTACT_URL, else the project's site. */
   contactUrl?: string;
-  /** The MCP tools Cloud's server adds after `score` (read_intelligence, GET-1042). */
-  mcpTools?: string[];
 }
 
 const mods = import.meta.glob<{ default: CloudRegistry }>("../cloud/index.ts", { eager: true });

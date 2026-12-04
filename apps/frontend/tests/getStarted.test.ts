@@ -221,16 +221,15 @@ test("under the bar: what the running source filed of what it listed (GET-1196)"
   assert.equal(syncCountLine({ percent: 40 }), null);
 });
 
-// ── GET-1208: Backfilling 34% with its time left, then Backfill done until the report is opened ──
+// ── GET-1208: Backfilling 34% with its time left; nothing once it is done (GET-1766) ──
 import { backfillPercent, backfillCountLine, backfillNote, backfillSources, backfillStats, etaLabel } from "../src/lib/getStarted.ts";
 
-test("the top bar: Backfilling while the read runs, Backfill done until its report is opened", () => {
+test("the top bar: Backfilling while the read runs, nothing once it is done", () => {
   const sync = { state: "done", counts: { accounts: 1, people: 1, conversations: 1 }, seen: true, finished_at: null } as const;
   const c = { ...base, sync } as C;
   const progress = { percent: 34, done: 1240, total: 3600, unit: "conversations", eta_seconds: 21600 };
   assert.equal(topButton({ ...c, history_read: { state: "running", progress } }), "reading");
-  assert.equal(topButton({ ...c, history_read: { state: "done", report: { job_id: "j", seen: false } } }), "backfill_done");
-  assert.equal(topButton({ ...c, history_read: { state: "done", report: { job_id: "j", seen: true } } }), "none", "gone once opened");
+  assert.equal(topButton({ ...c, history_read: { state: "done", report: { job_id: "j", seen: false } } }), "none", "the app hosts no report to open");
   assert.equal(topButton({ ...c, history_read: { state: "done", report: null } }), "none", "a read we ran has no report");
   assert.equal(topButton({ ...c, sync: { ...sync, state: "running" }, history_read: { state: "done", report: { job_id: "j", seen: false } } }), "syncing", "a new sync shows over it");
   assert.equal(topButton({ ...c, sync: null, history_read: { state: "running", progress } }), "reading", "a backfill with no sync behind it shows too");

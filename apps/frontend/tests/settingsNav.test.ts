@@ -95,7 +95,7 @@ test("resolveSection: aliases, unknown and hidden ids fall back to Preferences",
 test("a member sees General, Members, Billing, Usage and AI; General, Members and Billing say admins only", () => {
   const member = settingsNav({ isWorkspaceAdmin: false, isOwner: false });
   assert.deepEqual(rail(member), ["profile", "integrations", "api-keys", "general", "data-model", "members", "repository", "billing-usage", "inference"]);
-  for (const id of ["general", "members", "team-skills", "billing"]) {
+  for (const id of ["general", "members", "billing"]) {
     assert.equal(member.find((i) => i.id === id)!.adminOnly, true, id);
     assert.equal(resolveSection(id, member), id);
   }

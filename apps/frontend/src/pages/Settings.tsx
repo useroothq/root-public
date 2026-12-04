@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, Suspense, type ReactNode } from "react";
-import { useNavigate, useSearchParams, useLocation, Link, Navigate } from "react-router-dom";
+import { useNavigate, useSearchParams, useLocation, Link } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   Trash2, Copy, Check, Upload, ChevronDown, MoreHorizontal, Lock, Globe, Sparkles, Shuffle,
@@ -31,7 +31,6 @@ import Integrations from "@/pages/Integrations";
 import Webhooks from "@/pages/Webhooks";
 import { RepositoriesPane } from "@/components/settings/RepoPane";
 import { TeamMember } from "@/components/settings/TeamMember";
-import { ApiActivity } from "@/components/settings/ApiActivity";
 import { activeTeam } from "@/lib/activeTeam";
 import { cloud } from "@/lib/cloud";
 import { cn } from "@/lib/utils";
@@ -57,13 +56,9 @@ import { settingsNav, resolveSection, railIdOf, tabsOf, type SettingsGroup as Na
 import { faviconUrl } from "@/lib/externalImages";
 import { lazyOr, SectionLoadFailed } from "@/lib/lazyChunk";
 import { SelfPage } from "@/components/settings/SelfPage";
-import { BrandingSettings } from "@/components/settings/BrandingSettings";
-import { BRANDING_ENABLED } from "@/lib/branding/apply";
 import { PermissionsSettings, MyMailSettings } from "@/components/settings/PermissionsSettings";
-import { CompetitorPages } from "@/components/settings/CompetitorPages";
 import { APP_LANGUAGES, LANGUAGE_NAMES, applyLanguage, getAppLanguage, resolveLanguage, useT, type AppLanguage, type TFn, type TKey } from "@/i18n";
 import { Trans } from "react-i18next";
-import { appLocale } from "@/i18n/languages";
 
 const apiUrl = import.meta.env.VITE_API_URL ?? "";
 
@@ -437,90 +432,8 @@ export default function Settings({ embedded = false, forceSection }: { embedded?
     setCompanyTimezone(userData?.workspace?.timezone ?? "");
   }, [userData]);
 
-  const [accessLog, setAccessLog] = useState<any[]>([]);
-  const [accessLogLoading, setAccessLogLoading] = useState(false);
-  const [openVisibility, setOpenVisibility] = useState(true);
-  const [isWsAdmin, setIsWsAdmin] = useState(false);
-  const [govEstate, setGovEstate] = useState<any>(null);
-  const [govSources, setGovSources] = useState<any[]>([]);
-  const [govMembers, setGovMembers] = useState<any[]>([]);
-  // Model access policy — which models may run in this workspace — lives on the Model
-  // providers page under the space's Admin root, where a vendor toggle writes the allowlist.
-  // It was half-here before: the state and the save existed, nothing rendered them.
-  const loadAccessLog = async () => {
-    if (!workspaceId || !token) return;
-    setAccessLogLoading(true);
-    try {
-      // no-store: the visibility toggle must reflect the live saved value, never a
-      // heuristically-cached older response.
-      const opts = { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" as RequestCache };
-      const [logRes, setRes, memRes, govRes] = await Promise.all([
-        fetch(`${apiUrl}/api/workspaces/${workspaceId}/access-log`, opts),
-        fetch(`${apiUrl}/api/workspaces/${workspaceId}/settings`, opts),
-        fetch(`${apiUrl}/api/workspaces/${workspaceId}/members`, opts),
-        fetch(`${apiUrl}/api/workspaces/${workspaceId}/governance`, opts),
-      ]);
-      if (logRes.ok) setAccessLog((await logRes.json()).log ?? []);
-      if (setRes.ok) {
-        const s = await setRes.json();
-        setOpenVisibility(s.open_account_visibility !== false);
-      }
-      if (memRes.ok) {
-        const ms = (await memRes.json()).members ?? [];
-        const me = ms.find((m: any) => (m.user_id ?? m.users?.id) === userData?.user?.id);
-        setIsWsAdmin(me ? ["owner", "admin"].includes(me.role) : false);
-      }
-      if (govRes.ok) {
-        const g = await govRes.json();
-        setGovEstate(g.estate ?? null);
-        setGovSources(g.sources ?? []);
-        setGovMembers(g.members ?? []);
-      }
-    } finally { setAccessLogLoading(false); }
-  };
-  const [confirmVisOpen, setConfirmVisOpen] = useState(false);
-  const [pendingVis, setPendingVis] = useState(true);
-  const requestToggle = (next: boolean) => {
-    if (!isWsAdmin) return;
-    setPendingVis(next);
-    setConfirmVisOpen(true);
-  };
-  const applyVisibility = async () => {
-    const next = pendingVis;
-    setConfirmVisOpen(false);
-    setOpenVisibility(next);
-    try {
-      const res = await fetch(`${apiUrl}/api/workspaces/${workspaceId}/visibility`, {
-        method: "PATCH",
-        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ open: next }),
-      });
-      if (!res.ok) setOpenVisibility(!next);
-    } catch { setOpenVisibility(!next); }
-  };
-
-  // Export the audit log as CSV — the sovereignty receipt: who did what, when.
-  const exportAuditLog = () => {
-    if (!accessLog.length) return;
-    const esc = (v: any) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-    const rows = accessLog.map((e) => [
-      new Date(e.at).toISOString(),
-      e.action,
-      e.actor_name ?? "",
-      e.member_name ?? "",
-      e.account_name ?? e.meta_label ?? "",
-      e.via ?? "",
-    ].map(esc).join(","));
-    const csv = ["timestamp,action,actor,member,target,via", ...rows].join("\n");
-    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
-    const a = document.createElement("a");
-    a.href = url; a.download = `root-audit-log-${new Date().toISOString().slice(0, 10)}.csv`; a.click();
-    URL.revokeObjectURL(url);
-  };
-
   const [teamActivity, setTeamActivity] = useState<Record<string, { last_active_at: string | null; calls_7d: number; agents: { name: string; last_at: string }[] }>>({});
   const [teamSkills, setTeamSkills] = useState<Record<string, number>>({});
-  const [skillTitle, setSkillTitle] = useState("");
   const loadTeam = async () => {
     if (!teamId || !token) return;
     setTeamLoading(true);
@@ -560,7 +473,6 @@ export default function Settings({ embedded = false, forceSection }: { embedded?
 
   useEffect(() => {
     if (section === "members") loadTeam();
-    if (section === "governance") loadAccessLog();
     // Keyed on workspaceId/teamId AND whether a token exists — token and userData
     // populate on independent async paths, so on a hard reload the token can arrive
     // AFTER workspaceId. The loaders guard on both; without a token dependency they'd
@@ -870,8 +782,6 @@ export default function Settings({ embedded = false, forceSection }: { embedded?
     { label: railItem?.group ? t(`settings.groups.${railItem.group}` as TKey) : t("settings.page.settings") },
     section === "members" && person
       ? [{ label: railItem?.label ?? t("settings.page.members"), href: `${basePath}?section=members` }, { label: personName || t("settings.page.person") }]
-      : section === "team-skills" && searchParams.get("skill")
-        ? [{ label: railItem?.label ?? t("settings.page.skills"), href: `${basePath}?section=team-skills` }, { label: skillTitle || t("settings.page.skill") }]
         : [{ label: railItem?.label ?? t("settings.page.settings") }],
   ].flat();
 
@@ -1117,10 +1027,6 @@ export default function Settings({ embedded = false, forceSection }: { embedded?
               <MyMailSettings />
             </SectionShell>
           )}
-          {section === "competitors" && <CompetitorPages />}
-          {section === "company" && (
-            <SelfPage which="company" />
-          )}
           {section === "security" && (
             <SectionShell title={t("settings.security.title")} description={t("settings.security.description")}>
               {PREVIEW ? <SecurityPreview /> : (
@@ -1198,7 +1104,6 @@ export default function Settings({ embedded = false, forceSection }: { embedded?
                 )}
               </SettingsGroup>
 
-              {cloud.settings?.generalGroups?.map((Group, i) => <Group key={i} />)}
             </SectionShell>
           )}
 
@@ -1206,13 +1111,6 @@ export default function Settings({ embedded = false, forceSection }: { embedded?
           {section === "permissions" && (
             <SectionShell title={t("settings.nav.permissions")}>
               <PermissionsSettings />
-            </SectionShell>
-          )}
-
-          {/* ── Branding (GET-1231): General's second tab. The workspace's look, owners and admins only. ── */}
-          {section === "branding" && BRANDING_ENABLED && (
-            <SectionShell title={t("settings.nav.branding")}>
-              <BrandingSettings />
             </SectionShell>
           )}
 
@@ -1418,197 +1316,6 @@ export default function Settings({ embedded = false, forceSection }: { embedded?
             </SectionShell>
           )}
 
-          {/* ── Embedded full pages ── Integrations + Webhooks keep their own header
-              (title + actions), so they render straight into the pane. API keys and
-              Billing drop their header when embedded, so they get a title tile here to
-              match every other section. */}
-          {section === "governance" && (
-            <SectionShell title="Governance" wide>
-              {/* ── The estate at a glance — everything Root holds for this workspace.
-                  Same strip as the Overview / connect page: tiny label on top, one big
-                  number, one quiet sub-line; divided cells in a single frame. ── */}
-              {govEstate && (
-                <div className="mb-6 flex flex-col overflow-hidden rounded-2xl border border-border/70 bg-card sm:flex-row">
-                  {[
-                    { label: "Accounts",     value: (govEstate.accounts ?? 0).toLocaleString(appLocale()),     sub: `${(govEstate.people ?? 0).toLocaleString(appLocale())} people` },
-                    { label: "Observations", value: (govEstate.observations ?? 0).toLocaleString(appLocale()), sub: `${(govEstate.sources ?? 0).toLocaleString(appLocale())} sources` },
-                    { label: "Members",      value: (govEstate.members ?? 0).toLocaleString(appLocale()),      sub: "in this workspace" },
-                  ].map((t, i, arr) => (
-                    <div key={t.label} className={`flex-1 px-5 py-4 ${i < arr.length - 1 ? "border-b border-hairline sm:border-b-0 sm:border-r" : ""}`}>
-                      <div className="truncate text-[11px] font-medium text-muted-foreground/55">{t.label}</div>
-                      <div className="mt-2 text-[26px] font-semibold leading-none tabular-nums tracking-tight text-foreground">{t.value}</div>
-                      <div className="mt-1.5 truncate text-[11.5px] text-muted-foreground/60">{t.sub}</div>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {/* ── Access control — who can see the accounts. Presented as two
-                  selectable modes rather than a bare switch: the active mode is
-                  ringed and checked; picking the other opens the confirm dialog. ── */}
-              <div className="mb-2.5 flex items-center justify-between gap-3">
-                <div className="text-[11px] font-medium text-muted-foreground/60">Access control</div>
-                <span className="text-[10.5px] text-muted-foreground/50">{isWsAdmin ? "Governs account visibility" : "Owner or admin only"}</span>
-              </div>
-              <div className="mb-6 grid gap-2.5 sm:grid-cols-2">
-                {[
-                  { open: false, icon: Lock,  title: "Owner-scoped", desc: "Reps see only the accounts they own or are in touch with. You and other admins always see everything." },
-                  { open: true,  icon: Globe, title: "Open to everyone", desc: "Every rep, and their agents, sees every account and person. Accounts still keep an owner." },
-                ].map((o) => {
-                  const active = openVisibility === o.open;
-                  const Icon = o.icon;
-                  return (
-                    <button
-                      key={o.title}
-                      type="button"
-                      disabled={!isWsAdmin || active}
-                      onClick={() => requestToggle(o.open)}
-                      aria-pressed={active}
-                      className={`group relative flex flex-col gap-2.5 rounded-xl border p-4 text-left transition-all ${
-                        active
-                          ? "border-foreground/25 bg-card shadow-sm ring-1 ring-foreground/15"
-                          : "border-border bg-card/40 hover:border-foreground/20 hover:bg-card"
-                      } ${!isWsAdmin ? "cursor-not-allowed opacity-70" : active ? "cursor-default" : "cursor-pointer"}`}
-                    >
-                      <div className="flex w-full items-center justify-between">
-                        <span className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors ${active ? "bg-foreground text-background" : "bg-muted text-muted-foreground/70"}`}>
-                          <Icon className="h-4 w-4" />
-                        </span>
-                        <span className={`flex h-4 w-4 items-center justify-center rounded-full border transition-colors ${active ? "border-foreground bg-foreground text-background" : "border-border text-transparent"}`}>
-                          <Check className="h-2.5 w-2.5" strokeWidth={3} />
-                        </span>
-                      </div>
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <span className="text-[13px] font-semibold text-foreground">{o.title}</span>
-                          {active && <span className="rounded-full bg-muted px-1.5 py-0.5 text-[9.5px] font-medium text-muted-foreground/70">Active</span>}
-                        </div>
-                        <div className="mt-1 text-[12px] leading-relaxed text-muted-foreground/75">{o.desc}</div>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-
-              {/* ── Team & ownership — who owns and touches what ── */}
-              {govMembers.length > 0 && (
-                <div className="mb-6">
-                  <div className="mb-2.5 flex items-center justify-between gap-3">
-                    <div className="text-[11px] font-medium text-muted-foreground/60">Team &amp; ownership</div>
-                    <span className="text-[10.5px] text-muted-foreground/50">{govMembers.length} {govMembers.length === 1 ? "member" : "members"}</span>
-                  </div>
-                  <div className="overflow-hidden rounded-2xl border border-border/70 bg-card p-2">
-                    {govMembers.map((m) => (
-                      <div key={m.user_id} className="flex min-h-10 items-center gap-2.5 rounded-lg px-2 py-1.5 transition-colors duration-fast hover:bg-hover">
-                        <UserAvatar id={m.user_id} name={m.name} src={m.avatar} size={24} />
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-2">
-                            <span className="truncate text-[13px] text-foreground">{m.name}</span>
-                            <span className="inline-flex flex-shrink-0 items-center rounded-full bg-muted px-1.5 py-0.5 text-[9.5px] font-medium text-muted-foreground/70 capitalize">{m.role}</span>
-                          </div>
-                        </div>
-                        <div className="flex flex-shrink-0 items-center gap-5 sm:gap-7">
-                          {[
-                            { label: "Owns", value: m.accounts_owned },
-                            { label: "In touch", value: m.accounts_in_touch },
-                            { label: "Observations", value: m.observations },
-                          ].map((c) => (
-                            <div key={c.label} className="text-right">
-                              <div className="text-[14px] font-semibold leading-none text-foreground tabular-nums">{(c.value ?? 0).toLocaleString(appLocale())}</div>
-                              <div className="mt-1 text-[9.5px] text-muted-foreground/55">{c.label}</div>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-
-              {/* ── Access log — the provenance trail ── */}
-              <div className="mb-2.5 flex items-center justify-between gap-3">
-                <div className="text-[11px] font-medium text-muted-foreground/60">Access log</div>
-                {accessLog.length > 0 && (
-                  <button
-                    onClick={exportAuditLog}
-                    className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[10.5px] text-muted-foreground/60 transition-colors hover:bg-muted/60 hover:text-foreground"
-                  >
-                    <Upload className="h-3 w-3" /> Export CSV
-                  </button>
-                )}
-              </div>
-
-              <AlertDialog open={confirmVisOpen} onOpenChange={setConfirmVisOpen}>
-                <AlertDialogContent>
-                  <AlertDialogHeader>
-                    <AlertDialogTitle>
-                      {pendingVis ? "Let everyone see all accounts?" : "Restrict accounts to their owners?"}
-                    </AlertDialogTitle>
-                    <AlertDialogDescription>
-                      {pendingVis
-                        ? "Every rep in this workspace will be able to see every account and person, and so will their agents. Accounts keep their owner. This does not open up message contents — emails and DMs stay private to whoever is in touch with the account, and to admins. You can switch this back at any time."
-                        : "Reps will only see the accounts they own or are in touch with, on the Accounts and People pages. You and other admins will still see everything. This controls which accounts are listed, not what is inside them. You can switch this back at any time."}
-                    </AlertDialogDescription>
-                  </AlertDialogHeader>
-                  <AlertDialogFooter>
-                    <AlertDialogCancel>Cancel</AlertDialogCancel>
-                    <AlertDialogAction onClick={applyVisibility}>
-                      {pendingVis ? "Open to everyone" : "Restrict to owners"}
-                    </AlertDialogAction>
-                  </AlertDialogFooter>
-                </AlertDialogContent>
-              </AlertDialog>
-              {accessLogLoading ? (
-                <div className="rounded-xl border border-border bg-card px-4 py-6 text-center text-[13px] text-muted-foreground/60">Loading…</div>
-              ) : accessLog.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-border bg-card/40 px-4 py-8 text-center text-[13px] text-muted-foreground/50">No access events yet.</div>
-              ) : (
-                <div className="overflow-hidden rounded-2xl border border-border/70 bg-card p-2">
-                  {accessLog.map((e) => {
-                    const acct = e.account_name || "an account";
-                    const who = e.member_name || "someone";
-                    const actor = e.actor_name || "Someone";
-                    const label = e.meta_label || "a source";
-                    const keyLabel = e.meta_label ? `API key "${e.meta_label}"` : "an API key";
-                    const isCred = ["apikey.created", "apikey.revoked", "cli.token_issued", "integration.connect", "integration.disconnect"].includes(e.action);
-                    const sentence =
-                      e.action === "ownership.assigned" ? `${actor} assigned ${who} as owner of ${acct}`
-                      : e.action === "ownership.removed" ? `${actor} removed ${who} from ${acct}`
-                      : e.action === "access.granted" ? `${who} gained access to ${acct}`
-                      : e.action === "apikey.created" ? `${actor} created ${keyLabel}`
-                      : e.action === "apikey.revoked" ? `${actor} revoked ${keyLabel}`
-                      : e.action === "cli.token_issued" ? `${actor} signed in with the CLI`
-                      : e.action === "integration.connect" ? `${actor} connected ${label}`
-                      : e.action === "integration.disconnect" ? `${actor} disconnected ${label}`
-                      : e.action === "member.role_changed" ? `${actor} made ${who} ${e.meta_label === "admin" ? "an admin" : "a member"}`
-                      : `${actor} — ${e.action}`;
-                    const tag = e.via === "manual" ? "manual" : e.via === "co-attendance" ? "co-attendance"
-                      : e.action.startsWith("integration.") ? "integration"
-                      : e.action === "member.role_changed" ? "role"
-                      : isCred ? "credential" : null;
-                    const isActorEvent = isCred || e.action === "member.role_changed";
-                    const avatarName = isActorEvent ? actor : who;
-                    const avatarImg = isActorEvent ? null : e.member_avatar;
-                    return (
-                      <div key={e.id} className="flex min-h-10 items-center gap-2.5 rounded-lg px-2 py-1.5 transition-colors duration-fast hover:bg-hover">
-                        <MemberAvatar name={avatarName} src={avatarImg} size={24} />
-                        <div className="flex min-w-0 flex-1 items-center gap-2">
-                          <span className="truncate text-[13px] text-foreground">{sentence}</span>
-                          {tag && <span className="inline-flex flex-shrink-0 items-center rounded-full bg-muted px-1.5 py-0.5 text-[9.5px] font-medium text-muted-foreground/70">{tag}</span>}
-                        </div>
-                        <div className="flex-shrink-0 text-[11px] tabular-nums text-muted-foreground/50">
-                          {new Date(e.at).toLocaleString(appLocale(), { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </SectionShell>
-          )}
-
-          {/* Insights config (watch-topic categories) moved to the company surface → Categories tab. */}
           {/* Integrations: one page, Personal and Shared as tabs (GET-1043). Each tab keeps its own
               ?section= id, so old links and the cross-scope connect forwarding land on the right tab. */}
           {(section === "integrations" || section === "company-sources") && (
@@ -1617,11 +1324,6 @@ export default function Settings({ embedded = false, forceSection }: { embedded?
             </SectionShell>
           )}
           {section === "webhooks"     && <SectionShell><Webhooks embedded /></SectionShell>}
-          {/* Full width, like the other connection pages (GET-668). */}
-          {/* Agent activity (GET-898, GET-900): when, how often and about what agents called the API and MCP. */}
-          {section === "activity-log" && <SectionShell title={t("settings.sections.agentActivity")} wide><ApiActivity /></SectionShell>}
-          {/* Skills moved to Artifacts > Skills (GET-1250); old links land there. */}
-          {section === "team-skills" && <Navigate to={`/artifacts?tab=skills${searchParams.get("skill") ? `&skill=${searchParams.get("skill")}` : ""}`} replace />}
           {/* Repository (GET-1441): the workspace's GitHub repo, the GTM Brain and company files. */}
           {section === "repository"   && (
             <SectionShell title={t("settings.repository.title")}>

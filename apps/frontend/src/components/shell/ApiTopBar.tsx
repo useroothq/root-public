@@ -18,8 +18,8 @@
 import * as React from "react";
 import { matchPath, useLocation } from "react-router-dom";
 import {
-  Activity, BarChart3, Building2, Home as HomeIcon, KeyRound, Plug,
-  Pencil, Users2, Webhook, Workflow, Network, Radio, Lightbulb, Inbox, Flag } from "lucide-react";
+  BarChart3, Building2, Home as HomeIcon, KeyRound, Plug,
+  Pencil, Users2, Webhook, Workflow, Radio, Inbox } from "lucide-react";
 import { InlineEditInput } from "@/components/ui/inline-edit-input";
 import { PageTopBar, type Crumb } from "@/components/ui/page-top-bar";
 import { railTintFor } from "@/components/shell/rail";
@@ -33,7 +33,7 @@ import { ApiTopBarContext, type ConnectKind, type Ctx, type Parent, type Slots }
 export { useApiTopBar, useInApiShell, useOpenConnect, type ConnectKind } from "./apiTopBarContext";
 
 // The sync's status button and its Sync done pop-up (GET-1205); the shell loads them when the bar first draws.
-const SyncStatusButton = React.lazy(() => import("@/pages/GetStarted").then((m) => ({ default: m.SyncStatusButton })));
+const SyncStatusButton = React.lazy(() => import("@/components/shell/GetStarted").then((m) => ({ default: m.SyncStatusButton })));
 // The Connect agent dialogs load the first time one is asked for.
 const ConnectDialogs = React.lazy(() => import("@/components/connect/ConnectDialogs").then((m) => ({ default: m.ConnectDialogs })));
 
@@ -44,9 +44,7 @@ const INTEGRATIONS: Parent = { label: "Integrations", href: "/integrations" };
 // The API plan's pages, in the order the sidebar lists them. A path not here gets no bar.
 const ROUTES: [pattern: string, meta: RouteMeta][] = [
   ["/",                { title: "Home",              icon: HomeIcon }],
-  ["/activity",        { title: "Activity",          icon: Activity }],
   ["/inbox",           { title: "Inbox",             icon: Inbox }],
-  ["/priorities",      { title: "Priorities",        icon: Flag }],
   ["/companies",       { title: "Companies",         icon: Building2 }],
   ["/companies/:id",   { title: "Company",           icon: Building2, parent: { label: "Companies", href: "/companies" } }],
   ["/events",          { title: "Events",            icon: Radio }],
@@ -60,7 +58,6 @@ const ROUTES: [pattern: string, meta: RouteMeta][] = [
   ["/keys/:id",        { title: "Key",               icon: KeyRound,  parent: { label: "API keys", href: "/settings?section=api-keys" } }],
   ["/workflows",     { title: "Plays",             icon: Workflow }],
   ["/workflows/:id", { title: "Play",              icon: Workflow,       parent: { label: "Plays", href: "/workflows" } }],
-  ["/graph",           { title: "Context",           icon: Network }],
   ["/usage",           { title: "Usage and billing", icon: BarChart3 }],
   ["/billing",         { title: "Usage and billing", icon: BarChart3 }],
 ];

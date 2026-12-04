@@ -1,7 +1,7 @@
 // Dev-only entry (GET-594): every interface-refresh primitive on one page, with fixture data,
 // so each can be checked against the design canvas without the app shell, Clerk or the API.
 // Open /ui-gallery.html on a dev server; add ?theme=dark for the dark tokens.
-import "@fontsource-variable/geist";
+import "@fontsource-variable/inter-tight";
 import "@fontsource-variable/geist-mono";
 import { createRoot } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";

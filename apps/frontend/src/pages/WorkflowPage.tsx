@@ -656,7 +656,7 @@ export default function WorkflowPage() {
           </div>
         </section>
       </div>
-      <AutomationRunDetail runId={openRun} onClose={() => setOpenRun(null)} onOpenApprovals={() => navigate("/priorities?tab=workflows")} />
+      <AutomationRunDetail runId={openRun} onClose={() => setOpenRun(null)} />
     </div>
   );
 }

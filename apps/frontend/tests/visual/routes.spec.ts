@@ -5,14 +5,10 @@ import { NOW } from "../../playwright.config";
 
 const ROUTES: [name: string, path: string][] = [
   ["home", "/"],
-  ["pipeline-board", "/pipeline"],
-  ["pipeline-list", "/pipeline?layout=list"],
   ["accounts", "/accounts"],
   ["contacts", "/contacts"],
   ["account", "/accounts/c1"],
   ["deal", "/accounts/c1/deals/dl-01"],
-  ["reporting", "/reporting"],
-  ["insights", "/insights"],
   ["automations", "/automations"],
   ["ui-gallery", "/ui-gallery.html"],
 ];
@@ -50,16 +46,6 @@ for (const [name, path] of ROUTES) {
   });
 }
 
-// The top bar's Priorities panel, open (GET-598).
-test("priorities-open", async ({ page }, info) => {
-  test.skip(!info.project.name.startsWith("desktop"), "desktop only");
-  await page.goto("/pipeline", { waitUntil: "networkidle" });
-  await page.evaluate(() => document.fonts.ready);
-  await page.getByRole("button", { name: /^Priorities/ }).click();
-  await page.waitForTimeout(400);
-  await expect(page).toHaveScreenshot("priorities-open.png");
-});
-
 // Invite teammates (GET-600): two addresses typed, then the result of sending them.
 test("invite-modal", async ({ page }, info) => {
   test.skip(info.project.name !== "desktop-light", "one view is enough");
@@ -84,17 +70,6 @@ test("home-waiting-open", async ({ page }, info) => {
   await page.getByRole("button", { name: /Halcyon Retail Group/ }).evaluate((el) => el.scrollIntoView({ block: "start" }));
   await page.waitForTimeout(400);
   await expect(page).toHaveScreenshot("home-waiting-open.png");
-});
-
-// Pipeline (GET-604): the owner filter open, one person picked; the board narrows to their deals.
-test("pipeline-owner-filter", async ({ page }, info) => {
-  test.skip(info.project.name !== "desktop-light", "one view is enough");
-  await page.goto("/pipeline", { waitUntil: "networkidle" });
-  await page.evaluate(() => document.fonts.ready);
-  await page.getByRole("button", { name: /Everyone/ }).click();
-  await page.getByRole("menuitemcheckbox", { name: /Jordan/ }).click();
-  await page.waitForTimeout(400);
-  await expect(page).toHaveScreenshot("pipeline-owner-filter.png");
 });
 
 // Accounts (GET-605): a row's actions menu open.
@@ -149,17 +124,6 @@ test("record-source-dock", async ({ page }, info) => {
   await expect(page).toHaveScreenshot("record-source-dock.png");
 });
 
-// Insights (GET-615): the first topic opened in place, with what's going wrong and the quotes.
-test("insights-row-open", async ({ page }, info) => {
-  test.skip(info.project.name !== "desktop-light", "one view is enough");
-  await page.goto("/insights", { waitUntil: "networkidle" });
-  await page.evaluate(() => document.fonts.ready);
-  await page.locator("tbody tr").first().click();
-  await page.getByRole("button", { name: "Open topic" }).waitFor();
-  await page.waitForTimeout(400);
-  await expect(page).toHaveScreenshot("insights-row-open.png");
-});
-
 // Automations (GET-616): the Run history tab, numbers on top and the runs table.
 test("automations-history", async ({ page }, info) => {
   test.skip(info.project.name !== "desktop-light", "one view is enough");
@@ -172,38 +136,7 @@ test("automations-history", async ({ page }, info) => {
 });
 
 // Hover previews on the list pages (GET-646): an account's card from a Pipeline list row, opened
-// over the row without opening the deal.
-test("list-preview", async ({ page }, info) => {
-  test.skip(info.project.name !== "desktop-light", "one view is enough");
-  await page.goto("/pipeline?layout=list", { waitUntil: "networkidle" });
-  await page.evaluate(() => document.fonts.ready);
-  await page.getByRole("table", { name: "Deals" }).getByText("Meridian Analytics", { exact: true }).first().hover();
-  await page.getByText("Open pipeline", { exact: true }).waitFor();
-  await page.waitForTimeout(400);
-  await expect(page).toHaveURL(/\/pipeline/);
-  await expect(page).toHaveScreenshot("list-preview.png");
-});
-
 // Previous and next on a record (GET-650): a deal opened from the Pipeline board says where it
-// sits in the board's order, and J moves to the next one. A deep link shows no navigator.
-test("record-prev-next", async ({ page }, info) => {
-  test.skip(info.project.name !== "desktop-light", "one view is enough");
-  await page.goto("/pipeline", { waitUntil: "networkidle" });
-  await page.evaluate(() => document.fonts.ready);
-  await page.getByText("Vantage Legal · Pilot", { exact: true }).click();
-  await expect(page.getByText("2 of 19", { exact: true })).toBeVisible();
-  await page.keyboard.press("j");
-  await expect(page).toHaveURL(/\/accounts\/c2\/deals\/dl-13$/);
-  await expect(page.getByText("3 of 19", { exact: true })).toBeVisible();
-  await page.waitForFunction(() => !/\bLoading\b/.test(document.body.innerText), null, { timeout: 10_000 });
-  await page.mouse.move(0, 0);
-  await page.waitForTimeout(500);
-  await expect(page).toHaveScreenshot("record-prev-next.png");
-  await page.goto("/accounts/c1/deals/dl-01", { waitUntil: "networkidle" });
-  await page.getByRole("tab", { name: /^Overview/ }).waitFor();
-  await expect(page.getByRole("button", { name: "Next deal" })).toHaveCount(0);
-});
-
 // The person record on the record layout (GET-655): the same two panes, tabs and cards as the
 // account and the deal.
 test("person-record", async ({ page }, info) => {
@@ -216,17 +149,6 @@ test("person-record", async ({ page }, info) => {
 });
 
 // Polish pass (GET-656): the pipeline picker is the shared select, so it opens like every other
-// menu (hairline border, 13px rows, the soft hover band) instead of the browser's own list.
-test("pipeline-select-open", async ({ page }, info) => {
-  test.skip(info.project.name !== "desktop-light", "one view is enough");
-  await page.goto("/pipeline", { waitUntil: "networkidle" });
-  await page.evaluate(() => document.fonts.ready);
-  await page.getByRole("combobox", { name: "Pipeline" }).click();
-  await page.getByRole("option", { name: /Expansion pipeline/ }).waitFor();
-  await page.waitForTimeout(300);
-  await expect(page).toHaveScreenshot("pipeline-select-open.png");
-});
-
 // Polish pass (GET-657): Settings → Members, no page title of its own, the shared Select in the
 // invite row and one plain style for every access value.
 test("settings-members", async ({ page }, info) => {
@@ -250,52 +172,5 @@ test("account-activity", async ({ page }, info) => {
 });
 
 // The Priorities inbox (GET-678, GET-681): the panel open on a meeting's wrap-up, read in place on
-// the right with Home's own card in three parts: the thank-you email, the tasks, the CRM updates.
-test("priorities-inbox-meeting", async ({ page }, info) => {
-  test.skip(info.project.name !== "desktop-light", "one view is enough");
-  await page.goto("/pipeline", { waitUntil: "networkidle" });
-  await page.evaluate(() => document.fonts.ready);
-  await page.getByRole("button", { name: /^Priorities/ }).click();
-  // The newest meeting is selected as the panel opens, and the list takes the keyboard.
-  await expect(page.getByRole("listbox", { name: "Priorities" })).toBeFocused();
-  await expect(page.getByRole("option", { name: /Halcyon store analytics check-in/ })).toHaveAttribute("aria-selected", "true");
-  await expect(page.getByRole("button", { name: "Approve & send" })).toBeVisible();
-  await expect(page.getByRole("textbox", { name: "Follow-up email" })).toBeVisible();
-  await page.mouse.move(0, 0);
-  await page.waitForTimeout(400);
-  await expect(page).toHaveScreenshot("priorities-inbox-meeting.png");
-});
-
 // To approve (GET-681): a draft an automation wrote, waiting on your yes, read in place: who drafted
-// it and when, why, and the email in chat's own approval card (Approve & send, Edit, Skip).
-test("priorities-inbox-approve", async ({ page }, info) => {
-  test.skip(info.project.name !== "desktop-light", "one view is enough");
-  await page.goto("/pipeline", { waitUntil: "networkidle" });
-  await page.evaluate(() => document.fonts.ready);
-  await page.getByRole("button", { name: /^Priorities/ }).click();
-  await expect(page.getByRole("listbox", { name: "Priorities" })).toBeFocused();
-  // Past the three meetings and the automation run waiting on review (GET-737) to the second draft.
-  for (let i = 0; i < 5; i++) await page.keyboard.press("ArrowDown");
-  await expect(page.getByRole("option", { name: /Stale deal detection · Pricing for the pilot/ })).toHaveAttribute("aria-selected", "true");
-  await expect(page.getByText("Drafted by Stale deal detection", { exact: false })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Approve & send" })).toBeVisible();
-  await page.mouse.move(0, 0);
-  await page.waitForTimeout(400);
-  await expect(page).toHaveScreenshot("priorities-inbox-approve.png");
-});
-
 // To approve, an automation's run (GET-737): on the Workspace plan its review is in Priorities —
-// the tasks each with Skip / Approve, then the email draft — and Automations has no Approvals tab.
-test("priorities-inbox-run", async ({ page }, info) => {
-  test.skip(info.project.name !== "desktop-light", "one view is enough");
-  await page.goto("/pipeline", { waitUntil: "networkidle" });
-  await page.evaluate(() => document.fonts.ready);
-  await page.getByRole("button", { name: /^Priorities/ }).click();
-  await expect(page.getByRole("listbox", { name: "Priorities" })).toBeFocused();
-  for (let i = 0; i < 3; i++) await page.keyboard.press("ArrowDown");
-  await expect(page.getByRole("option", { name: /Follow-up after every call/ })).toHaveAttribute("aria-selected", "true");
-  await expect(page.getByText("Send the SOC 2 report to Grace")).toBeVisible();
-  await page.mouse.move(0, 0);
-  await page.waitForTimeout(400);
-  await expect(page).toHaveScreenshot("priorities-inbox-run.png");
-});

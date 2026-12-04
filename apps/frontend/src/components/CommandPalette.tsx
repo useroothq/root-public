@@ -2,16 +2,14 @@ import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  Search, Home, Building2, Brain, Layers, Settings as SettingsIcon, Workflow } from "lucide-react";
+  Search, Home, Building2, Brain, Settings as SettingsIcon, Workflow } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
-import { usePlan } from "@/hooks/usePlan";
 import { useDealPages } from "@/hooks/useDealPages";
 import { dealOrAccountPath } from "@/lib/dealPages";
 import type { DealsPayload, PipelineDeal } from "@/components/pipeline/dealModel";
 import { fetchPipelineDeals, pipelineDealsKey, readRememberedCountry } from "@/components/pipeline/usePipelineData";
 import { faviconUrl } from "@/lib/externalImages";
 import { useT, type TKey } from "@/i18n";
-import { SHOW_ARTIFACTS } from "@/components/AppSidebar";
 
 const apiUrl = import.meta.env.VITE_API_URL ?? "";
 
@@ -36,7 +34,6 @@ const NAV_ITEMS: { id: string; label: TKey; sublabel: TKey; icon: React.ElementT
   { id: "automations", label: "shell.pages.workflows", sublabel: "shell.palette.workflowsHint", icon: Workflow,       path: "/workflows", workspace: true },
   { id: "accounts",    label: "shell.pages.companies", sublabel: "shell.palette.accountsHint",  icon: Building2,      path: "/companies" },
   { id: "brain",       label: "shell.nav.brain",       sublabel: "shell.palette.brainHint",     icon: Brain,          path: "/brain" },
-  { id: "artifacts",   label: "shell.pages.artifacts", sublabel: "shell.palette.artifactsHint", icon: Layers,         path: "/artifacts" },
   { id: "settings",    label: "shell.pages.settings",  sublabel: "shell.palette.settingsHint",  icon: SettingsIcon,   path: "/settings" },
 ];
 
@@ -94,7 +91,6 @@ export function CommandPalette() {
   const [companies, setCompanies] = useState<any[]>([]);
   const inputRef  = useRef<HTMLInputElement>(null);
   const searchRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const { selfHosted } = usePlan();
   // A deal opens as its page on the workspace plans on Cloud; elsewhere its account (GET-1008).
   const dealPages = useDealPages();
   const queryClient = useQueryClient();
@@ -190,8 +186,7 @@ export function CommandPalette() {
     }));
 
     const navItems: Item[] = NAV_ITEMS
-      // Artifacts is hidden from the rail (GET-1489), so it is no way in from ⌘K either.
-      .filter(n => !n.workspace && !(selfHosted && n.id === "insights") && !(!SHOW_ARTIFACTS && n.id === "artifacts"))
+      .filter(n => !n.workspace)
       .map(n => ({ ...n, label: t(n.label), sublabel: t(n.sublabel) }))
       .filter(n => !q || n.label.toLowerCase().includes(lq) || (n.sublabel ?? "").toLowerCase().includes(lq))
       .map(n => ({ id: n.id, label: n.label, sublabel: n.sublabel, group: "goTo", icon: n.icon, action: () => go(n.path) }));

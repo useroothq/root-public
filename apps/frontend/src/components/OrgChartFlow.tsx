@@ -320,7 +320,6 @@ export default function OrgChartFlow({ stakeholders, edges, companyId, companyNa
             </div>
             <p className="text-[12px] leading-relaxed text-muted-foreground">{selected.evidence ? <span className="italic">“{selected.evidence}”</span> : "No source quote captured."}</p>
             <div className="mt-2.5 flex items-center gap-3">
-              {selected.sourceId && <a href={`/note/${selected.sourceId}`} target="_blank" rel="noreferrer" className="text-[11px] text-foreground/70 underline underline-offset-2 hover:text-foreground">View source</a>}
               {selected.level !== "confirmed" && (
                 <button onClick={() => setReportsTo(selected.childId, selected.parentId)} className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400 hover:underline">Confirm</button>
               )}

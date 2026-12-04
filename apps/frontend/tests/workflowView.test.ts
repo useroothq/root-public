@@ -126,7 +126,8 @@ test("a run's outputs: tables, pages and dashboards, newest first, each with its
     ["Find the real reason", "/artifacts/pages/d1"],
   ]);
   assert.deepEqual(g.tables.map(t => [t.title, t.href, t.count, t.recordIds]), [["Win/loss", "/objects/win_loss", 14, ["r1", "r2"]]]);
-  assert.deepEqual(g.dashboards.map(d => d.href), ["/dashboards/dash1"]);
+  // The app has no dashboard page (GET-1766): a dashboard is listed, not linked.
+  assert.deepEqual(g.dashboards.map(d => [d.title, d.href]), [["Win/loss", null]]);
   // No page in the log: the run's own page.
   assert.deepEqual(outputGroups([], { document_id: "d9", document_title: "Report" }).pages.map(p => p.href), ["/artifacts/pages/d9"]);
 });

@@ -122,7 +122,7 @@ const LeftNav = ({ t, onToggleDark, onOpenWaitlist }: { t: Theme; onToggleDark: 
     href === "/" ? location.pathname === "/" : href ? location.pathname.startsWith(href) : false;
 
   const lnk = (href: string | null): CSSProperties => ({
-    fontFamily: "'Geist Variable', sans-serif", fontSize: "12.5px", letterSpacing: "0.005em",
+    fontFamily: "'Inter Tight Variable', sans-serif", fontSize: "12.5px", letterSpacing: "0.005em",
     fontWeight: isActive(href) ? 500 : 400,
     color: isActive(href) ? t.text : t.muted,
     textDecoration: "none", padding: "5px 0",
@@ -177,7 +177,7 @@ const RightNav = ({ t, onOpenWaitlist }: { t: Theme; onOpenWaitlist: () => void 
   const daysBuild = Math.floor((Date.now() - BUILD_START.getTime()) / 86400000);
 
   const lnk = (href: string | null): CSSProperties => ({
-    fontFamily: "'Geist Variable', sans-serif", fontSize: "12.5px", letterSpacing: "0.005em",
+    fontFamily: "'Inter Tight Variable', sans-serif", fontSize: "12.5px", letterSpacing: "0.005em",
     fontWeight: isActive(href) ? 500 : 400,
     color: isActive(href) ? t.text : t.muted,
     textDecoration: "none", padding: "5px 0",

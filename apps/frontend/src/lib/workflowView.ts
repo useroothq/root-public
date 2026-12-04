@@ -631,7 +631,7 @@ export function outputGroups(
   return {
     tables: tables.sort(newest),
     pages: pages.sort(newest),
-    dashboards: dashboards.map(d => ({ key: `b-${d.step}`, step: d.step, title: d.title, href: d.id ? `/dashboards/${encodeURIComponent(d.id)}` : null })).sort(newest),
+    dashboards: dashboards.map(d => ({ key: `b-${d.step}`, step: d.step, title: d.title, href: null })).sort(newest),
   };
 }
 

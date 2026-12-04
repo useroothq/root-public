@@ -106,7 +106,7 @@ export function TeamMember({ workspaceId, userId, name, email, avatar, role }: {
       ]} />
       {tab === "assigned" && <>
         <Table head={[t("settings.teamMember.name"), t("settings.teamMember.type"), t("settings.teamMember.for")]} empty={t("settings.teamMember.nothingAssigned")} rows={list.map((a) => ({
-          key: a.id, name: a.kind === "skill" ? <Link to={`/artifacts?tab=skills&skill=${a.id}`} className="hover:underline">{a.title}</Link> : <button type="button" onClick={() => setReading(a)} className="truncate text-left hover:underline">{a.title}</button>, type: a.own ? t("settings.teamMember.ownSkill") : t(KIND_LABEL[a.kind]), when: a.own ? t("settings.teamMember.madeByThem") : a.target_user_id ? t("settings.teamMember.thisPerson") : a.audience,
+          key: a.id, name: a.kind === "skill" ? a.title : <button type="button" onClick={() => setReading(a)} className="truncate text-left hover:underline">{a.title}</button>, type: a.own ? t("settings.teamMember.ownSkill") : t(KIND_LABEL[a.kind]), when: a.own ? t("settings.teamMember.madeByThem") : a.target_user_id ? t("settings.teamMember.thisPerson") : a.audience,
         }))} />
       </>}
       {tab === "activity" && <Table head={[t("settings.teamMember.action"), t("settings.teamMember.agent"), t("settings.teamMember.when")]} empty={t("settings.teamMember.nothingYet")} rows={d.calls.map((c) => ({
@@ -121,7 +121,7 @@ export function TeamMember({ workspaceId, userId, name, email, avatar, role }: {
         return { key: a.id, name: to ? <Link to={to} className="hover:underline">{aboutLabel(a, null)}</Link> : aboutLabel(a, null), type: a.type === "company" ? t("settings.teamMember.account") : a.type === "person" ? t("settings.teamMember.person") : t("settings.teamMember.deal"), when: when(a.at) };
       })} />}
       {tab === "documents" && <Table head={[t("settings.teamMember.name"), t("settings.teamMember.folder"), t("settings.teamMember.sharedWith")]} empty={t("settings.teamMember.noWiki")} rows={d.documents.map((f) => ({
-        key: f.id, name: <Link to={`/wiki?file=${f.id}`} className="hover:underline">{f.title}</Link>, type: f.folder, when: f.shared,
+        key: f.id, name: f.title, type: f.folder, when: f.shared,
       }))} />}
       {tab === "access" && <Table head={[t("settings.teamMember.key"), t("settings.teamMember.status"), t("settings.teamMember.added")]} empty={t("settings.teamMember.noKeys")} rows={d.keys.map((k) => ({ key: k.id, name: k.name, type: k.revoked ? t("settings.teamMember.revoked") : t("settings.teamMember.active"), when: when(k.created_at) }))} />}
     </>}

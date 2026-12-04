@@ -8,11 +8,9 @@ import { ChevronDown, SquareTerminal } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription } from "@/components/ui/dialog";
 import { DOCS_URL, MCP_URL } from "@/config/agentEndpoints";
 import { MCP_TOOLS } from "@/config/mcpTools";
-import { cloud } from "@/lib/cloud";
 
-// What the server lists: the public tools, plus Cloud's after `score` (GET-839).
-const at = MCP_TOOLS.indexOf("score") + 1;
-const TOOLS = [...MCP_TOOLS.slice(0, at), ...(cloud.mcpTools ?? []), ...MCP_TOOLS.slice(at)];
+// What the server lists.
+const TOOLS = MCP_TOOLS;
 import { keyStatus } from "@/lib/connectSnippets";
 import { cn } from "@/lib/utils";
 import { CodeSnippet, ConnectFoot, ConnectHead, KeyPicker, fieldLabel, useChosenKey, useWorkspaceKeys, ClientLogo } from "./shared";

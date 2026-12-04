@@ -6,8 +6,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spaceOf } from "../src/components/shell/spaces.ts";
 
-test("the graph, Insights, Documents and the deal views are Company Brain", () => {
-  for (const p of ["/graph", "/wiki", "/knowledge", "/pipeline", "/customers", "/objects/product", "/objects/product/1", "/deals/d1"]) assert.equal(spaceOf(p), "graph", p);
+test("the custom objects and the deal views are Company Brain", () => {
+  for (const p of ["/objects/product", "/objects/product/1", "/deals/d1"]) assert.equal(spaceOf(p), "graph", p);
 });
 
 test("Accounts and Contacts are Home's, and Company Brain's with the param", () => {

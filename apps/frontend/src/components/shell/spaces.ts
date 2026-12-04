@@ -8,7 +8,7 @@
 // Settings is the third tab (GET-1154): its sidebar is the settings groups.
 export type SpaceId = "home" | "graph" | "settings";
 
-const GRAPH_PREFIXES = ["/dashboards", "/graph", "/wiki", "/knowledge", "/pipeline", "/customers", "/objects", "/deals"];
+const GRAPH_PREFIXES = ["/objects", "/deals"];
 
 const within = (path: string, prefix: string) => path === prefix || path.startsWith(prefix + "/");
 

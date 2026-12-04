@@ -7,7 +7,6 @@
 // from a stored document opens it. What is still to decide across records lives in the Logs drawer's
 // Review tab (GET-1155), not here.
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
 import { Linked, useNameIndex } from "@/components/network/NameLinks";
 import { DocSection, FileDoc, Sources, numberSources, systemOf, type DocLine, type DocSectionData } from "@/components/record/Profile";
@@ -16,7 +15,7 @@ import { toast } from "@/components/ui/sonner";
 import { cn } from "@/lib/utils";
 import {
   STANDING_DOT, memoryWhen, mentionStanding, newestFirst,
-  sourceHref, sourceTitle, type MemoryRowView,
+  sourceTitle, type MemoryRowView,
 } from "@/components/memory/memoryModel";
 import { appLocale } from "@/i18n/languages";
 import { useT } from "@/i18n";
@@ -71,7 +70,6 @@ function Status({ r, answer, busy }: { r: MemoryRowView; answer: Answer; busy: b
 export function MemoryTab({ entityId, title }: { entityId: string | null | undefined; title?: string | null }) {
   const { session } = useAuth();
   const token = session?.access_token;
-  const navigate = useNavigate();
   const tr = useT();
   const [rows, setRows] = useState<MemoryRowView[] | null>(null);
   const [failed, setFailed] = useState(false);
@@ -129,7 +127,6 @@ export function MemoryTab({ entityId, title }: { entityId: string | null | undef
 
   const names = useNameIndex();
   const lineOf = (r: MemoryRowView): DocLine => {
-    const href = sourceHref(r);
     return {
       id: r.id,
       dot: STANDING_DOT[mentionStanding(r)],
@@ -141,10 +138,6 @@ export function MemoryTab({ entityId, title }: { entityId: string | null | undef
         extra: (
           <span className="flex flex-wrap items-center gap-2">
             <Status r={r} answer={answer} busy={busy} />
-            {href && (
-              <button type="button" onClick={() => navigate(href)}
-                className="text-[12px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">{tr("recordPage.memory.openSource")}</button>
-            )}
           </span>
         ),
       },

@@ -15,7 +15,7 @@ test.beforeEach(async ({ page }, info) => {
 test("stale sync shows a dismissible warning", async ({ page }) => {
   await page.route("**/api/crm/sync-config*", (r) =>
     r.fulfill({ json: { config: { auto_sync: true, last_synced_at: new Date(Date.parse(NOW) - 3 * day).toISOString() } } }));
-  await page.goto("/pipeline", { waitUntil: "networkidle" });
+  await page.goto("/companies", { waitUntil: "networkidle" });
   const banner = page.getByRole("status").filter({ hasText: "last synced" });
   await expect(banner).toContainText("HubSpot last synced 3 days ago");
   await page.evaluate(() => document.fonts.ready);
@@ -28,7 +28,7 @@ test("a disconnected CRM shows an alert that can't be dismissed", async ({ page 
   await page.route("**/api/onboarding/checklist*", (r) => r.fulfill({ json: { crm: { done: false, provider: "hubspot" } } }));
   await page.route("**/api/crm/sync-config*", (r) =>
     r.fulfill({ json: { config: { auto_sync: true, last_synced_at: new Date(Date.parse(NOW) - day).toISOString() } } }));
-  await page.goto("/pipeline", { waitUntil: "networkidle" });
+  await page.goto("/companies", { waitUntil: "networkidle" });
   const alert = page.getByRole("alert").filter({ hasText: "disconnected" });
   await expect(alert).toContainText("HubSpot is disconnected. Nothing new is syncing");
   await expect(alert.getByRole("button", { name: "Dismiss" })).toHaveCount(0);
@@ -38,6 +38,6 @@ test("a disconnected CRM shows an alert that can't be dismissed", async ({ page 
 test("a fresh sync shows nothing", async ({ page }) => {
   await page.route("**/api/crm/sync-config*", (r) =>
     r.fulfill({ json: { config: { auto_sync: true, last_synced_at: new Date(Date.parse(NOW) - 3_600_000).toISOString() } } }));
-  await page.goto("/pipeline", { waitUntil: "networkidle" });
+  await page.goto("/companies", { waitUntil: "networkidle" });
   await expect(page.getByText("last synced")).toHaveCount(0);
 });

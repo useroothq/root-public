@@ -4,7 +4,6 @@ import "@fontsource-variable/inter-tight";
 import "@fontsource-variable/geist-mono";
 import "./index.css";
 import { initPostHog } from "./lib/posthog";
-import { applyCachedBranding } from "./lib/branding/apply";
 
 // Auth is mounted inside App (contexts/auth/select.tsx): ClerkProvider on Cloud,
 // Supabase Auth on self-host, fixtures in preview (lib/preview.ts). A Clerk build
@@ -59,10 +58,6 @@ window.addEventListener("unhandledrejection", (event) => {
     reloadOnceForStaleChunk();
   }
 });
-
-// The selected workspace's branding, from the copy cached on its last load (GET-1231), before the
-// first render: a reload never flashes Root's look before /me answers.
-applyCachedBranding();
 
 // Render the app with error boundary
 try {

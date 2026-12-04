@@ -382,11 +382,11 @@ function MeetingsPanel({ docs }: { docs: any[] }) {
       {docs.map((m: any) => {
         const logo = toolLogo(m.source ?? m.metadata?.source) ?? toolLogo(toolOfRef(m.metadata?.source_ref ?? m.metadata?.source_url));
         return (
-          <button key={m.id} type="button" onClick={() => window.open(`/note/${m.id}`, "_blank")} className={listRowClass}>
+          <div key={m.id} className={listRowClass}>
             <ListTile>{logo ? <img src={logo} alt="" className="h-3.5 w-3.5 object-contain" /> : <FileText className="h-[13px] w-[13px]" strokeWidth={1.75} />}</ListTile>
             <ListText title={m.metadata?.title || t("recordPage.person.meeting")} />
             <ListMeta>{when(m.metadata?.date || m.created_at)}</ListMeta>
-          </button>
+          </div>
         );
       })}
     </>

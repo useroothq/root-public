@@ -178,14 +178,14 @@ export const setupDone = (c: OnboardingChecklist, skipped: ReadonlySet<StepKey> 
 // GET-1464: no Sync done button any more. The pop-up opens once by itself; Settings › Inference after that.
 // GET-1752: "queue" (Reading) while calls and threads wait to be read and no backfill runs: before,
 // a workspace reading on a runner showed nothing while the runner sat on its calls.
-export type TopButton = "syncing" | "reading" | "queue" | "backfill_done" | "none";
+// GET-1766: no Backfill done button either: the app hosts no report to open.
+export type TopButton = "syncing" | "reading" | "queue" | "none";
 export function topButton(c: OnboardingChecklist): TopButton {
   if (c.sync?.state === "running") return "syncing";
   const read = c.history_read?.state;
-  // Backfilling N% while the read runs (GET-1208), then Backfill done until its report is opened.
+  // Backfilling N% while the read runs (GET-1208).
   if (read === "running" && (c.sync?.state === "done" || c.history_read?.progress)) return "reading";
   if ((c.reading_queue?.waiting ?? 0) > 0) return "queue";
-  if (read === "done" && c.history_read?.report && !c.history_read.report.seen) return "backfill_done";
   return "none";
 }
 

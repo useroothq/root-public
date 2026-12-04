@@ -403,7 +403,6 @@ export default function KeyDetail({ id: givenId, embedded = false }: { id?: stri
               <section className={cn(card, "overflow-hidden")}>
                 <div className="flex items-center px-4 pb-2.5 pt-3.5">
                   <h3 className="section-title m-0 flex-1">{t("settings.keyDetail.recent")}</h3>
-                  <Link to={inShell ? "/" : "/activity"} className="text-[12px] font-medium text-foreground hover:underline">{t("settings.keyDetail.allActivity")}</Link>
                 </div>
                 {requests.length ? (
                   <div className="relative overflow-x-auto">

@@ -17,7 +17,7 @@ import { Block, FindBox, GroupFilter, KeyPeople, Lines, TagFilter } from "@/comp
 import { tagLabel } from "@/components/memory/pulseTagList";
 import { filterTopics, groupOf, topicKeyPeople, topicTimeline, type Belief, type Topic } from "@/components/memory/pulseFilters";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowUpRight, ChevronRight } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { ForceCanvas, type CanvasLink, type CanvasNode } from "@/components/graph/ForceCanvas";
 import { ViewTabs } from "@/components/ui/view-tabs";
@@ -200,7 +200,6 @@ function TopicDetail({ t: x, kinds }: { t: Topic; kinds: Set<string> }) {
       {x.description && <p className="max-w-[620px] pt-1 text-[13.5px] leading-relaxed text-muted-foreground">{x.description}</p>}
       <p className="pt-1 text-[12px] text-muted-foreground">
         {[shared ? x.group : t("recordPage.pulse.personal"), day(x.last_said_at), t("recordPage.pulse.facts", { count: x.fact_count })].filter(Boolean).join(" · ")}
-        {shared && <> · <button type="button" onClick={() => navigate(`/memory?topic=${x.id}`)} className="inline-flex items-center gap-0.5 hover:text-foreground hover:underline">{t("recordPage.pulse.companyPulse")}<ArrowUpRight className="size-3" /></button></>}
       </p>
       <div className="mt-5 space-y-5 border-t border-hairline pt-5">
         {newest && <Block title={t("recordPage.pulse.whereItStands")}><p className="text-[14px] leading-relaxed text-foreground/90">{newest.text}</p></Block>}

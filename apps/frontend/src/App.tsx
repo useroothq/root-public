@@ -14,11 +14,7 @@ import { usePostHog } from "@/hooks/usePostHog";
 import { lazy, Suspense } from "react";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { CookieConsentBanner } from "@/components/CookieConsent";
-import { cloud } from "@/lib/cloud";
 import { LanguageSync } from "@/i18n/LanguageSync";
-import { BrandingSync } from "@/components/BrandingSync";
-import { AutoBranding } from "@/components/AutoBranding";
-import { BRANDING_ENABLED } from "@/lib/branding/apply";
 
 const lazyPage = (importFn: () => Promise<any>) =>
   lazy(() =>
@@ -95,12 +91,9 @@ const App = () => (
       <QueryClientProvider client={queryClient}>
         <TooltipProvider>
           <Sonner />
-          <BrandingSync />
           <LanguageSync>
           <BrowserRouter>
             <PostHogIdentify />
-            {/* Auto-branding a new workspace from its logo is off with branding (GET-1366). */}
-            {BRANDING_ENABLED && <AutoBranding />}
             <Routes>
               {/* Auth. In preview there is no ClerkProvider — the Clerk widgets on
                   these pages would throw into the ErrorBoundary, so bounce home. */}
@@ -145,9 +138,6 @@ const App = () => (
                 path="/oauth/consent"
                 element={<Suspense fallback={<PageLoader />}><OAuthConsent /></Suspense>}
               />
-
-              {/* The Workspace layer's public pages (the live ops dashboard), when this build has it. */}
-              {cloud.publicRoutes}
 
               {/* Legal */}
               <Route path="/privacy" element={<Suspense fallback={<PageLoader />}><PrivacyPolicy /></Suspense>} />

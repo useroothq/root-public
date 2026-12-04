@@ -87,13 +87,6 @@ export function quoteTitle(r: Pick<MemoryRowView, "quote" | "speaker" | "lines">
   return t || undefined;
 }
 
-/** Where a row opens: the stored document it was read from, at its lines when there are any. */
-export function sourceHref(r: Pick<MemoryRowView, "source" | "lines">): string | null {
-  const doc = r.source.document_id;
-  if (!doc) return null;
-  return `/artifacts/pages/${doc}${r.lines ? `#L${r.lines.start}` : ""}`;
-}
-
 /** "Oct 29, 09:55 AM", the Signals table's date. */
 export function memoryWhen(iso: string | null): string {
   if (!iso) return "";

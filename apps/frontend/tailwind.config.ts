@@ -37,15 +37,15 @@ export default {
         },
       },
       // One weight scale, set by the search palette (GET-658): nothing heavier than this for a title.
-      // Geist is variable, so 550 sits between medium and the old 600 that read heavy.
+      // The face is variable, so 550 sits between medium and the old 600 that read heavy.
       fontWeight: {
         semibold: '550',
       },
       fontFamily: {
-        // Default app typeface — matches the base rule in index.css so `font-sans`
-        // and inherited text resolve to the same self-hosted Geist stack (GET-593).
-        // --font-app is a workspace's chosen font (GET-1231); unset, the stack below as before.
-        sans: ['var(--font-app, "Geist Variable")', '-apple-system', 'BlinkMacSystemFont', 'Segoe UI', 'sans-serif'],
+        // Default app typeface: matches the base rule in index.css so `font-sans` and inherited
+        // text resolve to the same self-hosted Inter Tight (GET-593, GET-1659). Geist itself was
+        // never loaded once main.tsx switched to Inter Tight.
+        sans: ['"Inter Tight Variable"', '-apple-system', 'BlinkMacSystemFont', 'Segoe UI', 'sans-serif'],
         // A document's title, and only that (GET-426). Declared rather than left to
         // Tailwind's default stack so the one place we change register is a decision
         // somebody made, and so it is the same face on every machine that has Charter.

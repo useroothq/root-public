@@ -15,8 +15,8 @@
 // Old ?getstarted=1 links (Stripe's return, /get-started, /install) open nothing; with &step=agent
 // they open Sync done on Connect Claude when there is a finished sync to show.
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { Check, Loader2 } from "lucide-react";
+import { Link, useSearchParams } from "react-router-dom";
+import { Loader2 } from "lucide-react";
 import { usePlan } from "@/hooks/usePlan";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/contexts/AuthContext";
@@ -214,7 +214,6 @@ function CloudSyncButton() {
   const [params, setParams] = useSearchParams();
   const [syncDoneOpen, setSyncDoneOpen] = useState(false);
   const [startAt, setStartAt] = useState<"agent" | null>(null);
-  const navigate = useNavigate();
 
   // Old Get started links (Stripe's return, /get-started, Sync done's old Connect Claude): the panel
   // is gone. &step=agent opens Sync done on Connect Claude when there is a finished sync to show;
@@ -294,20 +293,6 @@ function CloudSyncButton() {
             <ReadingQueueDetails q={c.reading_queue} />
           </PopoverContent>
         </Popover>
-      )}
-      {button === "backfill_done" && (
-        // Stays until the report has been opened once; opening it marks it seen.
-        // The backfill report under Artifacts (GET-1340) when the read wrote one; else the older page.
-        <button onClick={() => {
-          const r = c.history_read?.report;
-          if (!r?.artifact_id) { navigate(`/report?job=${encodeURIComponent(r?.job_id ?? "")}`); return; }
-          fetch(`${apiUrl}/api/reports/seen`, { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-            body: JSON.stringify({ workspaceId, job_id: r.job_id }) }).then(() => reload?.(), () => {});
-          navigate(`/dashboards/${encodeURIComponent(r.artifact_id)}`);
-        }}
-          aria-label="Backfill done. Open your backfill report" className={cn(pill, "transition-colors duration-fast hover:bg-hover")}>
-          <Check className="h-3.5 w-3.5 text-positive" strokeWidth={2.6} aria-hidden />Backfill done
-        </button>
       )}
     </>
   );

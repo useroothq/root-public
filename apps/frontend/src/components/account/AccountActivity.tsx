@@ -82,7 +82,7 @@ function PageRow({ d, call }: { d: any; call: boolean }) {
   const at = docDate(d);
   const logo = docLogo(d);
   return (
-    <a href={`/artifacts/pages/${d.id}`} className="block min-w-0 rounded-lg px-2 py-2 transition-colors duration-fast hover:bg-hover">
+    <div className="block min-w-0 rounded-lg px-2 py-2">
       <div className="flex min-w-0 items-center gap-2.5">
         <ListTile>
           {logo ? <img src={logo} alt="" className="h-3.5 w-3.5 object-contain" />
@@ -92,7 +92,7 @@ function PageRow({ d, call }: { d: any; call: boolean }) {
         {at && <ListMeta>{when(at)}</ListMeta>}
       </div>
       {d.headline && <p className="mt-0.5 line-clamp-2 pl-[34px] text-[12.5px] leading-relaxed text-muted-foreground/80">{d.headline}</p>}
-    </a>
+    </div>
   );
 }
 
@@ -149,7 +149,7 @@ export function AccountActivityTab({ items }: { items: FeedItem[] }) {
 /** One feed item as an Overview row: what kind, what it was, a line of what was said, a link. */
 export function feedEvent(i: FeedItem): { kind: EventKind; title: string; meta: string | null; sub: ReactNode; href?: string; logo: string | null } {
   if (i.type === "page") {
-    return { kind: i.call ? "meeting" : "document", title: i.doc.title || "Untitled", meta: i.call ? "Call summary" : "Document", sub: i.doc.headline ?? null, href: `/artifacts/pages/${i.doc.id}`, logo: docLogo(i.doc) };
+    return { kind: i.call ? "meeting" : "document", title: i.doc.title || "Untitled", meta: i.call ? "Call summary" : "Document", sub: i.doc.headline ?? null, logo: docLogo(i.doc) };
   }
   if (i.type === "signal") return { kind: "signal", title: signalName(i.s), meta: null, sub: i.s.detected ?? i.s.implies ?? null, logo: null };
   const a = i.a;
