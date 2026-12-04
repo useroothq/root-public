@@ -1,9 +1,9 @@
-// Home (GET-1361, GET-1362, GET-1648): how to use your GTM Brain. The GTM Brain card (counts and a small graph,
+// Home (GET-1361, GET-1362, GET-1648, GET-1760): how to use your GTM Brain. The GTM Brain card (counts and a small graph,
 // GET-1411) is gone since GET-1436; the brain itself lives at /brain.
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { Bot, Check, ChevronRight, Play, Plug, Workflow } from "lucide-react";
+import { Bot, Check, ChevronRight, ClipboardCheck, Copy, MessageSquare, Play, Plug } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { useTopBarCrumbs } from "@/components/shell/topBar";
 import { ConnectMcpPanel } from "@/components/connect/ConnectMcpDialog";
@@ -25,6 +25,9 @@ const WALKTHROUGH_URL: string = import.meta.env.VITE_WALKTHROUGH_URL ?? "";
 
 // Home (GET-1648): the walkthrough card on top, then setup as one card of numbered steps on a
 // guide line. Hairline borders, no shadows, one accent (Connect).
+// The steps (GET-1760) follow the agent's own setup: connect, the first GTM audit (its roadmap comes
+// with it), then everyday use. The audit step carries the sentence to paste, naming the skill. Reading is a status line
+// at the foot of the card, not a step.
 export default function HomeLanding() {
   const t = useT();
   const { userData } = useAuth();
@@ -59,10 +62,18 @@ export default function HomeLanding() {
           </div>
           <ol className="px-5 py-2">
             <Step n={1} icon={<Plug />} title={t("shell.homePage.connect")} hint={t("shell.homePage.connectHint")} action={<ConnectAgent />} />
-            <Step n={2} icon={<Bot />} title={t("shell.homePage.reading")} hint={readingState} done={mineOnline && !reading.data?.reading_off}
-              action={openBtn("/settings?section=inference")} />
-            <Step n={3} icon={<Workflow />} title={t("shell.homePage.workflows")} hint={t("shell.homePage.workflowsHint")} action={openBtn("/workflows")} last />
+            <Step n={2} icon={<ClipboardCheck />} title={t("shell.homePage.audit")} hint={t("shell.homePage.auditHint")}>
+              <PromptLine text={t("shell.homePage.auditPrompt")} />
+            </Step>
+            <Step n={3} icon={<MessageSquare />} title={t("shell.homePage.work")} hint={t("shell.homePage.workHint")} last />
           </ol>
+          <div className="flex items-center gap-3 border-t border-hairline px-5 py-3">
+            <span className={mineOnline && !reading.data?.reading_off ? "text-positive" : "text-muted-foreground"}><Bot className="h-[14px] w-[14px]" /></span>
+            <span className="min-w-0 flex-1 text-[12.5px] text-muted-foreground">
+              <span className="font-medium text-foreground">{t("shell.homePage.reading")}</span> · {readingState}
+            </span>
+            {openBtn("/settings?section=inference")}
+          </div>
         </div>
       </section>
     </div>
@@ -119,7 +130,7 @@ export function embedUrl(url: string): string | null {
 }
 
 /** One numbered step on the guide line: the number (a check once done), title, hint, the action. */
-function Step({ n, icon, title, hint, action, done = false, last = false }: { n: number; icon: React.ReactNode; title: string; hint: string; action: React.ReactNode; done?: boolean; last?: boolean }) {
+function Step({ n, icon, title, hint, action, children, done = false, last = false }: { n: number; icon: React.ReactNode; title: string; hint: string; action?: React.ReactNode; children?: React.ReactNode; done?: boolean; last?: boolean }) {
   const t = useT();
   return (
     <li className="relative flex gap-3.5 py-3">
@@ -135,10 +146,29 @@ function Step({ n, icon, title, hint, action, done = false, last = false }: { n:
             <span className="text-muted-foreground [&_svg]:h-[14px] [&_svg]:w-[14px]">{icon}</span>{title}
           </span>
           <span className="mt-0.5 block text-[12.5px] leading-snug text-muted-foreground">{hint}</span>
+          {children}
         </span>
         {action}
       </div>
     </li>
+  );
+}
+
+/** The sentence to paste into the agent, with a copy button. */
+function PromptLine({ text }: { text: string }) {
+  const t = useT();
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(text); setCopied(true); setTimeout(() => setCopied(false), 1500); } catch { /* clipboard blocked: the text is still there to select */ }
+  };
+  return (
+    <span className="mt-2 flex items-center gap-2 rounded-md border border-border bg-muted/40 py-1 pl-2.5 pr-1">
+      <span className="min-w-0 flex-1 select-all truncate text-[12.5px] text-foreground">{text}</span>
+      <button type="button" onClick={copy}
+        className="inline-flex h-6 flex-shrink-0 items-center gap-1 rounded px-2 text-[11.5px] font-medium text-ink-2 transition-colors duration-fast hover:bg-hover hover:text-foreground">
+        {copied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}{copied ? t("shell.homePage.copied") : t("shell.homePage.copy")}
+      </button>
+    </span>
   );
 }
 
