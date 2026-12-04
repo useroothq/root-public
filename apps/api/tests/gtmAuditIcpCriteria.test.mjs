@@ -14,9 +14,9 @@ const db = (body) => ({
 
 const model = async () => ({
   has_model: true,
-  calibration: { resolved: 14, won: 8, lost: 6 },
+  calibration: { resolved: 14, won: 8, lost: 6, won_usd: 200000 },
   signals: [
-    { key: 'ind_saas', label: 'Vertical SaaS', weight: 20, fires: 10, hits: 2, lift: 0.5 },
+    { key: 'ind_saas', label: 'Vertical SaaS', weight: 20, fires: 10, hits: 2, lift: 0.5, won_usd: 20000 },
     { key: 'revops', label: 'Has a RevOps owner', weight: 15, fires: 9, hits: 7, lift: 2.4, added_in: 'v3' },
     { key: 'hubspot', label: 'On HubSpot', weight: 10, fires: 12, hits: 8, lift: 1.8, added_in: 'v3' },
   ],
@@ -29,6 +29,10 @@ test('each criterion comes back judged, and a learned signal the ICP text alread
   assert.match(out.definition, /lift is the win rate where it fired over the win rate where it did not/);
   const by = Object.fromEntries(out.criteria.map(r => [r.label, r]));
   assert.deepEqual([by['Vertical SaaS'].verdict, by['Vertical SaaS'].call, by['Vertical SaaS'].won, by['Vertical SaaS'].lost], ['contradicted', 'drop', 2, 8]);
+  assert.deepEqual([by['Vertical SaaS'].win_rate_pct, by['Vertical SaaS'].won_usd, by['Vertical SaaS'].won_revenue_share_pct, by['Vertical SaaS'].change], [20, 20000, 10, 'drop'], 'evidence per criterion, from the registry');
+  assert.equal(out.won_usd, 200000);
+  assert.match(out.definitions.win_rate_pct, /won or lost/);
+  assert.match(out.definitions.won_revenue_share_pct, /won revenue|won deal/);
   assert.deepEqual([by['Has a RevOps owner'].verdict, by['Has a RevOps owner'].in_icp], ['new', false]);
   assert.deepEqual([by['On HubSpot'].verdict, by['On HubSpot'].in_icp], ['confirmed', true], 'the text names it');
 });

@@ -137,6 +137,8 @@ export const CAUSES = {
   'DQ-03': ['imports_without_dedupe', 'subsidiaries_on_one_domain', 'other', UNKNOWN],
   'ICP-02': ['icp_changed', 'opportunistic_deals', 'icp_scores_wrong', 'other', UNKNOWN],
   'ICP-06': ['icp_changed', 'no_qualification_step', 'icp_scores_wrong', 'other', UNKNOWN],
+  'ICP-04': ['icp_written_for_winning_not_keeping', 'onboarding_not_fit_for_the_segment', 'renewals_not_tracked_in_the_crm', 'other', UNKNOWN],
+  'ICP-07': ['icp_changed', 'opportunistic_deals', 'new_segment_being_tested', 'other', UNKNOWN],
 };
 const DEFAULT_CAUSES = ['other', UNKNOWN];
 // Causes that say the check counted something it should not have: the finding is explained, not open.

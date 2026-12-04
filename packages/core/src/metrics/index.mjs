@@ -33,10 +33,10 @@
 //  - `field`: a per-account value a portfolio or account record carries (health, days quiet). The
 //    definition is the contract; the value is computed where the record is built.
 
-import { METRIC_SETTINGS_DEFAULTS, metricSettings, pct1, WIN_RATE_DEFINITION, WIN_RATE_DECIDED_DEFINITION, CREATED_TO_WON_DEFINITION } from './rates.mjs';
+import { METRIC_SETTINGS_DEFAULTS, metricSettings, pct1, WIN_RATE_DEFINITION, WIN_RATE_DECIDED_DEFINITION, CREATED_TO_WON_DEFINITION, WON_REVENUE_SHARE_DEFINITION, CUSTOMER_RETENTION_DEFINITION } from './rates.mjs';
 
 // The rate maths and the settings live in ./rates.mjs (no imports, so the app can load it too).
-export { METRIC_SETTINGS_DEFAULTS, metricSettings, pct1, winRate, winRateDecided, outcomeCounts, winRateOf, createdToWon, monthsBefore, MONTHS_WINDOW_DEFINITION } from './rates.mjs';
+export { METRIC_SETTINGS_DEFAULTS, metricSettings, pct1, winRate, winRateDecided, outcomeCounts, winRateOf, createdToWon, wonRevenueShare, customerRetention, monthsBefore, MONTHS_WINDOW_DEFINITION } from './rates.mjs';
 
 // The stage vocabulary the `stage` field's definition names. Handed in by core's index (pipeline.ts)
 // when core loads, not imported: this file is plain JS that tests load from src/, where a .ts module
@@ -74,6 +74,14 @@ export const METRICS = Object.freeze({
   created_to_won: {
     kind: 'measure', label: 'Created to won', unit: 'pct', compute: 'createdToWon',
     definition: CREATED_TO_WON_DEFINITION,
+  },
+  won_revenue_share: {
+    kind: 'measure', label: 'Share of won revenue', unit: 'pct', compute: 'wonRevenueShare',
+    definition: WON_REVENUE_SHARE_DEFINITION,
+  },
+  customer_retention: {
+    kind: 'measure', label: 'Customer retention', unit: 'pct', compute: 'customerRetention',
+    definition: CUSTOMER_RETENTION_DEFINITION,
   },
   avg_deal_size: {
     kind: 'measure', label: 'Average won deal size', unit: 'usd', compute: 'avgDealSize',

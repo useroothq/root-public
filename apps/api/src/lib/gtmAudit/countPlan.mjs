@@ -110,7 +110,7 @@ const NEEDS = {
 export const NOT_COUNTABLE = Object.freeze({
   'PIPE-06': NEEDS.history, 'PIPE-08': NEEDS.closeHistory, 'PIPE-09': NEEDS.conversations, 'PIPE-07': NEEDS.joins, 'PROC-04': NEEDS.joins,
   'PIPE-05': NEEDS.joins, 'DQ-02': NEEDS.joins, 'DQ-03': NEEDS.joins,
-  'ICP-02': NEEDS.scores, 'ICP-03': NEEDS.scores, 'ICP-05': NEEDS.scores, 'ICP-06': NEEDS.scores,
+  'ICP-02': NEEDS.scores, 'ICP-03': NEEDS.scores, 'ICP-04': NEEDS.scores, 'ICP-05': NEEDS.scores, 'ICP-06': NEEDS.scores, 'ICP-07': NEEDS.scores,
 });
 // Read from Root itself, not the CRM: the Brain says whether an ICP is written down.
 export const FROM_ROOT = Object.freeze(new Set(['ICP-01']));

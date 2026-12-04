@@ -11,4 +11,6 @@ declare module '@metric-rates' {
   export function outcomeCounts(deals?: { outcome?: string }[]): { won: number; lost: number; no_decision: number };
   export function winRateOf(deals: { outcome?: string }[], settings?: Partial<MetricSettings> | null): Rate & { no_decision: number };
   export function createdToWon(v?: { won_usd?: number; created_usd?: number }): { value_pct: number | null; definition: string };
+  export function customerRetention(v?: { customers?: number; churned?: number }): { value_pct: number | null; share: number | null; customers: number; churned: number; definition: string };
+  export function wonRevenueShare(v?: { part_usd?: number; total_usd?: number }): { value_pct: number | null; share: number | null; part_usd: number; total_usd: number; definition: string };
 }

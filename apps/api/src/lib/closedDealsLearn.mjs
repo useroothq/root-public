@@ -63,6 +63,17 @@ function discoverWinnerSignals(episodes, existing) {
  * disposition; `companyDeals` / `personDeals` the accounts they landed on.
  * Returns { surfaced, mode, discovered }.
  */
+// What an imported closed deal resolves its prediction to. The won revenue and the close moment ride
+// along (GET-1680) so the ICP model sums each criterion's won revenue, once per deal.
+export function importedOutcome(disposition, amount = null, closedAt = null) {
+  const usd = Number(amount);
+  return {
+    disposition, score: disposition === 'won' ? 1 : 0, imported: true,
+    revenue: disposition === 'won' && Number.isFinite(usd) && usd > 0 ? usd : null,
+    ...(closedAt ? { decided_by: 'deal', decided_at: closedAt } : {}),
+  };
+}
+
 export async function learnFromClosedDeals(supabase, workspaceId, { episodes, companyDeals, personDeals }) {
     const existing = await listSignals(supabase, workspaceId);
     // Prefer rigorous contrastive lift; fall back to winner-signal extraction
@@ -88,7 +99,7 @@ export async function learnFromClosedDeals(supabase, workspaceId, { episodes, co
     // Skip companies already scored so re-runs don't duplicate rows.
     const freshSignals = await listSignals(supabase, workspaceId);
     let surfaced = 0;
-    for (const { companyId, disposition, hasContacts } of companyDeals) {
+    for (const { companyId, disposition, hasContacts, amount, closedAt } of companyDeals) {
       try {
         if (hasContacts) continue;   // the linked person carries this deal, not a dup company row
         const { count } = await supabase.from('predictions')
@@ -102,7 +113,7 @@ export async function learnFromClosedDeals(supabase, workspaceId, { episodes, co
         // observation-based resolver wouldn't see it).
         await supabase.from('predictions').update({
           resolved_at: new Date().toISOString(),
-          outcome_value: { disposition, score: disposition === 'won' ? 1 : 0, imported: true },
+          outcome_value: importedOutcome(disposition, amount, closedAt),
         }).eq('id', staked.prediction_id);
         surfaced++;
       } catch { /* best-effort */ }
@@ -112,7 +123,7 @@ export async function learnFromClosedDeals(supabase, workspaceId, { episodes, co
     // deal's known outcome (don't rely on the event hook, which is fragile to
     // timing/dedup). Score them first if they have no prediction yet; skip
     // anyone already resolved so re-runs don't churn.
-    for (const { personId, disposition } of personDeals) {
+    for (const { personId, disposition, amount, closedAt } of personDeals) {
       try {
         const { data: ex } = await supabase.from('predictions')
           .select('id, resolved_at').eq('workspace_id', workspaceId).eq('entity_id', personId).eq('kind', 'icp_fit')
@@ -144,7 +155,7 @@ export async function learnFromClosedDeals(supabase, workspaceId, { episodes, co
         if (!pid) continue;
         await supabase.from('predictions').update({
           resolved_at: new Date().toISOString(),
-          outcome_value: { disposition, score: disposition === 'won' ? 1 : 0, imported: true },
+          outcome_value: importedOutcome(disposition, amount, closedAt),
         }).eq('id', pid);
       } catch { /* best-effort */ }
     }

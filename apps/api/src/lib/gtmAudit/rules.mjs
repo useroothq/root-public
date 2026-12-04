@@ -1,4 +1,4 @@
-import { winRateDecided, monthsBefore } from '@useroothq/core';
+import { winRateDecided, customerRetention, monthsBefore } from '@useroothq/core';
 import { NOT_COUNTABLE, FROM_ROOT, QUIET_DAYS_DEFAULT } from './countPlan.mjs';
 // The GTM audit's check register (GET-1670). Open source since GET-1722 (it was kept
 // private as the RevOps method, principle 6, until every feature was opened).
@@ -29,7 +29,7 @@ import { NOT_COUNTABLE, FROM_ROOT, QUIET_DAYS_DEFAULT } from './countPlan.mjs';
 //   - time thresholds come from this workspace's own deals, not a universal number of days.
 //   - a duplicate is a candidate until a person says otherwise.
 
-export const RUBRIC_VERSION = '2026.12.5';
+export const RUBRIC_VERSION = '2026.12.6';
 
 const DAY = 86_400_000;
 const TERMINAL = new Set(['closed_won', 'closed_lost', 'disqualified', 'churned']);
@@ -164,7 +164,9 @@ function contextFor(snapshot, now) {
     const [f, s] = rank(b), [pf, ps] = prev ? rank(prev) : [-1, -1];
     if (f > pf || (f === pf && s > ps)) buyerTiming.set(b.deal_id, b);
   }
-  return { now, source: snapshot.source ?? null, deals, open, periods, medianByStage, currentEntry, stallDays, touchCoverage, stale, accounts, accountById, icp, closeHistory, buyerTiming };
+  // Subscriptions on companies (the HubSpot commerce sync), when the snapshot carries them: [{ account_id, status }].
+  const subscriptions = (snapshot.subscriptions ?? []).filter(x => x?.account_id);
+  return { now, source: snapshot.source ?? null, deals, open, periods, medianByStage, currentEntry, stallDays, touchCoverage, stale, accounts, accountById, icp, subscriptions, closeHistory, buyerTiming };
 }
 
 // ── the register ────────────────────────────────────────────────────────────
@@ -189,6 +191,42 @@ const UNSCORED = { status: 'not_assessed', reason: UNSCORED_REASON };
 const pctText = (x) => `${Math.round(x * 100)}%`;
 
 const RENEWAL_NAME = /\b(renewal|renew|renewals|verl[aä]ngerung|upsell|up-sell|expansion|expand)\b/i;
+// HubSpot subscription statuses that mean the customer stopped paying.
+const ENDED_SUBSCRIPTION = new Set(['canceled', 'cancelled', 'expired']);
+const DRIFT_WINDOW_MONTHS = 3; // a quarter, in calendar months like every other window (GET-1778)
+// ICP-04 reads a renewal (lost: the customer left) apart from an upsell or expansion (lost: they stayed, and did not buy more).
+const RENEWAL_ONLY = /\b(renewal|renew|renewals|verl[aä]ngerung)\b/i;
+const EXPANSION_NAME = /\b(upsell|up-sell|expansion|expand)\b/i;
+const retention = (customers, churned) => customerRetention({ customers: customers.length, churned: churned.length }).share;
+
+/**
+ * ICP-04's customers, each told inside or outside the ICP: companies with a deal won (a first sale, a
+ * renewal or an expansion) or a subscription, and an ICP score. churned: a deal at the churned stage, a
+ * renewal lost, or only ended subscriptions. expanded: an upsell or expansion deal won.
+ */
+function customersByFit(ctx) {
+  const byAccount = new Map();
+  const at = (id) => { if (!byAccount.has(id)) byAccount.set(id, { id, won: false, churned: false, expanded: false, subs: [] }); return byAccount.get(id); };
+  for (const d of ctx.deals) {
+    if (!d.account_id) continue;
+    const renewal = RENEWAL_ONLY.test(d.name ?? '');
+    if (isWon(d)) { at(d.account_id).won = true; if (EXPANSION_NAME.test(d.name ?? '')) at(d.account_id).expanded = true; }
+    // A deal at the churned stage, or a renewal lost, means the company was a customer that left,
+    // even when its first won deal is not in the CRM. A lost upsell or expansion is not churn.
+    if (d.stage === 'churned' || (renewal && isLost(d))) { at(d.account_id).won = true; at(d.account_id).churned = true; }
+  }
+  for (const x of ctx.subscriptions) at(x.account_id).subs.push(String(x.status ?? '').toLowerCase());
+  const inside = [], outside = [];
+  for (const c of byAccount.values()) {
+    if (!c.won && !c.subs.length) continue;
+    if (c.subs.length && c.subs.every(st => ENDED_SUBSCRIPTION.has(st))) c.churned = true;
+    const a = ctx.accountById.get(c.id);
+    const score = a?.icp_score == null || !Number.isFinite(Number(a.icp_score)) ? null : Number(a.icp_score);
+    if (score == null) continue;
+    (insideIcp(ctx, score) ? inside : outside).push({ ...c, name: a?.name ?? null });
+  }
+  return { inside, outside };
+}
 
 export const RULES = [
   {
@@ -237,6 +275,42 @@ export const RULES = [
     },
   },
   {
+    id: 'ICP-04', version: 1, area: 'icp', severity: 'medium', thresholds: { yellow: 0, red: 1 },
+    title: 'Retention and expansion inside the ICP against outside it',
+    finding: 'customers inside the ICP do not stay longer than the rest',
+    measure: (ctx) => {
+      if (!ctx.icp.scored) return UNSCORED;
+      const hasRenewals = ctx.deals.some(d => RENEWAL_NAME.test(d.name ?? '') && (isWon(d) || isLost(d)));
+      const hasChurn = ctx.deals.some(d => d.stage === 'churned');
+      // Billing counts only on companies in this snapshot.
+      const hasSubs = ctx.subscriptions.some(x => ctx.accountById.has(x.account_id));
+      if (!hasRenewals && !hasChurn && !hasSubs) {
+        return { status: 'not_assessed', reason: 'No renewals, expansion, churn or billing in the CRM: no renewal or expansion deals, no churned deals and no subscriptions on companies. Retention inside against outside the ICP cannot be measured until one of them is recorded.' };
+      }
+      const { inside, outside } = customersByFit(ctx);
+      if (inside.length < 5 || outside.length < 5) {
+        return { status: 'not_assessed', reason: `Too few customers to compare: ${inside.length} inside the ICP and ${outside.length} outside, at least 5 each needed.` };
+      }
+      if (![...inside, ...outside].some(c => c.churned)) {
+        return { status: 'not_assessed', reason: `No customer churn is recorded on either side (${inside.length} customers inside the ICP, ${outside.length} outside): no churned deals, lost renewals or ended subscriptions, so retention cannot be told apart yet.` };
+      }
+      const ri = retention(inside, inside.filter(c => c.churned)), ro = retention(outside, outside.filter(c => c.churned));
+      const share = (xs, f) => xs.filter(f).length / xs.length;
+      const rag = ri >= ro + 0.05 ? 'green' : ri >= ro ? 'yellow' : 'red';
+      return {
+        eligible: [...inside, ...outside], affected: inside.filter(c => c.churned),
+        judge: { rag, finding: `${pctText(ri)} of customers inside the ICP stayed, against ${pctText(ro)} outside (${inside.length} and ${outside.length} customers)` },
+        extra: {
+          retention_inside: ri, retention_outside: ro,
+          expansion_inside: share(inside, c => c.expanded), expansion_outside: share(outside, c => c.expanded),
+          n_inside: inside.length, n_outside: outside.length,
+          sources: { renewal_deals: hasRenewals, churned_deals: hasChurn, subscriptions: hasSubs },
+          definition: 'A customer is a company with a deal won or a subscription, and an ICP score. It churned when a deal sits at the churned stage, a renewal deal was lost (a lost upsell or expansion is not churn), or every subscription on it ended (canceled or expired, as first synced: a subscription canceled after Root first read it still reads as live, so subscription churn is undercounted). Retention is customer_retention, the share of customers that did not churn; expansion the share with an upsell or expansion deal won (deal names that say upsell or expansion; a plain renewal won is retention, not expansion).',
+        },
+      };
+    },
+  },
+  {
     id: 'ICP-05', version: 1, area: 'icp', severity: 'low', thresholds: { yellow: 0.1, red: 0.3 },
     title: 'Companies with an open deal and no ICP score',
     finding: 'companies with an open deal have no ICP score',
@@ -256,6 +330,34 @@ export const RULES = [
       const eligible = ctx.open.filter(d => icpScoreOf(ctx, d) != null);
       const affected = eligible.filter(d => !insideIcp(ctx, icpScoreOf(ctx, d)));
       return { eligible, affected, extra: { value_share: valueShare(affected, eligible), icp_line: ctx.icp.thresholds.tier_3 } };
+    },
+  },
+  {
+    id: 'ICP-07', version: 1, area: 'icp', severity: 'medium', thresholds: { yellow: 0.05, red: 0.15 },
+    title: 'ICP drift: deals won last quarter outside the ICP, against the 18 months before',
+    finding: 'deals won last quarter moved outside the ICP',
+    measure: (ctx) => {
+      if (!ctx.icp.scored) return UNSCORED;
+      const scoredWin = (d) => isWon(d) && icpScoreOf(ctx, d) != null && known(d.close_date) && t(d.close_date) <= ctx.now;
+      const quarterStart = monthsBefore(ctx.now, DRIFT_WINDOW_MONTHS);
+      const beforeStart = monthsBefore(quarterStart, ICP_WINDOW_MONTHS);
+      const quarter = ctx.deals.filter(d => scoredWin(d) && t(d.close_date) >= quarterStart);
+      const before = ctx.deals.filter(d => scoredWin(d) && t(d.close_date) < quarterStart && t(d.close_date) >= beforeStart);
+      if (quarter.length < 3) return { status: 'not_assessed', reason: `Too few deals won in the last ${DRIFT_WINDOW_MONTHS} months to read a drift: ${quarter.length}, at least 3 needed.` };
+      if (before.length < 5) return { status: 'not_assessed', reason: `Too few deals won in the 18 months before the last ${DRIFT_WINDOW_MONTHS} months to compare against: ${before.length}, at least 5 needed.` };
+      const outside = (xs) => xs.filter(d => !insideIcp(ctx, icpScoreOf(ctx, d)));
+      const now = outside(quarter).length / quarter.length, then = outside(before).length / before.length;
+      const drift = now - then;
+      const rag = drift > 0.15 ? 'red' : drift > 0.05 ? 'yellow' : 'green';
+      return {
+        eligible: quarter, affected: outside(quarter),
+        judge: { rag, finding: `${outside(quarter).length} of ${quarter.length} deals won in the last ${DRIFT_WINDOW_MONTHS} months were outside the ICP (${pctText(now)}), against ${pctText(then)} in the 18 months before` },
+        extra: {
+          share_outside_quarter: now, share_outside_before: then, drift, n_quarter: quarter.length, n_before: before.length,
+          value_share_outside_quarter: valueShare(outside(quarter), quarter), icp_line: ctx.icp.thresholds.tier_3,
+          definition: `Deals won in the last ${DRIFT_WINDOW_MONTHS} calendar months at companies whose ICP score is under the ICP line, as a share of the deals won then, against the same share over the 18 months before. Scored with each company's current ICP score. Drift is the difference; over 5 points is yellow, over 15 red.`,
+        },
+      };
     },
   },
   {

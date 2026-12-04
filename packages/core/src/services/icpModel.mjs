@@ -73,8 +73,13 @@ export async function computeIcpModel(supabase, workspaceId) {
   const high = [], low = [];
   let won = 0, lost = 0;
   // ── Lift: winRate(signal fired) / winRate(not fired) across the decided cohort.
-  const stat = new Map(signals.map(s => [s.key, { fires: 0, hits: 0 }]));
+  const stat = new Map(signals.map(s => [s.key, { fires: 0, hits: 0, won_usd: 0, deals: new Set() }]));
   let decided = 0, wins = 0;
+  // Won revenue (GET-1680): the outcome's revenue on a win, summed per criterion and in total. A deal
+  // reaches every scored contact at its company, so one deal (same close moment, same value) counts once.
+  let wonUsd = 0;
+  const wonDeals = new Set();
+  let unkeyed = 0;
 
   for (const p of rows) {
     if (!p.resolved_at) continue;
@@ -97,7 +102,10 @@ export async function computeIcpModel(supabase, workspaceId) {
       isWin = os >= 0.5;
     }
     decided++;
-    if (isWin) wins++;
+    const revenue = isWin ? Number(p.outcome_value?.revenue) : NaN;
+    const usd = Number.isFinite(revenue) && revenue > 0 ? revenue : 0;
+    const dealKey = usd > 0 ? (p.outcome_value?.decided_at ? `${p.outcome_value.decided_at}|${usd}` : `row:${unkeyed++}`) : null;
+    if (isWin) { wins++; if (dealKey && !wonDeals.has(dealKey)) { wonDeals.add(dealKey); wonUsd += usd; } }
 
     const snap = p.feature_snapshot || {};
     const features = {};
@@ -107,7 +115,7 @@ export async function computeIcpModel(supabase, workspaceId) {
       const st = stat.get(f.key);
       if (!st) continue;
       st.fires++;
-      if (isWin) st.hits++;
+      if (isWin) { st.hits++; if (dealKey && !st.deals.has(dealKey)) { st.deals.add(dealKey); st.won_usd += usd; } }
     }
   }
 
@@ -127,7 +135,7 @@ export async function computeIcpModel(supabase, workspaceId) {
   const gap = aHigh != null && aLow != null ? Math.round((aHigh - aLow) * 100) / 100 : null;
 
   const enriched = signals.map(s => {
-    const st = stat.get(s.key) || { fires: 0, hits: 0 };
+    const st = stat.get(s.key) || { fires: 0, hits: 0, won_usd: 0 };
     return {
       key: s.key,
       label: s.label || s.key,
@@ -138,6 +146,7 @@ export async function computeIcpModel(supabase, workspaceId) {
       manual: Boolean(s.manual),
       fires: st.fires,
       hits: st.hits,
+      won_usd: st.won_usd,
       lift: liftOf(st.fires, st.hits),
     };
   });
@@ -145,7 +154,7 @@ export async function computeIcpModel(supabase, workspaceId) {
   return {
     has_model: true,
     signals: enriched,
-    calibration: { gap, resolved: decided, won, lost },
+    calibration: { gap, resolved: decided, won, lost, won_usd: wonUsd },
     quality: summarizeScoreQuality(rows),
     // The newest backtest on closed deals (GET-1074), when the worker has run one.
     backtest: await latestIcpBacktest(supabase, workspaceId).catch(() => null),

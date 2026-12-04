@@ -81,7 +81,7 @@ function memoryStore() {
   return s;
 }
 
-const ICP_SCORED = ['ICP-02', 'ICP-03', 'ICP-05', 'ICP-06'];
+const ICP_SCORED = ['ICP-02', 'ICP-03', 'ICP-04', 'ICP-05', 'ICP-06', 'ICP-07'];
 const comparable = (results) => results.filter(r => !ICP_SCORED.includes(r.id)).map(({ id, status, eligible, affected, rate, rag, samples }) => ({ id, status, eligible, affected, rate, rag, samples }));
 
 test('an agent snapshot gives the same audit as the same portal read through the warehouse', async () => {

@@ -96,7 +96,7 @@ export async function runClosedDeals(supabase, workspaceId, { won = [], lost = [
           rawData: dealRaw,
           description: disposition === 'won' ? 'Closed-won (closed-deals import)' : 'Closed-lost (closed-deals import)',
         }).catch(() => {});
-        personDeals.push({ personId, disposition });
+        personDeals.push({ personId, disposition, amount: amount ?? null, closedAt: occurredAt });
       }
 
       // Buyer traits for the episode — the most senior linked contact represents
@@ -169,7 +169,7 @@ export async function runClosedDeals(supabase, workspaceId, { won = [], lost = [
       // Only surface the COMPANY as its own analyzed row when we have no contact
       // there — otherwise the linked person IS the account (with the real
       // pipeline), and a separate company row just duplicates it.
-      companyDeals.push({ companyId, disposition, hasContacts: personIds.length > 0 });
+      companyDeals.push({ companyId, disposition, hasContacts: personIds.length > 0, amount: amount ?? null, closedAt: occurredAt });
     };
     for (const d of wonList) await ingest(d, 'won');
     for (const d of lostList) await ingest(d, 'lost');

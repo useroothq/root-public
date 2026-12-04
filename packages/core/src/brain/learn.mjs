@@ -300,34 +300,45 @@ export const ICP_EVIDENCE_HEADING = 'What closed deals say';
 const OLD_EVIDENCE = /\n+## (?:What closed deals say|From closed deals)\n[\s\S]*?(?=\n## |\n<!-- root:icp start -->|$)/g;
 
 /**
- * An ICP proposal from what closed deals say about each criterion (icpCriteria.mjs, GET-1680): the
- * criteria the deals contradict (lower or drop them), the ones the ICP does not name yet (add them, or
- * add them to the disqualifiers), and the ones confirmed, as one section of the ICP that each proposal
- * replaces. Nothing to change, nothing proposed. Pure.
- * `signals`: computeIcpModel's signals, `outcomes`: { won, lost }.
+ * An ICP proposal from what closed deals say about each criterion (icpCriteria.mjs, GET-1680), one
+ * change per criterion: raise or lower its weight, drop it, add it, or make it a hard disqualifier,
+ * each line with its evidence (won of decided deals, win rate, share of won revenue). Then the
+ * criteria confirmed as they are. One section of the ICP that each proposal replaces. Nothing to
+ * change, nothing proposed. Pure.
+ * `signals`: computeIcpModel's signals, `outcomes`: { won, lost }, `wonUsd`: all won revenue.
  */
-export function icpProposals({ icp = null, signals = [], outcomes = { won: 0, lost: 0 } } = {}) {
+export function icpProposals({ icp = null, signals = [], outcomes = { won: 0, lost: 0 }, wonUsd = null } = {}) {
   if (!icp?.body) return [];
   const decided = (outcomes.won ?? 0) + (outcomes.lost ?? 0);
   if (decided < ICP_MIN_DEALS) return [];
-  const rows = icpCriteria(signals, { inText: (label) => overlap(label, icp.body) >= 0.6 });
-  const contradicted = rows.filter(r => r.verdict === 'contradicted').slice(0, 5);
-  const fresh = rows.filter(r => r.verdict === 'new').slice(0, 5);
-  if (!contradicted.length && !fresh.length) return [];
-  const confirmed = rows.filter(r => r.verdict === 'confirmed').slice(0, 5);
-  const line = (r) => `- **${r.label}** (${icpCallText(r.call)}): won ${r.won} of ${plural(r.deals, 'decided deal')}. ${r.why}`;
-  const parts = [];
-  if (contradicted.length) parts.push(`### The deals disagree\n\n${contradicted.map(line).join('\n')}`);
-  if (fresh.length) parts.push(`### Not in the ICP yet\n\n${fresh.map(line).join('\n')}`);
+  const rows = icpCriteria(signals, { inText: (label) => overlap(label, icp.body) >= 0.6, totalWonUsd: wonUsd });
+  const GROUPS = [
+    ['raise_weight', 'Raise the weight'], ['lower_weight', 'Lower the weight'], ['drop', 'Drop'], ['add', 'Add'],
+    ['disqualifier', 'Make it a hard disqualifier'],
+  ];
+  const groupOf = (r) => (r.change === 'add_disqualifier' || r.change === 'make_disqualifier' ? 'disqualifier' : r.change);
+  const changes = GROUPS.map(([key, heading]) => [key, heading, rows.filter(r => groupOf(r) === key).slice(0, 5)]).filter(([, , xs]) => xs.length);
+  if (!changes.length) return [];
+  const confirmed = rows.filter(r => r.verdict === 'confirmed' && r.change === 'keep').slice(0, 5);
+  const evidence = (r) => [r.win_rate_pct != null ? `${r.win_rate_pct}% win rate` : null, r.won_revenue_share_pct != null ? `${r.won_revenue_share_pct}% of won revenue` : null].filter(Boolean).join(', ');
+  const line = (r) => `- **${r.label}** (${icpCallText(r.call)}): won ${r.won} of ${plural(r.deals, 'decided deal')}${evidence(r) ? ` (${evidence(r)})` : ''}. ${r.why}`;
+  const parts = changes.map(([, heading, xs]) => `### ${heading}\n\n${xs.map(line).join('\n')}`);
   if (confirmed.length) parts.push(`### Confirmed\n\n${confirmed.map(line).join('\n')}`);
   const section = `## ${ICP_EVIDENCE_HEADING}\n\nFrom ${plural(decided, 'closed deal')}, judged one criterion at a time. Change the criteria above to match, then remove this section.\n\n${parts.join('\n\n')}`;
   const kept = icp.body.replace(OLD_EVIDENCE, '').trim();
   const marker = kept.indexOf('<!-- root:icp start -->');
   const body = marker >= 0 ? `${kept.slice(0, marker).trim()}\n\n${section}\n\n${kept.slice(marker)}` : `${kept}\n\n${section}`;
-  const what = [contradicted.length ? `${criteria(contradicted.length)} the deals contradict` : null, fresh.length ? `${criteria(fresh.length)} the ICP does not name yet` : null].filter(Boolean).join(' and ');
+  const n = (key) => changes.find(([k]) => k === key)?.[2].length ?? 0;
+  const what = [
+    n('raise_weight') ? `raise ${plural(n('raise_weight'), 'weight')}` : null,
+    n('lower_weight') ? `lower ${plural(n('lower_weight'), 'weight')}` : null,
+    n('drop') ? `drop ${criteria(n('drop'))}` : null,
+    n('add') ? `add ${criteria(n('add'))}` : null,
+    n('disqualifier') ? plural(n('disqualifier'), 'hard disqualifier') : null,
+  ].filter(Boolean).join(', ');
   return [{ section: 'market', title: 'Ideal customer profile', item_id: icp.id, path: icp.path ?? null, body,
     evidence: cleanEvidence({ counts: { won: outcomes.won ?? 0, lost: outcomes.lost ?? 0 }, note: 'From the ICP model trained on closed deals, one criterion at a time' }),
-    reason: `${what}, from ${plural(decided, 'closed deal')}` }];
+    reason: `${what[0].toUpperCase()}${what.slice(1)}, from ${plural(decided, 'closed deal')}` }];
 }
 
 /** The brain file a proposal lands in. Pure. */
@@ -577,7 +588,7 @@ async function learnAsTeam(db, ws, { now, days, icpModel, deals: withDeals, lead
     try {
       const m = await icpModel(db, ws);
       const counts = { won: (outcomes ?? []).filter(o => o.outcome === 'won').length, lost: (outcomes ?? []).filter(o => o.outcome === 'lost').length };
-      out.push(...icpProposals({ icp: of('market').find(i => i.key === 'icp' && i.status === 'live') ?? null, signals: m?.signals ?? [], outcomes: counts }));
+      out.push(...icpProposals({ icp: of('market').find(i => i.key === 'icp' && i.status === 'live') ?? null, signals: m?.signals ?? [], outcomes: counts, wonUsd: m?.calibration?.won_usd ?? null }));
     } catch (e) { console.warn('[brain-learn] icp model unavailable:', e?.message ?? e); }
   }
 

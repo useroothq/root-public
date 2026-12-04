@@ -88,7 +88,7 @@ test('icp: the deals judge each criterion; the proposal replaces its own section
   const icp = { id: 'icp1', body: '# ICP\nSales-led SaaS on HubSpot.\n\n## From closed deals\n\n- an old list\n\n<!-- root:icp start -->\nlearned\n<!-- root:icp end -->' };
   const signals = [
     { label: 'Sales-led SaaS', weight: 20, fires: 10, hits: 2, lift: 0.5 },                   // in the ICP, contradicted
-    { label: 'On HubSpot', weight: 10, fires: 12, hits: 8, lift: 1.8 },                       // in the ICP, confirmed
+    { label: 'On HubSpot', weight: 5, fires: 12, hits: 8, lift: 1.8 },                        // in the ICP, confirmed, weighted low
     { label: 'Has a RevOps owner', weight: 15, fires: 9, hits: 7, lift: 2.4, added_in: 'v3' }, // learned, new
     { label: 'Agency', weight: -10, fires: 6, hits: 1, lift: 0.4, added_in: 'v3' },           // learned, bad fit
     { label: 'Rare thing', weight: 5, fires: 2, hits: 2, lift: 3, added_in: 'v3' },           // too few, left out
@@ -97,14 +97,15 @@ test('icp: the deals judge each criterion; the proposal replaces its own section
   assert.equal(out.length, 1);
   const b = out[0].body;
   assert.match(b, /## What closed deals say\n\nFrom 14 closed deals/);
-  assert.match(b, /### The deals disagree\n\n- \*\*Sales-led SaaS\*\* \(Drop or lower it\): won 2 of 10 decided deals\. The ICP rewards it, but it wins only 0\.5x/);
-  assert.match(b, /### Not in the ICP yet\n\n- \*\*Has a RevOps owner\*\* \(Must have\)[^\n]*\n- \*\*Agency\*\* \(Exclude\)/);
-  assert.match(b, /### Confirmed\n\n- \*\*On HubSpot\*\* \(Must have\)/);
+  assert.match(b, /### Raise the weight\n\n- \*\*On HubSpot\*\* \(Must have\): won 8 of 12 decided deals \(66\.7% win rate\)\. Wins 1\.8x/, 'confirmed, but weighted under what the ICP usually rewards');
+  assert.match(b, /### Drop\n\n- \*\*Sales-led SaaS\*\* \(Drop or lower it\): won 2 of 10 decided deals \(20% win rate\)\. The ICP rewards it, but it wins only 0\.5x/);
+  assert.match(b, /### Add\n\n- \*\*Has a RevOps owner\*\* \(Must have\)/);
+  assert.match(b, /### Make it a hard disqualifier\n\n- \*\*Agency\*\* \(Exclude\)/);
   assert.doesNotMatch(b, /Rare thing|From closed deals|an old list/, 'the old section is replaced, thin signals stay out');
   assert.ok(b.indexOf('## What closed deals say') < b.indexOf('<!-- root:icp start -->'), 'the learned block stays last');
-  assert.match(out[0].reason, /^1 criterion the deals contradict and 2 criteria the ICP does not name yet, from 14 closed deals$/);
+  assert.match(out[0].reason, /^Raise 1 weight, drop 1 criterion, add 1 criterion, 1 hard disqualifier, from 14 closed deals$/);
   assert.equal(icpProposals({ icp, signals, outcomes: { won: 2, lost: 1 } }).length, 0, 'too few closed deals');
-  assert.equal(icpProposals({ icp, signals: signals.filter(x => x.label === 'On HubSpot'), outcomes: { won: 8, lost: 6 } }).length, 0, 'nothing to change, nothing proposed');
+  assert.equal(icpProposals({ icp, signals: signals.filter(x => x.label === 'On HubSpot' || x.label === 'Rare thing'), outcomes: { won: 8, lost: 6 } }).length, 0, 'nothing to change, nothing proposed');
 });
 
 test('icpCriteria: each criterion confirmed, holds, contradicted, new or too few, with its call', () => {

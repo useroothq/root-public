@@ -34,6 +34,9 @@ export const WIN_RATE_DECIDED_DEFINITION = () =>
 export const CREATED_TO_WON_DEFINITION = () =>
   'The value of deals won as a share of the value of pipeline created in the same window. Value, not count: one large deal moves it more than many small ones.';
 
+export const WON_REVENUE_SHARE_DEFINITION = () =>
+  'The value of the won deals in one group (an ICP criterion, inside the ICP) as a share of the value of every won deal counted beside it. Value, not count. Won deals with no value in the CRM add nothing to either side.';
+
 /**
  * Win rate from outcome counts: the headline win rate, which follows the workspace's settings.
  * `share` is the unrounded fraction, for statistics; `value_pct` is what is shown.
@@ -68,6 +71,21 @@ export const winRateOf = (deals, settings) => winRate(outcomeCounts(deals), sett
 export function createdToWon({ won_usd, created_usd } = {}) {
   const w = Number(won_usd) || 0, c = Number(created_usd) || 0;
   return { value_pct: pct1(w, c), definition: CREATED_TO_WON_DEFINITION() };
+}
+
+export const CUSTOMER_RETENTION_DEFINITION = () =>
+  'The share of customers in a group that did not churn: customers minus those that churned, over customers. A customer is a company with a deal won, a renewal decided or a subscription; it churned when a deal sits at the churned stage, a renewal deal was lost, or every subscription on it ended.';
+
+/** Customer retention of one group: the customers that did not churn, over the customers. */
+export function customerRetention({ customers, churned } = {}) {
+  const c = Number(customers) || 0, x = Number(churned) || 0;
+  return { value_pct: pct1(c - x, c), share: c > 0 ? (c - x) / c : null, customers: c, churned: x, definition: CUSTOMER_RETENTION_DEFINITION() };
+}
+
+/** Won value of one group as a share of all won value: how much of the revenue a criterion or segment brought. */
+export function wonRevenueShare({ part_usd, total_usd } = {}) {
+  const p = Number(part_usd) || 0, t = Number(total_usd) || 0;
+  return { value_pct: pct1(p, t), share: t > 0 ? p / t : null, part_usd: p, total_usd: t, definition: WON_REVENUE_SHARE_DEFINITION() };
 }
 
 // ── windows (GET-1778) ──

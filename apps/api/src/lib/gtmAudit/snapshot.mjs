@@ -88,7 +88,7 @@ export function buyerTimingRows({ claims = [], openDeals = [], worksAt = [], obs
   return out;
 }
 
-export function buildSnapshot({ dealRows = [], historyRows = [], accountRows = [], observations = [], worksAt = [], stakeholders = [], icpPredictions = [], icpWritten = null, tierThresholds = null, now = Date.now(), source = 'warehouse', caveats = [], closeDateRows = [], timingClaims = null, observationDeals = [] }) {
+export function buildSnapshot({ dealRows = [], historyRows = [], accountRows = [], subscriptionRows = [], observations = [], worksAt = [], stakeholders = [], icpPredictions = [], icpWritten = null, tierThresholds = null, now = Date.now(), source = 'warehouse', caveats = [], closeDateRows = [], timingClaims = null, observationDeals = [] }) {
   // The latest ICP score per company (rows arrive newest first; the first one wins).
   const icpScore = new Map();
   for (const p of icpPredictions) {
@@ -135,12 +135,17 @@ export function buildSnapshot({ dealRows = [], historyRows = [], accountRows = [
     id: a.entity_id, name: a.name ?? null, domain: a.domain ?? null, owner_id: a.owner_id ?? null, archived: a.archived === true,
     icp_score: icpScore.get(a.entity_id) ?? null,
   }));
+  // Subscriptions on companies from the HubSpot commerce sync (one `subscription.<id>` observation each,
+  // its value the subscription's properties as first synced), for ICP-04's retention (GET-1680).
+  const subscriptions = subscriptionRows.filter(r => r.entity_id).map((r) => ({
+    account_id: r.entity_id, status: String(r.value?.hs_status ?? r.value?.status ?? '').toLowerCase() || null,
+  }));
   const icp = { written: icpWritten, ...(tierThresholds ? { thresholds: tierThresholds } : {}) };
   const close_date_history = closeDateRows.filter(r => r.entity_id && r.observed_at).map(r => ({ deal_id: r.entity_id, close_date: val(r.value) ?? null, changed_at: r.observed_at }));
   // Null claims means they could not be read: PIPE-09 then says not assessed rather than nothing found.
   const openDeals = dealRows.filter(r => r.entity_id && r.archived !== true && !['closed_won', 'closed_lost', 'disqualified', 'churned'].includes(r.stage));
   const timing = timingClaims == null ? {} : { buyer_timing: buyerTimingRows({ claims: timingClaims, openDeals, worksAt, observationDeals }) };
-  return { as_of: new Date(now).toISOString(), source, deals, stage_history, accounts, icp, caveats, close_date_history, ...timing };
+  return { as_of: new Date(now).toISOString(), source, deals, stage_history, accounts, subscriptions, icp, caveats, close_date_history, ...timing };
 }
 
 /**
@@ -167,7 +172,7 @@ export async function readIcpWritten(supabase, workspaceId) {
 export async function loadWarehouseSnapshot(supabase, workspaceId, { scope = {}, now = Date.now() } = {}) {
   const sql = (query) => runReadonlySql(supabase, { workspaceId, query, limit: SQL_MAX_LIMIT, scope });
   const since = new Date(now - TOUCH_LOOKBACK_DAYS * DAY).toISOString();
-  const [dealsRun, historyRun, accountsRun, observations, worksAt, stakeholders, icpPredictions, tierThresholds, icpWritten] = await Promise.all([
+  const [dealsRun, historyRun, accountsRun, observations, worksAt, stakeholders, icpPredictions, tierThresholds, icpWritten, subscriptionRows] = await Promise.all([
     sql(DEALS_SQL), sql(HISTORY_SQL), sql(ACCOUNTS_SQL),
     pageAll(() => supabase.from('observations')
       .select('id, entity_id, property, source, observed_at, created_at')
@@ -182,6 +187,9 @@ export async function loadWarehouseSnapshot(supabase, workspaceId, { scope = {},
       .order('predicted_at', { ascending: false }).order('id', { ascending: false })).catch(() => []),
     getTierThresholds(supabase, workspaceId).catch(() => null),
     readIcpWritten(supabase, workspaceId),
+    pageAll(() => supabase.from('observations').select('id, entity_id, property, value')
+      .eq('workspace_id', workspaceId).like('property', 'subscription.%')
+      .order('id', { ascending: true })).catch(() => []),
   ]);
 
   const caveats = [];
@@ -198,7 +206,7 @@ export async function loadWarehouseSnapshot(supabase, workspaceId, { scope = {},
   const { closeDateRows, timingClaims, observationDeals } = await loadDealEvidence(supabase, workspaceId, { dealRows, worksAt, caveats });
   return buildSnapshot({
     dealRows, historyRows: rowsToObjects(historyRun), accountRows: rowsToObjects(accountsRun),
-    observations, worksAt, stakeholders, icpPredictions, icpWritten, tierThresholds, now, source: 'warehouse', caveats,
+    subscriptionRows, observations, worksAt, stakeholders, icpPredictions, icpWritten, tierThresholds, now, source: 'warehouse', caveats,
     closeDateRows, timingClaims, observationDeals,
   });
 }

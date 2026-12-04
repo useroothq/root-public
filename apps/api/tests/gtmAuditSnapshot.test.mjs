@@ -83,3 +83,17 @@ test('each company carries its latest ICP score, and the snapshot says whether a
   assert.equal(snap.accounts[1].icp_score, null);
   assert.deepEqual(snap.icp, { written: false, thresholds: { tier_1: 90, tier_2: 75, tier_3: 60 } });
 });
+
+test('subscriptions on companies ride on the snapshot with their status, for ICP-04 (GET-1680)', () => {
+  const snap = buildSnapshot({
+    now: NOW,
+    accountRows: [{ entity_id: 'c1', name: 'Harborline' }],
+    subscriptionRows: [
+      { entity_id: 'c1', property: 'subscription.101', value: { hs_status: 'Canceled', hs_name: 'Lumen Pro' } },
+      { entity_id: 'c1', property: 'subscription.102', value: { hs_status: 'active' } },
+      { entity_id: null, property: 'subscription.103', value: { hs_status: 'active' } },
+    ],
+  });
+  assert.deepEqual(snap.subscriptions, [{ account_id: 'c1', status: 'canceled' }, { account_id: 'c1', status: 'active' }]);
+  assert.deepEqual(buildSnapshot({ now: NOW }).subscriptions, []);
+});

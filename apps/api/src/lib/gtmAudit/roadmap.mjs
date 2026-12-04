@@ -51,7 +51,7 @@ export const FIXES = [
   },
   {
     id: 'FIX-QUALIFY', title: 'Qualify against the ICP at the first stage',
-    closes: ['ICP-06', 'ICP-02', 'ICP-03'], area: 'icp', owner: 'Head of sales', effort: 'medium', bulk: true, depends_on: ['FIX-ICP'],
+    closes: ['ICP-06', 'ICP-02', 'ICP-03', 'ICP-07'], area: 'icp', owner: 'Head of sales', effort: 'medium', bulk: true, depends_on: ['FIX-ICP'],
     what: [
       'Add an ICP check to the first pipeline stage: a deal at a bad-fit company needs a written reason to move on.',
       'Go through the open deals outside the ICP one by one with their owners. Do not close them in bulk.',

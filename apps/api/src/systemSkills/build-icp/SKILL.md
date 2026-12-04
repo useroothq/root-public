@@ -46,17 +46,21 @@ note-taker connected.
   already learned from them, and the audit returns its verdict on every criterion. Your job is to read its results, test the written ICP against them and
   write the decision down.
 - **One line per criterion.** Each criterion in the ICP is Must have, Nice to have or Exclude, with its
-  evidence as a count from a query ("B2B SaaS: Must have, 41 of 52 won deals"). A criterion with no
-  evidence either way is a hypothesis and says so.
+  evidence as `metrics` returns it ("B2B SaaS: Must have, won 41 of 52 decided deals, 79% win rate, 82%
+  of won revenue"). A criterion with no evidence either way is a hypothesis and says so.
 - **A bad-fit tier, always.** The Exclude criteria are the bad-fit tier: the companies the team should
   stop working, each with the evidence (more losses, lower win rate, churn). The audit's ICP-01 fails
   without it.
-- **Drift is the finding.** Won revenue moving outside the written ICP (ICP-02), a win rate that is no
-  better inside than outside (ICP-03), open pipeline in bad-fit companies (ICP-06): each says the written
-  ICP and the market disagree. Say which one moved, and change the ICP or the targeting, not both.
+- **Drift is the finding.** Won revenue moving outside the written ICP (ICP-02), last quarter's wins
+  moving outside it against the 18 months before (ICP-07), a win rate that is no better inside than
+  outside (ICP-03), customers inside the ICP churning as much as the rest (ICP-04), open pipeline in
+  bad-fit companies (ICP-06): each says the written ICP and the market disagree. Say which one moved,
+  and change the ICP or the targeting, not both.
+- **Segment by retention, not only by win rate.** Where renewals, churn or subscriptions exist, ICP-04
+  says whether the ICP keeps and grows its customers. A segment that wins but churns is not a Must have.
 - **Keep what still holds.** A criterion the data still supports stays as written. Say what changed and
   why; a review that rewrites everything is a new hypothesis, not a review.
-- **Common mistakes.** Doing arithmetic yourself. Building from open deals. A criterion backed by one
+- **Common mistakes.** Doing arithmetic yourself, or counting deals with `sql` when `metrics` has the number. Building from open deals. A criterion backed by one
   deal. A long narrative nobody scores against.
 
 ## What you can set up
@@ -77,17 +81,21 @@ the readout is yours to write in your own host (an artifact, a canvas or markdow
    Root learned from closed deals; the suggestions are signals it learned since.
 2. **The ICP numbers.** `metrics { kind: "audit", area: "icp" }`: whether a written ICP with a bad-fit
    tier exists (ICP-01), won deals outside the ICP (ICP-02), win rate inside against outside (ICP-03),
-   companies with an open deal and no score (ICP-05) and open deals outside the ICP (ICP-06), each with
-   its rate, colour and samples. A check marked `not_assessed` was not checked: say so and why.
+   retention and expansion inside against outside (ICP-04), companies with an open deal and no score
+   (ICP-05), open deals outside the ICP (ICP-06) and the drift of last quarter's wins (ICP-07), each with
+   its rate or comparison, colour, samples and definition. A check marked `not_assessed` was not
+   checked: say so and why (ICP-04 says plainly when there are no renewals, churn or billing to read).
 3. **Evidence per criterion.** The same read returns `icp_criteria`: every criterion as the scorer reads
-   it, judged by the decided deals it fired on, with its counts (deals, won, lost), its lift, a `verdict`
-   (confirmed, holds, contradicted, new, too_few) and a `call` (must_have, nice_to_have, exclude, drop,
-   hypothesis). Read its `definition` before you explain a number, and use the counts as they come.
-   `new` rows are what Root learned that the ICP does not say yet. When it says `not_assessed`, or the
-   ICP names a criterion the list does not have, count that one criterion with one `sql` query over
-   `root_sql.deals` joined to `root_sql.accounts` (on `account_entity_id`), for example
-   `select a.industry, d.stage, count(*) from root_sql.deals d join root_sql.accounts a on a.entity_id = d.account_entity_id where d.stage in ('closed_won', 'closed_lost') group by 1, 2`,
-   and say that count is your own query. A rate you cannot get either way, leave out.
+   it, judged by the decided deals it fired on, with its evidence (deals, won, lost, `win_rate_pct`,
+   `won_usd`, `won_revenue_share_pct`), its lift, a `verdict` (confirmed, holds, contradicted, new,
+   too_few), a `call` (must_have, nice_to_have, exclude, drop, hypothesis) and a `change` (raise_weight,
+   lower_weight, drop, add, add_disqualifier, make_disqualifier, keep). Read its `definition` and
+   `definitions` before you explain a number, and use the numbers as they come: never count or divide
+   them yourself. `new` rows are what Root learned that the ICP does not say yet. The nightly ICP
+   suggestion in the Brain ("What closed deals say") is built from the same rows. A criterion the ICP
+   names that the list does not have was never turned into a scoring rule: mark it a hypothesis and say
+   so, rather than counting it yourself. When `icp_criteria` says `not_assessed` (no scoring model yet),
+   say so: every criterion is a hypothesis until the ICP is set and deals close against it.
 4. **The why, only where a criterion changes.** For a criterion you add, drop or move to Exclude, read
    two or three of the deals behind it: `context { focus: "<account id>", intent: "account_review" }` and
    `conversations { account: "<account id>" }`. `search` finds a pattern across calls ("too small",
