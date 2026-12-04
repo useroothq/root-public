@@ -28,7 +28,7 @@ inboxV2Router.get('/', async (req, res) => {
 inboxV2Router.get('/:id', async (req, res) => {
   try {
     if (!UUID.test(req.params.id)) return res.status(400).json({ error: 'invalid_id' });
-    const item = await getInboxItem(getSupabaseClient(), req.workspaceId, req.params.id);
+    const item = await getInboxItem(getSupabaseClient(), req.workspaceId, req.params.id, req);
     return item ? res.json({ item }) : res.status(404).json({ error: 'not_found' });
   } catch (err) {
     console.error('[GET /v2/inbox/:id]', err);
@@ -39,7 +39,7 @@ inboxV2Router.get('/:id', async (req, res) => {
 inboxV2Router.post('/:id/:action', requireAction('inbox.write'), async (req, res) => {
   try {
     if (!UUID.test(req.params.id)) return res.status(400).json({ error: 'invalid_id' });
-    const ok = await actOnInbox(getSupabaseClient(), req.workspaceId, req.params.id, req.params.action);
+    const ok = await actOnInbox(getSupabaseClient(), req.workspaceId, req.params.id, req.params.action, req);
     return ok ? res.json({ ok: true }) : res.status(404).json({ error: 'not_found' });
   } catch (err) {
     if (err.status === 400) return res.status(400).json({ error: err.message });

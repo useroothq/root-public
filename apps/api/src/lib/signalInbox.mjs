@@ -346,17 +346,30 @@ export async function syncInbox(supabase, ws, req, { kind = null, limit = 100 } 
     .map(shapeItem);
 }
 
-/** One row by id, any status. */
-export async function getInboxItem(supabase, ws, id) {
-  const { data } = await supabase.from('ri_recommendations').select('id, rec_key, target_id, text, evidence, status, created_at')
-    .eq('workspace_id', ws).eq('category', CATEGORY).eq('id', id).maybeSingle();
-  return data ? shapeItem(data) : null;
+/** A row names a person, an account and maybe a deal: on a closed workspace all must be in the
+ *  caller's book (GET-1757). */
+async function rowOpens(supabase, ws, req, row) {
+  const book = await requestBook(supabase, ws, req);
+  return !book || (inBook(book, row.target_id) && inBook(book, row.evidence?.person?.id)
+    && inBook(book, row.evidence?.account?.id) && inBook(book, row.evidence?.deal?.id));
 }
 
-/** done | dismiss | reopen. Returns false when there is no such row. */
-export async function actOnInbox(supabase, ws, id, action) {
+/** One row by id, any status, when the caller may see it. */
+export async function getInboxItem(supabase, ws, id, req = {}) {
+  const { data, error } = await supabase.from('ri_recommendations').select('id, rec_key, target_id, text, evidence, status, created_at')
+    .eq('workspace_id', ws).eq('category', CATEGORY).eq('id', id).maybeSingle();
+  if (error) throw error;
+  return data && await rowOpens(supabase, ws, req, data) ? shapeItem(data) : null;
+}
+
+/** done | dismiss | reopen. Returns false when there is no such row, or the caller may not see it. */
+export async function actOnInbox(supabase, ws, id, action, req = {}) {
   const status = { done: 'acted', dismiss: 'dismissed', reopen: 'open' }[action];
   if (!status) throw Object.assign(new Error('invalid_action'), { status: 400 });
+  const { data: row, error: readError } = await supabase.from('ri_recommendations').select('id, target_id, evidence')
+    .eq('workspace_id', ws).eq('category', CATEGORY).eq('id', id).maybeSingle();
+  if (readError) throw readError;
+  if (!row || !await rowOpens(supabase, ws, req, row)) return false;
   const now = new Date().toISOString();
   const { data, error } = await supabase.from('ri_recommendations')
     .update({ status, decided_at: status === 'open' ? null : now, updated_at: now })

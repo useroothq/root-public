@@ -17,7 +17,7 @@ import { fetchIcpByEntity, fetchIntentByEntity, fetchReplySignalByEntity } from 
 import { verifySupabaseAuth } from '../../middleware/supabaseAuth.mjs';
 import { intelTopicsFor } from '../../lib/intelTopics.mjs';
 import { auditFromReq } from '../../lib/audit.mjs';
-import { getVisibilityScope, memberVisibleAccounts, entityVisibleToMember, requestBook, inBook, requestHidden, requestSees, forgetPrivateIds } from '../../lib/visibility.mjs';
+import { getVisibilityScope, memberVisibleAccounts, entityVisibleToMember, requestBook, inBook, requestHidden, requestOpens, openableIds, forgetPrivateIds } from '../../lib/visibility.mjs';
 import { shareRecords, shareIds } from '../../lib/shareRecords.mjs';
 import { deleteGate, deleteStatus } from '../../lib/deleteRecords.mjs';
 import { listEmails, addEmail, removeEmail, setPrimaryEmail, changeEmail } from '../../lib/contactEmails.mjs';
@@ -897,7 +897,7 @@ contactsApiRouter.patch('/:id', verifySupabaseAuth, async (req, res) => {
 
     const { data: membership } = await supabase.from('workspace_members').select('workspace_id').eq('workspace_id', existing.workspace_id).eq('user_id', user.id).single();
     if (!membership) return res.status(403).json({ error: 'contact_not_found_or_unauthorized' });
-    if (!(await requestSees(supabase, existing.workspace_id, req, id))) return res.status(404).json({ error: 'contact_not_found' });
+    if (!(await requestOpens(supabase, existing.workspace_id, req, id, 'person'))) return res.status(404).json({ error: 'contact_not_found' });
 
     const { email, firstName, lastName, phone, company, jobTitle, linkedinUrl, notes, tags, industry, deal_value, dealValue, deal_closed_at, lead_source, company_size, keywords, status, dealStage, deal_stage, pipeline_stage, department, seniority, city, country } = req.body;
     const updates = {};
@@ -1027,16 +1027,20 @@ contactsApiRouter.patch('/:id', verifySupabaseAuth, async (req, res) => {
 // A person's email addresses (GET-1358): list, add, change, remove, mark the primary. One gate for
 // all five: a member who can write and can see this person. An address that is someone else's is
 // refused with who holds it (409 email_belongs_to_other), never moved: the app offers a merge.
-async function emailTarget(req, res, { write = false } = {}) {
-  const supabase = getSupabaseClient();
-  const { id } = req.params;
-  if (!UUID.test(id)) { res.status(400).json({ error: 'invalid_contact_id' }); return null; }
+// On a closed workspace the person must be in the caller's book (GET-1757).
+export async function emailTargetOf(supabase, req, id, { write = false } = {}) {
+  if (!UUID.test(id)) return { status: 400, error: 'invalid_contact_id' };
   const { data: ent } = await supabase.from('entities').select('id, workspace_id, type').eq('id', id).maybeSingle();
-  if (!ent || ent.type !== 'person') { res.status(404).json({ error: 'contact_not_found' }); return null; }
+  if (!ent || ent.type !== 'person') return { status: 404, error: 'contact_not_found' };
   const userId = req.internalUserId;
   const member = userId && (write ? await canWrite(supabase, ent.workspace_id, userId) : await isWorkspaceMember(supabase, ent.workspace_id, userId));
-  if (!member || !(await requestSees(supabase, ent.workspace_id, req, id))) { res.status(404).json({ error: 'contact_not_found' }); return null; }
+  if (!member || !(await requestOpens(supabase, ent.workspace_id, req, id, 'person'))) return { status: 404, error: 'contact_not_found' };
   return { db: supabase, ws: ent.workspace_id, id };
+}
+async function emailTarget(req, res, { write = false } = {}) {
+  const t = await emailTargetOf(getSupabaseClient(), req, req.params.id, { write });
+  if (t.error) { res.status(t.status).json({ error: t.error }); return null; }
+  return t;
 }
 const emailRoute = (write, run) => async (req, res) => {
   try {
@@ -1131,11 +1135,13 @@ contactsApiRouter.post('/bulk-personal', verifySupabaseAuth, async (req, res) =>
     const on = personal !== false; // default true; pass { personal: false } to unmark
     const { user } = await ensureUserAndTeam(req.user);
     if (!workspaceId || !Array.isArray(ids) || !ids.length) return res.status(400).json({ error: 'workspace_and_ids_required' });
-    const valid = ids.filter(x => UUID.test(String(x)));
+    let valid = ids.filter(x => UUID.test(String(x)));
     if (!valid.length) return res.status(400).json({ error: 'no_valid_ids' });
 
     const { data: membership } = await supabase.from('workspace_members').select('workspace_id').eq('workspace_id', workspaceId).eq('user_id', user.id).maybeSingle();
     if (!membership) return res.status(403).json({ error: 'unauthorized' });
+    // Only the records this caller may open: on a closed workspace, their book (GET-1757).
+    { const opens = await openableIds(supabase, workspaceId, req, valid); valid = valid.filter(x => opens.has(x)); }
 
     for (const entityId of valid) await markEntityPersonal(supabase, workspaceId, entityId, on);
     return res.json({ success: true, updated: valid.length, is_personal: on });
@@ -1154,11 +1160,13 @@ contactsApiRouter.post('/bulk-internal', verifySupabaseAuth, async (req, res) =>
     const on = internal !== false; // default true; pass { internal: false } to unmark
     const { user } = await ensureUserAndTeam(req.user);
     if (!workspaceId || !Array.isArray(ids) || !ids.length) return res.status(400).json({ error: 'workspace_and_ids_required' });
-    const valid = ids.filter(x => UUID.test(String(x)));
+    let valid = ids.filter(x => UUID.test(String(x)));
     if (!valid.length) return res.status(400).json({ error: 'no_valid_ids' });
 
     const { data: membership } = await supabase.from('workspace_members').select('workspace_id').eq('workspace_id', workspaceId).eq('user_id', user.id).maybeSingle();
     if (!membership) return res.status(403).json({ error: 'unauthorized' });
+    // Only the records this caller may open: on a closed workspace, their book (GET-1757).
+    { const opens = await openableIds(supabase, workspaceId, req, valid); valid = valid.filter(x => opens.has(x)); }
 
     for (const entityId of valid) await setEntityInternalManual(supabase, workspaceId, entityId, on);
     return res.json({ success: true, updated: valid.length, is_internal: on });
@@ -1186,6 +1194,12 @@ contactsApiRouter.post('/:id/owner', verifySupabaseAuth, async (req, res) => {
 
     const { data: membership } = await supabase.from('workspace_members').select('workspace_id').eq('workspace_id', workspaceId).eq('user_id', user.id).maybeSingle();
     if (!membership) return res.status(403).json({ error: 'unauthorized' });
+    // On a closed workspace: only a person in the caller's book, and only an admin takes one away
+    // from someone else. Assigning a record to yourself would otherwise put it in your book (GET-1757).
+    if (!(await requestOpens(supabase, workspaceId, req, id, 'person'))) return res.status(404).json({ error: 'contact_not_found' });
+    if (action === 'remove' && user_id !== user.id && (await getVisibilityScope(supabase, workspaceId, req)).restrict) {
+      return res.status(403).json({ error: 'admin_required', detail: 'This workspace is closed: only an admin takes a person away from someone.' });
+    }
 
     const { data: target } = await supabase.from('workspace_members').select('user_id').eq('workspace_id', workspaceId).eq('user_id', user_id).maybeSingle();
     if (!target) return res.status(400).json({ error: 'not_a_workspace_member' });
@@ -1255,6 +1269,8 @@ contactsApiRouter.post('/:id/memories', verifySupabaseAuth, async (req, res) => 
 
     const { data: membership } = await supabase.from('workspace_members').select('workspace_id').eq('workspace_id', contact.workspace_id).eq('user_id', user.id).single();
     if (!membership) return res.status(403).json({ error: 'unauthorized' });
+    // On a closed workspace, only a person in the caller's book (GET-1757).
+    if (!(await requestOpens(supabase, contact.workspace_id, req, id, 'person'))) return res.status(404).json({ error: 'contact_not_found' });
 
     const mem = await saveNote(supabase, contact.workspace_id, {
       entityId: id,
@@ -1289,6 +1305,8 @@ contactsApiRouter.delete('/:id/memories/:noteId', verifySupabaseAuth, async (req
 
     const { data: membership } = await supabase.from('workspace_members').select('workspace_id').eq('workspace_id', ent.workspace_id).eq('user_id', user.id).maybeSingle();
     if (!membership) return res.status(403).json({ error: 'unauthorized' });
+    // On a closed workspace, only a person in the caller's book (GET-1757).
+    if (!(await requestOpens(supabase, ent.workspace_id, req, id, 'person'))) return res.status(404).json({ error: 'contact_not_found' });
 
     // The note must exist in this workspace AND belong to THIS contact — so you
     // can't invalidate a note hanging off another entity by guessing its id.
@@ -1317,6 +1335,8 @@ contactsApiRouter.post('/:id/mark-lost', verifySupabaseAuth, async (req, res) =>
     if (!contact) return res.status(404).json({ error: 'contact_not_found' });
     const { data: membership } = await supabase.from('workspace_members').select('workspace_id').eq('workspace_id', contact.workspace_id).eq('user_id', user.id).single();
     if (!membership) return res.status(403).json({ error: 'unauthorized' });
+    // On a closed workspace, only a person in the caller's book (GET-1757).
+    if (!(await requestOpens(supabase, contact.workspace_id, req, id, 'person'))) return res.status(404).json({ error: 'contact_not_found' });
 
     await logActivity(supabase, {
       workspaceId: contact.workspace_id,
@@ -1425,6 +1445,8 @@ contactsApiRouter.post('/:id/mark-client', verifySupabaseAuth, async (req, res) 
     if (!contact) return res.status(404).json({ error: 'contact_not_found' });
     const { data: membership } = await supabase.from('workspace_members').select('workspace_id').eq('workspace_id', contact.workspace_id).eq('user_id', user.id).single();
     if (!membership) return res.status(403).json({ error: 'unauthorized' });
+    // On a closed workspace, only a person in the caller's book (GET-1757).
+    if (!(await requestOpens(supabase, contact.workspace_id, req, id, 'person'))) return res.status(404).json({ error: 'contact_not_found' });
 
     await markContactClient(supabase, contact.workspace_id, id, contact.company_id || null);
     return res.json({ ok: true, company_id: contact.company_id || null });
@@ -1442,11 +1464,13 @@ contactsApiRouter.post('/bulk-client', verifySupabaseAuth, async (req, res) => {
     const { workspaceId, ids } = req.body || {};
     const { user } = await ensureUserAndTeam(req.user);
     if (!workspaceId || !Array.isArray(ids) || !ids.length) return res.status(400).json({ error: 'workspace_and_ids_required' });
-    const valid = ids.filter(x => UUID.test(String(x)));
+    let valid = ids.filter(x => UUID.test(String(x)));
     if (!valid.length) return res.status(400).json({ error: 'no_valid_ids' });
 
     const { data: membership } = await supabase.from('workspace_members').select('workspace_id').eq('workspace_id', workspaceId).eq('user_id', user.id).maybeSingle();
     if (!membership) return res.status(403).json({ error: 'unauthorized' });
+    // Only the records this caller may open: on a closed workspace, their book (GET-1757).
+    { const opens = await openableIds(supabase, workspaceId, req, valid); valid = valid.filter(x => opens.has(x)); }
 
     const { data: rows } = await supabase.from('contacts').select('id, company_id').eq('workspace_id', workspaceId).in('id', valid);
     for (const c of rows || []) await markContactClient(supabase, workspaceId, c.id, c.company_id || null);
@@ -1508,6 +1532,7 @@ contactsApiRouter.post('/:id/personal', verifySupabaseAuth, async (req, res) => 
     if (!workspaceId) return res.status(404).json({ error: 'contact_not_found' });
     const { data: membership } = await supabase.from('workspace_members').select('workspace_id').eq('workspace_id', workspaceId).eq('user_id', user.id).single();
     if (!membership) return res.status(403).json({ error: 'unauthorized' });
+    if (!(await requestOpens(supabase, workspaceId, req, id, 'person'))) return res.status(404).json({ error: 'contact_not_found' });
 
     await markEntityPersonal(supabase, workspaceId, id, on);
     return res.json({ ok: true, is_personal: on });
@@ -1833,7 +1858,7 @@ contactsApiRouter.post('/:id/enrich', verifySupabaseAuth, requireEnrichmentQuota
     const { id } = req.params;
     if (!UUID.test(id)) return res.status(400).json({ error: 'invalid_id' });
     const { data: contact } = await supabase.from('contacts').select('*').eq('id', id).single();
-    if (!contact || !(await canWrite(supabase, contact.workspace_id, req.internalUserId))) {
+    if (!contact || !(await canWrite(supabase, contact.workspace_id, req.internalUserId)) || !(await requestOpens(supabase, contact.workspace_id, req, contact.id ?? req.params.id, 'person'))) {
       return res.status(404).json({ error: 'contact_not_found' });
     }
     // Need at least one usable identity key: email, LinkedIn URL, or name+domain.

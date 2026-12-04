@@ -60,7 +60,7 @@ import { requireUsage } from '../../lib/meters.mjs';
 import { fillOne, recordsWithCalls, currentValue, peopleFor, callsOf, MAX_FILL } from '../../lib/fieldFill.mjs';
 import { randomUUID } from 'node:crypto';
 import { isWorkspaceAdmin, isWorkspaceMember, canWrite } from '../../lib/authz.mjs';
-import { requestSees, requestHidden } from '../../lib/visibility.mjs';
+import { requestOpens, requestUnopenable, requestBook, ExceptSet } from '../../lib/visibility.mjs';
 import {
   OBJECTS, normalizeField, fieldPatch, coerceValue, mergeFields, propertyOf, unwrap,
   normalizeObject, objectPatch, normalizeLink, objectList, linkList,
@@ -131,8 +131,11 @@ export const IMPORT_MAX = 200;
 export function fieldsRouter({
   db = getSupabaseClient, auth = verifySupabaseAuth,
   roles = { member: isWorkspaceMember, admin: isWorkspaceAdmin, writer: canWrite },
-  sees = requestSees,
-  hiddenOf = requestHidden,
+  // On a closed workspace a member opens only their book (GET-1757): `sees` answers for one record
+  // (its type decides whether the book applies), `hiddenOf` lists every id the caller may not open.
+  sees = requestOpens,
+  hiddenOf = requestUnopenable,
+  bookOf = requestBook,
   writeValue = (args) => writeFieldValue({ db, ...args }),
   keyMode = false,
   ask = null,
@@ -621,7 +624,7 @@ export function fieldsRouter({
     const [from, to] = await Promise.all([entityOf(ws, fromId), entityOf(ws, toId)]);
     const error = checkLink(link, from, to);
     if (error) return { error };
-    if (!await sees(db(), ws, req, from.id) || !await sees(db(), ws, req, to.id)) return { error: 'not_found' };
+    if (!await sees(db(), ws, req, from.id, from.type) || !await sees(db(), ws, req, to.id, to.type)) return { error: 'not_found' };
     return { link, from, to };
   };
 
@@ -661,15 +664,21 @@ export function fieldsRouter({
     const object = req.params.object;
     const q = typeof req.query.q === 'string' ? req.query.q.replace(/[%,()]/g, ' ').trim().slice(0, 80) : '';
     const hidden = await hiddenOf(db(), ws, req);
+    // The ids left out are dropped after the read, so read past them. A member of a closed workspace
+    // with a small book reads only their book (GET-1757).
+    const book = object === 'company' || object === 'person' ? await bookOf(db(), ws, req) : null;
+    const listable = book && !(book instanceof ExceptSet) && book.size <= 300;
+    const reach = Math.min(1000, 40 + hidden.size);
+    const narrow = (query) => (listable ? query.in('id', [...book]) : query);
     let out = [];
     if (object === 'company') {
-      let query = db().from('companies').select('id, name').eq('workspace_id', ws).not('name', 'is', null).limit(40);
+      let query = narrow(db().from('companies').select('id, name').eq('workspace_id', ws).not('name', 'is', null).limit(reach));
       if (q) query = query.ilike('name', `%${q}%`);
       const { data, error } = await query;
       if (error) throw error;
       out = (data ?? []).map(r => ({ id: r.id, name: r.name }));
     } else if (object === 'person') {
-      let query = db().from('contacts').select('id, first_name, last_name, email').eq('workspace_id', ws).limit(40);
+      let query = narrow(db().from('contacts').select('id, first_name, last_name, email').eq('workspace_id', ws).limit(reach));
       if (q) query = query.or(`first_name.ilike.%${q}%,last_name.ilike.%${q}%,email.ilike.%${q}%`);
       const { data, error } = await query;
       if (error) throw error;
@@ -692,7 +701,7 @@ export function fieldsRouter({
   router.get('/history/:id', auth, member, guarded('GET /api/fields/history', async (req, res) => {
     const ws = req.workspaceId;
     const entity = await entityOf(ws, req.params.id);
-    if (!entity || !await sees(db(), ws, req, entity.id)) return res.status(404).json({ error: 'not_found' });
+    if (!entity || !await sees(db(), ws, req, entity.id, entity.type)) return res.status(404).json({ error: 'not_found' });
     logView(req, viewKindOf(entity), entity.id);
     const { data, error } = await db().from('observations')
       .select('id, property, value, source, method, observed_at, raw, source_ref, owner_user_id')
@@ -1020,7 +1029,7 @@ export function fieldsRouter({
   // A note is a person's claim `record_note.<id>` on the record, asserted like a value they set.
   const seenEntity = async (req) => {
     const e = await entityOf(req.workspaceId, req.params.id);
-    return e && await sees(db(), req.workspaceId, req, e.id) ? e : null;
+    return e && await sees(db(), req.workspaceId, req, e.id, e.type) ? e : null;
   };
   router.get('/notes/:id', auth, member, guarded('GET /api/fields/notes', async (req, res) => {
     const e = await seenEntity(req);
@@ -1060,7 +1069,10 @@ export function fieldsRouter({
     const e = await seenEntity(req);
     if (!e) return res.status(404).json({ error: 'not_found' });
     logView(req, viewKindOf(e), e.id);
-    const calls = await callsOf(db(), req.workspaceId, await peopleFor(db(), req.workspaceId, e), 25);
+    // A company's people are everyone who works there: only the ones this caller may open (GET-1757).
+    const hidden = await hiddenOf(db(), req.workspaceId, req);
+    const people = (await peopleFor(db(), req.workspaceId, e)).filter(id => !hidden.has(id));
+    const calls = await callsOf(db(), req.workspaceId, people, 25);
     // Titles and days only: the words stay with the people who were on the call (the Meetings page).
     res.json({ calls: calls.map(c => ({ ref: c.ref, title: c.title, date: c.date })) });
   }));
@@ -1244,7 +1256,10 @@ export function fieldsRouter({
 
   // One page of records' values in one call. Ids from another workspace find nothing.
   router.post('/values/read', auth, member, guarded('POST /api/fields/values/read', async (req, res) => {
-    const ids = [...new Set((Array.isArray(req.body?.ids) ? req.body.ids : []).filter(id => typeof id === 'string'))].slice(0, MAX_IDS);
+    // Only the records this caller may open (GET-1757): someone else's personal record, or an account
+    // outside a closed workspace's book, reads as no values.
+    const hidden = await hiddenOf(db(), req.workspaceId, req);
+    const ids = [...new Set((Array.isArray(req.body?.ids) ? req.body.ids : []).filter(id => typeof id === 'string' && !hidden.has(id)))].slice(0, MAX_IDS);
     const values = {};
     for (let i = 0; i < ids.length; i += READ_CHUNK) {
       const { data, error } = await pageAll(() => db().from('claims').select('id, entity_id, property, value')
@@ -1265,7 +1280,7 @@ export function fieldsRouter({
         if (error) throw error;
         for (const e of data ?? []) objectOf[e.id] = objectOfEntity(e);
       }
-      const computed = await computedFor(req, ids.filter(id => objectOf[id]), objectOf);
+      const computed = await computedFor(req, ids.filter(id => objectOf[id]), objectOf, hidden);
       for (const [id, vals] of Object.entries(computed)) values[id] = { ...(values[id] ?? {}), ...vals };
     }
     res.json({ values });
@@ -1278,7 +1293,7 @@ export function fieldsRouter({
     const { data: entity, error: entityError } = await db().from('entities').select('*')
       .eq('id', entityId).eq('workspace_id', req.workspaceId).maybeSingle();
     if (entityError) throw entityError;
-    if (!entity || !await sees(db(), req.workspaceId, req, entityId)) return res.status(404).json({ error: 'not_found' });
+    if (!entity || !await sees(db(), req.workspaceId, req, entityId, entity.type)) return res.status(404).json({ error: 'not_found' });
     const object = objectOfEntity(entity);
     const field = (await rowsOf(req.workspaceId)).find(r => r.object === object && r.key === key && !r.archived_at);
     if (!field) return res.status(404).json({ error: 'field_not_found' });

@@ -39,6 +39,7 @@ const routers = {
   '/v2/crm-agent': (await import('../src/routes/v2/crmAgent.mjs')).crmAgentV2Router,
   '/v2/decisions': (await import('../src/routes/v2/decisions.mjs')).decisionsV2Router,
   '/v2/workspace/facts': (await import('../src/routes/v2/workspaceFacts.mjs')).workspaceFactsV2Router,
+  '/v2/inbox': (await import('../src/routes/v2/inbox.mjs')).inboxV2Router,
 };
 const sessionRouters = {
   '/api/graph': (await import('../src/routes/api/graph.mjs')).graphApiRouter,
@@ -51,6 +52,12 @@ const sessionRouters = {
   '/api/actions': (await import('../src/routes/api/actions.mjs')).actionsRouter,
   '/api/lifecycle': (await import('../src/routes/api/lifecycle.mjs')).lifecycleApiRouter,
   '/api/me': (await import('../src/routes/api/me.mjs')).meRouter,
+  // GET-1757
+  '/api/memory': (await import('../src/routes/api/memory.mjs')).memoryApiRouter,
+  '/api/network': (await import('../src/routes/api/network.mjs')).networkApiRouter,
+  '/api/fields': (await import('../src/routes/api/fields.mjs')).fieldsRouter(),
+  '/api/plays': (await import('../src/routes/api/plays.mjs')).playsRouter(),
+  '/api/data-model': (await import('../src/routes/api/dataModel.mjs')).dataModelRouter(),
 };
 
 const WS = '11111111-1111-4111-8111-111111111111';
@@ -68,6 +75,11 @@ const SELF = '30000000-0000-4000-8000-000000000030';      // the workspace's own
 const EVENT = '50000000-0000-4000-8000-000000000050';
 const DECISION = '60000000-0000-4000-8000-000000000060';
 const SECRET = 'Zzsecretcorp';                            // only ever on the account outside the book
+const INBOX_THEIRS = '70000000-0000-4000-8000-000000000070';  // an Inbox row a teammate already acted on
+const PLAY_THEIRS = '80000000-0000-4000-8000-000000000080';   // a Play row a teammate approved
+const ELSEWHERE = '99999999-9999-4999-8999-999999999999';     // a workspace where the member is the owner
+const FACT_MINE = '90000000-0000-4000-8000-000000000090';     // a fact on my account that names theirs
+const ADMIN = '88888888-8888-4888-8888-888888888888';         // the closed workspace's admin
 
 const app = express();
 app.use(express.json());
@@ -169,6 +181,33 @@ beforeEach(() => {
   };
 });
 
+// GET-1757: what the routes added for it read. Everything here sits on the account outside the book.
+beforeEach(() => {
+  const t = db.tables;
+  t.workspaces.push({ id: ELSEWHERE, team_id: TEAM, open_account_visibility: true });
+  t.workspace_members.push({ workspace_id: ELSEWHERE, user_id: MEMBER, role: 'owner' });
+  t.workspace_members.push({ workspace_id: WS, user_id: ADMIN, role: 'admin' });
+  t.users.push({ id: ADMIN, supabase_user_id: ADMIN, email: `${ADMIN}@example.com`, team_id: TEAM, team: { id: TEAM } });
+  t.entity_identifiers = [{ id: 'ei1', workspace_id: WS, entity_id: THEM_P, kind: 'email', value: `${SECRET}@theirs.example`, status: 'active', first_seen_at: ago(9), is_primary: true }];
+  t.claims.push(
+    { id: 'rn1', workspace_id: WS, entity_id: THEIRS, property: 'record_note.rn1', invalid_at: null, valid_from: ago(2), value: { text: `${SECRET} note`, at: ago(2), by: OTHER } },
+    { id: 'fv1', workspace_id: WS, entity_id: THEIRS, property: 'field.tier', invalid_at: null, valid_from: ago(2), value: `${SECRET} tier` },
+  );
+  t.observations.push({ id: 'o6', workspace_id: WS, entity_id: THEIRS, kind: 'fact', property: 'name', value: SECRET, source: 'manual', observed_at: ago(3), owner_user_id: null, raw: null });
+  t.relationships.push({ id: 'r4', workspace_id: WS, from_entity_id: MINE, to_entity_id: THEIRS, type: 'rel:partner_of', valid_to: null, valid_from: ago(5) });
+  t.claims.push({ id: FACT_MINE, workspace_id: WS, entity_id: MINE, property: 'note.fm', invalid_at: null, freshness: null, confidence: 1, supporting_observation_ids: [],
+    valid_from: ago(4), computed_at: ago(4), last_observed_at: ago(4), value: { category: 'competitor', content: 'They partner with the other account', metadata: {} } });
+  t.fact_entities = [{ claim_id: FACT_MINE, entity_id: THEIRS, method: 'person', spoken: SECRET, archived_at: null, workspace_id: WS }];
+  t.field_definitions = [{ id: 'fd1', workspace_id: WS, object: 'company', key: 'tier', label: 'Tier', type: 'text', edit_policy: 'editable', archived_at: null, config: {} }];
+  t.ri_recommendations.push(
+    { id: INBOX_THEIRS, workspace_id: WS, category: 'inbox', rec_key: 'reply:x', target_type: 'entity', target_id: THEM_P, text: `${SECRET} wrote`, status: 'acted', created_at: ago(2),
+      evidence: { kind: 'reply', person: { id: THEM_P, name: `${SECRET} Person` }, account: { id: THEIRS, name: SECRET } } },
+    { id: PLAY_THEIRS, workspace_id: WS, category: 'play:deal-went-quiet', rec_key: 'play:deal-went-quiet:x', target_type: 'entity', target_id: DEAL_THEIRS, text: `${SECRET} went quiet`, status: 'acted', created_at: ago(2),
+      evidence: { account: { id: THEIRS, name: SECRET }, person: null, cells: { deal: `${SECRET} renewal` } } },
+  );
+  t.crm_raw_records = [{ workspace_id: WS, provider: 'hubspot', object_type: 'companies', external_id: '1', properties: { name: SECRET }, source_updated_at: ago(1), archived: false }];
+});
+
 const sha = (raw) => crypto.createHash('sha256').update(raw).digest('hex');
 const issueKey = (over = {}) => {
   const raw = `nk_contract_${over.owner_user_id ?? MEMBER}_${over.capability ?? 'rw'}`;
@@ -235,6 +274,7 @@ const ROUTES = [
   ['GET', '/v2/crm-agent'],
   ['GET', '/v2/decisions'],
   ['GET', '/v2/decisions/summary'],
+  ['GET', `/v2/inbox/${INBOX_THEIRS}`],
 ];
 const SESSION_ROUTES = [
   ['GET', `/api/graph?workspaceId=${WS}`],
@@ -255,6 +295,18 @@ const SESSION_ROUTES = [
   ['GET', `/api/flags?workspaceId=${WS}`],
   ['GET', `/api/actions?workspaceId=${WS}`],
   ['GET', `/api/lifecycle/handoffs?workspaceId=${WS}`],
+  // GET-1757: reads that only hid teammates' personal records, not the book.
+  ['GET', `/api/contacts/${THEM_P}/emails?workspaceId=${WS}`],
+  ['GET', `/api/memory/unfiled/search?workspaceId=${WS}&kind=company&q=zzsecret`],
+  ['GET', `/api/fields/targets/company?workspaceId=${WS}`],
+  ['GET', `/api/fields/history/${THEIRS}?workspaceId=${WS}`],
+  ['GET', `/api/fields/notes/${THEIRS}?workspaceId=${WS}`],
+  ['GET', `/api/network/names?workspaceId=${WS}`],
+  ['GET', `/api/network?workspaceId=${WS}`],
+  ['GET', `/api/network/evidence?workspaceId=${WS}&a=${MINE}&b=${THEIRS}`],
+  ['GET', `/api/network/fact-links?workspaceId=${WS}&ids=${FACT_MINE}`],
+  ['GET', `/api/plays/deal-went-quiet?workspaceId=${WS}`],
+  ['GET', `/api/data-model/synced/hubspot/companies/rows?workspaceId=${WS}`],
 ];
 
 const leaks = (r) => (r.status >= 500 ? `${r.status} ${r.text.slice(0, 200)}`
@@ -518,4 +570,107 @@ test('a viewer keeps their own state but adds no connection', async () => {
   for (const [m, p] of [['POST', '/api/connect/x'], ['POST', '/api/shares'], ['PUT', '/api/home/settings'], ['POST', '/api/skills/x'], ['POST', `/api/companies/${MINE}/summary`]]) {
     assert.equal(await refused(m, p), true, p);
   }
+});
+
+// ── GET-1757: one record, read or changed by id ──────────────────────────────────────────────────
+// A record outside the book answers as if it were not there; the same call on an open workspace finds it.
+const ONE_RECORD = [
+  ['GET', `/api/network/suggestions?workspaceId=${WS}&id=${THEIRS}`],
+  ['GET', `/api/fields/calls/${THEIRS}?workspaceId=${WS}`],
+  ['POST', `/api/fields/notes/${THEIRS}?workspaceId=${WS}`, { text: 'mine now' }],
+  ['PUT', `/api/fields/values?workspaceId=${WS}`, { entityId: THEIRS, key: 'tier', value: 'x' }],
+  ['PATCH', `/api/contacts/${THEM_P}?workspaceId=${WS}`, { jobTitle: 'x' }],
+  ['POST', `/api/contacts/${THEM_P}/emails?workspaceId=${WS}`, { email: 'new@theirs.example' }],
+  ['POST', `/api/network/relationship?workspaceId=${WS}`, { from: MINE, to: THEIRS, type: 'partner of' }],
+  ['POST', `/api/network/relationship/remove?workspaceId=${WS}`, { from: MINE, to: THEIRS, type: 'rel:partner_of' }],
+  ['POST', `/api/network/fact-link/remove?workspaceId=${WS}`, { claim_id: FACT_MINE, entity_id: THEIRS }],
+  ['POST', `/api/network/fact-link?workspaceId=${WS}`, { claim_id: 'n2', entity_id: ME_P }],
+  ['POST', `/api/plays/deal-went-quiet/rows/${PLAY_THEIRS}/skip?workspaceId=${WS}`, {}],
+  // Giving yourself a record would put it in your book.
+  ['POST', `/api/contacts/${THEM_P}/owner?workspaceId=${WS}`, { user_id: MEMBER }],
+  ['POST', `/api/companies/${THEIRS}/owner?workspaceId=${WS}`, { user_id: MEMBER }],
+  ['POST', `/api/contacts/${THEM_P}/memories?workspaceId=${WS}`, { content: 'mine now', category: 'general' }],
+  ['POST', `/api/contacts/${THEM_P}/personal?workspaceId=${WS}`, { personal: true }],
+  ['PATCH', `/api/companies/${THEIRS}?workspaceId=${WS}`, { industry: 'x' }],
+  ['POST', `/api/companies/${THEIRS}/mark-client?workspaceId=${WS}`, {}],
+];
+for (const [method, path, body] of ONE_RECORD) {
+  test(`member session: ${method} ${path.split('?')[0]} on an account outside the book is not found (GET-1757)`, async () => {
+    const r = await call(method, path, body, await sessionHeaders());
+    assert.equal(r.status, 404, r.text.slice(0, 200));
+    assert.equal(leaks(r), null);
+  });
+}
+
+test('the record checks can fail: on an open workspace the same calls find the record (GET-1757)', async () => {
+  db.tables.workspaces[0].open_account_visibility = null;
+  const missing = [];
+  for (const [method, path, body] of ONE_RECORD) {
+    const r = await call(method, path, body, await sessionHeaders());
+    if (r.status === 404 || r.status >= 500) missing.push(`${r.status} ${method} ${path} ${r.text.slice(0, 120)}`);
+  }
+  assert.deepEqual(missing, []);
+});
+
+test('Approve on a Play row and Done on an Inbox row outside the book find nothing (GET-1757)', async () => {
+  const play = await call('POST', `/api/plays/deal-went-quiet/rows/${PLAY_THEIRS}/approve?workspaceId=${WS}`, {}, await sessionHeaders());
+  assert.equal(play.status, 404);
+  const inbox = await call('POST', `/v2/inbox/${INBOX_THEIRS}/done`, {}, await keyHeaders());
+  assert.equal(inbox.status, 404);
+  assert.equal(db.tables.ri_recommendations.find(r => r.id === PLAY_THEIRS).status, 'acted', 'the row is untouched');
+});
+
+test('the raw CRM rows take an admin on a closed workspace (GET-1757)', async () => {
+  const r = await call('GET', `/api/data-model/synced/hubspot/companies/rows?workspaceId=${WS}`, null, await sessionHeaders());
+  assert.equal(r.status, 403);
+  assert.equal(r.body?.error, 'admin_key_required');
+});
+
+test('owner of one workspace, member of a closed one: the owner seat does not open the other (GET-1757)', async () => {
+  // Signed in to the workspace they own, asking for a person in the closed one by id.
+  const r = await call('GET', `/api/contacts/${THEM_P}/emails?workspaceId=${ELSEWHERE}`, null, await sessionHeaders());
+  assert.equal(r.status, 404, r.text.slice(0, 200));
+  assert.equal(leaks(r), null);
+  const mine = await call('GET', `/api/contacts/${ME_P}/emails?workspaceId=${ELSEWHERE}`, null, await sessionHeaders());
+  assert.equal(mine.status, 200, mine.text.slice(0, 200));
+});
+
+test('field values read over POST leave out an account outside the book (GET-1757)', async () => {
+  const r = await call('POST', `/api/fields/values/read?workspaceId=${WS}`, { ids: [THEIRS, MINE] }, await sessionHeaders());
+  assert.equal(r.status, 200, r.text.slice(0, 200));
+  assert.equal(leaks(r), null);
+  db.tables.workspaces[0].open_account_visibility = null;
+  const open = await call('POST', `/api/fields/values/read?workspaceId=${WS}`, { ids: [THEIRS, MINE] }, await sessionHeaders());
+  assert.ok(leaks(open), 'on an open workspace the same read returns it');
+});
+
+test('an admin of the closed workspace still reads and changes every record by id (GET-1757)', async () => {
+  const refused = [];
+  for (const [method, path, body] of ONE_RECORD) {
+    const r = await call(method, path, body, await sessionHeaders(ADMIN));
+    if (r.status === 404 || r.status === 403 || r.status >= 500) refused.push(`${r.status} ${method} ${path} ${r.text.slice(0, 120)}`);
+  }
+  assert.deepEqual(refused, []);
+});
+
+test('a session that names no workspace: the admin edits anyone, the member only their book (GET-1757)', async () => {
+  const admin = await call('PATCH', `/api/contacts/${THEM_P}`, { jobTitle: 'x' }, await sessionHeaders(ADMIN));
+  assert.equal(admin.status, 200, admin.text.slice(0, 200));
+  const member = await call('PATCH', `/api/contacts/${THEM_P}`, { jobTitle: 'x' }, await sessionHeaders());
+  assert.equal(member.status, 404);
+  const own = await call('PATCH', `/api/contacts/${ME_P}`, { jobTitle: 'x' }, await sessionHeaders());
+  assert.equal(own.status, 200, own.text.slice(0, 200));
+});
+
+test('on a closed workspace only an admin takes a record away from someone else (GET-1757)', async () => {
+  const r = await call('POST', `/api/contacts/${ME_P}/owner?workspaceId=${WS}`, { user_id: OTHER, action: 'remove' }, await sessionHeaders());
+  assert.equal(r.status, 403);
+  const self = await call('POST', `/api/contacts/${ME_P}/owner?workspaceId=${WS}`, { user_id: MEMBER, action: 'remove' }, await sessionHeaders());
+  assert.equal(self.status, 200, self.text.slice(0, 200));
+});
+
+test('bulk changes skip the records outside the book (GET-1757)', async () => {
+  const r = await call('POST', '/api/contacts/bulk-personal', { workspaceId: WS, ids: [ME_P, THEM_P], personal: true }, await sessionHeaders());
+  assert.equal(r.status, 200, r.text.slice(0, 200));
+  assert.equal(r.body.updated, 1);
 });

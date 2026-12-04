@@ -134,9 +134,12 @@ export async function getVisibilityScope(supabase: SupabaseClient, workspaceId: 
   const known = req.workspaceId === workspaceId && typeof req.openVisibility === 'boolean';
   const open = known ? req.openVisibility as boolean : await workspaceIsOpen(supabase, workspaceId);
   if (open) return { open, restrict: false, viewerUserId };
-  // A route that names its workspace after auth has no scope on the request: read the role.
-  let admin = req.viewerScope === 'admin';
-  if (req.viewerScope == null && viewerUserId) {
+  // The scope auth worked out holds for the request's own workspace only: admin in one workspace is
+  // not admin in another (GET-1757). A route that names its workspace after auth, or another one,
+  // reads the role there.
+  const ownScope = req.workspaceId == null || req.workspaceId === workspaceId;
+  let admin = ownScope && req.viewerScope === 'admin';
+  if ((!ownScope || req.viewerScope == null) && viewerUserId) {
     const { data, error } = await supabase.from('workspace_members').select('role')
       .eq('workspace_id', workspaceId).eq('user_id', viewerUserId).maybeSingle();
     if (error) throw new AccessReadFailed('seat', error);

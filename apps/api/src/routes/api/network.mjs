@@ -10,8 +10,8 @@
 //   POST /relationship/remove       { from, to, type }       closed (valid_to), kept
 //   POST /backfill                  find the records every fact names, from its text (admins)
 //
-// Members read what they may open (requestHidden takes out someone else's personal records);
-// writers link. Session-authed, like the rest of /api.
+// Members read and link only what they may open (requestUnopenable: someone else's personal records,
+// and on a closed workspace everything outside their book, GET-1757); writers link. Session-authed, like the rest of /api.
 
 import { nameFromDomain } from '../../lib/accountName.mjs';
 import { Router } from 'express';
@@ -20,7 +20,7 @@ import { viewerReadContext } from '../../lib/messagePrivacy.mjs';
 import { verifySupabaseAuth } from '../../middleware/supabaseAuth.mjs';
 import { isWorkspaceAdmin, isWorkspaceMember, canWrite } from '../../lib/authz.mjs';
 // A failed private-records lookup is an error, never "nothing hidden" (GET-1269).
-import { requestHidden, requestBook } from '../../lib/visibility.mjs';
+import { requestUnopenable, requestBook, requestOpens, openableIds } from '../../lib/visibility.mjs';
 import { RELATIONSHIP_TYPES, relType, relLabel, nameIndex, namesIn, buildNetwork, around, suggestRelationships } from '../../lib/network.mjs';
 
 export const networkApiRouter = Router();
@@ -101,7 +101,7 @@ networkApiRouter.get('/names', verifySupabaseAuth, async (req, res) => {
   try {
     const c = await caller(req, res);
     if (!c) return;
-    const [recs, hidden] = await Promise.all([records(c.db, c.ws), requestHidden(c.db, c.ws, req)]);
+    const [recs, hidden] = await Promise.all([records(c.db, c.ws), requestUnopenable(c.db, c.ws, req)]);
     const byId = new Map(recs.map(r => [r.id, r]));
     const names = nameIndex(recs).filter(n => !hidden.has(n.id)).map(n => ({ key: n.key, id: n.id, kind: byId.get(n.id)?.kind, name: byId.get(n.id)?.name }));
     return res.json({ names });
@@ -119,7 +119,7 @@ networkApiRouter.get('/card', verifySupabaseAuth, async (req, res) => {
     if (!c) return;
     const id = String(req.query.id ?? '');
     if (!UUID.test(id)) return res.status(400).json({ error: 'bad_id' });
-    const hidden = await requestHidden(c.db, c.ws, req);
+    const hidden = await requestUnopenable(c.db, c.ws, req);
     if (hidden.has(id)) return res.status(404).json({ error: 'not_found' });
     // The Accounts setting too: an "Owners only" workspace shows a member their own book only.
     const book = await requestBook(c.db, c.ws, req);
@@ -161,13 +161,15 @@ networkApiRouter.get('/', verifySupabaseAuth, async (req, res) => {
   try {
     const c = await caller(req, res);
     if (!c) return;
-    const [recs, fs, links, rels, hidden, talked] = await Promise.all([
+    const [recs, allFacts, links, rels, hidden, talked] = await Promise.all([
       records(c.db, c.ws), facts(c.db, c.ws, viewerReadContext(req, c.ws)), factLinks(c.db, c.ws),
       c.db.from('relationships').select('from_entity_id, to_entity_id, type').eq('workspace_id', c.ws).is('valid_to', null)
         .or('type.eq.works_at,type.like.rel:%').limit(20000).then(must),
-      requestHidden(c.db, c.ws, req),
+      requestUnopenable(c.db, c.ws, req),
       talkedAbout(c.db, c.ws, req.internalUserId),
     ]);
+    // A fact on a record the caller may not open counts for nothing here (GET-1757).
+    const fs = allFacts.filter(f => !hidden.has(f.entity_id));
     const subjectOf = new Map(fs.map(f => [f.id, f.entity_id]));
     const factCounts = new Map();
     for (const f of fs) factCounts.set(f.entity_id, (factCounts.get(f.entity_id) ?? 0) + 1);
@@ -198,7 +200,7 @@ networkApiRouter.get('/evidence', verifySupabaseAuth, async (req, res) => {
     const a = String(req.query.a ?? '');
     const b = String(req.query.b ?? '');
     if (!UUID.test(a) || !UUID.test(b)) return res.status(400).json({ error: 'two_records_required' });
-    const hidden = await requestHidden(c.db, c.ws, req);
+    const hidden = await requestUnopenable(c.db, c.ws, req);
     if (hidden.has(a) || hidden.has(b)) return res.status(404).json({ error: 'not_found' });
     const rels = must(await c.db.from('relationships').select('from_entity_id, to_entity_id, type, valid_from').eq('workspace_id', c.ws).is('valid_to', null)
       .or(`and(from_entity_id.eq.${a},to_entity_id.eq.${b}),and(from_entity_id.eq.${b},to_entity_id.eq.${a})`));
@@ -243,8 +245,12 @@ networkApiRouter.get('/fact-links', verifySupabaseAuth, async (req, res) => {
     if (!c) return;
     const ids = String(req.query.ids ?? '').split(',').filter(id => UUID.test(id)).slice(0, 500);
     if (!ids.length) return res.json({ links: {} });
-    const links = must(await c.db.from('fact_entities').select('claim_id, entity_id, method').eq('workspace_id', c.ws).is('archived_at', null).in('claim_id', ids));
-    const hidden = await requestHidden(c.db, c.ws, req);
+    const hidden = await requestUnopenable(c.db, c.ws, req);
+    // Only facts on records the caller may open: a claim id from elsewhere tells them nothing (GET-1757).
+    const onOpen = new Set(must(await c.db.from('claims').select('id, entity_id').eq('workspace_id', c.ws).in('id', ids))
+      .filter(cl => !hidden.has(cl.entity_id)).map(cl => cl.id));
+    const links = must(await c.db.from('fact_entities').select('claim_id, entity_id, method').eq('workspace_id', c.ws).is('archived_at', null).in('claim_id', ids))
+      .filter(l => onOpen.has(l.claim_id));
     const recs = new Map((await records(c.db, c.ws)).map(r => [r.id, r]));
     const out = {};
     for (const l of links) {
@@ -259,13 +265,18 @@ networkApiRouter.get('/fact-links', verifySupabaseAuth, async (req, res) => {
   }
 });
 
-/** A record in this workspace the caller may open, or null. */
+/** A record in this workspace the caller may open, or null: not a teammate's personal record and, on
+ *  a closed workspace, in the caller's book (GET-1757). */
 async function openRecord(c, req, id) {
   if (!UUID.test(String(id ?? ''))) return null;
   const { data } = await c.db.from('entities').select('id, type').eq('workspace_id', c.ws).eq('id', id).maybeSingle();
   if (!data || !['person', 'company'].includes(data.type)) return null;
-  const hidden = await requestHidden(c.db, c.ws, req);
-  return hidden.has(data.id) ? null : data;
+  return await requestOpens(c.db, c.ws, req, data.id, data.type) ? data : null;
+}
+
+/** May the caller open the record this fact is on? */
+async function factOpens(c, req, claim) {
+  return (await openableIds(c.db, c.ws, req, [claim.entity_id])).has(claim.entity_id);
 }
 
 networkApiRouter.post('/fact-link', verifySupabaseAuth, async (req, res) => {
@@ -275,7 +286,7 @@ networkApiRouter.post('/fact-link', verifySupabaseAuth, async (req, res) => {
     const ent = await openRecord(c, req, req.body?.entity_id);
     if (!ent) return res.status(404).json({ error: 'record_not_found' });
     const { data: claim } = await c.db.from('claims').select('id, entity_id').eq('workspace_id', c.ws).eq('id', req.body?.claim_id).maybeSingle();
-    if (!claim) return res.status(404).json({ error: 'fact_not_found' });
+    if (!claim || !await factOpens(c, req, claim)) return res.status(404).json({ error: 'fact_not_found' });
     if (claim.entity_id === ent.id) return res.status(400).json({ error: 'same_record' });
     const { error } = await c.db.from('fact_entities').upsert({ workspace_id: c.ws, claim_id: claim.id, entity_id: ent.id, method: 'person', created_by: req.internalUserId, archived_at: null },
       { onConflict: 'claim_id,entity_id' });
@@ -291,6 +302,11 @@ networkApiRouter.post('/fact-link/remove', verifySupabaseAuth, async (req, res) 
   try {
     const c = await caller(req, res, { write: true });
     if (!c) return;
+    // Both ends must be the caller's to open: the record named, and the record the fact is on.
+    const ent = await openRecord(c, req, req.body?.entity_id);
+    if (!ent) return res.status(404).json({ error: 'record_not_found' });
+    const { data: claim } = await c.db.from('claims').select('id, entity_id').eq('workspace_id', c.ws).eq('id', req.body?.claim_id).maybeSingle();
+    if (!claim || !await factOpens(c, req, claim)) return res.status(404).json({ error: 'fact_not_found' });
     const { error } = await c.db.from('fact_entities').update({ archived_at: new Date().toISOString() })
       .eq('workspace_id', c.ws).eq('claim_id', req.body?.claim_id).eq('entity_id', req.body?.entity_id).is('archived_at', null);
     if (error) throw error;
@@ -334,12 +350,14 @@ networkApiRouter.get('/suggestions', verifySupabaseAuth, async (req, res) => {
     if (!c) return;
     const id = String(req.query.id ?? '');
     if (!UUID.test(id)) return res.status(400).json({ error: 'bad_id' });
-    const [recs, hidden, fs, links, existing] = await Promise.all([
-      records(c.db, c.ws), requestHidden(c.db, c.ws, req), facts(c.db, c.ws, viewerReadContext(req, c.ws)), factLinks(c.db, c.ws),
+    const [recs, hidden, allFacts, links, existing] = await Promise.all([
+      records(c.db, c.ws), requestUnopenable(c.db, c.ws, req), facts(c.db, c.ws, viewerReadContext(req, c.ws)), factLinks(c.db, c.ws),
       c.db.from('relationships').select('from_entity_id, to_entity_id, type').eq('workspace_id', c.ws).like('type', 'rel:%')
         .or(`from_entity_id.eq.${id},to_entity_id.eq.${id}`).limit(2000).then(r => must(r)),
     ]);
+    if (hidden.has(id)) return res.status(404).json({ error: 'not_found' });
     const shown = recs.filter(r => !hidden.has(r.id));
+    const fs = allFacts.filter(f => !hidden.has(f.entity_id));
     const mine = new Set(fs.filter(f => f.entity_id === id).map(f => f.id));
     const near = links.filter(l => l.entity_id === id || mine.has(l.claim_id));
     const suggestions = suggestRelationships({ facts: fs, links: near, records: shown, existing })
@@ -379,9 +397,11 @@ networkApiRouter.post('/relationship/remove', verifySupabaseAuth, async (req, re
     if (!c) return;
     const type = String(req.body?.type ?? '').startsWith('rel:') ? req.body.type : relType(req.body?.type ?? '');
     if (!type.startsWith('rel:')) return res.status(400).json({ error: 'only_relationships' });
+    const [from, to] = await Promise.all([openRecord(c, req, req.body?.from), openRecord(c, req, req.body?.to)]);
+    if (!from || !to) return res.status(404).json({ error: 'record_not_found' });
     const { error } = await c.db.from('relationships').update({ valid_to: new Date().toISOString() }).eq('workspace_id', c.ws)
       .eq('type', type).is('valid_to', null)
-      .or(`and(from_entity_id.eq.${req.body?.from},to_entity_id.eq.${req.body?.to}),and(from_entity_id.eq.${req.body?.to},to_entity_id.eq.${req.body?.from})`);
+      .or(`and(from_entity_id.eq.${from.id},to_entity_id.eq.${to.id}),and(from_entity_id.eq.${to.id},to_entity_id.eq.${from.id})`);
     if (error) throw error;
     return res.json({ ok: true });
   } catch (err) {

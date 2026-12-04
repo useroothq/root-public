@@ -20,7 +20,13 @@ import { verifySupabaseAuth } from '../../middleware/supabaseAuth.mjs';
 import { intelTopicsFor } from '../../lib/intelTopics.mjs';
 import { loadIntelTimeline, timelineDays } from '../../lib/intelTimeline.mjs';
 import { auditFromReq } from '../../lib/audit.mjs';
-import { getVisibilityScope, memberVisibleAccounts, entityVisibleToMember, viewerVisibleAccountSet, requestBook, inBook, requestHidden, forgetPrivateIds } from '../../lib/visibility.mjs';
+import { getVisibilityScope, memberVisibleAccounts, entityVisibleToMember, viewerVisibleAccountSet, requestBook, inBook, requestHidden, forgetPrivateIds, requestOpens } from '../../lib/visibility.mjs';
+
+// A write on one account: a writer of its workspace who may open it, which on a closed workspace
+// means it is in their book (GET-1757).
+async function mayChangeAccount(supabase, workspaceId, req, id) {
+  return await canWrite(supabase, workspaceId, req.internalUserId) && await requestOpens(supabase, workspaceId, req, id, 'company');
+}
 import { NEW_WORKSPACE_WINDOW_DAYS } from '../../lib/dealListWindow.mjs';
 import { hasListRows, listRows, crmLinkedPeople, facesForAccounts, listDealRows, accountCountries, dealValueByCompany } from '../../lib/listRows.mjs';
 import { dealVerdict, stalePipeline } from '../../lib/dealSignals.mjs';
@@ -203,6 +209,11 @@ companiesApiRouter.put('/:id/reports-to', verifySupabaseAuth, async (req, res) =
     if (!workspaceId) return res.status(403).json({ error: 'workspace_not_found_or_unauthorized' });
     const { subject_id, object_id } = req.body || {};
     if (!subject_id) return res.status(400).json({ error: 'subject_id_required' });
+    // Both people must be the caller's to open (GET-1757).
+    if (!(await requestOpens(supabase, workspaceId, req, subject_id, 'person'))
+      || (object_id && !(await requestOpens(supabase, workspaceId, req, object_id, 'person')))) {
+      return res.status(404).json({ error: 'not_found' });
+    }
     // One manager per person: clear any existing reporting line first.
     await supabase.from('workspace_graph_edges').delete()
       .eq('workspace_id', workspaceId).eq('subject_id', subject_id).eq('relationship', 'REPORTS_TO');
@@ -661,7 +672,7 @@ async function setAccountStage(supabase, req, companyId, raw) {
   const target = normalizeStage(raw);
   if (!target) return { status: 400, body: { error: 'invalid_pipeline_stage' } };
   const { data: company } = await supabase.from('companies').select('workspace_id').eq('id', companyId).maybeSingle();
-  if (!company || !(await canWrite(supabase, company.workspace_id, req.internalUserId))) {
+  if (!company || !(await mayChangeAccount(supabase, company.workspace_id, req, companyId))) {
     return { status: 404, body: { error: 'not_found' } };
   }
   const workspaceId = company.workspace_id;
@@ -723,7 +734,7 @@ companiesApiRouter.patch('/:id', verifySupabaseAuth, async (req, res) => {
     // route takes no workspaceId, so the middleware couldn't check membership.
     const { data: company } = await supabase.from('companies').select('workspace_id').eq('id', id).single();
     if (!company) return res.status(404).json({ error: 'not_found' });
-    if (!(await canWrite(supabase, company.workspace_id, req.internalUserId))) {
+    if (!(await mayChangeAccount(supabase, company.workspace_id, req, id))) {
       return res.status(404).json({ error: 'not_found' });
     }
 
@@ -775,7 +786,7 @@ companiesApiRouter.post('/:id/mark-client', verifySupabaseAuth, async (req, res)
     if (!UUID.test(id)) return res.status(400).json({ error: 'invalid_id' });
     const { data: company } = await supabase.from('companies').select('workspace_id').eq('id', id).single();
     if (!company) return res.status(404).json({ error: 'not_found' });
-    if (!(await canWrite(supabase, company.workspace_id, req.internalUserId))) {
+    if (!(await mayChangeAccount(supabase, company.workspace_id, req, id))) {
       return res.status(404).json({ error: 'not_found' });
     }
     await markCompanyClient(supabase, company.workspace_id, id);
@@ -828,7 +839,7 @@ companiesApiRouter.post('/:id/personal', verifySupabaseAuth, async (req, res) =>
     if (!UUID.test(id)) return res.status(400).json({ error: 'invalid_id' });
     const { data: company } = await supabase.from('companies').select('workspace_id').eq('id', id).single();
     if (!company) return res.status(404).json({ error: 'not_found' });
-    if (!(await canWrite(supabase, company.workspace_id, req.internalUserId))) {
+    if (!(await mayChangeAccount(supabase, company.workspace_id, req, id))) {
       return res.status(404).json({ error: 'not_found' });
     }
     await markEntityPersonal(supabase, company.workspace_id, id, on);
@@ -852,8 +863,11 @@ companiesApiRouter.post('/:id/owner', verifySupabaseAuth, async (req, res) => {
     const { data: company } = await supabase.from('companies').select('workspace_id').eq('id', id).single();
     if (!company) return res.status(404).json({ error: 'not_found' });
     const workspaceId = company.workspace_id;
-    if (!(await canWrite(supabase, workspaceId, req.internalUserId))) return res.status(404).json({ error: 'not_found' });
+    if (!(await mayChangeAccount(supabase, workspaceId, req, id))) return res.status(404).json({ error: 'not_found' });
     if (!(await isWorkspaceMember(supabase, workspaceId, user_id))) return res.status(400).json({ error: 'not_a_workspace_member' });
+    if (action === 'remove' && user_id !== req.internalUserId && (await getVisibilityScope(supabase, workspaceId, req)).restrict) {
+      return res.status(403).json({ error: 'admin_required', detail: 'This workspace is closed: only an admin takes an account away from someone.' });
+    }
 
     const rel = action === 'remove'
       ? await removeRelationshipMember(supabase, workspaceId, id, user_id)
@@ -885,6 +899,7 @@ companiesApiRouter.post('/enrich', verifySupabaseAuth, async (req, res) => {
 
     // If a companyId was passed, merge the enriched data back onto it
     if (companyId && UUID.test(companyId)) {
+      if (!(await mayChangeAccount(supabase, workspaceId, req, companyId))) return res.status(404).json({ error: 'not_found' });
       const { data: merged } = await supabase
         .from('companies')
         .update({

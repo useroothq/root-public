@@ -139,7 +139,7 @@ export function inboxRouter({ db = getSupabaseClient, auth = verifySupabaseAuth,
     try {
       const m = await memberOf(req, res); if (!m) return;
       if (!UUID.test(req.params.id)) return res.status(400).json({ error: 'invalid_id' });
-      const ok = await actOnInbox(m.supabase, m.workspaceId, req.params.id, req.params.action);
+      const ok = await actOnInbox(m.supabase, m.workspaceId, req.params.id, req.params.action, req);
       res.status(ok ? 200 : 404).json(ok ? { ok: true } : { error: 'not_found' });
     } catch (err) {
       if (err.status === 400) return res.status(400).json({ error: err.message });

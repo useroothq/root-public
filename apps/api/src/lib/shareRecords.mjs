@@ -11,7 +11,7 @@
 // - A teammate or our own company is never the company's customer, so neither is shared.
 
 import { assertClaims, getInternalEntityIds, forgetPrivateIds, markEntityShared } from '@useroothq/core';
-import { requestHidden, requestViewer } from './visibility.mjs';
+import { requestOpener, requestViewer } from './visibility.mjs';
 
 const SHARED_VIA = 'shared_via';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -63,7 +63,11 @@ async function sharedViaOf(supabase, workspaceId, ids) {
  * -> [{ id, ok, is_shared, people? } | { id, error }], one per id, in order.
  */
 export async function shareRecords(supabase, req, workspaceId, { ids, on, kind }) {
-  const hidden = await requestHidden(supabase, workspaceId, req);
+  // What this caller may not open: a teammate's personal record and, on a closed workspace, anything
+  // outside their book (GET-1757). A share must not say it exists.
+  const opens = await requestOpener(supabase, workspaceId, req);
+  const hidden = { has: (id) => !opens(id, kind === 'account' ? 'company' : 'person') };
+  const hiddenPerson = (id) => !opens(id, 'person');
   const internal = await getInternalEntityIds(supabase, workspaceId).catch(() => new Set());
   const viewer = requestViewer(req);
   const admin = req.viewerScope === 'admin';
@@ -87,7 +91,7 @@ export async function shareRecords(supabase, req, workspaceId, { ids, on, kind }
         const s = state.get(p) ?? {};
         if (on) {
           // Their people the sharer can see, not a teammate, and not already shared on their own.
-          if (hidden.has(p) || internal.has(p) || s.shared) continue;
+          if (hiddenPerson(p) || internal.has(p) || s.shared) continue;
           await assertClaims(supabase, workspaceId, p, { values: { is_shared: true, [SHARED_VIA]: id }, source: 'user' });
           moved++;
         } else if (s.via === id) {

@@ -35,7 +35,7 @@ import { verifySupabaseAuth } from '../../middleware/supabaseAuth.mjs';
 import { ensureUserAndTeam } from '../../lib/auth.mjs';
 import { entityVisibleToMember } from '../../lib/visibility.mjs';
 import { groupUnfiled, candidatesFor, relatedCompanies, rankRecords } from '../../lib/unfiled.mjs';
-import { requestHidden } from '../../lib/visibility.mjs';
+import { requestOpener, openableIds } from '../../lib/visibility.mjs';
 import { attributeRelationship, recordObservation, nameKey, COMPETITOR_FOLDER, factVisible, memoryTopics } from '@useroothq/core';
 import { viewerReadContext } from '../../lib/messagePrivacy.mjs';
 
@@ -235,13 +235,14 @@ memoryApiRouter.get('/unfiled', verifySupabaseAuth, async (req, res) => {
   }
 });
 
-/** The people and companies this request may open: [{ id, kind, name, domain, aliases }]. */
-async function openableRecords(supabase, workspaceId, req) {
-  const [people, companies, aliases, hidden] = await Promise.all([
+/** The people and companies this request may open: [{ id, kind, name, domain, aliases }]. On a
+ *  closed workspace, only the caller's book (GET-1757). A failed read of the book fails the request. */
+export async function openableRecords(supabase, workspaceId, req) {
+  const [people, companies, aliases, opens] = await Promise.all([
     supabase.from('contacts').select('id, first_name, last_name, email, company, company_id').eq('workspace_id', workspaceId).limit(5000),
     supabase.from('companies').select('id, name, domain').eq('workspace_id', workspaceId).limit(5000),
     supabase.from('entity_aliases').select('entity_id, spoken').eq('workspace_id', workspaceId).eq('source', 'confirmed').limit(5000),
-    requestHidden(supabase, workspaceId, req).catch(() => new Set()),
+    requestOpener(supabase, workspaceId, req),
   ]);
   const aka = new Map();
   for (const a of aliases.data ?? []) aka.set(a.entity_id, [...(aka.get(a.entity_id) ?? []), a.spoken]);
@@ -251,12 +252,12 @@ async function openableRecords(supabase, workspaceId, req) {
   for (const p of people.data ?? []) {
     const name = [p.first_name, p.last_name].filter(Boolean).join(' ') || p.email;
     const company = coName.get(p.company_id) ?? p.company ?? null;
-    if (name && !hidden.has(p.id)) out.push({ id: p.id, kind: 'person', name, email: p.email ?? null, company, company_domain: coDomain.get(p.company_id) ?? null, aliases: aka.get(p.id) ?? [] });
+    if (name && opens(p.id, 'person')) out.push({ id: p.id, kind: 'person', name, email: p.email ?? null, company, company_domain: coDomain.get(p.company_id) ?? null, aliases: aka.get(p.id) ?? [] });
   }
   for (const co of companies.data ?? []) {
     // Most accounts carry only a domain: it is their name until they have one.
     const name = co.name || nameFromDomain(co.domain) || co.domain;
-    if (name && !hidden.has(co.id)) out.push({ id: co.id, kind: 'company', name, domain: co.domain ?? null, aliases: aka.get(co.id) ?? [] });
+    if (name && opens(co.id, 'company')) out.push({ id: co.id, kind: 'company', name, domain: co.domain ?? null, aliases: aka.get(co.id) ?? [] });
   }
   return out;
 }
@@ -665,12 +666,14 @@ export async function factsAboutRows(supabase, ws, entityId, req, ctx) {
     if (e) throw e;
     claims.push(...(data ?? []));
   }
-  const hidden = await requestHidden(supabase, ws, req);
+  // A fact on another record that names this one is that record's: on a closed workspace, only the
+  // ones in the caller's book (GET-1757).
+  const opens = await openableIds(supabase, ws, req, claims.map(c => c.entity_id));
   const [ours, names] = await Promise.all([memoryTopics.ourPeople(supabase, ws).catch(() => []), recordNamesFor(supabase, ws, claims.map(c => c.entity_id))]);
   const people = { ours, records: names };
   const us = (await memoryTopics.companyName(supabase, ws).catch(() => null)) || 'us';
   return claims
-    .filter(c => c.entity_id !== entityId && !hidden.has(c.entity_id) && factVisible(c.value?.metadata, ctx) && !memoryTopics.isBookkeeping(c.value) && !c.value?.metadata?.doc_type
+    .filter(c => c.entity_id !== entityId && opens.has(c.entity_id) && factVisible(c.value?.metadata, ctx) && !memoryTopics.isBookkeeping(c.value) && !c.value?.metadata?.doc_type
       // Named in the fact itself, not only in its background context.
       && memoryTopics.namesInText(c.value?.content, spokenOf.get(c.id)))
     .map(c => factAboutRow(c, spokenOf.get(c.id), memoryTopics.whoSaid({ metadata: { ...(c.value?.metadata ?? {}), voiced_by_contact_id: c.value?.metadata?.voiced_by_contact_id ?? c.entity_id } }, people, us)));

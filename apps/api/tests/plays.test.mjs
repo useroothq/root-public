@@ -53,7 +53,7 @@ test('a decision sticks across runs; a waiting row whose reason is gone drops of
   const deps = { inbox: async () => inbox };
   const first = await syncPlay(db, 'ws', req, 'deal-went-quiet', { now: NOW, deps });
   assert.deepEqual(first.counts, { waiting: 2, approved: 0, skipped: 0 });
-  assert.equal(await actOnPlayRow(db, 'ws', 'deal-went-quiet', first.rows[0].id, 'approve'), true);
+  assert.equal(await actOnPlayRow(db, 'ws', 'deal-went-quiet', first.rows[0].id, 'approve', req), true);
   inbox = [];   // both deals got worked
   const second = await syncPlay(db, 'ws', req, 'deal-went-quiet', { now: NOW, deps });
   assert.deepEqual(second.counts, { waiting: 0, approved: 1, skipped: 0 });

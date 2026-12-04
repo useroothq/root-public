@@ -210,8 +210,12 @@ export async function syncPlay(supabase, ws, req, slug, opts = {}) {
   const live = new Map(records.map((r) => [`${r.rec_key}|${r.target_id}`, r]));
   const { data: keptRows } = await supabase.from('ri_recommendations').select('id, rec_key, target_id, text, evidence, status, created_at, decided_at')
     .eq('workspace_id', ws).eq('category', category).in('status', ['open', 'acted', 'dismissed']).order('created_at', { ascending: false }).limit(1000);
-  const kept = (keptRows ?? []).map((r) => ({ ...r }));   // as read, before any expiry below
-  const stale = kept.filter((r) => r.status === 'open' && !live.has(`${r.rec_key}|${r.target_id}`)).map((r) => r.id);
+  // Decided rows stay on the page, so on a closed workspace they too are cut to the caller's book
+  // (GET-1757): a teammate's approved row names their account, their person and their draft.
+  const book = await requestBook(supabase, ws, req);
+  const all = (keptRows ?? []).map((r) => ({ ...r }));   // as read, before any expiry below
+  const kept = book ? all.filter((r) => rowInBook(book, r)) : all;
+  const stale = all.filter((r) => r.status === 'open' && !live.has(`${r.rec_key}|${r.target_id}`)).map((r) => r.id);
   if (stale.length && (req.viewerScope ?? 'admin') === 'admin') {
     for (let i = 0; i < stale.length; i += 100) {
       await supabase.from('ri_recommendations').update({ status: 'expired', updated_at: new Date().toISOString() }).in('id', stale.slice(i, i + 100));
@@ -240,10 +244,20 @@ export const countsOf = (rows) => ({
   skipped: rows.filter((r) => r.status === 'skipped').length,
 });
 
-/** approve | skip | reopen one row. False when there is no such row. */
-export async function actOnPlayRow(supabase, ws, slug, id, action) {
+/** A Play row's person and account must both be in the book. */
+const rowInBook = (book, r) => inBook(book, r.target_id) && inBook(book, r.evidence?.account?.id) && inBook(book, r.evidence?.person?.id);
+
+/** approve | skip | reopen one row. False when there is no such row, or it is outside the caller's
+ *  book on a closed workspace (GET-1757). */
+export async function actOnPlayRow(supabase, ws, slug, id, action, req = {}) {
   const status = ACTION[action];
   if (!status || !playOf(slug)) throw Object.assign(new Error('invalid_action'), { status: 400 });
+  const { data: row, error: readError } = await supabase.from('ri_recommendations').select('id, target_id, evidence')
+    .eq('workspace_id', ws).eq('category', `play:${slug}`).eq('id', id).maybeSingle();
+  if (readError) throw readError;
+  if (!row) return false;
+  const book = await requestBook(supabase, ws, req);
+  if (book && !rowInBook(book, row)) return false;
   const now = new Date().toISOString();
   const { data, error } = await supabase.from('ri_recommendations')
     .update({ status, decided_at: status === 'open' ? null : now, updated_at: now })

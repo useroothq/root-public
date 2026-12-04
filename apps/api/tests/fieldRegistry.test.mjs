@@ -124,6 +124,8 @@ async function startApp({ admin = true, writer = true, ...data } = {}) {
     db: fakeDb(data), auth: (_req, _res, next) => next(),
     roles: { member: async () => true, admin: async () => admin, writer: async () => writer },
     sees: async () => true,
+    hiddenOf: async () => new Set(),
+    bookOf: async () => null,
     writeValue: async (args) => { writes.push(args); },
   }));
   const server = http.createServer(app);

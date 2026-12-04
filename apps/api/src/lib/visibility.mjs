@@ -1,5 +1,5 @@
 import { wholeWorkspacePath } from './routeAccess.mjs';
-import { getSupabaseClient, getVisibilityScope, resolveFocus, visibleBook, workspaceIsOpen, privateHiddenIds, withoutPrivate } from '@useroothq/core';
+import { getSupabaseClient, getVisibilityScope, resolveFocus, visibleBook, workspaceIsOpen, privateHiddenIds, withoutPrivate, inBook, ExceptSet } from '@useroothq/core';
 
 // The rule lives in core's policy module (GET-1060). These are the request-shaped helpers on top.
 export { getVisibilityScope, entityVisibleToMember, viewerVisibleAccountSet, memberVisibleAccounts, visibleBook, inBook, forgetPrivateIds, ExceptSet } from '@useroothq/core';
@@ -23,12 +23,91 @@ export async function refuseTeamFeedToMember(supabase, workspaceId, req, res) {
 //
 // Whoever asks, someone else's personal records are not in it (GET-1143). An admin and an open
 // workspace read the whole workspace but those; a workspace key reads as the team, which owns none.
+//
+// What auth worked out (admin, the dial, the book) is for the request's own workspace only. A route
+// that reads a record's workspace rather than the one the request named reads the caller's seat
+// there: admin in one workspace is not admin in another (GET-1757).
 export async function requestBook(supabase, workspaceId, req) {
   const hidden = await requestHidden(supabase, workspaceId, req);
-  if (req.viewerScope === 'admin') return withoutPrivate(null, hidden);
-  if (req.workspaceId === workspaceId && req.openVisibility === true) return withoutPrivate(null, hidden);
-  if (req.bookWorkspaceId === workspaceId) return withoutPrivate(req.book, hidden);
+  if (scopeKnown(req, workspaceId)) {
+    if (req.viewerScope === 'admin') return withoutPrivate(null, hidden);
+    if (req.workspaceId === workspaceId && req.openVisibility === true) return withoutPrivate(null, hidden);
+    if (req.bookWorkspaceId === workspaceId) return withoutPrivate(req.book, hidden);
+  } else {
+    const { restrict } = await getVisibilityScope(supabase, workspaceId, { internalUserId: req.internalUserId, memberUserId: req.memberUserId });
+    if (!restrict) return withoutPrivate(null, hidden);
+  }
   return withoutPrivate(await visibleBook(supabase, workspaceId, requestViewer(req)), hidden);
+}
+
+/** Did auth work out this request's scope for this workspace? A request built in code carries a
+ *  scope and names no workspace. A session that named no workspace carries none: its seat is read. */
+function scopeKnown(req, workspaceId) {
+  return req.viewerScope != null && (req.workspaceId == null || req.workspaceId === workspaceId);
+}
+
+// The kinds of record a book holds. A custom record, a note or the workspace itself is no one
+// account's, so only the personal rule applies to it.
+const BOOK_TYPES = new Set(['person', 'company', 'deal']);
+
+/** May this request open this one record (GET-1757)? A person, company or deal must be in the
+ *  caller's book; anything else only must not be a teammate's personal record. For a detail page or
+ *  a write on one record: answer 404 when not. */
+export async function requestOpens(supabase, workspaceId, req, entityId, type) {
+  if (!entityId) return true;
+  if (!BOOK_TYPES.has(type)) return requestSees(supabase, workspaceId, req, entityId);
+  return inBook(await requestBook(supabase, workspaceId, req), entityId);
+}
+
+/** Every id this request may not open, as one Set (GET-1757): teammates' personal records and, on a
+ *  closed workspace, every person, company and deal outside the caller's book. For readers that take
+ *  a list of ids to leave out (records_page's p_hidden) rather than a book. A failed read throws. */
+export async function requestUnopenable(supabase, workspaceId, req) {
+  // Once per request and workspace: a route may ask from several places.
+  const memo = (req.unopenableMemo ??= new Map());
+  if (!memo.has(workspaceId)) {
+    const p = unopenable(supabase, workspaceId, req);
+    memo.set(workspaceId, p);
+    p.catch(() => memo.delete(workspaceId));
+  }
+  return memo.get(workspaceId);
+}
+
+async function unopenable(supabase, workspaceId, req) {
+  const [book, hidden] = await Promise.all([requestBook(supabase, workspaceId, req), requestHidden(supabase, workspaceId, req)]);
+  // The whole workspace, or the whole workspace but personal records: the hidden ids say it all.
+  if (!book || book instanceof ExceptSet) return hidden;
+  const out = new Set(hidden);
+  const PAGE = 1000;
+  for (let from = 0; ; from += PAGE) {
+    const { data, error } = await supabase.from('entities').select('id').eq('workspace_id', workspaceId)
+      .in('type', [...BOOK_TYPES]).order('id').range(from, from + PAGE - 1);
+    if (error) throw error;
+    for (const e of data ?? []) if (!book.has(e.id)) out.add(e.id);
+    if ((data ?? []).length < PAGE) break;
+  }
+  return out;
+}
+
+/** Which of these ids this request may open, for rows whose record type the caller doesn't know:
+ *  reads each id's type, then answers like requestOpens. A failed read throws. */
+export async function openableIds(supabase, workspaceId, req, ids) {
+  const list = [...new Set((ids ?? []).filter(Boolean))];
+  const out = new Set();
+  if (!list.length) return out;
+  const keep = await requestOpener(supabase, workspaceId, req);
+  for (let i = 0; i < list.length; i += 200) {
+    const { data, error } = await supabase.from('entities').select('id, type').eq('workspace_id', workspaceId).in('id', list.slice(i, i + 200));
+    if (error) throw error;
+    for (const e of data ?? []) if (keep(e.id, e.type)) out.add(e.id);
+  }
+  return out;
+}
+
+/** A filter for many rows at once: `keep(id, type)` answers like requestOpens without a read per row. */
+export async function requestOpener(supabase, workspaceId, req) {
+  const [book, hidden] = await Promise.all([requestBook(supabase, workspaceId, req), requestHidden(supabase, workspaceId, req)]);
+  return (id, type) => !id || (BOOK_TYPES.has(type) ? inBook(book, id) : !hidden.has(id));
 }
 
 /** Who a request reads as: the person, or null for a workspace key (the team). */
