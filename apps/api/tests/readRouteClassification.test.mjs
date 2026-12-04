@@ -16,7 +16,7 @@ const walk = (dir) => readdirSync(dir).flatMap((f) => {
   if (statSync(p).isDirectory()) return f === 'tests' ? [] : walk(p);
   return f.endsWith('.mjs') ? [p] : [];
 });
-const GATE = /viewerVisibleAccountSet|entityVisibleToMember|requestBook|getVisibilityScope|memberVisibleAccounts|viewerBook|readContextFromReq|viewerReadContext|viewerCtx|visibleTo\(|brainReadContext|refuseTeamQueueToMember/;
+const GATE = /viewerVisibleAccountSet|entityVisibleToMember|requestBook|requestOpens|requestOpener|requestUnopenable|openableIds|getVisibilityScope|memberVisibleAccounts|viewerBook|readContextFromReq|viewerReadContext|viewerCtx|visibleTo\(|brainReadContext|refuseTeamQueueToMember/;
 
 test('every GET route is classified, and the count is current', () => {
   for (const path of walk(src)) {
@@ -27,7 +27,12 @@ test('every GET route is classified, and the count is current', () => {
     assert.ok(READ_ROUTES[file], `${file} serves ${count} GET route(s) and isn't in readRouteTable.mjs`);
     assert.equal(READ_ROUTES[file][1], count, `${file} changed its GET routes: classify the new one, then update the count`);
     if (READ_ROUTES[file][0] === 'own') assert.match(text, /canSeeRoutine|readableContextFiles|canEdit|viewerOf/, `${file} is marked as having its own rule and shows none`);
-    if (READ_ROUTES[file][0] === 'book') assert.match(text, GATE, `${file} is marked book-filtered and has no gate`);
+    if (READ_ROUTES[file][0] === 'book') {
+      // The gate is in the file, or in the one lib the table names, which the file must import.
+      const lib = READ_ROUTES[file][2];
+      if (lib) assert.ok(text.includes(lib.split('/').pop()), `${file} names ${lib} as its gate and doesn't import it`);
+      assert.match(lib ? readFileSync(join(src, lib), 'utf8') : text, GATE, `${file} is marked book-filtered and has no gate`);
+    }
   }
 });
 
