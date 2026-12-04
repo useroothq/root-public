@@ -52,7 +52,7 @@ export { recordSkillOpen, openStats, skillOverview, oneLine, isOwnSkill, saveOwn
 export { readIntelligence, sectionsOf, pickSections, wordsOf, renderSection } from './context/intelligence.mjs';
 export { intelligenceRule, withoutIntelligenceRefs } from './intelligencePrompt.mjs';
 // Settings > Knowledge, the workspace context library (GET-875); open source since 2026-10-29.
-// The Cloud layer adds RevBox tags through registerContextBoxes.
+// RevBox tags (registerContextBoxes) are retired with RevBoxes (GET-1763): nothing registers them.
 export {
   CONTEXT_KINDS, MARKED_KINDS, CONTEXT_VISIBILITY, missingLibrary, contextFileVisible, contextFileEditable, validateContextFile,
   registerContextBoxes, contextFileOut, listContextLibrary, loadContextFile, createContextFile, updateContextFile, deleteContextFile,
@@ -376,9 +376,9 @@ export { closeTasksBySentEmail, emailCandidatesFor, settleVerdict, parseEmailVer
 export { hubspotObjects, hubspotObjectFields, readHubspotRecords, summarizeRecords, periodsFor } from './services/hubspotRead.mjs';
 export { hubspotFieldChanges, changesFromHistory, changeText } from './services/hubspotFieldTrigger.mjs';
 
-// Cloud-only surfaces built on the automation engine are in '@useroothq/core/features' (GET-910); the
-// engine reaches them through services/automationExtension.mjs.
-// The built-in drafters' email voice block (GET-902); the voice files themselves are Cloud's.
+// The engine's extension seam (GET-910). '@useroothq/core/features' registers the one left: retired
+// RevBox jobs never run (GET-1763).
+// The built-in drafters' email voice block (GET-902); the voice files are read in '@useroothq/core/features'.
 export { emailVoiceBlock } from './services/emailVoiceBlock.mjs';
 // The Accounts table's per-account overview (GET-894): deal count and latest signal.
 export { accountOverview, personalAccountIds, requireWorkspaceMember, registerAccountOverviewFallback } from './db/accountOverview.mjs';

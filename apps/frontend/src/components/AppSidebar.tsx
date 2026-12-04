@@ -177,7 +177,7 @@ export function AppSidebar({ settings }: { settings?: SidebarSettingsSlot } = {}
           </NavLink>,
           navTitle(item)
         )}
-        {/* A row's own actions (a RevBox's ⋯ menu, GET-997), on the right edge, shown on hover. */}
+        {/* A row's own actions (a ⋯ menu, GET-997), on the right edge, shown on hover. */}
         {item.action && !collapsed && <div className="absolute right-1 top-[3px]">{item.action}</div>}
         {/* Children hang off a thin guide line under the parent's icon, only while you are in that section. */}
         {item.children && !collapsed && (active || item.children.some((c) => isItemActive(c.url, c.end))) && (

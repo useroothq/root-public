@@ -1,6 +1,6 @@
 // A context file as a document (GET-895): a right-side sheet with the body rendered as markdown,
 // instead of raw text in an expand/collapse row. Used by Settings > Context (library files and each
-// box's read-only instruction blocks) and the RevBox page's Context card.
+// box's read-only instruction blocks, gone with RevBoxes in GET-1763).
 //
 // The look (2026-10-28): a slim bar on top says what the file is (kind, who sees it, when it
 // changed) and carries the verbs: History, Edit, and a ⋯ menu for the rest (Rebuild ICP scoring,
@@ -74,7 +74,7 @@ export function ContextDocSheet({ doc, onClose, canEdit = false, busy = false, o
   busy?: boolean;
   /** Resolves true when saved; the sheet then returns to the reading view. */
   onSave?: (next: { title: string; body: string }) => Promise<boolean>;
-  /** Buttons in the bar beside Edit (Open RevBox, Open in library…). */
+  /** Buttons in the bar beside Edit (Open in library…). */
   actions?: ReactNode;
   /** The ⋯ menu: everything else you can do to the file. */
   menu?: DocMenuItem[];

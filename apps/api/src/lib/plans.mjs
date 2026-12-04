@@ -64,7 +64,7 @@ const EVERYTHING = Object.freeze({
   activities: true, accounts: true, dashboards: true, icp: true, graph: true, integrations: true,
   install: true, webhooks: true, foundations: true, adoption: true, contextualization: true,
   icpScoring: true, forecasting: true, publicSignalExtraction: true,
-  crmSync: true, tasks: true, automations: true, knowledge: true, revboxes: true,
+  crmSync: true, tasks: true, automations: true, knowledge: true,
   insights: true, inAppAgent: true, skills: true, ownPostgres: true, slack: true, slackReading: true,
   supportTier: 'priority',
 });

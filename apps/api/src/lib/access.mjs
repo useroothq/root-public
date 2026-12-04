@@ -101,8 +101,8 @@ export async function resolveTeamAndPlan(req) {
 //   Since GET-576 (2026-10-01) CRM sync (HubSpot, Salesforce), lead lists, webhooks and
 //   automations run on a self-hosted operator's own box and keys.
 //
-//   What stays cloud-only is the WORKSPACE LAYER: Tasks, Skills, reports, the forecast,
-//   RevBoxes and the Slack connector. They run on OUR model bill, which is the entire reason the
+//   What stays cloud-only is the WORKSPACE LAYER: Tasks, Skills, reports, the forecast and
+//   the Slack connector. They run on OUR model bill, which is the entire reason the
 //   block exists.
 //
 // `icpScoring` (the learned 0-100 model) is not on this list, but it is no longer open source:
@@ -123,7 +123,6 @@ const CLOUD_ONLY_FEATURES = new Set([
   'slack',        // the Slack connector
   'slackReading', // Slack messages and channel ingestion (GET-1087)
   'forecasting',  // the revenue forecast and its weekly snapshots (GET-843)
-  'revboxes',     // RevBoxes and the Job Builder are a Cloud Workspace surface (GET-908)
 ]);
 
 /** Exported so the frontend gate and the docs can stay in step with this list. */

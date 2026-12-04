@@ -16,7 +16,7 @@ info:
     (`additionalProperties`), so a client never breaks on a new field.
 
     Scope: public routes only. Routes that exist only on Root Cloud (`/v2/brain`,
-    `/v2/brains`, `/v2/code`, `/v2/report`, `/v2/revboxes`) are not in this spec. Many more
+    `/v2/brains`, `/v2/code`, `/v2/report`) are not in this spec. Many more
     public `/v2` routes exist (setup, webhooks, plays, the data model); they are listed in the
     drift test's allowlist (`apps/api/tests/openapiDrift.test.mjs`) until they are documented.
 

@@ -1,6 +1,6 @@
 // Settings > Knowledge, the workspace context library (GET-875), in the app. Open source since
 // 2026-10-29: the files, their versions (GET-1038) and the About us file (GET-1036) are the API's
-// /api/context routes. On Cloud a file can also be tagged to RevBoxes (`boxes`); elsewhere it never is.
+// /api/context routes. `boxes` (RevBox tags) stays in the shape but is always empty since GET-1763.
 import { freshAccessToken } from "@/lib/freshToken";
 import { PREVIEW } from "@/lib/preview";
 
@@ -82,7 +82,7 @@ export const isFolded = (v: unknown): v is string[] => Array.isArray(v) && v.eve
 
 export const CONTEXT_KIND_LABEL: Record<ContextKind, string> = { reference: "Reference", instructions: "Instructions", icp: "ICP", about: "About us" };
 
-/** The library's query key, shared with every page that changes a file (the RevBox page too). */
+/** The library's query key, shared with every page that changes a file. */
 export const knowledgeKey = (ws: string) => ["revbox-context-library", ws] as const;
 
 /**

@@ -32,20 +32,6 @@ export interface CloudSettingsSectionProps {
 /** A variant the public page may warm ahead of rendering it (see lib/preloadable.ts). */
 export type { Preloadable } from "@/lib/preloadable";
 
-/** A small link to where a built-in job lives (cloud/shell/revboxScopes, which goes with the RevBoxes). */
-export type ItemChip = { name: string; href: string; title: string };
-
-/** A Workspace-layer object the Accounts list can be narrowed to (the API's account scope). */
-export interface AccountScope {
-  /** The query parameter that names it, on the page's URL and on GET /api/companies/list. */
-  param: string;
-  /** The list answer's field that names it: { id, name }. */
-  field: string;
-  /** The toolbar chip's words for its name, its tooltip, and the clear button's label. */
-  chip: (name: string) => string;
-  title: string;
-  clearLabel: string;
-}
 
 export interface CloudRegistry {
   /** Clerk sign-in (Cloud). Absent → Supabase Auth, the self-host provider. */
@@ -77,15 +63,11 @@ export interface CloudRegistry {
     isOwner?: (email: string) => boolean;
   };
   shell?: {
-    /** Workspace-layer pages that draw their own top bar (GET-864). */
-    ownsTopBar?: (pathname: string) => boolean;
   };
   /** Deals open as their own page (/accounts/:id/deals/:dealId, GET-1008) on the workspace plans.
    *  Absent → a deal is listed on its account and never opens (the API plan, the open-source build).
    *  Public code asks hooks/useDealPages, which adds the plan check. */
   dealPages?: boolean;
-  /** The Accounts list narrowed to a Workspace-layer object's accounts (?<param>=<id>, GET-873). */
-  accounts?: { scope?: AccountScope };
   /** Where "Contact us" goes (config/contact.ts). Absent → VITE_CONTACT_URL, else the project's site. */
   contactUrl?: string;
 }

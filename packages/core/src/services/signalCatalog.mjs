@@ -1,8 +1,8 @@
-// The signal catalog (GET-862, GET-868): the ONE list of what can start a job. The Job Builder's
-// Signals picker, Settings > Signals and the builder agent all read it, so a signal means the
-// same thing everywhere. Each entry carries the exact agent_routines trigger it becomes
-// (`trigger: { kind, config }`), and every kind here has a runner (BUILDER_TRIGGERS in
-// db/revboxBuilder.mjs) — a signal that cannot start anything is not offered.
+// The signal catalog (GET-862, GET-868): the ONE list of what can start a job. The workflow
+// trigger picker and the workspace signals routes read it, so a signal means the same thing
+// everywhere. Each entry carries the exact agent_routines trigger it becomes
+// (`trigger: { kind, config }`), and every kind here has a runner — a signal that cannot start
+// anything is not offered.
 //
 // KEYS ARE STABLE. A job, a builder hint and the UI refer to a signal by key: `meeting.done`,
 // `deal.won`, `signal.churn_risk`, `schedule`, and `custom.<key>` for a workspace's own signal

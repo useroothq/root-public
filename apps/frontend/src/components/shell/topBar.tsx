@@ -9,7 +9,6 @@ import {
 } from "lucide-react";
 import { PageTopBar, type Crumb } from "@/components/ui/page-top-bar";
 import { apiTopBarRoute } from "@/components/shell/ApiTopBar";
-import { cloud } from "@/lib/cloud";
 import { railTintFor } from "@/components/shell/rail";
 import { useDealPages } from "@/hooks/useDealPages";
 import { shellLabel } from "@/components/shell/labels";
@@ -98,8 +97,7 @@ export function AppTopBar() {
   const crumbs = ctx?.override?.crumbs ?? fallback;
   // The API plan's pages draw their own bar (ApiTopBar, GET-621) with the same title; two bars
   // naming the page twice is one too many (polish pass, GET-657). Its other paths keep this one.
-  // A Workspace-layer page may draw its own breadcrumb bar on every plan (cloud.shell.ownsTopBar, GET-864).
-  const apiBar = !!apiTopBarRoute(pathname) || !!cloud.shell?.ownsTopBar?.(pathname);
+  const apiBar = !!apiTopBarRoute(pathname);
 
   // The browser tab names the page (GET-1357): the breadcrumb's last name, e.g. "Rhea Sethi · Root".
   // When the API plan's own bar stands in for this one, its title names the page instead.

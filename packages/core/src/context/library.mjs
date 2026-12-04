@@ -9,11 +9,9 @@
 // `folder` is where a pushed document shows in Documents: Initiatives, Strategy, Objections, whatever the
 // operator names. A pushed document is Root's copy to read: its source stays in the company's repo,
 // and pushing again makes a new version. It never syncs back.
-//   - visibility 'boxes' (the default): its creator, and on Cloud the people who can open a RevBox
-//     it is tagged to. Without RevBoxes (the open-source build) nothing is tagged, so it is the
-//     creator's alone: "Private" in the app.
-// RevBox tags are Cloud's (revbox_context_links, @useroothq/core/features revboxes/contextLibrary.mjs): it
-// registers them with registerContextBoxes, and every read and write here asks them through it.
+//   - visibility 'boxes' (the default): its creator's alone, "Private" in the app. It once also
+//     reached the people who could open a RevBox it was tagged to; RevBoxes are retired (GET-1763),
+//     so nothing registers tags (registerContextBoxes) and no file has one.
 // A file that is a linked document is also subject to the document's own visibility, which the API
 // checks on read.
 // The ICP file (kind 'icp', at most one per workspace, always 'workspace') is what ICP scoring reads:
@@ -167,7 +165,7 @@ export function validateContextFile(body, { partial = false } = {}) {
 // fileIds) -> [{ revbox_id, context_file_id, created_at }], retag(sb, ws, uid, fileId, current,
 // access, wanted) -> box ids, dropped(sb, ws, fileId) }. Unregistered, no file has a box.
 let BOXES = null;
-/** Cloud's RevBoxes as the library's tags (its revboxes/contextLibrary.mjs, on import). */
+/** RevBoxes as the library's tags. Retired (GET-1763): nothing registers them any more. */
 export function registerContextBoxes(impl) { BOXES = impl ?? null; }
 
 /** The viewer's boxes and access: Map(id -> 'owner'|'editor'|'viewer') plus the rows. */

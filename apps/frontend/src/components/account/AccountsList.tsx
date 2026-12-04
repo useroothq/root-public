@@ -33,7 +33,6 @@ import { useDealPages } from "@/hooks/useDealPages";
 import { buildStageChips, sameStageLabel, type WsStage as StripStage } from "@/lib/stageStrip";
 import { faviconUrl } from "@/lib/externalImages";
 import { signalTag, type LatestSignal } from "@/lib/signalTags";
-import { cloud } from "@/lib/cloud";
 import { useFields, useFieldValues } from "@/hooks/useFields";
 import { AddFieldDialog, ColumnPicker, useCustomFieldColumns, useHiddenColumns } from "@/components/table/RecordColumns";
 import { EditableCell } from "@/components/table/EditableCell";
@@ -346,12 +345,6 @@ export default function AccountsList({ onOpen, only, defaultView = "accounts", p
   const mineOnly = owners.length === 1 && owners[0] === meId;
   const setOwners = (ids: string[]) => { setOwnersState(ids); setPages(1); };
 
-  // A Workspace-layer scope (cloud.accounts.scope, GET-873): only the accounts of the object the URL
-  // names, resolved by the server. A chip in the toolbar names it and clears it; the market and owner
-  // filters do not apply on top of it.
-  const accountScope = cloud.accounts?.scope;
-  const scopeId = accountScope ? params.get(accountScope.param) ?? "" : "";
-  const clearScope = () => { if (!accountScope) return; const next = new URLSearchParams(params); next.delete(accountScope.param); setParams(next, { replace: true }); setPages(1); };
   // Network accounts (someone we know, not a deal) are hidden by default; the filter can show them (GET-1019).
   // Remembered per workspace, like the market (GET-1020).
   const networkKey = `root.accounts.network.${workspaceId}`;
@@ -365,8 +358,8 @@ export default function AccountsList({ onOpen, only, defaultView = "accounts", p
     setShowNetworkState(on);
     try { if (on) localStorage.setItem(networkKey, "show"); else localStorage.removeItem(networkKey); } catch { /* a filter that forgets is still a filter */ }
   };
-  const { data: companiesPage, isPending: loadingCo } = useQuery<{ companies: any[]; total: number; applied: string | null; countries: { country: string; accounts: number }[]; scope: { id: string; name: string } | null }>({
-    queryKey: ["companies-list", workspaceId, company ? "company" : "", debouncedQ, pages, country ?? "__ws_default__", mineOnly ? "mine" : "all", scopeId, showNetwork ? "network" : ""],
+  const { data: companiesPage, isPending: loadingCo } = useQuery<{ companies: any[]; total: number; applied: string | null; countries: { country: string; accounts: number }[] }>({
+    queryKey: ["companies-list", workspaceId, company ? "company" : "", debouncedQ, pages, country ?? "__ws_default__", mineOnly ? "mine" : "all", showNetwork ? "network" : ""],
     enabled: !!token && !!workspaceId,
     placeholderData: (prev) => prev,
     queryFn: async () => {
@@ -374,7 +367,7 @@ export default function AccountsList({ onOpen, only, defaultView = "accounts", p
         + (debouncedQ ? `&q=${encodeURIComponent(debouncedQ)}` : "")
         + (company ? "&space=company" : "")
         + (showNetwork ? "&network=show" : "")
-        + (scopeId && accountScope ? `&${accountScope.param}=${encodeURIComponent(scopeId)}` : (mineOnly ? "&scope=mine" : "") + (country ? `&country=${encodeURIComponent(country)}` : ""));
+        + (mineOnly ? "&scope=mine" : "") + (country ? `&country=${encodeURIComponent(country)}` : "");
       const r = await fetch(url, { headers: auth });
       const d = r.ok ? await r.json() : {};
       return {
@@ -382,7 +375,6 @@ export default function AccountsList({ onOpen, only, defaultView = "accounts", p
         total: Number(d.total) || 0,
         applied: (d.country ?? null) as string | null,
         countries: (Array.isArray(d.countries) ? d.countries : []) as { country: string; accounts: number }[],
-        scope: accountScope && d[accountScope.field] && typeof d[accountScope.field] === "object" ? d[accountScope.field] as { id: string; name: string } : null,
       };
     },
   });
@@ -1166,14 +1158,6 @@ export default function AccountsList({ onOpen, only, defaultView = "accounts", p
             options={filterChips.map((f) => ({ value: f.key, label: f.label, count: f.count ?? undefined }))} />
         )}
         {filterChips.length > 1 && view === "accounts" && hasCustomerStatus && <span aria-hidden className="mx-1 hidden h-4 w-px bg-border sm:block" />}
-        {scopeId && accountScope && (
-          <span className="inline-flex h-7 max-w-[260px] items-center gap-1 rounded-lg border border-border bg-card pl-2.5 pr-1 text-[12px] text-foreground">
-            <span className="truncate" title={accountScope.title}>{accountScope.chip(companiesPage?.scope?.name ?? "…")}</span>
-            <button type="button" onClick={clearScope} aria-label={accountScope.clearLabel} className="flex-shrink-0 rounded p-0.5 text-muted-foreground hover:bg-hover hover:text-foreground">
-              <X className="size-3.5" />
-            </button>
-          </span>
-        )}
         <div className="hidden flex-1 sm:block" />
         <label className="inline-flex h-7 w-full items-center gap-[7px] rounded-lg border border-border bg-card px-[9px] text-muted-foreground focus-within:border-foreground/30 sm:w-[200px]">
           <Search className="size-3.5 flex-shrink-0" />

@@ -41,7 +41,6 @@ export interface PlanFeatures {
   tasks: boolean;
   automations: boolean;
   knowledge: boolean;
-  revboxes: boolean;
   inAppAgent: boolean;
   skills: boolean;
   workflows: boolean;
@@ -71,7 +70,7 @@ const EVERYTHING: PlanFeatures = {
   install: true, webhooks: true, contextualization: true, icpScoring: true, forecasting: true,
   publicSignalExtraction: true, foundations: true, adoption: true,
   insights: true, crmSync: true, tasks: true, automations: true, knowledge: true,
-  revboxes: true, inAppAgent: true, skills: true, workflows: true, ownPostgres: true, slack: true,
+  inAppAgent: true, skills: true, workflows: true, ownPostgres: true, slack: true,
   slackReading: true, supportTier: "priority",
 };
 
@@ -89,7 +88,6 @@ export const SELF_HOST_BLOCKED: (keyof PlanFeatures)[] = [
   "workflows",
   "slack",
   "slackReading",
-  "revboxes",
 ];
 
 /** Kept for usePlan's self-host rule (on for self-host whatever the plan says). */

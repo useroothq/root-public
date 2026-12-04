@@ -46,7 +46,7 @@ test('no plan is not live; a level is live', () => {
 
 test('one plan has everything: no feature gate, unlimited teammates and workspaces, unlimited automations', () => {
   for (const id of [...PLAN_IDS, 'none']) {
-    for (const f of ['inAppAgent', 'skills', 'slack', 'slackReading', 'revboxes', 'dashboards', 'automations', 'insights']) {
+    for (const f of ['inAppAgent', 'skills', 'slack', 'slackReading', 'dashboards', 'automations', 'insights']) {
       assert.equal(hasFeature(id, f), true, `${id} ${f}`);
     }
   }

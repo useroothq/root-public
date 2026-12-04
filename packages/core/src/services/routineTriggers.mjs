@@ -9,7 +9,7 @@
 // most once: each runner merges the matching configs before it decides, and keeps its dedupe key.
 //
 // A clock (or manual / condition / monitor, GET-1261) job cannot also start on events: it runs on its own slot, and an
-// `also` on one is ignored here and refused by validateBuilderProposal. Pure.
+// `also` on one is ignored here. Pure.
 
 /** Trigger kinds that run on their own and never combine with others. */
 export const SOLO_TRIGGER_KINDS = new Set(['clock', 'manual', 'condition', 'monitor']);

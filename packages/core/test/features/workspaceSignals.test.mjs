@@ -2,7 +2,7 @@
 // one needs no box; it gets a stable key (derived, unique, immutable); retiring it archives it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { saveCustomSignal, archiveCustomSignal, listCustomSignals, reprocessCustomSignal, signalKeyFrom, uniqueSignalKey, SIGNAL_KEY } from '../../dist/features/revboxes/customSignals.mjs';
+import { saveCustomSignal, archiveCustomSignal, listCustomSignals, reprocessCustomSignal, signalKeyFrom, uniqueSignalKey, SIGNAL_KEY } from '../../dist/features/customSignals.mjs';
 
 /** A tiny Supabase stand-in over in-memory tables: select/eq/is/order/limit/single/insert/update. */
 function fakeDb(seed = {}) {
@@ -48,10 +48,10 @@ test('keys: derived from the name, valid, and unique against every key the works
   assert.match(uniqueSignalKey('a'.repeat(63), ['a'.repeat(63)]), SIGNAL_KEY);
 });
 
-test('creating a signal needs no RevBox; the box it came from is only recorded', async () => {
+test('creating a signal needs no RevBox', async () => {
   const db = fakeDb();
   const s = await saveCustomSignal(db, 'ws', 'u1', { name: 'Security review needed', rule: 'The buyer asks for a security review.', sources: ['Granola', 'gmail'] });
-  assert.equal(s.revbox_id, null);
+  assert.equal(s.revbox_id ?? null, null);
   assert.equal(s.key, 'security_review_needed');
   assert.deepEqual(s.sources, ['granola', 'gmail']);
   assert.equal(s.owner_id, 'u1'); assert.equal(s.version, 1); assert.equal(s.active, false); assert.equal(s.archived, false);

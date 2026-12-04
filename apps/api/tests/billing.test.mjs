@@ -56,7 +56,7 @@ test('the catalogue: five levels on sale, White Glove and Enterprise set up with
 test('every plan carries the whole product', async () => {
   const { PLANS } = await import('../src/lib/plans.mjs');
   for (const p of Object.values(PLANS)) {
-    for (const f of ['insights', 'automations', 'crmSync', 'webhooks', 'slack', 'slackReading', 'inAppAgent', 'skills', 'revboxes']) {
+    for (const f of ['insights', 'automations', 'crmSync', 'webhooks', 'slack', 'slackReading', 'inAppAgent', 'skills']) {
       assert.equal(p.features[f], true, `${p.id} should have ${f}`);
     }
   }

@@ -46,7 +46,6 @@ export const READ_ROUTES = {
   'cloud/routes/api/reports.mjs': ['/api/reports', 2],
   'cloud/routes/api/reportsOverview.mjs': ['/api/reports', 1],
   'cloud/routes/api/resources.mjs': ['none', 1],
-  'cloud/routes/api/revboxes.mjs': ['book', 11],
   'cloud/routes/api/routines.mjs': ['none', 1],
   'cloud/routes/api/secrets.mjs': ['none', 1],
   'cloud/routes/api/skills.mjs': ['book', 3],
@@ -63,7 +62,6 @@ export const READ_ROUTES = {
   // Code Mode's typed API catalog, as TypeScript (GET-1636): not account data.
   'cloud/routes/v2/code.mjs': ['none', 1],
   'cloud/routes/v2/report.mjs': ['/v2/report', 1],
-  'cloud/routes/v2/revboxes.mjs': ['book', 2],
   'cloud/services/linkedin.mjs': ['none', 3],
   'index.mjs': ['none', 5],
   'lib/webhookDeliveryRoutes.mjs': ['/api/webhooks', 2],

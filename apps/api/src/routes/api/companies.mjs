@@ -142,13 +142,6 @@ async function accountRowsOut(supabase, workspaceId, rows) {
   });
 }
 
-// A Cloud surface may narrow the list to the accounts one of its objects works on (GET-873, GET-891;
-// a seam since GET-910): { param, resolve(supabase, req, { workspaceId, id, q, limit, offset }) ->
-// { page: { ids, total }, extra } }. `param` is the query parameter that names the object; `extra` is
-// added to the answer (what the list is narrowed to). Registered by cloud/index.mjs.
-let accountScope = null;
-export function registerAccountScope(scope) { accountScope = scope ?? null; }
-
 /** The CRM's owner names on an account's deals, open deals first, as the shape `owners` uses. */
 async function crmOwnersOfAccount(supabase, workspaceId, companyId, memberProfiles) {
   const { data: links } = await supabase.from('relationships').select('from_entity_id')
@@ -397,32 +390,6 @@ companiesApiRouter.get('/list', verifySupabaseAuth, async (req, res) => {
     const limit = Math.min(500, Math.max(1, Number(req.query.limit) || 200));
     const offset = Math.max(0, Number(req.query.offset) || 0);
     const q = String(req.query.q ?? '').trim();
-    // A registered account scope (registerAccountScope above): only the accounts the named object works
-    // on, resolved by its surface with its own access check and the viewer's account visibility. It
-    // replaces the market and owner filters.
-    const scopeId = accountScope ? String(req.query[accountScope.param] ?? '').trim() : '';
-    if (scopeId) {
-      let scoped;
-      try {
-        scoped = await accountScope.resolve(supabase, req, { workspaceId, id: scopeId, q, limit, offset });
-      } catch (e) {
-        if (e.status) return res.status(e.status).json({ error: e.message });
-        throw e;
-      }
-      const page = scoped.page;
-      const rows = [];
-      for (let i = 0; i < page.ids.length; i += 100) {
-        const chunk = page.ids.slice(i, i + 100);
-        rows.push(...(await listRows(supabase, workspaceId, 'account', { limit: chunk.length, refine: (qq) => qq.in('entity_id', chunk) })).rows);
-      }
-      const at = new Map(page.ids.map((id, i) => [id, i]));
-      rows.sort((a, b) => at.get(a.entity_id) - at.get(b.entity_id));
-      return res.json({
-        companies: await accountRowsOut(supabase, workspaceId, rows),
-        total: page.total, limit, offset, q: q || null, country: null, focus_country: null, countries: [],
-        ...(scoped.extra ?? {}),
-      });
-    }
 
     // `scope=mine|team` (optional): see /deals above. Asked before either path, because "mine"
     // for a viewer we cannot place is an empty page on both.

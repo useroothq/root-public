@@ -20,7 +20,7 @@
 // ICP builds ICP scoring from it and the ICP file's text is mirrored into the workspace ICP (GET-878,
 // lib/icpContextFile.mjs). All of it is open source since 2026-10-29. Where the learned scorer is not
 // turned on (an open-source build), the ICP file is kept and mirrored, and the answer says scoring
-// does not read it. RevBox tags are the library's own seam (registerContextBoxes in @useroothq/core).
+// does not read it. RevBox tags (registerContextBoxes in @useroothq/core) are retired: nothing registers them (GET-1763).
 import { wikiWriters } from '../../lib/keptCurrentDocs.mjs';
 import { Router } from 'express';
 import {

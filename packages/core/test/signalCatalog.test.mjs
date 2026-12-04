@@ -4,7 +4,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { signalCatalog, triggerForSignal, signalLabel, SIGNAL_GROUPS } from '../dist/services/signalCatalog.mjs';
 import { SIGNAL_LABEL } from '../dist/services/automationRun.mjs';
-import { BUILDER_TRIGGERS } from '../dist/features/revboxes/revboxBuilder.mjs';
+// The trigger kinds the engine runs (the retired Job Builder's BUILDER_TRIGGERS, GET-1763).
+const BUILDER_TRIGGERS = new Set(['clock', 'manual', 'call_ended', 'deal_closed_won', 'deal_closed_lost', 'deal_stage_changed', 'icp_tier_changed', 'account_signal', 'hubspot_field_changed', 'before_meeting']);
 
 const CUSTOM = [
   { id: 'd1', key: 'security_review', name: 'Security review needed', rule: 'The buyer asks for a security review.', active: true, version: 3, sources: ['granola'] },
@@ -86,7 +87,7 @@ test('the catalog is a fresh copy every call', () => {
 });
 
 test('an active custom signal loaded from the table shows up as custom.<key> (loadSignalCatalog, customSignalRulesForWorkspace)', async () => {
-  const { loadSignalCatalog, customSignalRulesForWorkspace } = await import('../dist/features/revboxes/customSignals.mjs');
+  const { loadSignalCatalog, customSignalRulesForWorkspace } = await import('../dist/features/customSignals.mjs');
   const rows = [
     { id: 'd1', workspace_id: 'ws', key: 'security_review', name: 'Security review', rule: 'r', version: 2, active: true, sources: ['granola'], archived_at: null },
     { id: 'd2', workspace_id: 'ws', key: 'draft_rule', name: 'Draft', rule: 'r', version: 1, active: false, sources: [], archived_at: null },
