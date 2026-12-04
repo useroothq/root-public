@@ -2,13 +2,11 @@ import { useMemo, useState, useCallback } from "react";
 import ReactFlow, { Background, Controls, Handle, Position, MarkerType, type Node, type Edge, type NodeProps, type Connection } from "reactflow";
 import "reactflow/dist/style.css";
 import dagre from "dagre";
-import { Plus } from "lucide-react";
 import { relTime } from "@/components/mind/shared";
 import { useAuth } from "@/contexts/AuthContext";
 import { cn } from "@/lib/utils";
 
 const apiUrl = import.meta.env.VITE_API_URL ?? "";
-const ADD_INPUT = "h-8 rounded-lg border border-border bg-background px-2.5 text-[12.5px] text-foreground placeholder:text-muted-foreground/60 focus:outline-none focus:ring-1 focus:ring-ring";
 
 // The org chart as a real React Flow graph: dagre-laid tree, custom stakeholder nodes,
 // reporting edges styled by confidence (solid = Confirmed, dashed = Likely) and clickable
@@ -170,37 +168,6 @@ export default function OrgChartFlow({ stakeholders, edges, companyId, companyNa
     }).catch(() => { /* optimistic; a refresh reconciles */ });
   }, [companyId, token, workspaceId]);
 
-  // Add a known stakeholder to this account (name + email + title), linked to the company.
-  const [adding, setAdding] = useState(false);
-  const [addBusy, setAddBusy] = useState(false);
-  const [addErr, setAddErr] = useState<string | null>(null);
-  const [form, setForm] = useState({ firstName: "", lastName: "", email: "", jobTitle: "" });
-
-  const submitAdd = useCallback(async () => {
-    if (addBusy) return;
-    if (!form.firstName.trim() || !form.email.trim()) { setAddErr("First name and email are required."); return; }
-    setAddBusy(true); setAddErr(null);
-    try {
-      const r = await fetch(`${apiUrl}/api/contacts`, {
-        method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify({
-          workspaceId, email: form.email.trim(), firstName: form.firstName.trim(),
-          lastName: form.lastName.trim() || undefined, jobTitle: form.jobTitle.trim() || undefined,
-          company: companyName, company_id: companyId, source: "manual",
-        }),
-      });
-      if (!r.ok) {
-        const d = await r.json().catch(() => ({} as any));
-        setAddErr(d.error === "contact_already_exists" ? "That email is already a contact." : d.error === "invalid_email_format" ? "Enter a valid email." : "Could not add — try again.");
-        return;
-      }
-      setForm({ firstName: "", lastName: "", email: "", jobTitle: "" });
-      setAdding(false);
-      onRefresh?.();
-    } catch { setAddErr("Could not add — try again."); }
-    finally { setAddBusy(false); }
-  }, [addBusy, form, token, workspaceId, companyId, companyName, onRefresh]);
-
   const { nodes, rfEdges } = useMemo(() => {
     const byId = new Map(stakeholders.map(s => [s.id, s]));
     // child → reporting line, from extracted edges (first wins), then apply manual overrides.
@@ -262,50 +229,16 @@ export default function OrgChartFlow({ stakeholders, edges, companyId, companyNa
   const onEdgeClick = useCallback((_: any, edge: Edge) => setSelected(edge.data as SelEdge), []);
   const onConnect = useCallback((c: Connection) => { if (c.source && c.target && c.source !== c.target) setReportsTo(c.target, c.source); }, [setReportsTo]);
 
-  const addUI = (
-    <div className="mb-3">
-      <div className="flex items-center justify-end">
-        {!adding && (
-          <button onClick={() => { setAdding(true); setAddErr(null); }}
-            className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg border border-border/70 bg-background text-[12.5px] text-foreground/80 hover:bg-hover transition-colors">
-            <Plus className="h-3.5 w-3.5" /> Add person
-          </button>
-        )}
-      </div>
-      {adding && (
-        <div className="mt-2 rounded-2xl border border-border/70 bg-card p-2.5" onKeyDown={e => { if (e.key === "Enter") submitAdd(); if (e.key === "Escape") { setAdding(false); setAddErr(null); } }}>
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-            <input autoFocus value={form.firstName} onChange={e => setForm(f => ({ ...f, firstName: e.target.value }))} placeholder="First name" className={ADD_INPUT} />
-            <input value={form.lastName} onChange={e => setForm(f => ({ ...f, lastName: e.target.value }))} placeholder="Last name" className={ADD_INPUT} />
-            <input value={form.email} onChange={e => setForm(f => ({ ...f, email: e.target.value }))} placeholder="Email" className={ADD_INPUT} />
-            <input value={form.jobTitle} onChange={e => setForm(f => ({ ...f, jobTitle: e.target.value }))} placeholder="Job title" className={ADD_INPUT} />
-          </div>
-          <div className="mt-2 flex items-center gap-2">
-            <button disabled={addBusy} onClick={submitAdd}
-              className="h-8 px-3 rounded-lg bg-foreground text-background text-[12.5px] font-semibold hover:opacity-90 disabled:opacity-50">
-              {addBusy ? "Adding…" : "Add to account"}
-            </button>
-            <button onClick={() => { setAdding(false); setAddErr(null); }} className="h-8 px-3 rounded-lg text-[12.5px] text-muted-foreground hover:text-foreground">Cancel</button>
-            {addErr && <span className="text-[12px] text-red-600 dark:text-red-400">{addErr}</span>}
-            {!addErr && companyName && <span className="ml-auto text-[11.5px] text-muted-foreground/70">Adds to {companyName}</span>}
-          </div>
-        </div>
-      )}
-    </div>
-  );
-
   if (!stakeholders.length && !placeholders.length) {
     return (
       <div className="min-w-0">
-        {addUI}
-        <p className="text-[13px] text-muted-foreground/70 text-center py-12">No stakeholders yet — add one above, or people appear here as they join the account.</p>
+        <p className="text-[13px] text-muted-foreground/70 text-center py-12">No stakeholders yet. People appear here as they join the account.</p>
       </div>
     );
   }
 
   return (
     <div className="min-w-0">
-      {addUI}
       <div className="relative h-[600px] rounded-2xl border border-border/70 bg-background">
         <ReactFlow nodes={nodes} edges={rfEdges} nodeTypes={nodeTypes} onEdgeClick={onEdgeClick} onConnect={onConnect}
           fitView fitViewOptions={{ padding: 0.2 }} minZoom={0.2} maxZoom={1.5} proOptions={{ hideAttribution: true }} nodesDraggable={false} nodesConnectable={true}>

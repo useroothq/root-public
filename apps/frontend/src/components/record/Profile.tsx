@@ -111,13 +111,27 @@ export function FileDoc({ title, sub, head, children }: { title?: ReactNode; sub
   );
 }
 
-export function DocSection({ title, lines, num, shown: first = SHOWN }: { title: string; lines: DocLine[]; num: Map<string, number>; shown?: number }) {
+export function DocSection({ title, lines, num, shown: first = SHOWN, strong = false }: { title: string; lines: DocLine[]; num: Map<string, number>; shown?: number; /** Darker, larger lines, for a pane that holds one section (the Brief). */ strong?: boolean }) {
   const [all, setAll] = useState(false);
   const t = useT();
   const shown = all ? lines : lines.slice(0, first);
   return (
     <section className="min-w-0">
-      <h2 className="mb-1.5 text-[13px] font-medium text-foreground">{title}</h2>
+      {title && <h2 className={cn("text-[13px] font-medium text-foreground", strong ? "mb-1 px-3 pt-2 text-[11.5px] uppercase tracking-[0.06em] text-muted-foreground" : "mb-1.5")}>{title}</h2>}
+      {strong ? (
+        // The Brief: each fact a quiet row, where it came from on the right, the quote card on hover.
+        <ul className="flex flex-col">
+          {shown.map(l => {
+            const row = (
+              <div className="flex min-w-0 cursor-default items-start gap-4 rounded-lg px-3 py-2.5 transition-colors hover:bg-hover/60">
+                <span className="min-w-0 flex-1 text-[13px] leading-relaxed text-foreground/90">{l.text}{l.after}</span>
+                {l.cite?.at && <span className="mt-[3px] shrink-0 text-[11.5px] tabular-nums text-muted-foreground/70">{day(l.cite.at)}</span>}
+              </div>
+            );
+            return <li key={l.id} className="group/line min-w-0 border-b border-hairline/70 last:border-b-0">{l.cite ? <CiteMark cite={l.cite}>{row}</CiteMark> : row}</li>;
+          })}
+        </ul>
+      ) : (
       <ul className="flex flex-col gap-1">
         {shown.map(l => (
           <li key={l.id} className="group/line flex min-w-0 gap-2.5 text-[13px] leading-relaxed text-muted-foreground">
@@ -127,6 +141,7 @@ export function DocSection({ title, lines, num, shown: first = SHOWN }: { title:
           </li>
         ))}
       </ul>
+      )}
       {lines.length > first && (
         <button type="button" onClick={() => setAll(!all)} className="mt-1 pl-3.5 text-[11.5px] text-muted-foreground/60 hover:text-foreground">
           {all ? t("common.showLess") : t("recordPage.profile.nMore", { count: lines.length - first })}
@@ -142,22 +157,24 @@ function CiteMark({ cite: c, children }: { cite: Cite; children: ReactNode }) {
   return (
     <HoverCard openDelay={250} closeDelay={80}>
       <HoverCardTrigger asChild>{children}</HoverCardTrigger>
-      <HoverCardContent align="start" className="w-[360px] p-3">
-        <div className="mb-2 flex items-center gap-1.5 text-[12px] text-muted-foreground">
-          {c.system ? <Source source={c.system} /> : <span>{t("recordPage.profile.source")}</span>}
-          {c.title && <span className="truncate">· {c.title}</span>}
-          {c.at && <span className="ml-auto shrink-0 tabular-nums">{day(c.at)}</span>}
+      <HoverCardContent align="start" className="w-[320px] overflow-hidden p-0">
+        {/* A quote card: the words in the middle, who said them and where underneath. */}
+        <div className="px-4 py-3">
+          {c.context && <p className="mb-2 text-[11.5px] leading-relaxed text-muted-foreground">{c.context}</p>}
+          {c.quote ? <p className="text-[12.5px] font-medium leading-[1.45] text-foreground">“{c.quote}”</p>
+            : <p className="text-[12.5px] text-muted-foreground">{t("recordPage.profile.noQuote")}</p>}
+          {c.was && <p className="mt-3 text-[12px] text-muted-foreground">{t("recordPage.profile.earlier")} {c.was.text}{c.was.at ? ` · ${day(c.was.at)}` : ""}</p>}
         </div>
-        {c.context && <p className="mb-2 text-[12.5px] leading-relaxed text-foreground/80">{c.context}</p>}
-        {c.quote ? <blockquote className="border-l-2 border-foreground/20 pl-2.5 text-[13px] italic leading-relaxed text-foreground/85">“{c.quote}”</blockquote>
-          : <p className="text-[12.5px] text-muted-foreground">{t("recordPage.profile.noQuote")}</p>}
-        {(c.who || c.was) && (
-          <div className="mt-2 flex flex-col gap-0.5 text-[12px] text-muted-foreground">
-            {c.who && <span>{t("recordPage.profile.saidBy", { name: c.who })}</span>}
-            {c.was && <span>{t("recordPage.profile.earlier")} {c.was.text}{c.was.at ? ` · ${day(c.was.at)}` : ""}</span>}
+        <div className="flex items-center gap-3 border-t border-hairline px-4 py-2">
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-[12px] font-semibold text-foreground">{c.who || c.title || t("recordPage.profile.source")}</p>
+            <p className="truncate text-[11px] text-muted-foreground">
+              {[c.who ? c.title : null, c.at ? day(c.at) : null].filter(Boolean).join(" · ")}
+            </p>
           </div>
-        )}
-        {c.extra && <div className="mt-2.5 border-t border-hairline pt-2">{c.extra}</div>}
+          {c.system && <span className="shrink-0 text-[11.5px] font-medium text-foreground/80"><Source source={c.system} /></span>}
+        </div>
+        {c.extra && <div className="border-t border-hairline px-4 py-2">{c.extra}</div>}
       </HoverCardContent>
     </HoverCard>
   );
@@ -190,12 +207,8 @@ export function Sources({ list }: { list: Cite[] }) {
 
 // ---- Profile ----
 
-export function Profile({ title, recordId, object, facts, nameOf, companyId, ours, aboutUs, empty, scope }: {
-  /** The document's title: the record's name. */
-  title?: string | null;
+export interface ProfileInput {
   recordId?: string | null;
-  /** Which object's fields go on top. */
-  object?: "company" | "person" | "deal";
   facts: Note[];
   nameOf: (id: string) => string | null;
   /** The account, for what a replaced line used to say. */
@@ -203,9 +216,42 @@ export function Profile({ title, recordId, object, facts, nameOf, companyId, our
   /** What we said we would do, and what they said about us: kept apart from what they told us. */
   ours?: { id: string; content: string; at: string | null }[];
   aboutUs?: { id: string; content: string; speaker: string | null; at: string | null }[];
+}
+
+export function Profile({ title, recordId, object, facts, nameOf, companyId, ours, aboutUs, empty, scope }: ProfileInput & {
+  /** The document's title: the record's name. */
+  title?: string | null;
+  /** Which object's fields go on top. */
+  object?: "company" | "person" | "deal";
   empty?: string;
   scope?: ReactNode;
 }) {
+  const t = useT();
+  const { sections: withLinks, num, list, newest } = useProfileDoc({ recordId, facts, nameOf, companyId, ours, aboutUs });
+  const props = recordId && object ? <Properties recordId={recordId} object={object} /> : null;
+
+  return (
+    <div className="min-w-0 space-y-3">
+      {scope && <div className="flex justify-end">{scope}</div>}
+      <FileDoc title={title || t("recordPage.profile.profile")} sub={newest ? t("recordPage.profile.updated", { date: day(new Date(newest).toISOString()) }) : undefined} head={props}>
+        {withLinks.length ? (
+          <>
+            {withLinks.map(s => <DocSection key={s.key} title={s.title} lines={s.lines} num={num} />)}
+            <Sources list={list} />
+          </>
+        ) : (
+          <p className="text-[13px] text-muted-foreground">{t("recordPage.profile.emptyTail", { what: empty ?? t("recordPage.profile.nothingLearned") })}</p>
+        )}
+      </FileDoc>
+    </div>
+  );
+}
+
+/**
+ * The Profile's sections as data (GET-1775): what we learned from them, by kind (Situation, Goals, Pains…),
+ * each line with its source, names linked and hand-made links as chips. The file and the Brief both read it.
+ */
+export function useProfileDoc({ recordId, facts, nameOf, companyId, ours, aboutUs }: ProfileInput) {
   const story = useIntelStory(companyId, "all");
   const t = useT();
   const retired = useMemo(() => new Map((story.data?.facts ?? []).map(f => [f.id, f])), [story.data]);
@@ -269,37 +315,26 @@ export function Profile({ title, recordId, object, facts, nameOf, companyId, our
     }),
   })), [sections, links.data, factIds, names.data, recordId]);
   const { num, list } = useMemo(() => numberSources(withLinks), [withLinks]);
-  const props = recordId && object ? <Properties recordId={recordId} object={object} /> : null;
   const newest = facts.reduce((m, n) => Math.max(m, ts(n.created_at)), 0);
+  return { sections: withLinks, num, list, newest };
+}
 
-  return (
-    <div className="min-w-0 space-y-3">
-      {scope && <div className="flex justify-end">{scope}</div>}
-      <FileDoc title={title || t("recordPage.profile.profile")} sub={newest ? t("recordPage.profile.updated", { date: day(new Date(newest).toISOString()) }) : undefined} head={props}>
-        {sections.length ? (
-          <>
-            {withLinks.map(s => <DocSection key={s.key} title={s.title} lines={s.lines} num={num} />)}
-            <Sources list={list} />
-          </>
-        ) : (
-          <p className="text-[13px] text-muted-foreground">{t("recordPage.profile.emptyTail", { what: empty ?? t("recordPage.profile.nothingLearned") })}</p>
-        )}
-      </FileDoc>
-    </div>
-  );
+/** The record's own fields that have something to show: what the team asked, and what AI fills. */
+export function useShownProperties(recordId: string | null | undefined, object: "company" | "person" | "deal") {
+  const fields = useFields();
+  const own = (fields.data?.objects?.[object] ?? []).filter((f: FieldDef) => !f.standard && !f.archived_at);
+  const values = useFieldValues(recordId ? [recordId] : [], own.length > 0 && !!recordId);
+  const v = (recordId ? values.data?.[recordId] : undefined) ?? {};
+  return { shown: own.filter(f => !isEmpty(v[f.key]) || f.filled_by === "ai"), values: v };
 }
 
 /** The record's own fields, like a document's properties: what the team asked, and what's still unknown. */
-function Properties({ recordId, object }: { recordId: string; object: "company" | "person" | "deal" }) {
-  const fields = useFields();
+export function Properties({ recordId, object, bare = false }: { recordId: string; object: "company" | "person" | "deal"; bare?: boolean }) {
   const t = useT();
-  const own = (fields.data?.objects?.[object] ?? []).filter((f: FieldDef) => !f.standard && !f.archived_at);
-  const values = useFieldValues([recordId], own.length > 0);
-  const v = values.data?.[recordId] ?? {};
-  const shown = own.filter(f => !isEmpty(v[f.key]) || f.filled_by === "ai");
+  const { shown, values: v } = useShownProperties(recordId, object);
   if (!shown.length) return null;
   return (
-    <dl className="grid grid-cols-1 gap-x-8 border-b border-hairline pb-3 sm:grid-cols-2">
+    <dl className={cn("grid grid-cols-1 gap-x-8 sm:grid-cols-2", !bare && "border-b border-hairline pb-3")}>
       {shown.map(f => {
         const val = v[f.key];
         const has = !isEmpty(val);

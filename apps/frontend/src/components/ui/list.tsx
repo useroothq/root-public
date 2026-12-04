@@ -23,8 +23,10 @@ export function ListHeader({ title, count, right, className }: {
   return (
     <div className={cn("flex items-baseline gap-2 px-2 pb-1 pt-1.5", className)}>
       <h2 className="section-title">{title}</h2>
+      {/* The count sits top right, like the Summary's "updated" and Activity's touches. */}
+      {(right || count != null) && <span className="flex-1" />}
+      {right}
       {count != null && <span className="text-[12px] tabular-nums text-muted-foreground/60">{count}</span>}
-      {right && <><span className="flex-1" />{right}</>}
     </div>
   );
 }

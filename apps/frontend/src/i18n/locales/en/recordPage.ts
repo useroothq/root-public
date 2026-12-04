@@ -436,6 +436,14 @@ export const recordPage = {
     tech_stack: "Tech stack",
     risk_signal: "Risk",
   },
+  brief: {
+    shareAccount: "Share account",
+    brief: "Brief",
+    fields: "Fields",
+    heardElsewhere: "Heard elsewhere",
+    heardHint: "What was said about them in other conversations, not with them.",
+    heardEmpty: "Nobody has mentioned them in another conversation yet.",
+  },
   memory: {
     auto: "Auto",
     notThem: "Not them",

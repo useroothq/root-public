@@ -68,6 +68,29 @@ function Status({ r, answer, busy }: { r: MemoryRowView; answer: Answer; busy: b
 }
 
 export function MemoryTab({ entityId, title }: { entityId: string | null | undefined; title?: string | null }) {
+  const tr = useT();
+  const { loading, failed, sections: docSections, num, list } = useHeardElsewhere(entityId);
+  return (
+    <FileDoc title={title || tr("recordPage.memory.memory")}>
+      {loading ? <p className="text-[13px] text-muted-foreground">{tr("common.loading")}</p>
+        : !docSections.length ? (
+          <p className="text-[13px] text-muted-foreground">{failed ? tr("recordPage.memory.loadError") : tr("recordPage.memory.empty")}</p>
+        ) : (
+          <>
+            {docSections.map((s) => <DocSection key={s.key} title={s.title} lines={s.lines} num={num} shown={8} />)}
+            <Sources list={list} />
+          </>
+        )}
+    </FileDoc>
+  );
+}
+
+/**
+ * What was said ABOUT them in other conversations (GET-1775: the Brief's "Heard elsewhere", once the
+ * Memory tab): every mention, newest first, in sections by stretch of time, each line opening to the
+ * words, who said them, and Yes / Not them where it is yours to answer.
+ */
+export function useHeardElsewhere(entityId: string | null | undefined) {
   const { session } = useAuth();
   const token = session?.access_token;
   const tr = useT();
@@ -145,18 +168,5 @@ export function MemoryTab({ entityId, title }: { entityId: string | null | undef
   };
   const docSections: DocSectionData[] = sections.map(([label, list]) => ({ key: label, title: label, lines: list.map(lineOf) }));
   const { num, list } = numberSources(docSections);
-
-  return (
-    <FileDoc title={title || tr("recordPage.memory.memory")}>
-      {rows === null ? <p className="text-[13px] text-muted-foreground">{tr("common.loading")}</p>
-        : !shown.length ? (
-          <p className="text-[13px] text-muted-foreground">{failed ? tr("recordPage.memory.loadError") : tr("recordPage.memory.empty")}</p>
-        ) : (
-          <>
-            {docSections.map((s) => <DocSection key={s.key} title={s.title} lines={s.lines} num={num} shown={8} />)}
-            <Sources list={list} />
-          </>
-        )}
-    </FileDoc>
-  );
+  return { loading: rows === null, failed, count: shown.length, sections: docSections, num, list };
 }

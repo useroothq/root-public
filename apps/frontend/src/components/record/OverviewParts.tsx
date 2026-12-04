@@ -54,9 +54,10 @@ export function CardHead({ title, count, right, onAll, allLabel, className }: {
   return (
     <div className={cn("flex min-h-8 min-w-0 items-center gap-2 px-2", className)}>
       <H3 className="truncate">{title}</H3>
-      {count != null && <span className="text-[12px] tabular-nums text-muted-foreground/60">{count}</span>}
       <span className="flex-1" />
       {right}
+      {/* The count sits top right, like the Summary's "updated" and Activity's touches. */}
+      {count != null && <span className="text-[12px] tabular-nums text-muted-foreground/60">{count}</span>}
       {onAll && <button type="button" onClick={onAll} className="flex-shrink-0 rounded-md px-1.5 py-0.5 text-[12px] text-muted-foreground/70 transition-colors duration-fast hover:bg-hover hover:text-foreground">{allLabel ?? t("recordPage.overview.viewAll")}</button>}
     </div>
   );

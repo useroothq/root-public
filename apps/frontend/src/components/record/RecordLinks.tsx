@@ -30,10 +30,11 @@ export function PeopleCard({ people, onOpen, title }: { people: (Person & { labe
       <div className="px-3 pb-3 pt-1">
         <div className="flex min-h-7 items-center gap-1.5 px-2 text-[11.5px] font-medium text-muted-foreground/60">
           <span>{title ?? t("recordPage.links.people")}</span>
-          <span className="font-normal tabular-nums text-muted-foreground/50">{people.length}</span>
+          <span className="flex-1" />
           {people.length > 8 && !all && (
-            <button type="button" onClick={() => setAll(true)} className="ml-auto font-normal tabular-nums hover:text-foreground">+{people.length - 8}</button>
+            <button type="button" onClick={() => setAll(true)} className="font-normal tabular-nums hover:text-foreground">+{people.length - 8}</button>
           )}
+          <span className="font-normal tabular-nums text-muted-foreground/50">{people.length}</span>
         </div>
         {!people.length && <ListEmpty className="text-[12.5px]">{t("recordPage.links.noPeople")}</ListEmpty>}
         {shown.map(p => (

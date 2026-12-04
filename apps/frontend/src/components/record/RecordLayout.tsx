@@ -53,8 +53,10 @@ export function PaneSection({ title, count, meta, children, className }: {
       {title != null && (
         <div className="flex min-h-7 min-w-0 items-center gap-1.5 px-2 text-[11.5px] font-medium text-muted-foreground/60">
           <span className="truncate">{title}</span>
-          {count != null && <span className="font-normal tabular-nums text-muted-foreground/50">{count}</span>}
-          {meta != null && <span className="ml-auto flex-shrink-0 font-normal">{meta}</span>}
+          <span className="flex-1" />
+          {meta != null && <span className="flex-shrink-0 font-normal">{meta}</span>}
+          {/* The count sits top right, like the Summary's "updated" and Activity's touches. */}
+          {count != null && <span className="flex-shrink-0 font-normal tabular-nums text-muted-foreground/50">{count}</span>}
         </div>
       )}
       {children}

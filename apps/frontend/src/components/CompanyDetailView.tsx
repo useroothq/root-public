@@ -1,14 +1,13 @@
 // CompanyDetailView — the account page (interface refresh, GET-608). The left pane is the refresh's;
 // the Overview and Intel tabs are the workspace redesign's, restored 2026-10-06 at the founder's ask.
 //
-// Two panes. LEFT, the record's properties: who it is and whose it is, the open pipeline, then
-// Deals (the old Deals tab), Contacts, Qualification and Company details. RIGHT, the work, as
-// tabs: Overview · Intel · Activity · Tasks · Org chart, with Share and the CRM link at the end of
-// the tab row. "Brief me" went: Ask Root in the top bar does the same with the account attached.
+// Tabs: Overview · Activity · Brief · Tasks · Org chart (GET-1775), with Share and the CRM link at the
+// end of the tab row.
 //
-//   Overview  — for a customer, six CRM numbers; the AI Overview; a follow-up waiting, recent
-//               activity, intel and open tasks.
-//   Intel     — every fact in a card per category.
+//   Overview  — for a customer, six CRM numbers; the summary, the next step under it; deals and people
+//               side by side; the activity year.
+//   Brief     — the account's health on top, then everything we know by kind (left) with its lines
+//               (right), and what was heard about them elsewhere (once the Memory tab).
 //
 // Since GET-800 the Overview shows ACCOUNT health (engagement, decision makers covered, open
 // blockers, risk signals, adoption for a customer; packages/core accountHealthScore), not deal
@@ -33,15 +32,13 @@ import { MemberAvatar } from "@/components/ui/member-avatar";
 import { AccountHealthTag } from "@/components/account/parts";
 import { RecordShell, RecordTabs, TabBody, type RecordTab } from "@/components/record/RecordLayout";
 import ShareMenu from "@/components/ShareMenu";
-import { CrmLink } from "@/components/ui/crm-link";
 import { AiOverviewCard } from "@/components/account/classic/AiOverviewCard";
-import { Profile } from "@/components/record/Profile";
+import { RecordBrief } from "@/components/record/RecordBrief";
+import { ActivityYear } from "@/components/RecordOverview";
+import { ListCard } from "@/components/ui/list";
 import { RelationshipIntel, relationshipCountOf, type Relationship, type RelationshipNotes, type WrittenSections } from "@/components/record/RelationshipIntel";
 import { isPersonalList } from "@/components/shell/spaces";
 import { useLocation } from "react-router-dom";
-import { MemoryTab } from "@/components/record/MemoryTab";
-import { OverviewWork } from "@/components/record/OverviewWork";
-import { TopicsProfile } from "@/components/record/TopicsProfile";
 import { useTopBarCrumbs } from "@/components/shell/topBar";
 import { relTime, tierFromScore } from "@/components/mind/shared";
 import { useAuth } from "@/contexts/AuthContext";
@@ -58,14 +55,13 @@ import { AccountHealthCard, useAccountHealth } from "@/components/account/Accoun
 import { useAccountHealthTrend } from "@/components/account/useAccountHealthTrend";
 import { AccountActivityTab, RecentActivity, buildAccountFeed } from "@/components/account/AccountActivity";
 import { FollowUpReady, useAccountFollowUps } from "@/components/account/AccountFollowUps";
-import { CommitteeCoverage } from "@/components/account/CommitteeCoverage";
 import { customerKind, num, type CsBag } from "@/components/account/parts";
 import { NewTaskDialog } from "@/components/tasks/NewTaskDialog";
 import { useT } from "@/i18n";
 
 const apiUrl = import.meta.env.VITE_API_URL ?? "";
 
-type Tab = "overview" | "intel" | "memory" | "activity" | "tasks" | "orgchart";
+type Tab = "overview" | "intel" | "activity" | "tasks" | "orgchart";
 
 type Stakeholder = {
   id: string; name: string; title: string | null; seniority: string | null;
@@ -145,18 +141,14 @@ export default function CompanyDetailView({
   const tier = icpScore != null && !network ? tierFromScore(icpScore) : null;
   const cs: CsBag | null = (cd.cs ?? co.cs ?? null) as CsBag | null;
   const kind = customerKind(cs);
-  const hubspotUrl: string | null = cd.hubspot_url ?? co.hubspot_url ?? null;
   // The AE is the account's owner; the CS owner is the CRM's separate field. Two people.
   const owners: { name: string | null }[] = co.owners ?? [];
   const ae: string | null = owners[0]?.name ?? co.owner_name ?? null;
   const csOwner: string | null = (cs?.owner_name as string | null | undefined) ?? null;
 
-  // A refresh answers with the new summary before its claim is projected, so hold it here.
-  const [freshSummary, setFreshSummary] = useState<{ text: string; at: string } | null>(null);
-  const [summaryState, setSummaryState] = useState<"idle" | "working" | "failed">("idle");
-  useEffect(() => { setFreshSummary(null); setSummaryState("idle"); }, [co.id]);
-  const summaryText: string | null = freshSummary?.text ?? co.memory_summary ?? null;
-  const summaryAt = freshSummary?.at ?? co.summary_generated_at ?? null;
+  // The worker rewrites the summary as facts arrive (summaryRefresh), so the card only shows it.
+  const summaryText: string | null = co.memory_summary ?? null;
+  const summaryAt = co.summary_generated_at ?? null;
 
   // Every extracted fact on this account, whoever wrote it. This used to test
   // `source === "signal_extraction"`, which reads as "extracted" but actually means "extracted by
@@ -203,8 +195,10 @@ export default function CompanyDetailView({
   const [tasksState, setTasksState] = useState<TaskListState>("loading");
   const [creatingTask, setCreatingTask] = useState(false);
   const toggleTask = useTaskToggle(setTasks);
-  // A record's own tasks are on every plan and on self-host (GET-785, GET-1722): the Tasks tab and
-  // Add task live here.
+  // A record's own tasks are on every plan and on self-host (GET-785, GET-1722).
+  // Tasks stay saved, but the record page no longer shows them (GET-1775): no Tasks tab, no
+  // outstanding tasks or meetings on the Overview.
+  const tasksOn = false;
   useEffect(() => {
     if (!token || !wsId || !co.id) return;
     let cancelled = false;
@@ -252,21 +246,6 @@ export default function CompanyDetailView({
     return r.ok ? r.json() : null;
   };
 
-  const refreshSummary = async () => {
-    if (!token || !wsId || !co.id || summaryState === "working") return;
-    setSummaryState("working");
-    try {
-      const r = await fetch(`${apiUrl}/api/companies/${co.id}/summary?workspaceId=${wsId}`, {
-        method: "POST", headers: { Authorization: `Bearer ${token}` },
-      });
-      const d = r.ok ? await r.json() : null;
-      if (d?.summary) setFreshSummary({ text: d.summary, at: d.generated_at ?? new Date().toISOString() });
-      setSummaryState(r.ok ? "idle" : "failed");
-    } catch {
-      setSummaryState("failed");
-    }
-  };
-
   // ── Account health (GET-800): computed in core from the account's facts and activity; this view
   // renders it in the health card's shape and expands each factor's evidence into its claims. ──
   const ah = cd.account_health ?? null;
@@ -291,12 +270,11 @@ export default function CompanyDetailView({
     // a company never did, so the only ways to see a company's facts were six deal fields in the
     // sidebar and three capped lists on Overview — 19 of 53 on one account, with no screen
     // anywhere that showed the rest. The count is the honest total.
-    // Overview · Activity · Profile · Memory · Tasks · Org chart (GET-1279).
+    // Overview · Activity · Brief · Tasks · Org chart (GET-1775). The Brief took Profile and Memory.
     { id: "activity", label: tr("recordPage.activity.activity"), count: feed.length },
-    { id: "intel", label: tr("recordPage.profile.profile") },
-    { id: "memory", label: tr("recordPage.memory.memory") },
-    { id: "tasks" as const, label: tr("recordPage.tasks.tasks"), count: tasksState === "ready" ? tasks.open.length : undefined },
-    { id: "orgchart", label: tr("recordPage.company.orgChart"), count: cd.stakeholders.length || undefined },
+    { id: "intel", label: tr("recordPage.brief.brief") },
+    ...(tasksOn ? [{ id: "tasks" as const, label: tr("recordPage.tasks.tasks"), count: tasksState === "ready" ? tasks.open.length : undefined }] : []),
+    { id: "orgchart", label: tr("recordPage.company.orgChart") },
   ];
 
   return (
@@ -322,28 +300,35 @@ export default function CompanyDetailView({
           )}
           {ae && <span title="Account owner"><MemberAvatar name={ae} size={24} /></span>}
           {/* Edit the name and website (GET-1358). */}
-          {co.id && <RecordMenu onEdit={() => setEditing(true)} />}
+          {/* Edit, and Share with a teammate (GET-1775: off the tab row, into the menu). */}
+          {co.id && (
+            <RecordMenu onEdit={() => setEditing(true)}>
+              <ShareMenu row entityId={co.id} entityKind="company" entityName={name} label={tr("recordPage.brief.shareAccount")} />
+            </RecordMenu>
+          )}
         </>}
       />
       {co.id && <EditCompanyDialog open={editing} onOpenChange={setEditing} name={name} domain={domain} onPatch={onPatch} />}
-      <RecordTabs<Tab> tabs={TABS} value={tab} onChange={setTab}
-        actions={
-          <>
-            {co.id && <ShareMenu entityId={co.id} entityKind="company" entityName={name} />}
-            <CrmLink href={hubspotUrl} className="hidden sm:inline-flex" />
-          </>
-        } />
+      <RecordTabs<Tab> tabs={TABS} value={tab} onChange={setTab} />
 
       <TabBody>
         {tab === "intel" ? (
-          // One Profile for every record (GET-1170): what we learned from them, as a file.
-          // GET-1275: by topic first (what we talk about), the facts file one click away.
-          <TopicsProfile entityId={co.id} title={name} facts={
-            <Profile title={name} recordId={co.id ?? null} object="company" facts={intel} nameOf={id => nameById.get(id) ?? null} companyId={co.id ?? null}
-              ours={cd.relationship_notes?.ours} aboutUs={cd.relationship_notes?.about_us}
-              empty={tr("recordPage.company.nothingLearned")} />} />
-        ) : tab === "memory" ? (
-          <MemoryTab entityId={co.id} />
+          // The Brief (GET-1775): the account's health on top, then what we know, by kind, with what
+          // was heard about them elsewhere as its last part.
+          <RecordBrief object="company" recordId={co.id ?? null} facts={intel} nameOf={id => nameById.get(id) ?? null} companyId={co.id ?? null}
+            ours={cd.relationship_notes?.ours} aboutUs={cd.relationship_notes?.about_us}
+            empty={tr("recordPage.company.nothingLearned")}
+            health={network || !(accountHealth || acctHealthQ.data?.state || cd.product_usage) ? null : (
+              <>
+                {/* The account's health, not a deal's (GET-800). Each deal's health is on its own page. */}
+                {accountHealth && <DealHealthCard title={tr("recordPage.company.accountHealth")}
+                  pillTitle={tr("recordPage.company.healthPillTitle")}
+                  health={accountHealth} notes={cd.notes ?? []} voicedByName={voicedByName} />}
+                <AccountHealthCard health={acctHealthQ.data} />
+                {/* Product usage from PostHog (GET-751), under the account's health. */}
+                <ProductUsageCard usage={cd.product_usage} />
+              </>
+            )} />
         ) : tab === "activity" ? (
           <AccountActivityTab items={feed} />
         ) : tab === "tasks" ? (
@@ -367,7 +352,6 @@ export default function CompanyDetailView({
           </>
         ) : tab === "orgchart" ? (
           <div className="min-w-0">
-            <CommitteeCoverage stakeholders={cd.stakeholders} />
             {/* Unnamed decision roles ("the CEO", nobody met yet) as dashed placeholder nodes (GET-800). */}
             <OrgChartFlow stakeholders={cd.stakeholders} edges={cd.edges} companyId={co.id} companyName={co.name} onOpenPerson={onOpenPerson} onRefresh={onRefresh}
               placeholders={orgPlaceholders} />
@@ -381,29 +365,26 @@ export default function CompanyDetailView({
           <div className="min-w-0 space-y-6">
             {kind !== "prospect" && !network && <CustomerStrip cs={cs} customerSince={customerSince} ae={ae} />}
 
-            {/* One summary, three to five sentences (GET-792, GET-797). */}
-            <AiOverviewCard summary={summaryText} at={summaryAt} state={summaryState} onRefresh={refreshSummary} />
-            {/* What is still to do, and what is coming up (GET-1279). */}
-            <OverviewWork name={name} tasks={tasks.open} meetings={meetings} onAllTasks={() => setTab("tasks")}
-              onAddTask={token && wsId ? () => { setTab("tasks"); setCreatingTask(true); } : undefined} />
-            {/* The records around it (GET-1358): each deal opens its page, each person theirs. */}
-            {co.id && !network && <DealsCard companyId={co.id} accountName={name} />}
-            {cd.stakeholders.length > 0 && <PeopleCard people={cd.stakeholders} onOpen={onOpenPerson} />}
-            {(cd.former_people?.length ?? 0) > 0 && <PeopleCard title={tr("recordPage.links.former")} people={cd.former_people!} onOpen={onOpenPerson} />}
-
-            {/* Full width, one column (GET-792): the Intel and Open tasks cards left the overview.
-                Facts live on Intel, tasks on Tasks; the intel timeline is on top of Intel (GET-797). */}
-            <FollowUpReady recs={followUps} />
+            {/* Summary, then the next step under it (GET-1775). */}
+            <AiOverviewCard summary={summaryText} at={summaryAt} state="idle" />
             <NextStepCard step={cd.next_step} />
-            {/* The account's health, not a deal's (GET-800). Each deal's health is on its own page. */}
-            {accountHealth && !network && <DealHealthCard title={tr("recordPage.company.accountHealth")}
-              pillTitle={tr("recordPage.company.healthPillTitle")}
-              health={accountHealth} notes={cd.notes ?? []} voicedByName={voicedByName} />}
-            {!network && <AccountHealthCard health={acctHealthQ.data} />}
-            {/* Product usage from PostHog (GET-751), under the account's health. */}
-            <ProductUsageCard usage={cd.product_usage} />
+            <FollowUpReady recs={followUps} />
+            {/* The year at a glance, as on a person's page (GET-1775), above the records around it. */}
+            <ListCard className="min-w-0 px-4 pb-4 pt-3">
+              <ActivityYear acts={acts} />
+            </ListCard>
+            {/* The records around it, side by side (GET-1775): deals left, people right. Health is on the Brief. */}
+            {(() => {
+              const deals = co.id && !network ? <DealsCard companyId={co.id} accountName={name} /> : null;
+              const people = cd.stakeholders.length > 0 || (cd.former_people?.length ?? 0) > 0 ? (
+                <div className="min-w-0 space-y-6">
+                  {cd.stakeholders.length > 0 && <PeopleCard people={cd.stakeholders} onOpen={onOpenPerson} />}
+                  {(cd.former_people?.length ?? 0) > 0 && <PeopleCard title={tr("recordPage.links.former")} people={cd.former_people!} onOpen={onOpenPerson} />}
+                </div>
+              ) : null;
+              return deals && people ? <div className="grid min-w-0 grid-cols-1 items-start gap-6 lg:grid-cols-2">{deals}{people}</div> : (deals ?? people);
+            })()}
             <FeatureRequestsCard requests={cd.feature_requests} />
-            <RecentActivity items={feed} onAll={() => setTab("activity")} />
           </div>
         )}
       </TabBody>

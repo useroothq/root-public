@@ -727,6 +727,8 @@ export function companyDetail(companyId) {
         { key: "outbound", label: "Outbound", value: "24 sent", tone: "good" },
       ],
     };
+    // The account's own health (GET-800), what the Brief's Account health category draws.
+    detail.account_health = { ...detail.deal_health, decision_makers: [] };
   }
   return detail;
 }

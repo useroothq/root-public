@@ -22,8 +22,9 @@ import { useAuth } from "@/contexts/AuthContext";
 import { ALL_PIPELINE_STAGES, DEFAULT_STAGE, normalizeStage } from "@/config/pipeline";
 import { toast } from "@/components/ui/sonner";
 import { ActivityFeed, TaskList, useTaskToggle, SectionLabel, intelChips, taskSections, type TaskListState } from "@/components/record/RecordParts";
-import { Profile } from "@/components/record/Profile";
+import { RecordBrief } from "@/components/record/RecordBrief";
 import { RecordHeader, ReachIcons, RecordMenu } from "@/components/record/RecordHeader";
+import { AiOverviewCard } from "@/components/account/classic/AiOverviewCard";
 import { cn } from "@/lib/utils";
 
 /** One job change as the contact API returns it (GET-1359). */
@@ -37,14 +38,11 @@ import { TeammatePicker } from "@/components/record/TeammatePicker";
 import { RelationshipIntel, relationshipCountOf, type Relationship, type WrittenSections } from "@/components/record/RelationshipIntel";
 import { isPersonalList } from "@/components/shell/spaces";
 import { useLocation } from "react-router-dom";
-import { MemoryTab } from "@/components/record/MemoryTab";
-import { OverviewWork } from "@/components/record/OverviewWork";
-import { TopicsProfile } from "@/components/record/TopicsProfile";
 import { EditPersonDialog } from "@/components/record/EditRecordDialog";
 import { NewTaskDialog } from "@/components/tasks/NewTaskDialog";
 import { PaneItem, PaneSection, RecordShell, RecordTabs, TabBody, type RecordTab } from "@/components/record/RecordLayout";
 import { Tile, TileStrip } from "@/components/record/OverviewParts";
-import { ListCard, ListEmpty, ListHeader, ListMeta, ListText, ListTile, listRowClass } from "@/components/ui/list";
+import { ListCard, ListMeta, ListText, ListTile, listRowClass } from "@/components/ui/list";
 import { toolLogo, toolOfRef } from "@/lib/toolLogo";
 import { AccountLogo } from "@/components/pipeline/DealBits";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -71,7 +69,7 @@ const SAVE_ERROR: Record<string, TKey> = {
   invalid_pipeline_stage: "recordPage.person.invalidStage",
   contact_already_exists: "recordPage.person.emailTaken",
 };
-type Tab = "overview" | "activity" | "tasks" | "pages" | "intel" | "memory";
+type Tab = "overview" | "activity" | "tasks" | "pages" | "intel";
 // The whole funnel, terminals included — this feeds the record's Stage select, which is
 // the manual override. Copied into a mutable array because that's what RecordOverview's
 // `pipelineStages` prop takes.
@@ -148,8 +146,9 @@ export default function PersonDetailView({
   const [tasksState, setTasksState] = useState<TaskListState>("loading");
   const [creatingTask, setCreatingTask] = useState(false);
   const meId = (userData as any)?.user?.id ?? null;
-  // A record's own tasks are on every plan and on self-host (GET-785, GET-1722): the Tasks tab and
-  // Add task live here.
+  // A record's own tasks are on every plan and on self-host (GET-785, GET-1722).
+  // Tasks stay saved, but the record page no longer shows them (GET-1775).
+  const tasksOn = false;
   // The person's state also carries meetings; the toggle only moves rows between open and done.
   const toggleTask = useTaskToggle(f => setTasks(t => ({ ...t, ...f({ open: t.open, done: t.done }) })));
   useEffect(() => {
@@ -232,11 +231,10 @@ export default function PersonDetailView({
 
   const TABS: RecordTab<Tab>[] = [
     { id: "overview", label: tr("recordPage.tabs.overview") },
-    // Overview · Activity · Profile · Memory · Tasks, as on the account (GET-1279).
+    // Overview · Activity · Brief · Tasks, as on the account (GET-1775). The Brief took Profile and Memory.
     { id: "activity", label: tr("recordPage.activity.activity"), count: acts.length },
-    { id: "intel", label: tr("recordPage.profile.profile") },
-    { id: "memory", label: tr("recordPage.memory.memory") },
-    { id: "tasks" as const, label: tr("recordPage.tasks.tasks"), count: tasksState === "ready" ? tasks.open.length : undefined },
+    { id: "intel", label: tr("recordPage.brief.brief") },
+    ...(tasksOn ? [{ id: "tasks" as const, label: tr("recordPage.tasks.tasks"), count: tasksState === "ready" ? tasks.open.length : undefined }] : []),
   ];
 
   // The record's two panes, as the account and the deal draw them (record/RecordLayout).
@@ -317,23 +315,15 @@ export default function PersonDetailView({
           // One Intel for every record (GET-805): Current state, then Headwinds / Tailwinds / About.
           // One Profile for every record (GET-1170): what we learned from them, as a file.
           // GET-1275: by topic first (what we talk about), the facts file one click away.
-          : tab === "intel" ? <TopicsProfile entityId={c.id} title={name} facts={
-              <Profile title={name} recordId={c.id} object="person" facts={rel ? relFacts : facts} nameOf={id => (id === c.id ? name : null)}
-                companyId={c.company_id ?? null}
-                ours={c.relationship_notes?.ours} aboutUs={c.relationship_notes?.about_us} empty={tr("recordPage.person.nothingLearned")} />} />
-          : tab === "memory" ? <MemoryTab entityId={c.id} />
+          // The Brief (GET-1775): what we know about them by kind, then what was heard about them elsewhere.
+          : tab === "intel" ? <RecordBrief object="person" recordId={c.id} facts={rel ? relFacts : facts} nameOf={id => (id === c.id ? name : null)}
+              companyId={c.company_id ?? null}
+              ours={c.relationship_notes?.ours} aboutUs={c.relationship_notes?.about_us} empty={tr("recordPage.person.nothingLearned")} />
           : (
             <div className="min-w-0 space-y-4">
-              <ListCard className="min-w-0">
-                <ListHeader title={tr("recordPage.rel.summary")} />
-                {/* One summary per record, here on Overview (GET-1170); a teammate's is their internal one. */}
-                {(c.memory_summary || teammateSummary?.text)
-                  ? <p className="px-2 pb-1.5 text-[13px] leading-[1.6] text-foreground [overflow-wrap:anywhere]">{c.memory_summary || teammateSummary?.text}</p>
-                  : <ListEmpty>{tr("recordPage.person.noSummary")}</ListEmpty>}
-              </ListCard>
-              {/* What is still to do with them, and what is coming up (GET-1279). */}
-              <OverviewWork name={name} tasks={tasks.open} meetings={tasks.meetings ?? []} onAllTasks={() => setTab("tasks")}
-                onAddTask={token && wsId ? () => { setTab("tasks"); setCreatingTask(true); } : undefined} />
+              {/* The same Summary card as an account's (GET-1775): "updated" top right, rewritten on its own. */}
+              <AiOverviewCard summary={c.memory_summary || teammateSummary?.text || null}
+                at={(c as { summary_generated_at?: string | null }).summary_generated_at ?? teammateSummary?.at ?? null} state="idle" />
               <FeatureRequestsCard requests={data?.feature_requests} />
               <ListCard className="min-w-0 px-4 pb-4 pt-3">
                 <ActivityYear acts={acts} />

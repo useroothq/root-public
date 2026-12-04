@@ -1,6 +1,7 @@
 import { UserAvatar } from "@/components/ui/character-avatar";
 import { useState, useEffect, useCallback } from "react";
-import { Check } from "lucide-react";
+import { Check, ChevronRight, Users } from "lucide-react";
+import { cn } from "@/lib/utils";
 import { useAuth } from "@/contexts/AuthContext";
 import { useT } from "@/i18n";
 
@@ -11,10 +12,13 @@ type Member = { user_id: string; name: string | null; email: string | null; avat
 
 // Share an account/person with a teammate — a small popover that lists the team and
 // toggles a share per person. Shared records land on the teammate's "Shared with me".
-export default function ShareMenu({ entityId, entityKind, entityName }: {
+export default function ShareMenu({ entityId, entityKind, entityName, row = false, label }: {
   entityId: string;
   entityKind: "company" | "person";
   entityName?: string;
+  /** A row in the record's "…" menu that opens the team list in place (GET-1775), not a button with a popover. */
+  row?: boolean;
+  label?: string;
 }) {
   const { session, userData } = useAuth();
   const token = session?.access_token ?? "";
@@ -58,6 +62,39 @@ export default function ShareMenu({ entityId, entityKind, entityName }: {
   const sharedCount = team.filter(m => m.shared).length;
   const t = useT();
 
+  const list = (
+    <>
+      {loading && team.length === 0 && <div className="px-2.5 py-3 text-[12px] text-muted-foreground/50">{t("common.loading")}</div>}
+      {!loading && team.length === 0 && <div className="px-2.5 py-3 text-[12px] text-muted-foreground/50">{t("logs.components.noTeammates")}</div>}
+      {team.map(m => (
+        <button key={m.user_id} onClick={() => toggle(m)}
+          className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-muted/50">
+          <UserAvatar id={m.user_id} email={m.email} name={m.name} src={m.avatar} size={24} />
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-[13px] text-foreground">{m.name || m.email || t("logs.components.teammate")}</span>
+            {m.name && m.email && <span className="block truncate text-[11.5px] text-muted-foreground/55">{m.email}</span>}
+          </span>
+          {m.shared && <Check className="h-4 w-4 flex-shrink-0 text-emerald-600" />}
+        </button>
+      ))}
+    </>
+  );
+
+  if (row) {
+    return (
+      <div>
+        <button type="button" onClick={() => setOpen(o => !o)} aria-expanded={open}
+          className="flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-[13px] text-foreground hover:bg-hover">
+          <Users className="size-3.5 text-muted-foreground" />
+          <span className="flex-1">{label ?? t("logs.components.share")}</span>
+          {sharedCount > 0 && <span className="tabular-nums text-[12px] text-muted-foreground">{sharedCount}</span>}
+          <ChevronRight className={cn("size-3.5 text-muted-foreground transition-transform", open && "rotate-90")} />
+        </button>
+        {open && <div className="mt-1 border-t border-hairline pt-1">{list}</div>}
+      </div>
+    );
+  }
+
   return (
     <div className="relative">
       <button
@@ -74,19 +111,7 @@ export default function ShareMenu({ entityId, entityKind, entityName }: {
           <div className="fixed inset-0 z-30" onClick={() => setOpen(false)} />
           <div className="absolute right-0 top-9 z-40 w-72 rounded-xl border border-border bg-background p-1.5 shadow-xl">
             <div className="px-2.5 py-2 text-[11px] font-medium text-muted-foreground/60">{t("logs.components.shareWithTeammate")}</div>
-            {loading && team.length === 0 && <div className="px-2.5 py-3 text-[12px] text-muted-foreground/50">{t("common.loading")}</div>}
-            {!loading && team.length === 0 && <div className="px-2.5 py-3 text-[12px] text-muted-foreground/50">{t("logs.components.noTeammates")}</div>}
-            {team.map(m => (
-              <button key={m.user_id} onClick={() => toggle(m)}
-                className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-muted/50">
-                <UserAvatar id={m.user_id} email={m.email} name={m.name} src={m.avatar} size={24} />
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[13px] text-foreground">{m.name || m.email || t("logs.components.teammate")}</span>
-                  {m.name && m.email && <span className="block truncate text-[11.5px] text-muted-foreground/55">{m.email}</span>}
-                </span>
-                {m.shared && <Check className="h-4 w-4 flex-shrink-0 text-emerald-600" />}
-              </button>
-            ))}
+            {list}
           </div>
         </>
       )}

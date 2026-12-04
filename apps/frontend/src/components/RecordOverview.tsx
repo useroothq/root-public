@@ -102,21 +102,22 @@ export function ActivityYear({ acts }: { acts: any[] }) {
           {t("recordPage.overview.touches", { count: total })}
         </span>
       </div>
+      {/* Fills the card's width; scrolls sideways only when a cell would get smaller than 9px. */}
       <div ref={scroller} className="overflow-x-auto pb-1">
-        <div className="inline-block min-w-full">
-          <div className="relative h-5 mb-1.5">
-            {months.map((m, i) => (
-              <span key={i} className="absolute text-[11px] text-muted-foreground/50" style={{ left: `${m.col * 17}px` }}>
+        <div className="min-w-[640px]">
+          <div className="relative mb-1.5 h-5">
+            {months.filter((m, i) => !(months[i + 1] && months[i + 1].col - m.col < 3)).map((m, i) => (
+              <span key={i} className="absolute text-[11px] text-muted-foreground/50" style={{ left: `${(m.col / cells.length) * 100}%` }}>
                 {m.label}
               </span>
             ))}
           </div>
-          <div className="flex gap-[4px]">
+          <div className="grid gap-[3px]" style={{ gridTemplateColumns: `repeat(${cells.length}, minmax(0, 1fr))` }}>
             {cells.map((col, w) => (
-              <div key={w} className="flex flex-col gap-[4px]">
+              <div key={w} className="flex flex-col gap-[3px]">
                 {col.map(c => (
                   <div key={c.k} title={`${c.k}${c.n ? ` · ${c.n}` : ""}`}
-                       className={cn("h-[13px] w-[13px] rounded-[3px]", TONE[step(c.n)])} />
+                       className={cn("aspect-square w-full rounded-[3px]", TONE[step(c.n)])} />
                 ))}
               </div>
             ))}

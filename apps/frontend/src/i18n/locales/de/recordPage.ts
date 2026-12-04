@@ -437,6 +437,14 @@ export const recordPage: Strings<typeof En> = {
     tech_stack: "Tech-Stack",
     risk_signal: "Risiko",
   },
+  brief: {
+    shareAccount: "Account teilen",
+    brief: "Brief",
+    fields: "Felder",
+    heardElsewhere: "Woanders gehört",
+    heardHint: "Was in anderen Gesprächen über sie gesagt wurde, nicht mit ihnen.",
+    heardEmpty: "In anderen Gesprächen wurden sie noch nicht erwähnt.",
+  },
   memory: {
     auto: "Auto",
     notThem: "Nicht diese Person",
