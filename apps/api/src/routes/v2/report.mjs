@@ -5,11 +5,12 @@ import { buildCrmCoverage } from '../../lib/crmCoverage.mjs';
 import { buildWinLossPayload } from '../../lib/winLoss.mjs';
 import { buildMetric, MEASURES } from '../../lib/metrics.mjs';
 import { buildCustomerSuccessData } from '../../lib/csReport.mjs';
-import { runForecast } from '@useroothq/core/features';
+import { runForecast, resolvePeriod } from '@useroothq/core/features';
 import { forecastReading, lastSnapshotFor } from '../../lib/forecastReading.mjs';
 import { crmDealChangesSince, endOfDay } from '../../lib/forecastChanges.mjs';
 import { runGtmAudit, isAuditArea, AUDIT_AREAS, answerGtmAudit, runAgentAudit, runGtmRoadmap, auditCountPlan } from '../../lib/gtmAudit/index.mjs';
 import { loadWhoamiSetup } from '../../lib/whoamiSetup.mjs';
+import { loadSyncedDeals } from '../../lib/syncedForecast.mjs';
 import { latestRecordsSnapshot, recordsSnapshotAtOrBefore, winLossFromSnapshot, forecastFromSnapshot } from '../../lib/agentCrm.mjs';
 import { loadMetricSettings } from '@useroothq/core';
 import { sqlScopeFor } from './sql.mjs';
@@ -84,6 +85,9 @@ const DEFAULT_BUILDERS = {
   kept_crm_at: recordsSnapshotAtOrBefore,
   crm_synced: crmSynced,
   metric_settings: loadMetricSettings,
+  // A CRM synced to Root: its deals, forecast as the CRM holds them (GET-1787).
+  synced_crm: loadSyncedDeals,
+  crm_changes: crmDealChangesSince,
 };
 
 /** A whole number in [lo, hi], or the default when absent, zero or not a number. */
@@ -158,6 +162,19 @@ export async function readReport(kind, query = {}, { supabase, workspaceId, view
       const commit = evidenced.length || questioned.length ? { evidenced, worth_questioning: questioned } : null;
       const params = { ...period, ...(since ? { since } : {}), ...(commit ? { commit_evidenced: evidenced.length, commit_questioned: questioned.length } : {}) };
       const refuse = (body) => (body?.commit_split?.error ? { status: 400, body: { error: body.commit_split.error, ids: body.commit_split.ids, detail: body.commit_split.detail } } : null);
+      // A CRM synced to Root: forecast its deals as the CRM holds them (GET-1787), with the same function as the
+      // agent's snapshot, so one portal gives one number by either path. No synced deal: the account forecast.
+      const synced = await (builders.synced_crm ?? (async () => null))(supabase, workspaceId, { now });
+      if (synced) {
+        const p = resolvePeriod(period, new Date(now));
+        const changes = since
+          ? await (builders.crm_changes ?? crmDealChangesSince)(supabase, workspaceId, { since, period: { start: p.start.toISOString(), end: p.end.toISOString() }, now })
+            .catch((e) => ({ since, error: 'changes_unavailable', detail: String(e?.message ?? e) }))
+          : null;
+        const body = forecastFromSnapshot(synced, { period, now, commit, changes });
+        if (synced.truncated) body.provenance.caveats.push(`Only the first ${synced.truncated} deals were read: the forecast is a floor.`);
+        return refuse(body) ?? { status: 200, body: envelope(params, body) };
+      }
       const payload = await builders.forecast(supabase, workspaceId, { period, now, ...(since ? { since } : {}), ...(commit ? { commit } : {}) });
       // No CRM deal in Root: forecast the deals the user's own agent sent (GET-1777). Root's own deals win.
       if (payload && payload.crm_deals === false) {

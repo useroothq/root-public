@@ -72,7 +72,12 @@ export async function recordsSnapshotAtOrBefore(supabase, workspaceId, atIso) {
   }
 }
 
+export const SYNCED_SOURCE = 'crm_sync';
+
 function sourceBlock(snapshot) {
+  if (snapshot.source === SYNCED_SOURCE) {
+    return { source: SYNCED_SOURCE, synced: { as_of: snapshot.as_of ?? null, deals: snapshot.deals?.length ?? 0 } };
+  }
   return {
     source: SNAPSHOT_SOURCE,
     snapshot: { as_of: snapshot.as_of ?? null, kept_snapshot_id: snapshot.kept_snapshot_id ?? null, deals: snapshot.deals?.length ?? 0 },
@@ -153,13 +158,16 @@ export function winLossFromSnapshot(snapshot, { months = 6, settings = undefined
 const prob = (v) => (v == null || !Number.isFinite(Number(v)) ? null : Math.min(1, Math.max(0, Number(v))));
 
 /**
- * The forecast from the snapshot. Pure. expected = sum over open deals with an amount of
+ * The forecast from the snapshot. Pure. The same function forecasts a CRM synced to Root (GET-1787): give it the
+ * synced deals as a snapshot with `source: 'crm_sync'` (syncedForecast.mjs) and `changes` from the CRM's dated
+ * history, so both paths weigh the same deals the same way. expected = sum over open deals with an amount of
  * amount x P(win) x P(close inside the period); P(win) is the CRM's own stage probability, or the
  * snapshot's decided win rate over the last 12 months when the deal has none; P(close) is 1 when the
  * CRM close date falls between now and the period's end, else 0. A deal whose close date has passed
  * is listed under past_due and never counted. The band is the same simulation the synced forecast runs.
  */
-export function forecastFromSnapshot(snapshot, { period = {}, now = Date.now(), commit = null, since = null } = {}) {
+export function forecastFromSnapshot(snapshot, { period = {}, now = Date.now(), commit = null, since = null, changes = null } = {}) {
+  const synced = snapshot.source === SYNCED_SOURCE;
   const p = resolvePeriod(period, new Date(now));
   const end = p.end.getTime();
   const all = (snapshot.deals ?? []).filter(d => !d.archived);
@@ -183,7 +191,7 @@ export function forecastFromSnapshot(snapshot, { period = {}, now = Date.now(), 
     const contribution = amount != null && pWin != null ? amount * pWin * pClose : 0;
     return {
       id: d.id, name: d.name, stage: d.stage_label ?? d.stage, amount, close_date: d.close_date, owner_id: d.owner_id ?? null,
-      p_win: pWin, p_win_basis: crmP != null ? 'crm_stage_probability' : (prior.share != null ? 'snapshot_win_rate' : 'none'),
+      p_win: pWin, p_win_basis: crmP != null ? 'crm_stage_probability' : (prior.share != null ? (synced ? 'crm_win_rate' : 'snapshot_win_rate') : 'none'),
       p_close: pClose, contribution: Math.round(contribution), past_due: pastDue, currency: d.currency ?? null,
       // The rep's own call and next step, as the CRM holds them (GET-1749).
       forecast_category: d.forecast_category ?? null, next_step: d.next_step ?? null, next_step_at: d.next_step_at ?? null,
@@ -208,11 +216,13 @@ export function forecastFromSnapshot(snapshot, { period = {}, now = Date.now(), 
     open_pipeline: Math.round(sum(rows.map(r => r.amount ?? NaN))),
     deal_count: rows.length,
     missing_amount_count: rows.filter(r => r.amount == null).length,
-    basis: withCrmP === rows.length && rows.length ? 'crm_stage_probability' : withCrmP ? 'mixed' : 'snapshot_win_rate',
-    win_prior: { ...prior, window: 'deals decided in the last 12 months of the snapshot' },
-    model_version: `${FORECAST_MODEL_VERSION}+snapshot`,
-    definition: 'expected = sum over open deals of amount x P(win) x P(closes inside the period). From a CRM snapshot: P(win) is the CRM\'s own stage probability (else the snapshot\'s decided win rate over 12 months) and P(close) is 1 when the CRM close date falls inside the period. The band is the 10th to 90th percentile of a simulation. A deal with no amount is listed in missing_amount_count, never counted as 0; a deal past its close date is listed in past_due, never counted.',
-    rows_are: 'deals from your CRM, read by your own agent (no CRM is synced to Root)',
+    basis: withCrmP === rows.length && rows.length ? 'crm_stage_probability' : withCrmP ? 'mixed' : (synced ? 'crm_win_rate' : 'snapshot_win_rate'),
+    win_prior: { ...prior, window: synced ? 'deals decided in the last 12 months of the synced CRM' : 'deals decided in the last 12 months of the snapshot' },
+    model_version: `${FORECAST_MODEL_VERSION}+${synced ? 'crm' : 'snapshot'}`,
+    definition: `expected = sum over open deals of amount x P(win) x P(closes inside the period). From ${synced ? 'the CRM synced to Root' : 'a CRM snapshot'}: P(win) is the CRM's own stage probability (else the ${synced ? 'CRM' : 'snapshot'}'s decided win rate over 12 months) and P(close) is 1 when the CRM close date falls inside the period. The band is the 10th to 90th percentile of a simulation. A deal with no amount is listed in missing_amount_count, never counted as 0; a deal past its close date is listed in past_due, never counted.`,
+    rows_are: synced ? 'deals from the CRM synced to Root, as the CRM holds them' : 'deals from your CRM, read by your own agent (no CRM is synced to Root)',
+    // Root holds CRM deals: false would send the route to the agent's snapshot (GET-1777).
+    ...(synced ? { crm_deals: true } : {}),
     deals: rows.filter(r => !r.past_due).sort((a, b) => b.contribution - a.contribution),
     past_due: rows.filter(r => r.past_due).map(r => ({ id: r.id, name: r.name, amount: r.amount, close_date: r.close_date, stage: r.stage })),
     since_last_snapshot: null,
@@ -221,16 +231,23 @@ export function forecastFromSnapshot(snapshot, { period = {}, now = Date.now(), 
       const d = all.find(x => x.id === id);
       return d ? { amount: d.amount == null ? null : Number(d.amount), currency: d.currency ?? null } : undefined;
     }) } : {}),
-    // What changed since a date (GET-1750): against the snapshot the agent sent at or before it.
-    ...(since ? { changes_since: snapshotDealChangesSince(since.snapshot, snapshot, { since: since.date, period: { start: p.start.toISOString(), end: p.end.toISOString() } }) } : {}),
+    // What changed since a date (GET-1750): from the CRM's dated history when synced, else against the snapshot
+    // the agent sent at or before it.
+    ...(changes ? { changes_since: changes } : since ? { changes_since: snapshotDealChangesSince(since.snapshot, snapshot, { since: since.date, period: { start: p.start.toISOString(), end: p.end.toISOString() } }) } : {}),
     provenance: {
       caveats: [
-        'From the CRM snapshot your own agent sent, not a CRM synced to Root: as current as its as_of date. Send a fresh one (metrics { kind: "audit", snapshot }) before a forecast call.',
-        ...(withCrmP < rows.length ? [`${rows.length - withCrmP} of ${rows.length} open deals carry no stage probability from the CRM, so they take the snapshot's decided win rate${prior.value_pct != null ? ` (${prior.value_pct}% of ${prior.denominator} decided deals)` : ''}. Send stage_probability (HubSpot: the pipeline stage's probability) to weigh them by stage.`] : []),
+        synced
+          ? 'From the CRM synced to Root, as of its last sync. The rows are the CRM\'s open deals; an account with activity and no CRM deal is not a row.'
+          : 'From the CRM snapshot your own agent sent, not a CRM synced to Root: as current as its as_of date. Send a fresh one (metrics { kind: "audit", snapshot }) before a forecast call.',
+        ...(withCrmP < rows.length ? [synced
+          ? `${rows.length - withCrmP} of ${rows.length} open deals carry no stage probability from the CRM yet, so they take the CRM's decided win rate${prior.value_pct != null ? ` (${prior.value_pct}% of ${prior.denominator} decided deals)` : ''}. Root reads each deal's stage probability when the sync next reads that deal.`
+          : `${rows.length - withCrmP} of ${rows.length} open deals carry no stage probability from the CRM, so they take the snapshot's decided win rate${prior.value_pct != null ? ` (${prior.value_pct}% of ${prior.denominator} decided deals)` : ''}. Send stage_probability (HubSpot: the pipeline stage's probability) to weigh them by stage.`] : []),
         ...(rows.some(r => r.past_due) ? [`${rows.filter(r => r.past_due).length} open deals are past their close date: listed in past_due, never counted. Ask the owner for a real date.`] : []),
-        'The close date is the CRM\'s, taken as written: there are no calls or emails in a snapshot to judge timing against.',
+        synced
+          ? 'The close date is the CRM\'s, taken as written.'
+          : 'The close date is the CRM\'s, taken as written: there are no calls or emails in a snapshot to judge timing against.',
         ...currencyCaveats(money),
-        'Read by the connector that sent it, so it holds the deals that connector could see.',
+        ...(synced ? [] : ['Read by the connector that sent it, so it holds the deals that connector could see.']),
       ],
     },
   };

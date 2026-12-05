@@ -20,9 +20,10 @@ the questions to ask each rep on the forecast call.
 - The rep's forecast category, when the CRM keeps one, and the rep's next step. Root reads them from
   HubSpot (`hs_manual_forecast_category`, `hs_next_step`, `hs_next_step_updated_at`) and serves them on every
   deal as `forecast_category`, `next_step` and `next_step_at` (when the CRM last changed the next step) in
-  `find`, `context` and `metrics { kind: "forecast" }`, and raw in `root_sql.deals.properties`. A forecast
-  row is an account: with one open CRM deal it carries that deal's fields and `crm_deal_id`; with several
-  they are listed in `crm_deals`, each with its own category and next step.
+  `find`, `context` and `metrics { kind: "forecast" }`, and raw in `root_sql.deals.properties`. With a CRM
+  synced to Root (`source: "crm_sync"`) or sent by your connector, a forecast row is one open CRM deal, with
+  its own stage, the CRM's stage probability (`p_win_basis` says when a deal had none and took the decided
+  win rate), its close date, category and next step.
 - Calls and emails on those deals: what the buyer said about budget, timing, the signer and the paper
   process. This is what turns a stage into Commit.
 - The GTM Brain's HOW-WE-SELL.md, for the team's own Commit rule and forecast call, when it has them.
@@ -83,7 +84,7 @@ note-taker connected.
   stage by its calls and emails in Root's Context Graph, not a CRM deal (`find` marks them `implied`), so
   none of them is ever Commit; say so in the readout. `left_out` counts the people with no company and the
   mail or invite senders Root kept out of the forecast: report that count, never add them back.
-- **Since the last review.** `since_last_snapshot` on that read is what moved since the last Monday
+- **Since the last review.** Without a CRM, `since_last_snapshot` on that read is what moved since the last Monday
   snapshot of this period: the change in the number, the deals added, dropped and moved, and stage
   changes, with any `caveat` said out loud. When the last review was another day (a Thursday call, last
   month's review), pass `since: "<YYYY-MM-DD>"`: the number is compared with the snapshot at or before

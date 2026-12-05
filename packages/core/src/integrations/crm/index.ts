@@ -257,6 +257,10 @@ const HUBSPOT_PROPS = {
               // The category is `hs_manual_forecast_category` (label "Forecast category"): confirmed on a live
               // portal 2026-12-04, where `hs_forecast_category` does not exist (404).
               'hs_manual_forecast_category', 'hs_next_step', 'hs_next_step_updated_at',
+              // The deal's probability from its pipeline stage (0..1, a long decimal string such as
+              // "0.8000000000000000444"), confirmed on a live portal 2026-12-05. Kept in the raw record only:
+              // the synced forecast weighs each deal by it, as the snapshot forecast does (GET-1787).
+              'hs_deal_stage_probability',
               'hubspot_owner_id', 'hs_lastmodifieddate'],
 };
 
