@@ -33,7 +33,7 @@ import { AccountHealthTag } from "@/components/account/parts";
 import { RecordShell, RecordTabs, TabBody, type RecordTab } from "@/components/record/RecordLayout";
 import ShareMenu from "@/components/ShareMenu";
 import { AiOverviewCard } from "@/components/account/classic/AiOverviewCard";
-import { RecordBrief } from "@/components/record/RecordBrief";
+import { RecordBrief, type RecordBriefView } from "@/components/record/RecordBrief";
 import { ActivityYear } from "@/components/RecordOverview";
 import { ListCard } from "@/components/ui/list";
 import { RelationshipIntel, relationshipCountOf, type Relationship, type RelationshipNotes, type WrittenSections } from "@/components/record/RelationshipIntel";
@@ -91,6 +91,8 @@ type CompanyDetail = {
   activity: any[];
   notes: Note[];
   intel_topics?: IntelTopic[] | null;
+  /** The written briefs (GET-1800). */
+  briefs?: RecordBriefView[] | null;
   signals: any[];
   deal_health?: DealHealth | null;
   /** The account's own health (GET-800), with the decision makers behind its coverage factor. */
@@ -315,7 +317,7 @@ export default function CompanyDetailView({
         {tab === "intel" ? (
           // The Brief (GET-1775): the account's health on top, then what we know, by kind, with what
           // was heard about them elsewhere as its last part.
-          <RecordBrief object="company" recordId={co.id ?? null} facts={intel} nameOf={id => nameById.get(id) ?? null} companyId={co.id ?? null}
+          <RecordBrief object="company" recordId={co.id ?? null} briefs={cd.briefs} facts={intel} nameOf={id => nameById.get(id) ?? null} companyId={co.id ?? null}
             ours={cd.relationship_notes?.ours} aboutUs={cd.relationship_notes?.about_us}
             empty={tr("recordPage.company.nothingLearned")}
             health={network || !(accountHealth || acctHealthQ.data?.state || cd.product_usage) ? null : (

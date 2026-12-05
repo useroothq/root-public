@@ -152,7 +152,7 @@ export function DocSection({ title, lines, num, shown: first = SHOWN, strong = f
 }
 
 /** Hovering a line shows the words it came from: no footnote numbers, the line is the handle. */
-function CiteMark({ cite: c, children }: { cite: Cite; children: ReactNode }) {
+export function CiteMark({ cite: c, children }: { cite: Cite; children: ReactNode }) {
   const t = useT();
   return (
     <HoverCard openDelay={250} closeDelay={80}>
@@ -203,6 +203,17 @@ export function Sources({ list }: { list: Cite[] }) {
       </ol>}
     </section>
   );
+}
+
+/** The quote card's contents for one fact: where it came from, the words, who said them. */
+export function citeOfNote(n: Note, who: string | null, was: Cite["was"] = null): Cite {
+  const ref = n.metadata?.source_ref;
+  return {
+    key: typeof ref === "string" && ref ? ref : `fact:${n.id}`, system: systemOf(ref),
+    title: typeof n.metadata?.source_title === "string" ? n.metadata.source_title : null,
+    at: n.created_at ?? null, quote: typeof n.metadata?.quote === "string" ? n.metadata.quote : null, who, was,
+    context: typeof n.metadata?.context === "string" ? n.metadata.context : null,
+  };
 }
 
 // ---- Profile ----
@@ -273,18 +284,12 @@ export function useProfileDoc({ recordId, facts, nameOf, companyId, ours, aboutU
       const tag = `${key}|${titleOf(n).toLowerCase()}`;
       if (seen.has(tag)) continue;
       seen.add(tag);
-      const ref = n.metadata?.source_ref;
       const was = wasOf(n);
       if (!by.has(key)) by.set(key, []);
       by.get(key)!.push({
         id: n.id, text: lineOf(n),
         after: was ? <span className="ml-1 text-[12.5px] text-muted-foreground/70">({t("recordPage.profile.was")} <span className="line-through">{was.text}</span>)</span> : undefined,
-        cite: {
-          key: typeof ref === "string" && ref ? ref : `fact:${n.id}`, system: systemOf(ref),
-          title: typeof n.metadata?.source_title === "string" ? n.metadata.source_title : null,
-          at: n.created_at ?? null, quote: typeof n.metadata?.quote === "string" ? n.metadata.quote : null, who: who(n), was,
-          context: typeof n.metadata?.context === "string" ? n.metadata.context : null,
-        },
+        cite: citeOfNote(n, who(n), was),
       });
     }
     const out: DocSectionData[] = SECTIONS.map(s => ({ key: s.key, title: t(s.title), lines: by.get(s.key) ?? [] }));

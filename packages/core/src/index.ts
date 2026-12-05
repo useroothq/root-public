@@ -32,6 +32,7 @@ export * from './db/claimLinks.js';
 export * from './db/intelTimeline.js';
 export * from './db/readLedger.js';
 export * from './db/intelTopics.js';
+export * from './db/recordBriefs.js';
 export * from './db/documents.js';
 export * from './db/brains.js';
 export * from './db/meetingSummaries.js';

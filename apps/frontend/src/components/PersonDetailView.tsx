@@ -316,7 +316,7 @@ export default function PersonDetailView({
           // One Profile for every record (GET-1170): what we learned from them, as a file.
           // GET-1275: by topic first (what we talk about), the facts file one click away.
           // The Brief (GET-1775): what we know about them by kind, then what was heard about them elsewhere.
-          : tab === "intel" ? <RecordBrief object="person" recordId={c.id} facts={rel ? relFacts : facts} nameOf={id => (id === c.id ? name : null)}
+          : tab === "intel" ? <RecordBrief object="person" recordId={c.id} briefs={rel ? null : data?.briefs} facts={rel ? relFacts : facts} nameOf={id => (id === c.id ? name : null)}
               companyId={c.company_id ?? null}
               ours={c.relationship_notes?.ours} aboutUs={c.relationship_notes?.about_us} empty={tr("recordPage.person.nothingLearned")} />
           : (

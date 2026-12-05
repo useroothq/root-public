@@ -18,6 +18,7 @@ import {
 import { itemsFor, sectionsForPage, writeSections } from '../../lib/intelSections.mjs';
 import { verifySupabaseAuth } from '../../middleware/supabaseAuth.mjs';
 import { intelTopicsFor } from '../../lib/intelTopics.mjs';
+import { recordBriefsFor, briefEntities } from '../../lib/recordBriefs.mjs';
 import { loadIntelTimeline, timelineDays } from '../../lib/intelTimeline.mjs';
 import { auditFromReq } from '../../lib/audit.mjs';
 import { getVisibilityScope, memberVisibleAccounts, entityVisibleToMember, viewerVisibleAccountSet, requestBook, inBook, requestHidden, forgetPrivateIds, requestOpens } from '../../lib/visibility.mjs';
@@ -1189,6 +1190,12 @@ companiesApiRouter.get('/:id/detail', verifySupabaseAuth, async (req, res) => {
     // The same facts grouped into topics (stored; rebuilt in the background when new facts land).
     const intel_topics = await intelTopicsFor(supabase, workspaceId, id, notes || [],
       () => listAccountNotes(supabase, workspaceId, id, contactIds, {}, teamReadContext(workspaceId))).catch(() => null);
+    // The written briefs (GET-1800): Where it stands plus one per topic, rewritten in the background.
+    const briefs = await recordBriefsFor(supabase, workspaceId, id, {
+      object: 'company', name: company?.name ?? 'this account', visibleNotes: notes || [],
+      loadNotes: () => listAccountNotes(supabase, workspaceId, id, contactIds, {}, teamReadContext(workspaceId)),
+      loadEntities: () => briefEntities(supabase, workspaceId, { companyId: id }),
+    }).catch(() => []);
 
     // Owner — the rep carrying this account. Prefer the company entity's own owner;
     // else the primary owner of the healthiest contact, so the company shows who's
@@ -1317,6 +1324,7 @@ companiesApiRouter.get('/:id/detail', verifySupabaseAuth, async (req, res) => {
       signals,
       notes: notes || [],
       intel_topics,
+      briefs,
       deal_health,
       account_health,
       next_step,

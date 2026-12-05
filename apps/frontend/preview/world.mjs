@@ -664,6 +664,49 @@ function companyActivity(companyId) {
   return rows;
 }
 
+
+// Written briefs (GET-1800), as apps/api/src/lib/recordBriefs.mjs serves them: Where it stands, then
+// one per topic. Markers point at Meridian's facts and records; the page turns them into quote cards
+// and chips.
+const MERIDIAN_ENTITIES = {
+  p1: { kind: "person", name: "Dana Whitfield", detail: "VP Revenue Operations", photo_url: null },
+  p3: { kind: "person", name: "Meera Raman", detail: "CFO", photo_url: null },
+  p4: { kind: "person", name: "Nate Holloway", detail: "Head of Sales", photo_url: null },
+  c1: { kind: "company", name: "Meridian Analytics", detail: "meridiananalytics.example", domain: "meridiananalytics.example" },
+  d1: { kind: "deal", name: "Meridian Platform", detail: "Evaluation" },
+};
+const MERIDIAN_BRIEFS = [
+  { key: "where_it_stands", title: "Where it stands", question: "What is the current state of the Meridian Analytics account: goals, open risks, decisions, people involved, next steps?",
+    status: "ok", refreshed_at: iso(2), entities: MERIDIAN_ENTITIES, body: [
+      "## Where it stands",
+      `[[c:c1]] is evaluating us on [[d:d1]], and the pilot is gated on a security review. [[p:p1]] said infosec has to clear any tool that touches customer email before a pilot starts [[f:n_obj1]], and their questionnaire usually takes two weeks [[f:n_obj1b]]. No date for the review is recorded.`,
+      "",
+      "## What they want",
+      `- One forecast number the CFO trusts, in [[p:p3]]'s words [[f:n_goal2]]`,
+      `- A full day a week back for each AE by cutting rep admin [[f:n_goal1]]`,
+      `- A decision before the September board meeting [[f:n_tl1]]`,
+      "",
+      "## Open risks",
+      "| Risk | Who | Since |",
+      "|---|---|---|",
+      `| Security review gates the pilot [[f:n_obj1]] | [[p:p1]] | ${iso(17).slice(0, 10)} |`,
+      `| Per-seat price next to Gong [[f:n_obj2]] | [[p:p4]] | ${iso(21).slice(0, 10)} |`,
+      `| Gong pilot four weeks in [[f:n_comp1]] | [[p:p1]] | ${iso(21).slice(0, 10)} |`,
+      "",
+      "## Next steps",
+      `- Send annual pricing with onboarding as its own line, which [[p:p3]] asked for ${iso(2).slice(0, 10)} [[f:n_buy1]]`,
+      "- Get the security questionnaire started now; nothing recorded says it has been sent.",
+    ].join("\n") },
+  { key: "security-review-timing", title: "Security review timing", question: "What do we know about Security review timing at Meridian Analytics, and where does it stand now?",
+    status: "ok", refreshed_at: iso(3), entities: MERIDIAN_ENTITIES, body: [
+      `Infosec must clear any tool that touches customer email before [[c:c1]] runs a pilot [[f:n_obj1]]. [[p:p1]] said the questionnaire normally takes two weeks [[f:n_obj1b]].`,
+      "",
+      "Not recorded: who in infosec owns it, and whether the questionnaire has arrived.",
+    ].join("\n") },
+  { key: "price-versus-gong", title: "Price versus Gong", question: "What do we know about Price versus Gong at Meridian Analytics, and where does it stand now?",
+    status: "failed", refreshed_at: iso(0.1), entities: {}, body: null },
+];
+
 export function companyDetail(companyId) {
   const co = COMPANIES.find(x => x.id === companyId);
   if (!co) return null;
@@ -702,6 +745,7 @@ export function companyDetail(companyId) {
       { label: "Security review timing", kind: "objection", summary: "Infosec must clear the tool before a pilot, and their reviews take about two weeks.", facts: [["n_obj1"], ["n_obj1b"]] },
       { label: "Price versus Gong", kind: "objection", summary: null, facts: [["n_obj2"]] },
     ] : [],
+    briefs: companyId === "c1" ? MERIDIAN_BRIEFS : [],
     signals: [],
     // The CRM's own customer-health bag (null for a prospect) and the record in HubSpot. The live
     // API sends hubspot_url null until the portal id is stored; here it shows what the link does.
@@ -752,6 +796,7 @@ export function personRecord(contactId) {
     company: co ? { name: co.name, domain: co.domain, industry: co.industry } : null,
     activities: detail?.activity ?? [],
     memories,
+    briefs: contactId === "p1" ? [{ ...MERIDIAN_BRIEFS[0], key: "where_it_stands", question: "Who is Dana Whitfield to us, what do they care about, and where do things stand with them?" }] : [],
     signals: [],
   };
 }
