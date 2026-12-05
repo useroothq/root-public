@@ -492,7 +492,8 @@ export async function reprocessFireflies(supabase, workspaceId, body, { onceOnly
     // The meeting's one consistent record (GET-445): summary, insights by scope, decisions, next steps.
     summarizeInternalMeeting({ supabase, workspaceId, transcript: extractionText, title: title || 'Meeting', occurredAt,
       sourceRef: `source://fireflies/${id}`, sourceSystem: 'fireflies', subjectEntityId: internals[0],
-      participants: contacts.filter(c => internals.includes(c.id)).map(c => [c.first_name, c.last_name].filter(Boolean).join(' ')) });
+      participants: contacts.filter(c => internals.includes(c.id)).map(c => [c.first_name, c.last_name].filter(Boolean).join(' ')),
+      participantIds: internals });   // whose call it is (GET-1806)
   }
 
   // Coaching v2 (GET-83): score the customer call against the workspace rubric and store a

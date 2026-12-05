@@ -143,17 +143,20 @@ export async function fileConversation(sb, ws, run, { label, force = false, dry 
   // (the note-taker heard "Speaker 3") is still to be paired.
   const matched = new Set([...roster.values()].filter(p => p.side !== 'unknown' && p.onCall !== false).map(p => contactOf(p.ref)?.id).filter(Boolean));
   const unknownRefs = [...roster.values()].filter(p => p.side === 'unknown').map(p => p.ref);
-  const unmatched = contacts.filter(c => !matched.has(c.id) && !isMemberContact(c));
+  // A teammate is never the person an unnamed voice turns out to be (GET-1808), and an unnamed voice
+  // while one of ours on the invite never spoke under their name may be ours: no pairing then.
+  const unmatched = contacts.filter(c => !matched.has(c.id) && !isMemberContact(c) && !teammates.has(c.id));
+  const ourSilent = [...roster.values()].some(p => p.side === 'us' && p.attended && p.onCall === false);
   // Several unnamed speakers (a note-taker that labels "Speaker 2/3/4"): the one the reader's frame
   // names as the other main party, when it names one only, is that one person (GET-1174).
   const frameRefs = new Set([...(o.frame?.other_side ?? []), ...(o.frame?.same_side ?? [])]);
   const framedUnknown = unknownRefs.filter(r => frameRefs.has(r));
   const pairRef = unknownRefs.length === 1 ? unknownRefs[0] : framedUnknown.length === 1 ? framedUnknown[0] : null;
-  if (pairRef && unmatched.length === 1) {
+  if (pairRef && unmatched.length === 1 && !ourSilent) {
     const p = roster.get(pairRef);
     roster.set(pairRef, { ...p, side: 'them', name: [unmatched[0].first_name, unmatched[0].last_name].filter(Boolean).join(' '), id: unmatched[0].id });
   }
-  const isUs = (ref_) => roster.get(ref_)?.side === 'us' || memberFlat.has(flat(roster.get(ref_)?.name));
+  const isUs = (ref_) => roster.get(ref_)?.side === 'us' || memberFlat.has(flat(roster.get(ref_)?.name)) || teammates.has(contactOf(ref_)?.id);
   const companyOf = async (name) => {
     const fromContact = contacts.find(c => c.company_id && norm(c.company) === norm(name));
     if (fromContact) return fromContact.company_id;

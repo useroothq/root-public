@@ -1,6 +1,9 @@
 // Is a spoken name a name worth a record (GET-1172)? Shared by Identity's "Not on file yet" and
 // engine v2's filing, which decides what becomes a mention. Pure.
 
+
+import { isGenericSpeaker } from '../memory/lines.js';
+
 // Words that come up as a "name" but are no one in particular.
 const GENERIC = new Set([
   'friend', 'friends', 'lawyer', 'lawyers', 'girlfriend', 'boyfriend', 'wife', 'husband', 'family', 'mom', 'dad', 'mother', 'father',
@@ -24,6 +27,7 @@ export function isNameLike(spoken) {
   const s = String(spoken ?? '').trim();
   if (!s || s.length > 60) return false;
   if (GENERIC.has(s.toLowerCase())) return false;
+  if (isGenericSpeaker(s)) return false;                                   // "Speaker 2", "Them", "Me" (GET-1808)
   if (/[()[\]]/.test(s)) return false;                                      // "Prospect (unnamed)": a description, not a name
   if (/['’]s\b/i.test(s)) return false;                                   // a possessive: someone's someone
   if (ROLE_WORDS.test(s)) return false;

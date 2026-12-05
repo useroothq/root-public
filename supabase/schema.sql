@@ -2960,6 +2960,7 @@ CREATE TABLE public.memory_mentions (
     not_on_file boolean DEFAULT false NOT NULL,
     match_kind text,
     from_title boolean DEFAULT false NOT NULL,
+    speaker_user_id uuid,
     CONSTRAINT memory_mentions_channel_check CHECK ((channel = ANY (ARRAY['call'::text, 'email'::text, 'dm'::text, 'slack'::text, 'agent'::text]))),
     CONSTRAINT memory_mentions_lines CHECK (((line_start IS NULL) OR ((line_start >= 1) AND (line_end >= line_start)))),
     CONSTRAINT memory_mentions_linked_has_entity CHECK (((tier = 'unresolved'::text) OR (resolved_entity_id IS NOT NULL))),

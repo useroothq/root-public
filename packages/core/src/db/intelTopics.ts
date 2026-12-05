@@ -58,8 +58,10 @@ export function maxTopics(n: number): number {
 }
 
 export function buildIntelTopicsPrompt(facts: Note[], previous: IntelTopic[] = []): string {
+  // Our team's own position (GET-1805) is marked, so it joins the subject it is about.
+  const ours = (f: Note) => f.metadata?.side === 'ours';
   const list = facts.map((f, i) =>
-    `${i}. [${f.category}] ${day(f.created_at)} — ${(f.content ?? '').replace(/\s+/g, ' ').slice(0, 320)}`).join('\n');
+    `${i}. [${f.category}]${ours(f) ? ' (our team)' : ''} ${day(f.created_at)} — ${(f.content ?? '').replace(/\s+/g, ' ').slice(0, 320)}`).join('\n');
   const cap = maxTopics(facts.length);
   const keep = previous.length
     ? `\nTopic labels already in use on this record — reuse a label when its topic still fits, so the page does not reshuffle:\n${previous.map(t => `- ${t.label}`).join('\n')}\n`
@@ -71,6 +73,7 @@ Group them into TOPICS, the way a rep would name what the account is about: "Fie
 Rules for topics:
 - A topic is a concrete subject — a product, a tool, a process, a person change, a risk. Never a category name ("Pain", "Status Quo", "General").
 - A topic never mixes groups. The groups a rep reads by: buying signals (buying_signal, expansion_signal); blockers (blocker); risks (risk_signal, staff_change); objections (objection); decision & budget (authority, budget, timeline, requirement); tech stack (tech_stack); competitors (competitor); everything else. Within one group, facts about the same subject belong together (a field scanner's usage and the ask for more scanners are one topic); a timeline and a blocker about the same plan are two topics. (GET-776: one account read "Root Integration Strategy" over a timeline, a buying signal, a blocker, two tool facts and an objection — a theme nobody can act on.)
+- A fact marked (our team) is what our own team decided, planned or thinks about this customer, from our own calls. Put it in the topic of the subject it is about, beside what the customer said on it. It never makes a topic of its own just because it is ours; when our team discussed a subject the customer never raised, it is a topic like any other.
 - The tech stack is one topic per tool, labelled with the tool's name ("GrokBot", "HubSpot", "Slack").
 - At most ${cap} topics. Less is more: fold a thin topic into its nearest neighbour rather than keep it alone.
 - "Background" is the one topic for stray details that fit no subject (opening hours, website traffic, customer base). Keep it small — at most 6 facts. Anything that touches a subject goes in that subject's topic.

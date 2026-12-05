@@ -808,7 +808,8 @@ export async function reprocessFellow(supabase, workspaceId, body) {
     // The meeting's one consistent record (GET-445): summary, insights by scope, decisions, next steps.
     pending.push(summarizeInternalMeeting({ supabase, workspaceId, transcript: extractionText, title: title, occurredAt,
       sourceRef: sourceRef, sourceSystem: 'fellow', subjectEntityId: internals[0],
-      participants: contacts.filter(c => internals.includes(c.id)).map(c => [c.first_name, c.last_name].filter(Boolean).join(' ')) }));
+      participants: contacts.filter(c => internals.includes(c.id)).map(c => [c.first_name, c.last_name].filter(Boolean).join(' ')),
+      participantIds: internals }));   // whose call it is (GET-1806)
   }
 
   // Which customer this call belongs to, by the attendees' own email domains (GET-296).

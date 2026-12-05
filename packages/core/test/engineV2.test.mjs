@@ -185,6 +185,36 @@ test('one unnamed speaker and one silent person on the call are the same person'
   assert.ok(!roster.some(p => p.side === 'unknown'));
 });
 
+test('an unnamed voice is never paired to the buyer when it may be one of us (GET-1808)', async () => {
+  const { pairUnknownSpeaker } = await import('../src/engineV2/lines.mjs');
+  // Our recorder is labelled "Me": nobody of ours is heard by name, so "Me" may be us.
+  let t = transcriptOf('Transcript —\nMe: hi Rhea\nRhea Voss: hello\nMe: so about the pilot\nRhea Voss: sounds good');
+  let r = rosterFor(t, [{ ref: 'u1', name: 'Theo Lind', side: 'us' }, { ref: 'p1', name: 'Ines Calder', side: 'them' }, { ref: 'p2', name: 'Rhea Voss', side: 'them' }]);
+  assert.equal(pairUnknownSpeaker(r.roster, r.refOf), null);
+  // A co-founder on the invite never speaks by name while "Speaker 2" talks: that may be them.
+  t = transcriptOf('Transcript —\nTheo Lind: hi\nSpeaker 2: our pilot price is fine\nTheo Lind: ok\nSpeaker 2: good');
+  r = rosterFor(t, [{ ref: 'u1', name: 'Theo Lind', side: 'us', attended: true }, { ref: 'u2', name: 'Avery Castellan', side: 'us', attended: true, teammate: true },
+    { ref: 'p1', name: 'Ines Calder', side: 'them' }]);
+  assert.equal(pairUnknownSpeaker(r.roster, r.refOf), null);
+  assert.notEqual(r.refOf.get('Speaker 2'), 'p1');
+});
+
+test('a contact marked internal is our side, not theirs (GET-1808)', async () => {
+  const { peopleFor } = await import('../src/engineV2/run.mjs');
+  const people = peopleFor([{ id: 'm1', name: 'Theo Lind', email: 'theo@fernpoint.example' }], [
+    { id: 'c-cofounder', first_name: 'Avery', last_name: 'Castellan', email: 'avery@fernpoint.example' },
+    { id: 'c-buyer', first_name: 'Ines', last_name: 'Calder', email: 'ines@harborline.example' },
+  ], new Set(['c-cofounder']));
+  assert.deepEqual(people.map(p => [p.name, p.side]), [['Theo Lind', 'us'], ['Avery Castellan', 'us'], ['Ines Calder', 'them']]);
+  assert.equal(people.find(p => p.name === 'Avery Castellan').ref, 'u2');
+});
+
+test('a stand-in speaker label is no name worth a record (GET-1808)', async () => {
+  const { isNameLike } = await import('../dist/engineV2/names.mjs');
+  for (const l of ['Speaker 2', 'Speaker B', 'Them', 'Me', 'Unknown Speaker']) assert.equal(isNameLike(l), false, l);
+  assert.equal(isNameLike('Ines Calder'), true);
+});
+
 test('a summary after the transcript is not read as speech', () => {
   const turns = transcriptOf('Transcript ———\nTheo Lind: hi there\nInes Calder: hello\nTheo Lind: how are you?\nInes Calder: good, thanks\n\n### Decisions\n- Goal: ship by Friday\n- Owner: Ines');
   assert.equal(turns.length, 4);

@@ -432,3 +432,56 @@ export async function internalMeetingSummaries(
   }
   return out;
 }
+
+/** One thing our team said between ourselves about one account (GET-1805). */
+export interface TeamPosition {
+  /** The account as the summary names it ("Harborline"). */
+  account: string;
+  category: 'our_decision' | 'our_plan' | 'our_view';
+  /** A short heading: the decision's topic, the insight's group, "Next step", "Open question". */
+  label: string;
+  content: string;
+  quote: string | null;
+  /** Who owns it, as the summary names them; null when nobody was named. */
+  speaker: string | null;
+}
+
+const accountOf = (scope: SummaryScope): string | null => {
+  const m = /^account:(.+)$/.exec(String(scope ?? ''));
+  return m ? m[1].trim() || null : null;
+};
+const firstOwner = (owner: string | null | undefined) => String(owner ?? '').split(/,|\band\b|&/)[0].trim() || null;
+
+/**
+ * Our team's position on each account an internal meeting was about (GET-1805), read off its
+ * summary: decisions, next steps, conclusions and open questions scoped to one account. Company
+ * items stay off every account. Pure.
+ */
+export function teamPositionsOf(m: InternalMeetingSummary | null | undefined): TeamPosition[] {
+  if (!m) return [];
+  const out: TeamPosition[] = [];
+  for (const d of m.decisions ?? []) {
+    const account = accountOf(d.scope);
+    if (!account || !d.decision) continue;
+    out.push({ account, category: 'our_decision', label: d.topic || 'Decision',
+      content: d.status === 'deferred' ? `Deferred: ${d.decision}` : d.decision,
+      quote: d.quote ? cleanQuote(d.quote) || null : null, speaker: firstOwner(d.owner) });
+  }
+  for (const n of m.next_steps ?? []) {
+    const account = accountOf(n.scope);
+    if (!account || !n.action) continue;
+    out.push({ account, category: 'our_plan', label: 'Next step',
+      content: `${n.owner ? `${n.owner}: ` : ''}${n.action}${n.due ? ` (by ${n.due})` : ''}`,
+      quote: null, speaker: firstOwner(n.owner) });
+  }
+  for (const i of m.insights ?? []) {
+    const account = accountOf(i.scope);
+    if (!account) continue;
+    for (const p of i.points ?? []) if (p) out.push({ account, category: 'our_view', label: i.group || 'Our view', content: p, quote: null, speaker: null });
+  }
+  for (const o of m.open_issues ?? []) {
+    const account = accountOf(o.scope);
+    if (account && o.issue) out.push({ account, category: 'our_view', label: 'Open question', content: o.issue, quote: null, speaker: null });
+  }
+  return out;
+}

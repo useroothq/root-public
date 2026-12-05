@@ -31,7 +31,8 @@ const MAX_SPAN_LINES = 4;
 
 const LABEL = /^([A-Za-zÀ-ÿ0-9' .-]{2,60}):\s/;
 /** Labels a notetaker writes when it does not know who spoke. */
-const GENERIC_LABEL = /^(speaker\s*\d+|unknown( speaker)?|them|us|participant\s*\d*|guest\s*\d*|user)$/i;
+// "Speaker 2", "Speaker B", "Participant 3", "Unknown speaker", "Them", "Me", a lone letter (GET-1808).
+const GENERIC_LABEL = /^((speaker|participant|guest|caller|attendee|user|person|voice|unknown)( speaker)?(\s*[a-z0-9]{1,3})?|unknown speaker|them|us|me|you|host|other|others|someone|everyone|[a-z]|\d+)$/i;
 
 export interface QuoteLocation {
   /** The quote when it is verbatim in the transcript, else null. */

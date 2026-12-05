@@ -258,6 +258,7 @@ export async function reprocessRecall(supabase, workspaceId, { row, text, speake
         supabase, workspaceId, transcript: text, title, occurredAt, sourceRef, sourceSystem: 'recall',
         subjectEntityId: internals[0],
         participants: contacts.filter(c => internals.includes(c.id)).map(nameOf).filter(Boolean),
+        participantIds: internals,   // whose call it is (GET-1806)
       });
     }
     progress.extracted = true;

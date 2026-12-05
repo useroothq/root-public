@@ -39,9 +39,11 @@ function readNavW() {
   return NAV_DEFAULT;
 }
 
-export function RecordBrief({ health, object, empty, briefs, ...input }: ProfileInput & {
+export function RecordBrief({ health, object, empty, briefs, positions, ...input }: ProfileInput & {
   /** The written briefs, when the api has them. */
   briefs?: RecordBriefView[] | null;
+  /** Our team's position on the record (GET-1805): facts a brief may rest on, kept out of All facts. */
+  positions?: ProfileInput["facts"] | null;
   /** An account's health, the first category of its Brief. A person has none. */
   health?: ReactNode;
   object: "company" | "person";
@@ -66,13 +68,13 @@ export function RecordBrief({ health, object, empty, briefs, ...input }: Profile
   const cites = useMemo(() => {
     const m = new Map<string, Cite>();
     const causes = causesByFact(links, facts);
-    for (const n of facts) {
+    for (const n of [...facts, ...(positions ?? [])]) {
       const id = n.metadata?.voiced_by_contact_id;
       const who = (typeof id === "string" && nameOf(id)) || (typeof n.metadata?.speaker === "string" ? n.metadata.speaker : null);
       m.set(n.id, { ...citeOfNote(n, who), ...causes.get(n.id) });
     }
     return m;
-  }, [facts, nameOf, links]);
+  }, [facts, positions, nameOf, links]);
   const [picked, setPicked] = useState<string | null>(null);
   useEffect(() => { setPicked(null); }, [input.recordId]);
   const current = picked ?? (written[0] ? BRIEF + written[0].key : items[0]?.key ?? HEARD);

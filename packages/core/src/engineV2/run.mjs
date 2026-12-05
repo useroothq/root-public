@@ -49,7 +49,12 @@ export function knownLine(text, max = 320) {
   return end > max * 0.5 ? cut.slice(0, end + 1) : `${cut.slice(0, max - 1)}…`;
 }
 
-export function peopleFor(members, contacts) {
+/**
+ * Who is on our side and who is on theirs. `internal` (GET-1808): contacts marked is_internal, a
+ * co-founder or colleague who is no member here; they are us, so their words are never the
+ * customer's and an unnamed voice is never paired to them.
+ */
+export function peopleFor(members, contacts, internal = null) {
   const people = [];
   for (const m of members) people.push({ ref: `u${people.filter(p => p.side === 'us').length + 1}`, name: m.name || m.email, aliases: [m.email?.split('@')[0]].filter(Boolean), side: 'us', id: m.id });
   // A contact that is one of our members (their own record, often under another address: the
@@ -61,7 +66,12 @@ export function peopleFor(members, contacts) {
   for (const c of contacts) {
     const name = [c.first_name, c.last_name].filter(Boolean).join(' ') || c.email;
     const me = memberOf(c, name);
-    if (me) { if (!me.aliases.includes(name)) me.aliases.push(name); continue; }
+    // On the invite (attended): if they never speak under their name, an unnamed voice may be them.
+    if (me) { if (!me.aliases.includes(name)) me.aliases.push(name); me.attended = true; continue; }
+    if (internal?.has?.(c.id)) {
+      people.push({ ref: `u${people.filter(p => p.side === 'us').length + 1}`, name, aliases: [], side: 'us', id: c.id, teammate: true, attended: true });
+      continue;
+    }
     // What we already know about them (GET-1316): their summary, so the reader knows who they are
     // before the first line. Context for reading, never a fact from this conversation.
     const known = knownLine(c.memory_summary);

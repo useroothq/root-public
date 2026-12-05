@@ -340,6 +340,7 @@ export function memoryRows(workspaceId: string, src: MentionSource, mentions: Re
     share: m.share,
     speaker: m.speaker,
     speaker_uncertain: m.speakerUncertain,
+    speaker_user_id: m.speakerUserId ?? null,
     line_start: m.lineStart,
     line_end: m.lineEnd,
     said_at: src.saidAt ?? null,

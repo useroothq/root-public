@@ -79,6 +79,12 @@ export function rosterFor(turns, people) {
  */
 export function pairUnknownSpeaker(roster, refOf) {
   const spoken = new Set(refOf.values());
+  // The unnamed voice may be one of us (GET-1808): one of ours on the invite never spoke under their
+  // name, or nobody of ours was heard by name at all (the recorder labelled "Me" or "Speaker 1").
+  // Pairing it to the silent buyer would file our words as theirs, so it stays unidentified.
+  const us = roster.filter(p => p.side === 'us');
+  if (us.some(p => p.attended && !spoken.has(p.ref))) return null;
+  if (!us.some(p => spoken.has(p.ref))) return null;
   const unknown = roster.filter(p => p.side === 'unknown' && spoken.has(p.ref));
   const silent = roster.filter(p => p.side === 'them' && !spoken.has(p.ref));
   if (unknown.length !== 1 || silent.length !== 1) return null;

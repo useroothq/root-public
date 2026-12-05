@@ -6,5 +6,6 @@
 2026_12_03_model_runs.sql
 2026_12_03_root_comment_names.sql
 2026_12_05_claims_property_pattern.sql
+2026_12_05_mention_speaker_user.sql
 2026_12_05_note_source_ref_like.sql
 2026_12_05_record_briefs.sql

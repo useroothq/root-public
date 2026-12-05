@@ -24,3 +24,9 @@ test('the only unnamed address and the only unmatched speaker are one person', (
   assert.equal(speakerNameFor('qx99@example.com', ['Tamsin Vale', 'Orrin Pike'], [], own, { alone: true }), null);
   assert.equal(speakerNameFor('qx99@example.com', ['Tamsin Vale'], [], own, { alone: false }), null);
 });
+
+test('a stand-in label never names a new person (GET-1808)', () => {
+  assert.equal(speakerNameFor('x7@example.com', ['Unknown Speaker'], [], own, { alone: true }), null);
+  assert.equal(speakerNameFor('x7@example.com', ['Speaker B'], [], own, { alone: true }), null);
+  assert.equal(speakerNameFor('x7@example.com', ['Tamsin Vale'], [], own, { alone: true }), 'Tamsin Vale');
+});

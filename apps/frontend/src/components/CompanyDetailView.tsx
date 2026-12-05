@@ -94,6 +94,8 @@ type CompanyDetail = {
   briefs?: RecordBriefView[] | null;
   /** Which of the facts happened because of which (GET-1801). */
   fact_links?: { from: string; to: string }[] | null;
+  /** Our team's position on the account (GET-1805): the briefs may rest on these. */
+  team_positions?: any[] | null;
   signals: any[];
   deal_health?: DealHealth | null;
   /** The account's own health (GET-800), with the decision makers behind its coverage factor. */
@@ -324,7 +326,7 @@ export default function CompanyDetailView({
         ) : (
           // The Overview is the brief (GET-1804): the written briefs, then health, fields, every fact
           // and what was heard about them elsewhere, one click each.
-          <RecordBrief object="company" recordId={co.id ?? null} briefs={cd.briefs} links={cd.fact_links} facts={intel} nameOf={id => nameById.get(id) ?? null} companyId={co.id ?? null}
+          <RecordBrief object="company" recordId={co.id ?? null} briefs={cd.briefs} links={cd.fact_links} positions={cd.team_positions} facts={intel} nameOf={id => nameById.get(id) ?? null} companyId={co.id ?? null}
             ours={cd.relationship_notes?.ours} aboutUs={cd.relationship_notes?.about_us}
             empty={tr("recordPage.company.nothingLearned")}
             health={network || !(accountHealth || acctHealthQ.data?.state || cd.product_usage) ? null : (

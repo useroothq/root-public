@@ -5,9 +5,10 @@
 
 import { meetingHooks } from '../lib/meetingHooks.mjs';
 import { buildInternalMeetingSummaryPrompt, parseInternalMeetingSummary, saveInternalMeetingSummary, fileInternalMeetingTasks, listInternalMeetings, internalMeetingSummaries,
-  openInternalMeetingTasks, buildTaskClosurePrompt, parseTaskClosure, applyTaskClosure, isSyncOnly } from '@useroothq/core';
+  openInternalMeetingTasks, buildTaskClosurePrompt, parseTaskClosure, applyTaskClosure, isSyncOnly, teamUserIdsForEntities } from '@useroothq/core';
 import { read } from '../noema/read.mjs';
 import { writeMeetingMentions } from '../memory/meetingMentions.mjs';
+import { fileTeamPositions } from './teamPositions.mjs';
 
 /**
  * @param {object} a
@@ -62,12 +63,23 @@ export async function summarizeInternalMeeting({ supabase, workspaceId, transcri
       sourceRef, title: title || 'Internal meeting', occurredAt: occurredAt ?? null,
       subjectEntityId, summary: result.value, system: sourceSystem,
     });
+    // Whose call it is when the caller could not say (GET-1806): Fireflies, Fathom, Fellow,
+    // RingCentral and Recall pass no owner, and a mention with no owner is read by nobody. The
+    // teammates on the call are members; the first one on record is whose memory it lands in.
+    if (!ownerUserId) {
+      const team = [...new Set([subjectEntityId, ...participantIds].filter(Boolean))];
+      const byEntity = await teamUserIdsForEntities(supabase, workspaceId, team).catch(() => new Map());
+      ownerUserId = team.map(id => byEntity.get(id)).find(Boolean) ?? null;
+    }
     // Everyone and every company the call named, asides included, onto their records' Memory (GET-1152).
-    await writeMeetingMentions({ supabase, workspaceId, summary: result.value, transcript, title: title || 'Internal meeting',
+    const heard = await writeMeetingMentions({ supabase, workspaceId, summary: result.value, transcript, title: title || 'Internal meeting',
       occurredAt: occurredAt ?? null, sourceRef, documentId: doc.id, ownerUserId,
       // Everyone on an internal call is ours: never the scope, never a candidate, never a mention.
       teamEntityIds: [...new Set([...participantIds, subjectEntityId].filter(Boolean))], teamNames: [...participants, ...team] })
-      .catch(err => console.warn('[MEMORY_MENTIONS_ERROR]', err?.message ?? err));
+      .catch(err => { console.warn('[MEMORY_MENTIONS_ERROR]', err?.message ?? err); return null; });
+    // Our team's position on each account the meeting was about, onto that account (GET-1805).
+    await fileTeamPositions({ supabase, workspaceId, summary: result.value, sourceRef, documentId: doc.id,
+      occurredAt: occurredAt ?? null, resolvedCompanies: heard?.companies ?? [], sourceSystem, title: title || 'Internal meeting' });
     // First, what this meeting reports as done or dropped closes (GET-450); then its own next
     // steps become tasks (GET-446), linked to the meeting's page in the GTM brain where there is one.
     await closeTasksFromMeeting(supabase, workspaceId, { transcript, title: title || 'Internal meeting', occurredAt, sourceRef })

@@ -8,7 +8,7 @@ import { derivedViewerForContext, filterDerivedForViewer } from '../privacy/mess
 import { crmPersonalContacts, crmFriendFactVisible } from '../policy/crmPersonal.js';
 import { noteFreshness, noteDecaysAt, resolveSaidAt, pairReplacements, DEAL_POSITION_CATEGORIES, type Replacement } from './claimTime.js';
 import type { Freshness } from './claims.js';
-import { normalizeClaimCategory, ACCOUNT_ROLLUP_CATEGORIES, isIntelClaim, isOurSideClaim, claimLabel } from './claimCategories.js';
+import { normalizeClaimCategory, ACCOUNT_ROLLUP_CATEGORIES, isIntelClaim, isOurSideClaim, claimLabel, TEAM_POSITION_CATEGORIES } from './claimCategories.js';
 import { resolveClaimMarketEntity } from './marketEntities.js';
 
 // Build the text we embed for a note claim: human title/category + content, with a
@@ -235,6 +235,28 @@ export async function listNotes(
  * stays on the person; it is stamped `voiced_by_contact_id` so the account can say who
  * said it.
  */
+/**
+ * Our team's position on one record (GET-1805): what we decided, plan, think and promised about it,
+ * newest first. These are our side's facts, so every buyer read leaves them out; the topic pass
+ * and the briefs read them beside the customer's facts, so they come back marked `intel` for that
+ * read and keep metadata.side = 'ours' so the writer can tell whose they are. [] on failure.
+ */
+export async function listTeamPositions(
+  supabase: SupabaseClient,
+  workspaceId: string,
+  entityId: string,
+  ctx?: ReadContext,
+): Promise<Note[]> {
+  const notes = await listNotes(supabase, workspaceId,
+    { entityId, includeOurSide: true, categories: TEAM_POSITION_CATEGORIES, limit: 200 }, ctx).catch(() => [] as Note[]);
+  return notes.filter(n => isOurSideClaim(n) && (n.content ?? '').trim()).map(n => ({ ...n, intel: true }));
+}
+
+/** Whether a note is our team's position (GET-1805), not something the customer said. Pure. */
+export function isTeamPosition(n: Pick<Note, 'category' | 'metadata'> | null | undefined): boolean {
+  return !!n && isOurSideClaim(n as Record<string, any>) && TEAM_POSITION_CATEGORIES.includes(n.category);
+}
+
 export async function listAccountNotes(
   supabase: SupabaseClient,
   workspaceId: string,

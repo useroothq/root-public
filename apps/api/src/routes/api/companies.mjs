@@ -7,7 +7,7 @@ import { featureRequestsFor, listAccountSignals, filterByCitedClaimsForViewer, a
 import { viewerReadContext, requestMessageViewer } from '../../lib/messagePrivacy.mjs';
 import { Router } from 'express';
 import {
-  getSupabaseClient, listNotes, listAccountNotes, listActivities,
+  getSupabaseClient, listNotes, listAccountNotes, listTeamPositions, listActivities,
   computeDealHealth, loadHealthInputs, loadHealthHistory, loadNextSteps,
   computeAccountHealth, selectNextStep, loadEngagementActivity, loadAccountHealthTrend,
   getAccountRecord, fetchEntityOverlays, applyCompanyOverlay,
@@ -1187,17 +1187,25 @@ companiesApiRouter.get('/:id/detail', verifySupabaseAuth, async (req, res) => {
     // timeline, …). Limit 200 on the company's own (not 50): rich accounts carry 100+
     // notes, and the chips + Deal Health read from this set.
     const notes = await listAccountNotes(supabase, workspaceId, id, contactIds, {}, viewerReadContext(req, workspaceId));
+    // Our team's position on the account (GET-1805): what we decided, plan and think about it,
+    // from our own calls. Never among the buyer facts above; the topics and briefs read them
+    // beside those, so a brief forms around whatever the account is actually about.
+    const team_positions = await listTeamPositions(supabase, workspaceId, id, viewerReadContext(req, workspaceId));
+    const briefNotes = [...(notes || []), ...team_positions];
+    const allBriefNotes = async () => [
+      ...await listAccountNotes(supabase, workspaceId, id, contactIds, {}, teamReadContext(workspaceId)),
+      ...await listTeamPositions(supabase, workspaceId, id, teamReadContext(workspaceId)),
+    ];
     // The same facts grouped into topics (stored; rebuilt in the background when new facts land).
-    const intel_topics = await intelTopicsFor(supabase, workspaceId, id, notes || [],
-      () => listAccountNotes(supabase, workspaceId, id, contactIds, {}, teamReadContext(workspaceId))).catch(() => null);
+    const intel_topics = await intelTopicsFor(supabase, workspaceId, id, briefNotes, allBriefNotes).catch(() => null);
     // The written briefs (GET-1800): Where it stands plus one per topic, rewritten in the background.
     const briefs = await recordBriefsFor(supabase, workspaceId, id, {
-      object: 'company', name: company?.name ?? 'this account', visibleNotes: notes || [],
-      loadNotes: () => listAccountNotes(supabase, workspaceId, id, contactIds, {}, teamReadContext(workspaceId)),
+      object: 'company', name: company?.name ?? 'this account', visibleNotes: briefNotes,
+      loadNotes: allBriefNotes,
       loadEntities: () => briefEntities(supabase, workspaceId, { companyId: id }),
     }).catch(() => []);
     // Which of the facts the viewer sees happened because of which (GET-1801): the quote card's Because of / Led to.
-    const fact_links = await factLinksAmong(supabase, workspaceId, notes || []);
+    const fact_links = await factLinksAmong(supabase, workspaceId, briefNotes);
 
     // Owner — the rep carrying this account. Prefer the company entity's own owner;
     // else the primary owner of the healthiest contact, so the company shows who's
@@ -1328,6 +1336,7 @@ companiesApiRouter.get('/:id/detail', verifySupabaseAuth, async (req, res) => {
       intel_topics,
       briefs,
       fact_links,
+      team_positions,
       deal_health,
       account_health,
       next_step,

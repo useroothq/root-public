@@ -16,7 +16,8 @@ import { listAccountNotes, listNotes } from '../dist/db/notes.js';
 
 test('the our-side categories are their own group, outside the buyer taxonomy', () => {
   // our_decision (GET-1147): what our team decided between ourselves on a call with an outsider.
-  assert.deepEqual(OUR_SIDE_CATEGORY_KEYS, ['our_reply', 'our_commitment', 'pitch_line', 'our_decision']);
+  // our_plan and our_view (GET-1805): our team's position on an account, from our own internal calls.
+  assert.deepEqual(OUR_SIDE_CATEGORY_KEYS, ['our_reply', 'our_commitment', 'pitch_line', 'our_decision', 'our_plan', 'our_view']);
   assert.ok(OUR_SIDE_CATEGORIES.every(c => c.group === 'our_side'));
   for (const k of OUR_SIDE_CATEGORY_KEYS) {
     assert.ok(!CLAIM_CATEGORY_KEYS.includes(k), `${k} is not a buyer category`);
@@ -29,6 +30,8 @@ test('the our-side categories are their own group, outside the buyer taxonomy', 
   assert.equal(claimCategoryLabel('our_reply'), 'Our reply');
   assert.match(ourSidePromptBlock(), /^- our_reply — /m);
   assert.match(ourSidePromptBlock(), /^- commitment — /m);
+  // The customer-call extractor is never offered the internal-only kinds.
+  assert.doesNotMatch(ourSidePromptBlock(), /our_plan|our_view/);
 });
 
 test('"commitment" outside the our_side home still means the buyer\'s buying signal', () => {

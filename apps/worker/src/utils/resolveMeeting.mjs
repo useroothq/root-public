@@ -13,7 +13,7 @@
 // Provider handlers normalize their payload into the `meeting` shape and call
 // resolveMeetingContacts(); all the matching/learning lives here, once.
 
-import { saveNote, upsertIdentifier, getInternalEntityIds, getInternalIdentities, recordObservation } from '@useroothq/core';
+import { saveNote, upsertIdentifier, getInternalEntityIds, getInternalIdentities, recordObservation, isGenericSpeaker, loadOwnDomains, isOwnEmail, markEntityInternal } from '@useroothq/core';
 import { resolveContact, createNamedPerson } from './resolveContact.mjs';
 import { firstNamesAgree } from './identityMatch.mjs';
 import { calendarGuestsAt } from './calendarGuests.mjs';
@@ -225,7 +225,7 @@ export function speakerNameFor(email, speakerNames = [], resolved = [], own = { 
   const local = String(email ?? '').split('@')[0].toLowerCase().replace(/[^a-z]/g, '');
   const taken = new Set(resolved.map((c) => flatName(`${c.first_name ?? ''}${c.last_name ?? ''}`)));
   const others = [...new Set(speakerNames.map((n) => String(n ?? '').replace(/\s+/g, ' ').trim()))]
-    .filter((n) => n.split(' ').length >= 2 && !/\d|@|^speaker\b/i.test(n))
+    .filter((n) => n.split(' ').length >= 2 && !/\d|@|^speaker\b/i.test(n) && !isGenericSpeaker(n))   // "Unknown Speaker" names nobody (GET-1808)
     .filter((n) => !own.names.has(flatName(n)) && !taken.has(flatName(n)));
   const fits = local.length < 3 ? [] : others.filter((n) => n.toLowerCase().split(' ').some((w) => { const x = w.replace(/[^a-z]/g, ''); return x.length >= 3 && local.includes(x); }));
   if (fits.length === 1) return fits[0];
@@ -409,6 +409,20 @@ export async function resolveMeetingContacts(supabase, workspaceId, meeting) {
   // so the meeting is still recorded (the self/host was already excluded above).
   // Never mix: a prospect call stays off internal records.
   const all = [...resolved.values()];
+  // Someone on our own domain who is no member here (a co-founder) is ours from their first call
+  // (GET-1808), not only after the hourly sweep marks them: their words are never a customer's.
+  const ownDomains = await loadOwnDomains(supabase, workspaceId).catch(() => new Set());
+  const emailOf = new Map(all.filter(c => c.email).map(c => [c.id, c.email]));
+  const noEmail = all.filter(c => !c.email && !internalIds.has(c.id)).map(c => c.id);
+  if (ownDomains.size && noEmail.length) {
+    const { data } = await supabase.from('contacts').select('id, email').eq('workspace_id', workspaceId).in('id', noEmail);
+    for (const r of data ?? []) if (r?.email) emailOf.set(r.id, r.email);
+  }
+  for (const c of all) {
+    if (internalIds.has(c.id) || !isOwnEmail(emailOf.get(c.id), ownDomains)) continue;
+    internalIds.add(c.id);
+    await markEntityInternal(supabase, workspaceId, c.id).catch(() => {});
+  }
   const external = all.filter(c => !internalIds.has(c.id));
   const final = external.length ? external : all;
 

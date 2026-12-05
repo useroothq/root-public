@@ -64,6 +64,8 @@ export interface ResolvedMention {
   share: Share;
   speaker: string | null;
   speakerUncertain: boolean;
+  /** The member the speaker label names (GET-1807), when it names exactly one. */
+  speakerUserId?: string | null;
   lineStart: number | null;
   lineEnd: number | null;
   standing: Standing;
@@ -101,6 +103,7 @@ export interface MemoryRow {
   share: Share;
   speaker: string | null;
   speaker_uncertain: boolean;
+  speaker_user_id?: string | null;
   line_start: number | null;
   line_end: number | null;
   said_at: string | null;

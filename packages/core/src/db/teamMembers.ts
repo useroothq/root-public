@@ -1,3 +1,4 @@
+import { isGenericSpeaker } from '../memory/lines.js';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { getOrCreateEntity } from './entities.js';
 import { assertClaims } from './claims.js';
@@ -592,4 +593,46 @@ export async function adoptTeammateAliases(
     applied++;
   }
   return { matches, applied };
+}
+
+/** One workspace member as a speaker resolves to them (GET-1807). */
+export interface MemberRosterEntry { userId: string; name: string | null; email: string | null }
+
+/** The workspace's members with their names and login emails, for speaker resolution. [] on failure. */
+export async function loadMemberRoster(supabase: SupabaseClient, workspaceId: string): Promise<MemberRosterEntry[]> {
+  const { data, error } = await supabase.from('workspace_members').select('user_id, users:user_id(name, email)').eq('workspace_id', workspaceId);
+  if (error) return [];
+  return ((data ?? []) as { user_id: string; users: unknown }[]).map(r => {
+    const u = (Array.isArray(r.users) ? r.users[0] : r.users) as { name?: string | null; email?: string | null } | null;
+    return { userId: r.user_id, name: u?.name ?? null, email: u?.email ?? null };
+  }).filter(m => m.userId);
+}
+
+const speakerClean = (v: unknown) => String(v ?? '').toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '')
+  .replace(/[^a-z0-9@. ]+/g, ' ').replace(/\s+/g, ' ').trim();
+
+/**
+ * The member a spoken label names (GET-1807), or null. An email or the full name matches; a first
+ * name matches only when exactly one member has it (two Sams stay null). A stand-in label
+ * ("Speaker 2") never matches: better no member than the wrong one. Pure.
+ */
+export function memberForSpeaker(roster: MemberRosterEntry[], speaker: unknown): string | null {
+  if (typeof speaker !== 'string' || isGenericSpeaker(speaker)) return null;
+  const sp = speakerClean(speaker);
+  const byEmail = roster.find(m => m.email && speakerClean(m.email) === sp);
+  if (byEmail) return byEmail.userId;
+  const named = roster.filter(m => m.name && speakerClean(m.name));
+  const full = named.filter(m => speakerClean(m.name) === sp);
+  if (full.length === 1) return full[0].userId;
+  if (full.length > 1) return null;
+  const first = sp.split(' ')[0];
+  if (first.length < 3) return null;
+  // "Theo" or "Theo B." for Theo Bramwell: the first name, and any initial that follows agrees.
+  const rest = sp.split(' ').slice(1).join(' ');
+  const hits = named.filter(m => {
+    const parts = speakerClean(m.name).split(' ');
+    if (parts[0] !== first) return false;
+    return !rest || (parts.slice(1).join(' ').startsWith(rest.replace(/\.$/, '')));
+  });
+  return hits.length === 1 ? hits[0].userId : null;
 }

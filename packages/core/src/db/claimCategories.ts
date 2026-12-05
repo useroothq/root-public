@@ -461,9 +461,34 @@ export const OUR_SIDE_CATEGORIES: OurSideCategoryDef[] = [
     description: 'A choice our own team committed to between ourselves during the call: what we build, charge, offer or do next. Never a promise to them.',
     example: 'Decided to offer the pilot free for the first month.',
   },
+  {
+    // GET-1805: our team's position on an account, from our own internal calls. A plan or next
+    // step we agreed between ourselves about this account.
+    key: 'our_plan',
+    label: 'Our plan',
+    group: 'our_side',
+    description: 'A next step or plan our team agreed between ourselves for this account: who does what, and by when if it was said.',
+    example: 'Send the revised proposal after their board meeting.',
+  },
+  {
+    // GET-1805: what our team thinks about the account, or a question we still have about it.
+    key: 'our_view',
+    label: 'Our view',
+    group: 'our_side',
+    description: 'What our team concluded or still asks about this account between ourselves: a read of the deal, a risk, an open question.',
+    example: 'The champion is keen but has no budget authority.',
+  },
 ];
 
+/**
+ * Our team's position on an account (GET-1805): what we decided, plan, think and promised. The
+ * account's "Where we are with it" brief reads these, apart from what the customer said. Shared
+ * with the team like every fact (3 Dec ruling); the words they came from stay with the call.
+ */
+export const TEAM_POSITION_CATEGORIES: string[] = ['our_decision', 'our_plan', 'our_view', 'our_commitment'];
+
 export const OUR_SIDE_CATEGORY_KEYS: string[] = OUR_SIDE_CATEGORIES.map(c => c.key);
+const INTERNAL_ONLY = new Set(['our_plan', 'our_view']);
 const OUR_SIDE_KEY_SET = new Set(OUR_SIDE_CATEGORY_KEYS);
 
 const OUR_SIDE_ALIASES: Record<string, string> = {
@@ -500,7 +525,9 @@ export function isOurSideClaim(value: Record<string, any> | null | undefined): b
 
 /** The our-side categories, one line each, for the extraction prompt. */
 export function ourSidePromptBlock(): string {
-  return OUR_SIDE_CATEGORIES.map(c => `- ${c.key === 'our_commitment' ? 'commitment' : c.key} — ${c.description} e.g. "${c.example}"`).join('\n');
+  // our_plan and our_view come only from our own internal calls' summaries (GET-1805), never from
+  // the extractor reading a customer conversation, so the extractor is not offered them.
+  return OUR_SIDE_CATEGORIES.filter(c => !INTERNAL_ONLY.has(c.key)).map(c => `- ${c.key === 'our_commitment' ? 'commitment' : c.key} — ${c.description} e.g. "${c.example}"`).join('\n');
 }
 
 const DOMAIN_OF: Record<string, ClaimDomain> = Object.fromEntries(CLAIM_CATEGORIES.map(c => [c.key, c.domain]));

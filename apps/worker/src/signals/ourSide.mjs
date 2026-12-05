@@ -106,6 +106,10 @@ export function ourSideMetadata(fact, { type = null, source = null, sourceRef = 
     source_activity_id: fact.activityId || null,
     quote: typeof fact.quote === 'string' && fact.quote ? fact.quote : null,
     speaker: typeof fact.speaker === 'string' && fact.speaker.trim() ? fact.speaker.trim().slice(0, 80) : null,
+    // The member who said or owns it (GET-1807), when the speaker names exactly one of us.
+    ...(fact.speakerUserId ? { speaker_user_id: fact.speakerUserId } : {}),
+    // Our team's position on the account from our own call (GET-1805): the call's summary page.
+    ...(fact.teamPosition ? { team_position: true, document_id: fact.documentId ?? null, ...(fact.sourceTitle ? { source_title: String(fact.sourceTitle).slice(0, 160) } : {}) } : {}),
     // Who it was said TO: the buyer on the call or thread. Not voiced_by_contact_id — that field
     // means "the buyer who said this" to every account reader. Between ourselves (GET-1147) it was
     // said to no buyer: it sits on the team's record and keeps the account it came up on.

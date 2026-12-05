@@ -11,6 +11,7 @@ import {
   createMessage, readConversation, peopleFor, accountKeyOf, newAccountState, fileConversation, linkCertainMentions,
   engineV2ParseAnswer, engineV2UuidOf, emptyTaskProvenance, recordObservations, settleClaimTargets, nameIndex, namesIn, isSyncOnly, whoWeAreFor,
   writeConversationCard, markConversationFailed, writeConversationPassages, markMeetingUnread, withWorkspace,
+  getInternalEntityIds,
 } from '@useroothq/core';
 import { catalogueFor } from './alreadyHave.mjs';
 import { mayReadWorkspace } from '../lib/creditGate.mjs';
@@ -194,7 +195,9 @@ async function readHere(supabase, workspaceId, { sourceRef, title = null, occurr
   const coIds = [...new Set(contactRows.map(c => c.company_id).filter(Boolean))];
   const coName = new Map((coIds.length ? must(await supabase.from('companies').select('id, name, domain').in('id', coIds)) : []).map(c => [c.id, c.name || c.domain]));
   const contacts = contactRows.map(c => ({ ...c, company: coName.get(c.company_id) ?? c.company ?? null }));
-  const people = peopleFor(members.map(m => ({ id: m.user_id, name: m.users?.name, email: m.users?.email })), contacts);
+  // Contacts marked internal (a co-founder who is no member) are our side too (GET-1808).
+  const internal = await getInternalEntityIds(supabase, workspaceId).catch(() => new Set());
+  const people = peopleFor(members.map(m => ({ id: m.user_id, name: m.users?.name, email: m.users?.email })), contacts, internal);
   const acc = accountKeyOf(people, sourceRef);
   const { state, known } = await accountState(supabase, workspaceId, acc);
   const tags = new Set(must(await supabase.from('claims').select('value->>label').eq('workspace_id', workspaceId).like('property', 'note.%')

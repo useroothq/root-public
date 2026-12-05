@@ -7,6 +7,7 @@
 
 import {
   getWorkspaceEntityId, getInternalEntityIds, loadResolutionPool, mainAccountScope, resolveMentions, writeMemoryMentions,
+  loadMemberRoster, memberForSpeaker,
 } from '@useroothq/core';
 import { read } from '../noema/read.mjs';
 import { trackMemoryWrite } from './pending.mjs';
@@ -67,7 +68,7 @@ async function writeMeetingMentionsNow({
   supabase, workspaceId, summary, transcript, title = null, occurredAt = null, sourceRef, documentId = null,
   ownerUserId = null, participantIds = [], teamEntityIds = [], teamNames = [], judge = undefined,
 }) {
-  const none = { written: 0, linked: 0, probably: 0, unresolved: 0, judged: 'skipped', ownNameDropped: [] };
+  const none = { written: 0, linked: 0, probably: 0, unresolved: 0, judged: 'skipped', ownNameDropped: [], companies: [] };
   if (!sourceRef) return none;
   const src = { ownerUserId, sourceKind: 'meeting', sourceId: sourceRef, documentId, channel: 'call', sourceTitle: title, saidAt: occurredAt };
   const mentions = summary?.mentions ?? [];
@@ -104,7 +105,12 @@ async function writeMeetingMentionsNow({
     visibility: 'personal',
     judge: judge === undefined ? meetingJudge(supabase, workspaceId) : judge,
   });
+  // Who said each one, as a member (GET-1807): a name alone changes and repeats.
+  const roster = await loadMemberRoster(supabase, workspaceId).catch(() => []);
+  for (const m of res.mentions) m.speakerUserId = memberForSpeaker(roster, m.speaker);
   const written = await writeMemoryMentions(supabase, workspaceId, src, res.mentions);
   const count = (t) => res.mentions.filter(m => !m.folded && m.tier === t).length;
-  return { written, linked: count('linked'), probably: count('probably'), unresolved: count('unresolved'), judged: res.judged, ownNameDropped: res.ownNameDropped };
+  // The companies the call was about, as records (GET-1805): where our team's positions are filed.
+  const companies = res.mentions.filter(m => m.kind === 'company' && m.tier === 'linked' && m.entityId).map(m => ({ name: m.name, entityId: m.entityId }));
+  return { written, linked: count('linked'), probably: count('probably'), unresolved: count('unresolved'), judged: res.judged, ownNameDropped: res.ownNameDropped, companies };
 }
