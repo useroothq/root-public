@@ -115,3 +115,21 @@ test('nothing recorded says so, and supports turn false', async () => {
   assert.equal(c.supports.commitments_unfiled, false);
   assert.ok(c.provenance.caveats.some(x => /No conversations recorded/.test(x)));
 });
+
+test('slipped close dates count real moves only, the same count as the audit (GET-1782)', async () => {
+  const cd = (id, entity_id, date, d) => ({ id, entity_id, property: 'close_date', source: 'hubspot', observed_at: ago(d), value: date });
+  const db = fakeDb({
+    ...base,
+    observations: [
+      // deal1: set before the window, then moved twice inside it: slipped.
+      cd('c1', 'deal1', '2026-10-01', 60), cd('c2', 'deal1', '2026-10-15', 20), cd('c3', 'deal1', '2026-11-01', 5),
+      // deal2: the sync wrote the same date three times: no move at all.
+      cd('c4', 'deal2', '2026-10-01', 25), cd('c5', 'deal2', '2026-10-01T00:00:00Z', 15), cd('c6', 'deal2', '2026-10-01', 2),
+    ],
+  });
+  const c = await buildCrmCoverage(db, 'ws', { sinceDays: 30, now });
+  assert.deepEqual(c.close_dates_slipped.rows.map(r => [r.deal_id, r.moves]), [['deal1', 2]]);
+  assert.equal(c.close_dates_slipped.rows[0].first, '2026-10-01');
+  assert.equal(c.close_dates_slipped.rows[0].last, '2026-11-01');
+  assert.match(c.close_dates_slipped.definition, /same date again is not one/);
+});

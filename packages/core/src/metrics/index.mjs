@@ -111,6 +111,11 @@ export const METRICS = Object.freeze({
     kind: 'measure', label: 'Evidenced share of commit', unit: 'pct', compute: 'commitSplit',
     definition: () => 'Commit fully evidenced as a share of all commit (evidenced plus worth questioning), by amount, to one decimal. Null when neither group carries an amount.',
   },
+  // Counted the same way by the audit's PIPE-08 and crm_coverage's close_dates_slipped (GET-1782).
+  close_date_moves: {
+    kind: 'measure', label: 'Close date moves', unit: 'count', compute: 'closeDateMoves',
+    definition: () => 'How many times a deal\'s close date moved: a change of calendar day between consecutive entries of its close-date history, in the order they changed. The first value is not a move, and a sync writing the same date again is not one. A deal "slipped" when it moved twice or more.',
+  },
   forecast_changes: {
     kind: 'measure', label: 'Forecast changes since a date', unit: 'count', served_by: 'GET /v2/report/forecast',
     definition: () => 'The deals that changed since the date, among those closing in the period then or now: new (opened since), pushed (close date moved later), pulled in (moved earlier), amount changed, won, lost, and closed with no decision (never counted as lost). Each with its count and summed amount. Read from the CRM\'s dated history, or from the snapshot your agent sent at or before the date.',
@@ -240,6 +245,32 @@ export function commitSplit(groups = {}) {
   };
 }
 const r0 = (v) => Number.isFinite(v) && v > 0;
+
+/** A date as its calendar day (YYYY-MM-DD, UTC), from ISO or epoch milliseconds (HubSpot). Null when unreadable. */
+function calendarDay(v) {
+  if (v == null || v === '') return null;
+  const s = String(v).trim();
+  const ms = /^\d{10,13}$/.test(s) ? Number(s) * (s.length === 10 ? 1000 : 1) : Date.parse(s);
+  return Number.isFinite(ms) ? new Date(ms).toISOString().slice(0, 10) : null;
+}
+
+/** Twice or more is a slipped close date, for the audit and crm_coverage alike. */
+export const CLOSE_DATE_SLIPPED_MIN_MOVES = 2;
+
+/**
+ * How many times one deal's close date moved (`close_date_moves`). Pure. rows: [{ close_date, changed_at }],
+ * any order. `since` (ms or ISO): only moves that happened at or after it count; the value before it is still
+ * read, so the first move inside the window is not missed.
+ */
+export function closeDateMoves(rows = [], { since = null } = {}) {
+  const at = (v) => (v == null || v === '' ? NaN : Date.parse(v));
+  const from = since == null ? -Infinity : (typeof since === 'number' ? since : Date.parse(since));
+  const entries = [...rows].filter(r => Number.isFinite(at(r.changed_at))).sort((a, b) => at(a.changed_at) - at(b.changed_at))
+    .map(r => ({ day: calendarDay(r.close_date), at: at(r.changed_at) })).filter(e => e.day);
+  let moves = 0;
+  for (let i = 1; i < entries.length; i++) if (entries[i].day !== entries[i - 1].day && entries[i].at >= from) moves++;
+  return { moves, first: entries[0]?.day ?? null, last: entries[entries.length - 1]?.day ?? null, definition: METRICS.close_date_moves.definition() };
+}
 
 /** Days from `opened_at` to `closed_at` for one deal, or NaN when either is missing or out of order. */
 export function dealDaysOpen(d) {

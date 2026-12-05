@@ -1,4 +1,4 @@
-import { winRateDecided, customerRetention, monthsBefore } from '@useroothq/core';
+import { winRateDecided, customerRetention, monthsBefore, closeDateMoves, CLOSE_DATE_SLIPPED_MIN_MOVES } from '@useroothq/core';
 import { NOT_COUNTABLE, FROM_ROOT, QUIET_DAYS_DEFAULT } from './countPlan.mjs';
 // The GTM audit's check register (GET-1670). Open source since GET-1722 (it was kept
 // private as the RevOps method, principle 6, until every feature was opened).
@@ -88,18 +88,8 @@ function dayOf(v) {
   return Number.isFinite(ms) ? new Date(ms).toISOString().slice(0, 10) : null;
 }
 
-/**
- * How many times one deal's close date moved (GET-1747): a change of day between consecutive entries of its
- * history, in the order they changed. The first value is not a move, and a sync writing the same date again
- * is not one either. Pure. rows: [{ close_date, changed_at }].
- */
-export function closeDateMoves(rows = []) {
-  const days = [...rows].filter(r => known(r.changed_at)).sort((a, b) => t(a.changed_at) - t(b.changed_at))
-    .map(r => dayOf(r.close_date)).filter(Boolean);
-  let moves = 0;
-  for (let i = 1; i < days.length; i++) if (days[i] !== days[i - 1]) moves++;
-  return { moves, first: days[0] ?? null, last: days[days.length - 1] ?? null };
-}
+// closeDateMoves lives in the metrics registry (GET-1782), shared with crm_coverage.
+export { closeDateMoves };
 
 /** Each deal's stage periods from its history: [{ deal_id, stage_label, entered, left }]. */
 function stagePeriods(history) {
@@ -472,7 +462,7 @@ export const RULES = [
       // Judged only where there is a history to judge: a deal with none is unknown, not steady.
       const eligible = ctx.open.filter(d => ctx.closeHistory.has(d.id));
       const movesOf = new Map(eligible.map(d => [d.id, closeDateMoves(ctx.closeHistory.get(d.id)).moves]));
-      return { eligible, affected: eligible.filter(d => movesOf.get(d.id) >= 2), extra: { min_moves: 2 } };
+      return { eligible, affected: eligible.filter(d => movesOf.get(d.id) >= CLOSE_DATE_SLIPPED_MIN_MOVES), extra: { min_moves: CLOSE_DATE_SLIPPED_MIN_MOVES } };
     },
   },
   {

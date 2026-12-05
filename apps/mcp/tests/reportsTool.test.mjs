@@ -104,6 +104,14 @@ test('forecast passes since and the commit ids through, the ids as one comma lis
   assert.deepEqual(calls[0].query, { since: '2026-11-20', commit_evidenced: 'd1,d2', commit_questioned: 'd3' });
 });
 
+test('a client on the old schema may send the commit ids as one comma string (GET-1782)', async () => {
+  const { calls, isError } = await callTool('reports', { kind: 'forecast', commit_evidenced: 'd1, d2', commit_questioned: 'd3' }, {
+    'GET /v2/report/forecast': () => [200, { kind: 'forecast', expected: 1000 }],
+  });
+  assert.equal(isError, false);
+  assert.deepEqual(calls[0].query, { commit_evidenced: 'd1,d2', commit_questioned: 'd3' });
+});
+
 test('audit passes the area through (GET-1670)', async () => {
   const { calls, isError } = await callTool('reports', { kind: 'audit', area: 'pipeline' }, {
     'GET /v2/report/audit': () => [200, { kind: 'audit', rubric_version: '2026.12.1', scorecard: [], results: [] }],

@@ -220,3 +220,21 @@ test('no sync, through the route: since reads the snapshot kept at or before the
   assert.equal(r.body.changes_since.pushed.count, 0, 'same snapshot, nothing moved');
   assert.equal(r.body.commit_split.evidenced.total, 30000);
 });
+
+test('since today never compares the current snapshot with itself (GET-1782)', async () => {
+  const s = { ...snapshot(), kept_snapshot_id: 'k2', kept_at: '2026-11-20T10:00:00.000Z' };
+  const asked = [];
+  const builders = {
+    forecast: async () => forecastReading({ crm_deals: false, deals: [], period: {}, bands: {} }, null),
+    kept_crm: async () => s,
+    kept_crm_at: async (_s, _w, at) => { asked.push(at); return { ...structuredClone(s), kept_snapshot_id: 'k1', kept_at: '2026-11-20T08:00:00Z' }; },
+  };
+  const r = await readReport('forecast', { period: 'month', since: '2026-11-20' }, { workspaceId: 'ws', now: NOW, builders });
+  assert.equal(r.status, 200);
+  assert.equal(asked[0], '2026-11-20T09:59:59.999Z', 'capped just before the snapshot being read');
+  assert.equal(r.body.changes_since.compared_with.snapshot_id, 'k1');
+
+  // A lookup that still hands back the same snapshot is no comparison at all.
+  const same = await readReport('forecast', { period: 'month', since: '2026-11-20' }, { workspaceId: 'ws', now: NOW, builders: { ...builders, kept_crm_at: async () => structuredClone(s) } });
+  assert.equal(same.body.changes_since.compared_with, null);
+});

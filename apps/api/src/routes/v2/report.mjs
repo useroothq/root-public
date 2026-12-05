@@ -163,7 +163,12 @@ export async function readReport(kind, query = {}, { supabase, workspaceId, view
       if (payload && payload.crm_deals === false) {
         const kept = await (builders.kept_crm ?? (async () => null))(supabase, workspaceId);
         if (kept) {
-          const before = since ? await (builders.kept_crm_at ?? (async () => null))(supabase, workspaceId, endOfDay(since)) : null;
+          // Never the snapshot being read: `since` is a day, so asked with today the end of that day would pick the
+          // current snapshot and compare it with itself (GET-1782). Strictly before it, and at or before that day.
+          const keptAt = Date.parse(kept.kept_at ?? '');
+          const cap = Number.isFinite(keptAt) ? new Date(Math.min(Date.parse(endOfDay(since)), keptAt - 1)).toISOString() : endOfDay(since);
+          const found = since ? await (builders.kept_crm_at ?? (async () => null))(supabase, workspaceId, cap) : null;
+          const before = found && kept.kept_snapshot_id && found.kept_snapshot_id === kept.kept_snapshot_id ? null : found;
           const body = forecastFromSnapshot(kept, { period, now, commit, since: since ? { date: since, snapshot: before } : null });
           return refuse(body) ?? { status: 200, body: envelope(params, body) };
         }

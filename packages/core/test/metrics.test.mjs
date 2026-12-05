@@ -173,3 +173,20 @@ test('commit split: two totals and the evidenced share, summed in code, with dea
   assert.equal(empty.evidenced.total, null, 'nothing to add is null, never 0');
   assert.equal(empty.evidenced_share_pct, null);
 });
+
+test('close date moves: one count for the audit and crm_coverage, a window that still sees the value before it (GET-1782)', async () => {
+  const { closeDateMoves, CLOSE_DATE_SLIPPED_MIN_MOVES } = await import('../dist/metrics/index.mjs');
+  const row = (close_date, changed_at) => ({ close_date, changed_at });
+  // A sync writing the same date again is not a move, whatever its format.
+  const resynced = [row('2026-12-10', '2026-10-01T00:00:00Z'), row('2026-12-10T00:00:00Z', '2026-11-01T00:00:00Z'), row(String(Date.parse('2026-12-10T00:00:00Z')), '2026-11-20T00:00:00Z')];
+  assert.equal(closeDateMoves(resynced).moves, 0);
+  // Two real moves, out of order, the first one from a value set before the window.
+  const slipped = [row('2027-02-28', '2026-11-25T00:00:00Z'), row('2026-12-10', '2026-09-01T00:00:00Z'), row('2027-01-15', '2026-11-10T00:00:00Z')];
+  const m = closeDateMoves(slipped, { since: '2026-11-01T00:00:00Z' });
+  assert.equal(m.moves, 2, 'the move from the pre-window value counts');
+  assert.equal(m.first, '2026-12-10');
+  assert.equal(m.last, '2027-02-28');
+  assert.equal(closeDateMoves(slipped, { since: Date.parse('2026-11-20T00:00:00Z') }).moves, 1, 'a move before the window does not count');
+  assert.equal(CLOSE_DATE_SLIPPED_MIN_MOVES, 2);
+  assert.match(m.definition, /same date again is not one/);
+});

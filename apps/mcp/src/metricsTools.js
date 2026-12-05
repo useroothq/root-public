@@ -39,6 +39,12 @@ const fmtResult = (r) => {
 };
 
 export function register({ tool, z, get, post }) {
+  // A client holding an older copy of this schema sends a list of ids as one comma string (GET-1782):
+  // read it as the list it means. The schema it advertises stays a plain array of strings.
+  const idList = () => z.preprocess(
+    (v) => (typeof v === "string" ? v.split(",").map((x) => x.trim()).filter(Boolean) : v),
+    z.array(z.string()).max(500),
+  ).optional();
   tool(
     "metrics",
     "METRICS: whole-workspace numbers and their definitions, every number computed in code, so you narrate and never count. " +
@@ -90,8 +96,8 @@ export function register({ tool, z, get, post }) {
       period_start: z.string().optional().describe("forecast: custom period start, ISO date."),
       period_end: z.string().optional().describe("forecast: custom period end, ISO date."),
       since: z.string().optional().describe("forecast: ISO date to compare with."),
-      commit_evidenced: z.array(z.string()).max(500).optional(),
-      commit_questioned: z.array(z.string()).max(500).optional(),
+      commit_evidenced: idList(),
+      commit_questioned: idList(),
     },
     async ({ kind, snapshot, counts, ...q }) => {
       if (snapshot || counts) {

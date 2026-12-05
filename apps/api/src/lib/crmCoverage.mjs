@@ -17,7 +17,7 @@
 //   risks_in_conversation  an objection, a competitor, a customer saying they may leave —
 //                          said on a call, invisible to any CRM field
 //   going_dark             accounts with an open deal and no inbound in GOING_DARK_DAYS
-//   close_dates_slipped    deals whose close date the CRM moved more than once in the window
+//   close_dates_slipped    deals whose close date the CRM moved twice or more in the window (close_date_moves)
 //   expansion_unpitched    customers who asked for a product and have no open deal for it
 //
 // Rules the revenue report already holds to, held here too: NULL never zero when a source is
@@ -26,7 +26,7 @@
 // ranges on `property`, never `LIKE`; by entity id in batches, never a workspace scan).
 
 import { pageAll } from './pageAll.mjs';
-import { filterDerivedForViewer, TEAM_VIEWER } from '@useroothq/core';
+import { filterDerivedForViewer, TEAM_VIEWER, closeDateMoves, CLOSE_DATE_SLIPPED_MIN_MOVES, METRICS } from '@useroothq/core';
 import { isTouch } from './activityKinds.mjs';
 
 const DAY = 86_400_000;
@@ -191,13 +191,21 @@ export async function buildCrmCoverage(supabase, workspaceId, { sinceDays = 30, 
   }
   const going_dark = { n: dark.length, rows: dark.sort((a, b) => b.days_quiet - a.days_quiet).slice(0, 30) };
 
-  // ── 6. Close dates the CRM moved more than once in the window ──
+  // ── 6. Close dates the CRM moved twice or more in the window ──
+  // Counted with the registry's closeDateMoves (GET-1782), the same count as the audit's PIPE-08: a change of
+  // day between consecutive entries, so a sync writing the same date again is not a move. The whole history is
+  // read so the value before the window is known and the first move inside it counts.
   const cdRows = await pageAll(() => supabase.from('observations')
     .select('entity_id, value, observed_at').eq('workspace_id', workspaceId).eq('property', 'close_date')
-    .gte('observed_at', since).order('observed_at', { ascending: true }).order('id', { ascending: true }));
+    .order('observed_at', { ascending: true }).order('id', { ascending: true }));
+  const history = new Map();
+  for (const c of cdRows ?? []) { if (!history.has(c.entity_id)) history.set(c.entity_id, []); history.get(c.entity_id).push({ close_date: val(c.value), changed_at: c.observed_at }); }
   const moves = new Map();
-  for (const c of cdRows ?? []) { if (!moves.has(c.entity_id)) moves.set(c.entity_id, []); moves.get(c.entity_id).push({ at: c.observed_at, to: val(c.value) }); }
-  const slippedIds = [...moves.entries()].filter(([, m]) => m.length >= 2).map(([id]) => id);
+  for (const [id, rows] of history) {
+    const m = closeDateMoves(rows, { since });
+    if (m.moves >= CLOSE_DATE_SLIPPED_MIN_MOVES) moves.set(id, m);
+  }
+  const slippedIds = [...moves.keys()];
   const slipped = [];
   if (slippedIds.length) {
     const { data: dealClaims } = await supabase.from('claims').select('entity_id, property, value')
@@ -209,10 +217,10 @@ export async function buildCrmCoverage(supabase, workspaceId, { sinceDays = 30, 
     const acctOfDeal = new Map((belongs ?? []).map(b => [b.from_entity_id, b.to_entity_id]));
     for (const id of slippedIds) {
       const m = moves.get(id); const info = dealInfo.get(id) ?? {};
-      slipped.push({ deal_id: id, deal: info.name ?? 'Untitled deal', account: nameOf(acctOfDeal.get(id)) ?? null, value: Number(info.value) || null, stage: info.stage ?? null, moves: m.length, first: m[0].to, last: m[m.length - 1].to });
+      slipped.push({ deal_id: id, deal: info.name ?? 'Untitled deal', account: nameOf(acctOfDeal.get(id)) ?? null, value: Number(info.value) || null, stage: info.stage ?? null, moves: m.moves, first: m.first, last: m.last });
     }
   }
-  const close_dates_slipped = { n: slipped.length, rows: slipped.sort((a, b) => b.moves - a.moves).slice(0, 30) };
+  const close_dates_slipped = { n: slipped.length, rows: slipped.sort((a, b) => b.moves - a.moves).slice(0, 30), definition: METRICS.close_date_moves.definition() };
 
   // ── 7. Expansion they asked for, with no deal open for it ──
   const unpitched = asks.filter(x => !(Number(account.get(x.account_id)?.open_deals) > 0));

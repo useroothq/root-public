@@ -48,7 +48,7 @@ export function auditSnapshot(snapshot, { now = Date.now(), area = null } = {}) 
     results,
     // What this version of the register does not check yet, so a reader does not read silence as health.
     not_yet_checked: [
-      'retention and expansion inside vs outside the ICP', 'lead flow and speed to lead', 'pricing and discounts',
+      'lead flow and speed to lead', 'pricing and discounts',
       'renewals', 'outbound campaigns', 'reporting and ARR',
       'what only people can say: written exit criteria, where the forecast is built, a weekly pipeline review, defined forecast categories',
     ],
