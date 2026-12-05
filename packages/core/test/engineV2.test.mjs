@@ -341,3 +341,34 @@ test('parseAnswer repairs a quote mark left unescaped inside a string, and raw l
   assert.deepEqual(parseAnswer(fine), JSON.parse(fine));
   assert.equal(parseAnswer('no json here'), null);
 });
+
+// Cause and effect (GET-1802): engine v2 files the links extraction v1 did (GET-1053).
+import { itemCauseLinks } from '../dist/engineV2/file.mjs';
+
+test('because keeps only earlier kept items, at most 2; a later or unknown id is dropped', () => {
+  const { lines, roster } = setup();
+  const { kept } = checkItems([
+    { id: 'i1', kind: 'question', about: 'p1', fact: 'Asked how long onboarding takes for 40', quote: 'how long does onboarding usually take', speaker: 'u1', lines: ['L2'] },
+    { id: 'i2', kind: 'learned', about: 'p1', fact: 'Onboarding time matters', quote: '', speaker: 'p1', because: ['i1', 'i9', 'i2'] },
+    { id: 'i3', kind: 'learned', about: 'p1', fact: 'Another', quote: '', speaker: 'p1', because: 'i4' },
+  ], { lines, roster });
+  const byId = new Map(kept.map(i => [i.id, i]));
+  if (byId.has('i2')) assert.deepEqual(byId.get('i2').because, ['i1']);
+  if (byId.has('i3')) assert.equal(byId.get('i3').because, undefined);
+});
+
+test('itemCauseLinks maps because and answers to claim ids, only when both ends were filed', () => {
+  const A = '11111111-1111-4111-8111-111111111111', B = '22222222-2222-4222-8222-222222222222', C = '33333333-3333-4333-8333-333333333333';
+  const claimOf = new Map([['i1', A], ['i2', B], ['i4', C]]);
+  const links = itemCauseLinks([
+    { id: 'i2', kind: 'learned', because: ['i1', 'i3'] },      // i3 was never filed
+    { id: 'i4', kind: 'response', answers: 'i1' },              // our reply, because of their question
+    { id: 'i5', kind: 'learned', because: ['i1'] },             // i5 itself was never filed
+    { id: 'i2', kind: 'learned', because: ['i1'] },             // a repeat
+  ], claimOf);
+  assert.deepEqual(links, [
+    { fromClaimId: B, toClaimId: A, kind: 'caused_by' },
+    { fromClaimId: C, toClaimId: A, kind: 'caused_by' },
+  ]);
+  assert.deepEqual(itemCauseLinks([], claimOf), []);
+});

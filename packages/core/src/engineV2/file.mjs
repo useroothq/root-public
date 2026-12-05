@@ -10,6 +10,9 @@
 //   todo                → Tasks (`fileTodos`, the caller's task writer)
 //   changes             → updates retire the older fact (kept as history), resolves close it,
 //                         contradicts flag both
+//   because, answers    → cause links between the claims they became (claim_links caused_by,
+//                         GET-1802): "the budget froze because the CFO left", "our reply because of
+//                         their objection". Only between items of this call that were both filed.
 // The current engine's facts from the same call are retired (invalid_at), never deleted.
 //
 // Shared by the apply script (CLI backfills) and the worker (every new call, live).
@@ -19,6 +22,32 @@ import { isNameLike } from './names.mjs';
 import { upsertInsightItems } from '../db/insights.js';
 import { getPersonalEntityIds } from '../db/relationship.js';
 import { conversationClass, memoryVisibilityOf } from '../privacy/memoryVisibility.mjs';
+import { saveClaimLinks } from '../db/claimLinks.js';
+
+/**
+ * The cause links among one call's items, as claim ids: each `because` (this item happened because
+ * of that earlier one) and each response's `answers` (our reply, because of their question or
+ * objection). Only when both items became claims; never a claim linked to itself. Pure.
+ * @param items the checked items
+ * @param claimOf Map item id → claim id it was filed as
+ */
+export function itemCauseLinks(items, claimOf) {
+  const out = [];
+  const seen = new Set();
+  const add = (fromItem, toItem) => {
+    const from = claimOf.get(fromItem), to = claimOf.get(toItem);
+    if (!from || !to || from === to) return;
+    const key = `${from}|${to}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push({ fromClaimId: from, toClaimId: to, kind: 'caused_by' });
+  };
+  for (const i of items ?? []) {
+    for (const to of Array.isArray(i?.because) ? i.because : []) add(i.id, to);
+    if (i?.kind === 'response' && i.answers) add(i.id, i.answers);
+  }
+  return out;
+}
 
 export const norm = (s) => String(s ?? '').toLowerCase().normalize('NFKD').replace(/[^\p{L}\p{N} ]+/gu, ' ').replace(/\s+/g, ' ').trim();
 export const uuidOf = (s) => { const h = createHash('sha1').update(s).digest('hex'); return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`; };
@@ -56,6 +85,7 @@ export async function fileConversation(sb, ws, run, { label, force = false, dry 
   const counts = { facts: 0, ours: 0, mentions: 0, unnamed_as_facts: 0, tasks: 0, changes: 0, retired_old: 0, about_us_skipped: 0, no_record: 0, skipped: 0 };
   const missed = [];
   const claimIds = [];
+  const claimOfItem = new Map();   // item id → the claim it was filed as, for cause links (GET-1802)
   const ref = run.source_ref;
   const o = run.output ?? {};
   const date = run.occurred_at ?? null;
@@ -165,7 +195,7 @@ export async function fileConversation(sb, ws, run, { label, force = false, dry 
       label: i.tag ? String(i.tag).replace(/^new:/, '').slice(0, 60) : undefined, content: i.fact, source: 'signal_extraction',
       saidAt: date, confidence: CONFIDENCE[i.certainty] ?? 0.85, metadata: { ...meta(i), ...extra },
     });
-    if (note?.id) claimIds.push(note.id);
+    if (note?.id) { claimIds.push(note.id); if (i.id && !claimOfItem.has(i.id)) claimOfItem.set(i.id, note.id); }
     return note?.id ?? null;
   };
   const noRecord = (i) => { counts.no_record++; missed.push({ kind: i.kind, about: i.about, speaker: roster.get(i.speaker)?.name ?? i.speaker, fact: i.fact }); };
@@ -242,6 +272,16 @@ export async function fileConversation(sb, ws, run, { label, force = false, dry 
       must(await sb.from('claims').update({ value }).eq('id', newId));
     }
     counts.changes++;
+  }
+
+  // Cause links (GET-1802): which of this call's facts happened because of which, once all are filed.
+  if (!dry) {
+    const links = itemCauseLinks(o.items, claimOfItem);
+    if (links.length) {
+      const { written } = await saveClaimLinks(sb, ws, links);
+      counts.links = written;
+      if (written) console.log(`[engine v2] ${written} cause link(s) filed for ${ref}`);
+    }
   }
 
   // Memory: one mention per named person or company; certain ones are linked by linkCertainMentions.

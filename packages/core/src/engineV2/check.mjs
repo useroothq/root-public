@@ -155,6 +155,7 @@ function findOneQuote(scope, quote) {
  *  - the quote is in the cited lines (or, with no lines, anywhere), and said by the speaker
  *  - a learned item whose quote our side spoke becomes "ours"
  *  - change.of points to an open item, answers to an item of this conversation
+ *  - because names at most 2 EARLIER kept items of this conversation (GET-1802); anything else is dropped
  */
 /** The roster's refs in a text ("p1", "u2", "s1") written as the people's names. Pure. */
 export function namesForRefs(text, refs) {
@@ -222,6 +223,14 @@ export function checkItems(raw, { lines, roster, openIds = [], priorIds = [], fr
   }
   const ids = new Set(kept.map(i => i.id));
   for (const i of kept) if (i.answers && !ids.has(i.answers) && !open.has(i.answers)) delete i.answers;
+  // Cause and effect (GET-1802): only items kept before this one, never itself, at most 2.
+  const pos = new Map(kept.map((i, n) => [i.id, n]));
+  for (const i of kept) {
+    if (i.because == null) continue;
+    const list = (Array.isArray(i.because) ? i.because : [i.because]).map(String)
+      .filter((id, n, all) => all.indexOf(id) === n && pos.has(id) && pos.get(id) < pos.get(i.id)).slice(0, 2);
+    if (list.length) i.because = list; else delete i.because;
+  }
   return { kept, dropped };
 }
 

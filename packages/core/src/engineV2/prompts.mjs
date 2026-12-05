@@ -145,6 +145,11 @@ FIELDS
   answer      For kind "relayed": the answer the room worked out or has used, at most 25 words,
               when there is one. "" when nobody answered it.
   answers     For kind "response": the id of the question or objection it answers.
+  because     The ids of at most 2 EARLIER items in this list that caused this one, only when the
+              conversation STATES or CLEARLY IMPLIES it ("because", "after", "so", "that's why",
+              "since X, we…"). "We froze the budget after our CFO left": the CFO leaving is i3, the
+              frozen budget is i4 with "because": ["i3"]. Two things said in the same call are not
+              cause and effect on their own; leave it out unless the words give the cause.
   outcome     For kind "response": accepted | pushed_back | unclear — how THEY reacted next.
   title       Only when a role or title is stated for "about".
 
@@ -215,7 +220,7 @@ Answer with <scan>…</scan> followed by ONLY this JSON:
 {"frame": {"type": "...", "same_side": ["..."], "other_side": ["..."], "discussed": [...], "about": "...", "venture": "..."},
  "items": [{"id": "...", "kind": "...", "about": "...", "fact": "...", "context": "...",
   "quote": "...", "speaker": "...", "lines": ["L..", "L.."], "certainty": "...", "when": "...",
-  "change": {...}, "answers": "...", "outcome": "...", "title": "...", "from": "...", "answer": "..."}]}
+  "change": {...}, "answers": "...", "because": ["..."], "outcome": "...", "title": "...", "from": "...", "answer": "..."}]}
 Leave out any field that does not apply.`;
   return { system, user: lines };
 }
