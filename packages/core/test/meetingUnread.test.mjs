@@ -18,6 +18,7 @@ function fakeDb(seed) {
       const q = {
         select() { return q; }, eq(c, v) { f.push((r) => path(r, c) === v); return q; },
         gte(c, v) { f.push((r) => path(r, c) >= v); return q; }, lt(c, v) { f.push((r) => path(r, c) < v); return q; },
+        like(c, v) { const re = new RegExp(`^${String(v).split('%').map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`); f.push((r) => re.test(String(path(r, c) ?? ''))); return q; },
         is(c, v) { f.push((r) => (path(r, c) ?? null) === v); return q; }, limit() { return q; },
         update(p) { op = 'update'; patch = p; return q; }, delete() { op = 'delete'; return q; },
         then(res, rej) {

@@ -298,7 +298,7 @@ async function businessRefs(supabase, workspaceId, refs) {
   const list = [...new Set(refs)].slice(0, 100);
   if (!list.length) return out;
   const { data, error } = await supabase.from('claims').select('value')
-    .eq('workspace_id', workspaceId).gte('property', 'note.').lt('property', 'note/').is('invalid_at', null)
+    .eq('workspace_id', workspaceId).like('property', 'note.%').is('invalid_at', null)
     .is('value->metadata->>doc_type', null).in('value->metadata->>source_ref', list).limit(2000);
   if (error) return out;
   for (const r of data ?? []) {

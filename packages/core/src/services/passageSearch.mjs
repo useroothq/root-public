@@ -197,7 +197,7 @@ async function judged(supabase, workspaceId, fused, { viewer, inBook, limit, per
   const noteEntities = new Map();
   if (noCard.length) {
     const docs = must(await supabase.from('claims').select('entity_id, ref:value->metadata->>source_ref').eq('workspace_id', workspaceId)
-      .gte('property', 'note.').lt('property', 'note/').is('invalid_at', null).in('value->metadata->>source_ref', noCard)) ?? [];
+      .like('property', 'note.%').is('invalid_at', null).in('value->metadata->>source_ref', noCard)) ?? [];
     for (const d of docs) noteEntities.set(d.ref, [...(noteEntities.get(d.ref) ?? []), d.entity_id]);
   }
   const readable = await readableSourceRefs(supabase, workspaceId, hitRefs, viewer, {

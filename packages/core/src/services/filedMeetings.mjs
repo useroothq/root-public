@@ -94,7 +94,7 @@ export async function loadReadMeetingRefs(supabase, workspaceId) {
     // A range on property, never a prefix LIKE: the LIKE cannot use the index (GET-396/414).
     claims.push(...await paged(() => supabase.from('claims')
       .select('id, ref:value->metadata->>source_ref, filed:value->metadata->>filed_unread, doc:value->metadata->>doc_type')
-      .eq('workspace_id', workspaceId).gte('property', 'note.').lt('property', 'note/')
+      .eq('workspace_id', workspaceId).like('property', 'note.%')
       .like('value->metadata->>source_ref', `source://${source}/%`).order('id', { ascending: true })));
   }
   const done = await paged(() => supabase.from('observations').select('id, external_id')
@@ -135,7 +135,7 @@ export function cutShortMeetings({ docs = [], facts = new Set(), done = new Set(
 export async function markMeetingUnread(supabase, workspaceId, ref) {
   if (!ref) return { flagged: 0, unstamped: false };
   const { data: rows, error } = await supabase.from('claims').select('id, value')
-    .eq('workspace_id', workspaceId).gte('property', 'note.').lt('property', 'note/').is('invalid_at', null)
+    .eq('workspace_id', workspaceId).like('property', 'note.%').is('invalid_at', null)
     .eq('value->metadata->>source_ref', ref).limit(500);
   if (error) throw error;
   const isDoc = (c) => !!c?.value?.metadata?.doc_type;

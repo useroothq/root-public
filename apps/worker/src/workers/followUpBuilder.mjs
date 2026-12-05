@@ -74,7 +74,7 @@ async function describeEntities(supabase, workspaceId, ids) {
 /** Fellow keeps the meeting's notes + transcript as a meeting_notes note tagged with the note id. */
 async function fellowNotes(supabase, workspaceId, noteId) {
   const { data } = await supabase.from('claims').select('entity_id, value')
-    .eq('workspace_id', workspaceId).gte('property', 'note.').lt('property', 'note/')
+    .eq('workspace_id', workspaceId).like('property', 'note.%')
     .eq('value->metadata->>note_id', String(noteId)).limit(1);
   const v = data?.[0]?.value ?? null;
   // The note is filed on the account the Fellow handler resolved (parents, company groups and our
@@ -92,7 +92,7 @@ async function fellowNotes(supabase, workspaceId, noteId) {
 export async function recorderNotes(supabase, workspaceId, notesRef) {
   if (!notesRef) return null;
   const { data } = await supabase.from('claims').select('value')
-    .eq('workspace_id', workspaceId).gte('property', 'note.').lt('property', 'note/')
+    .eq('workspace_id', workspaceId).like('property', 'note.%')
     .eq('value->metadata->>source_ref', String(notesRef)).limit(20);
   const best = (data ?? []).map((r) => r.value ?? {}).filter((v) => v.content)
     .sort((a, b) => String(b.content).length - String(a.content).length)[0];

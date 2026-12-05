@@ -181,7 +181,7 @@ export async function fileConversationCards(supabase, workspaceId, { threads = [
   // A call's documents carry its whole transcript, once per person on it: a few calls at a time.
   for (const part of chunks(wantCalls, 5)) {
     await eachPage(() => supabase.from('claims').select('id, entity_id, value').eq('workspace_id', workspaceId)
-      .gte('property', 'note.').lt('property', 'note/').is('invalid_at', null)
+      .like('property', 'note.%').is('invalid_at', null)
       .in('value->metadata->>source_ref', part).in('value->metadata->>doc_type', CALL_DOC_TYPES), (rows) => {
       for (const d of rows) {
         const ref = d.value?.metadata?.source_ref;

@@ -239,7 +239,7 @@ async function loadDealEvidence(supabase, workspaceId, { dealRows, worksAt, cave
     // Half-open range on property: the note claims, as an index scan (crmCoverage.mjs).
     const claims = await inTurn(ids, b => pageAll(() => supabase.from('claims')
       .select('id, entity_id, value, valid_from, supporting_observation_ids').eq('workspace_id', workspaceId).is('invalid_at', null)
-      .gte('property', 'note.').lt('property', 'note/').in('entity_id', b)
+      .like('property', 'note.%').in('entity_id', b)
       .order('id', { ascending: true })));
     timingClaims = claims.filter(c => String(c.value?.category ?? '').toLowerCase() === 'timeline' && c.value?.metadata?.occurred_start);
     const obsIds = [...new Set(timingClaims.flatMap(c => c.supporting_observation_ids ?? []))];

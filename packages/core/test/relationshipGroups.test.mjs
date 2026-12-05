@@ -371,7 +371,7 @@ test('retiring sets invalid_at with the call named, never deletes, and retires w
   ];
   const db = { from: (t) => {
     if (t === 'about_us_claims') return { update: (patch) => { const q = { eq: () => q, is: () => q, select: async () => { aboutUs.push(patch); return { data: [{ id: 'a1' }], error: null }; } }; return q; } };
-    const q = { select: () => q, eq: () => q, gte: () => q, lt: () => q, is: () => q, limit: async () => ({ data: rows, error: null }),
+    const q = { select: () => q, eq: () => q, gte: () => q, lt: () => q, like: () => q, is: () => q, limit: async () => ({ data: rows, error: null }),
       update: (patch) => { updates.push(patch); const u = { eq: () => u, is: async () => ({ error: null }) }; return u; } };
     return q;
   } };

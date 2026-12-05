@@ -80,7 +80,7 @@ async function lastReadAt(supabase, workspaceId) {
   // A RANGE on property, never a prefix LIKE — the LIKE cannot use the index (GET-396/414).
   const claimed = await pageAll((a, b) => supabase.from('claims')
     .select('value, valid_from').eq('workspace_id', workspaceId)
-    .gte('property', 'note.').lt('property', 'note/').is('invalid_at', null)
+    .like('property', 'note.%').is('invalid_at', null)
     .like('value->metadata->>source_ref', `source://${SOURCE}/%`).order('id').range(a, b));
   for (const c of claimed) keep(c.value?.metadata?.source_ref, c.valid_from);
   return at;

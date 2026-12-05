@@ -556,7 +556,7 @@ export async function buildMetric(supabase, workspaceId, input = {}, { timezone 
     ]);
     const rows = await pageAll(() => supabase.from('claims')
       .select('entity_id, value, valid_from')
-      .eq('workspace_id', workspaceId).gte('property', 'note.').lt('property', 'note/')
+      .eq('workspace_id', workspaceId).like('property', 'note.%')
       .is('invalid_at', null).gte('valid_from', sinceIso)
       .order('valid_from', { ascending: true }).order('id', { ascending: true }));
     const items = rows

@@ -16,7 +16,7 @@ export async function cutShortIn(supabase, workspaceId, { now = Date.now() } = {
   for (const source of READABLE_MEETING_SOURCES) {
     const { data, error } = await supabase.from('claims')
       .select('ref:value->metadata->>source_ref, doc:value->metadata->>doc_type, filed:value->metadata->>filed_unread, computed_at')
-      .eq('workspace_id', workspaceId).gte('property', 'note.').lt('property', 'note/').is('invalid_at', null)
+      .eq('workspace_id', workspaceId).like('property', 'note.%').is('invalid_at', null)
       .like('value->metadata->>source_ref', `source://${source}/%`).gte('computed_at', since).limit(5000);
     if (error) throw error;
     for (const c of data ?? []) {
@@ -32,11 +32,11 @@ export async function cutShortIn(supabase, workspaceId, { now = Date.now() } = {
   // A call can be cited by facts filed before this window: ask about those few directly.
   for (const d of docs) {
     if (facts.has(d.ref) || done.has(d.ref)) continue;
-    // Live note facts first: the note range and invalid_at let Postgres use claims_note_source_ref_idx
+    // Live note facts first: the note prefix and invalid_at let Postgres use claims_note_source_ref_like_idx
     // (cost 14 instead of a scan of the workspace's claims, GET-1478). Only a call with no live fact
     // falls back to the old lookup, which also counts retired facts, so the answer is unchanged.
     const { data: live } = await supabase.from('claims').select('id').eq('workspace_id', workspaceId)
-      .gte('property', 'note.').lt('property', 'note/').is('invalid_at', null)
+      .like('property', 'note.%').is('invalid_at', null)
       .eq('value->metadata->>source_ref', d.ref).is('value->metadata->>doc_type', null).limit(1);
     if (live?.length) { facts.add(d.ref); continue; }
     const { data: any } = await supabase.from('claims').select('id').eq('workspace_id', workspaceId)

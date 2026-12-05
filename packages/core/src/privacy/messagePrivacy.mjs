@@ -461,10 +461,10 @@ export async function loadDerivedSources(supabase, workspaceId, rows) {
     ...[...meetingObs.values()].map((m) => m.ref),
   ].filter(Boolean))];
   for (let i = 0; i < refs.length; i += 100) {
-    // Matches claims_note_source_ref_idx (GET-1269): live note claims only.
+    // Matches claims_note_source_ref_like_idx (GET-1269): live note claims only.
     const { data, error } = await supabase.from('claims')
       .select('value')
-      .eq('workspace_id', workspaceId).gte('property', 'note.').lt('property', 'note/').is('invalid_at', null)
+      .eq('workspace_id', workspaceId).like('property', 'note.%').is('invalid_at', null)
       .in('value->metadata->>source_ref', refs.slice(i, i + 100));
     // A call whose access we could not load stays with its owner and attendees: closed.
     if (error) return { messages, found, meetingObs, meetings, failed: true };

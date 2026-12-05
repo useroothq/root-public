@@ -518,7 +518,7 @@ export async function retireOffGroupClaims(supabase, workspaceId, sourceRef, { c
   if (!sourceRef) return { claims: 0, about_us: 0 };
   const at = new Date().toISOString();
   const { data, error } = await supabase.from('claims').select('id, entity_id, value')
-    .eq('workspace_id', workspaceId).gte('property', 'note.').lt('property', 'note/')
+    .eq('workspace_id', workspaceId).like('property', 'note.%')
     .eq('value->metadata->>source_ref', sourceRef).is('invalid_at', null).limit(500);
   if (error) throw new Error(`retireOffGroupClaims: ${error.message}`);
   const off = new Set(claimsOffGroup(data ?? [], { contactIds, people, groups }));

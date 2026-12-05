@@ -138,8 +138,7 @@ export async function retireMeetingNotes(
     .select('id, value')
     .eq('workspace_id', workspaceId)
     .in('entity_id', ids)
-    .gte('property', 'note.')
-    .lt('property', 'note/')
+    .like('property', 'note.%')
     .is('invalid_at', null)
     .limit(2000);
   if (error) throw new Error(`retireMeetingNotes: ${error.message}`);

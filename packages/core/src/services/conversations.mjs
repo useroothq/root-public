@@ -77,14 +77,14 @@ export function hiddenFromViewer(card, meta, viewer, { partnerIsBusiness = false
 
 /**
  * The access metadata each call's notes carry (its class, owner, host, attendees), by ref. Matches
- * claims_note_source_ref_idx. A failed lookup throws.
+ * claims_note_source_ref_like_idx. A failed lookup throws.
  */
 export async function conversationMeta(supabase, workspaceId, refs) {
   const out = new Map();
   const list = [...new Set((refs ?? []).filter(Boolean))];
   for (let i = 0; i < list.length; i += 100) {
     const rows = must(await supabase.from('claims').select('value').eq('workspace_id', workspaceId)
-      .gte('property', 'note.').lt('property', 'note/').is('invalid_at', null)
+      .like('property', 'note.%').is('invalid_at', null)
       .in('value->metadata->>source_ref', list.slice(i, i + 100))) ?? [];
     for (const r of rows) {
       const m = r?.value?.metadata;
@@ -234,7 +234,7 @@ const page = (text, offset, limit) => {
 export async function readConversationSource(supabase, workspaceId, ref, { viewer, inBook = () => true, find = null, offset = 0, limit = SOURCE_PAGE } = {}) {
   const tool = toolOf(ref);
   if (!tool) return { ref, error: 'bad_ref' };
-  const card = must(await supabase.from('conversations').select('ref, title, occurred_at, participants, account_id, owner_user_id, call_type, relationship, memory_visibility')
+  const card = must(await supabase.from('conversations').select('ref, kind, title, occurred_at, participants, account_id, owner_user_id, call_type, relationship, memory_visibility')
     .eq('workspace_id', workspaceId).eq('ref', ref).maybeSingle());
   if (card && cardInBook(card, inBook) === false) return { ref, not_found: true };
   // Another member's partner or private call is not found, whatever the account it sits on (GET-1434).
@@ -271,7 +271,7 @@ export async function readConversationSource(supabase, workspaceId, ref, { viewe
     entityOf: () => card?.account_id ?? null, ownerOf: () => card?.owner_user_id ?? null,
   });
   const docs = must(await supabase.from('claims').select('entity_id, value').eq('workspace_id', workspaceId)
-    .gte('property', 'note.').lt('property', 'note/').is('invalid_at', null)
+    .like('property', 'note.%').is('invalid_at', null)
     .eq('value->metadata->>source_ref', ref).in('value->metadata->>doc_type', ['transcript', 'meeting_notes']).limit(10)) ?? [];
   if (!docs.length && !card) return { ref, not_found: true };
   // Without a card, the notes say whose record the call is on, and whose call it is.

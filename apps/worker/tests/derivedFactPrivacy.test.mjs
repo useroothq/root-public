@@ -42,7 +42,7 @@ function fakeSupabase() {
       const q = {
         select() { return q; },
         // The claims lookup's index predicate (property range, live only): every fixture row is a live note.
-        gte() { return q; }, lt() { return q; }, is() { return q; },
+        gte() { return q; }, lt() { return q; }, like() { return q; }, is() { return q; },
         eq(col, v) { if (col !== 'workspace_id') f.push((r) => r[col] === v); return q; },
         in(col, vs) {
           // The loader filters claims by a JSON path (value->metadata->>source_ref); resolve it.

@@ -80,6 +80,7 @@ function fakeDb() {
         eq(c, v) { f.push((r) => path(r, c) === v); return q; }, neq(c, v) { f.push((r) => path(r, c) !== v); return q; },
         in(c, vs) { f.push((r) => vs.includes(path(r, c))); return q; },
         gte(c, v) { f.push((r) => path(r, c) >= v); return q; }, lt(c, v) { f.push((r) => path(r, c) < v); return q; },
+        like(c, v) { const re = new RegExp(`^${String(v).split('%').map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`); f.push((r) => re.test(String(path(r, c) ?? ''))); return q; },
         lte(c, v) { f.push((r) => path(r, c) <= v); return q; },
         is(c, v) { f.push((r) => (path(r, c) ?? null) === v); return q; },
         overlaps() { return q; }, contains() { return q; },

@@ -10,7 +10,7 @@ function claims(rows) {
   const calls = [];
   const q = {
     filters: [],
-    select() { return this; }, gte() { return this; }, lt() { return this; },
+    select() { return this; }, gte() { return this; }, lt() { return this; }, like() { return this; },
     eq(k, v) { this.filters.push([k, v]); return this; },
     limit() { calls.push(this.filters); const ref = this.filters.find(([k]) => k === 'value->metadata->>source_ref')?.[1]; const ws = this.filters.find(([k]) => k === 'workspace_id')?.[1];
       return Promise.resolve({ data: rows.filter(r => r.ws === ws && r.value.metadata.source_ref === ref).map(r => ({ value: r.value })), error: null }); },

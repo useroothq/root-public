@@ -688,7 +688,7 @@ activityStatsRouter.get('/conversations', verifySupabaseAuth, async (req, res) =
     const [meetingRead, ownMeetingRefs] = readable ? await Promise.all([
       loadReadMeetingRefs(supabase, workspaceId).catch(() => new Set()),
       supabase.from('claims').select('ref:value->metadata->>source_ref').eq('workspace_id', workspaceId)
-        .gte('property', 'note.').lt('property', 'note/').eq('value->metadata->>own_model', 'true').limit(5000)
+        .like('property', 'note.%').eq('value->metadata->>own_model', 'true').limit(5000)
         .then((q) => new Set((q.data ?? []).map((c) => c.ref).filter(Boolean)), () => new Set()),
     ]) : [new Set(), new Set()];
     const otherItems = groups.map(({ r, ids }) => {

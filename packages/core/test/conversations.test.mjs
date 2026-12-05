@@ -54,14 +54,17 @@ function fakeDb() {
   return {
     from(table) {
       const f = [];
-      let lim = Infinity, single = false;
+      let lim = Infinity, single = false, cols = null;
       const q = {
-        select() { return q; },
+        // A plain column list is honoured, so a reader that forgets a column it reads fails here as it
+        // would on Postgres (GET-1794). A list with aliases or json paths returns whole rows.
+        select(s) { if (typeof s === 'string' && s !== '*' && !/[:>(]/.test(s)) cols = s.split(',').map((c) => c.trim()); return q; },
         eq(c, v) { f.push((r) => path(r, c) === v); return q; },
         in(c, vs) { f.push((r) => vs.includes(path(r, c))); return q; },
         gte(c, v) { f.push((r) => path(r, c) >= v); return q; },
         lte(c, v) { f.push((r) => path(r, c) <= v); return q; },
         lt(c, v) { f.push((r) => path(r, c) < v); return q; },
+        like(c, v) { const re = new RegExp(`^${v.split('%').map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`); f.push((r) => re.test(String(path(r, c) ?? ''))); return q; },
         is(c, v) { f.push((r) => (path(r, c) ?? null) === v); return q; },
         // PostgREST jsonb containment: the value must be JSON text (an object array would serialise as [object Object]).
         contains(c, v) {
@@ -75,7 +78,8 @@ function fakeDb() {
         limit(n) { lim = n; return q; },
         maybeSingle() { single = true; return q; },
         then(res, rej) {
-          const data = (DB[table] ?? []).filter((r) => f.every((fn) => fn(r))).slice(0, lim);
+          const data = (DB[table] ?? []).filter((r) => f.every((fn) => fn(r))).slice(0, lim)
+            .map((r) => (cols ? Object.fromEntries(cols.map((c) => [c, r[c]])) : r));
           return Promise.resolve({ data: single ? data[0] ?? null : data, error: null }).then(res, rej);
         },
       };
