@@ -10,7 +10,9 @@
 // The words stay where they were filed (readConversationSource reads a thread's messages and a call's
 // transcript by ref), who may read them is judged at read time as for any card, and a call's
 // transcript is cut into passages so search finds what was said. A read later rewrites the card with
-// its summary and tags. A card already read (or failed) is never touched here.
+// its summary and tags. A call's card already read (or failed) is never touched here. An email
+// thread's is, when a newer message arrives: it goes back to unread with its new date and people, and
+// threadCards.mjs reads it again once that message has settled (GET-1813).
 
 import { writeConversationPassages } from './passageSearch.mjs';
 import { READABLE_MEETING_SOURCES, filedMeetingRef } from './filedMeetings.mjs';
@@ -113,6 +115,12 @@ export function transcriptOf(docs) {
   return String(best?.value?.content ?? '');
 }
 
+/** A read email thread whose newest message is newer than the card's. Pure. */
+export function threadGrew(card, prev) {
+  if (card?.kind !== 'email_thread' || !prev || prev.read_status === 'unread' || !card.occurred_at || !prev.occurred_at) return false;
+  return Date.parse(card.occurred_at) > Date.parse(prev.occurred_at);
+}
+
 /** The people, companies, who works where, and who is us, for these entities. */
 async function loadGraph(supabase, workspaceId, entityIds, { internalIds }) {
   const ids = [...new Set(entityIds.filter(Boolean))];
@@ -141,7 +149,7 @@ async function loadGraph(supabase, workspaceId, entityIds, { internalIds }) {
   return { internal: await internalIds(supabase, workspaceId), people, companies, worksAt };
 }
 
-/** The refs that already have a card someone read (or tried to): never rewritten here. */
+/** The call refs that already have a card someone read (or tried to): never rewritten here. */
 async function settledRefs(supabase, workspaceId, refs) {
   const out = new Set();
   for (const part of chunks(refs)) {
@@ -161,8 +169,10 @@ async function settledRefs(supabase, workspaceId, refs) {
 export async function fileConversationCards(supabase, workspaceId, { threads = [], calls = [], index = true, deps = {} } = {}) {
   const internalIds = deps.internalIds ?? getInternalEntityIds;
   const writePassages = deps.writePassages ?? writeConversationPassages;
-  const settled = await settledRefs(supabase, workspaceId, [...threads, ...calls]);
-  const wantThreads = new Set([...threads].filter((r) => !settled.has(r)));
+  // A read call is settled. A read email thread is not: it can grow, and a new message puts it back
+  // to unread so it is read again (GET-1813, below).
+  const settled = await settledRefs(supabase, workspaceId, calls);
+  const wantThreads = new Set(threads);
   const wantCalls = [...new Set(calls)].filter((r) => !settled.has(r));
 
   const messages = new Map();
@@ -199,8 +209,12 @@ export async function fileConversationCards(supabase, workspaceId, { threads = [
   ].filter(Boolean);
   const now = new Date().toISOString();
   const had = new Set();
+  const onFile = new Map();
   for (const part of chunks(cards.map((c) => c.ref))) {
-    for (const c of must(await supabase.from('conversations').select('ref').eq('workspace_id', workspaceId).in('ref', part)) ?? []) had.add(c.ref);
+    for (const c of must(await supabase.from('conversations').select('ref, read_status, occurred_at').eq('workspace_id', workspaceId).in('ref', part)) ?? []) {
+      had.add(c.ref);
+      onFile.set(c.ref, c);
+    }
   }
   // Never over a read: a new card goes in only if a read did not write one meanwhile, and a card
   // already there is refreshed only while it is still unread.
@@ -210,8 +224,18 @@ export async function fileConversationCards(supabase, workspaceId, { threads = [
   }
   for (const c of cards.filter((x) => had.has(x.ref))) {
     const { ref, ...fields } = c;
-    must(await supabase.from('conversations').update({ ...fields, updated_at: now })
-      .eq('workspace_id', workspaceId).eq('ref', ref).eq('read_status', 'unread'));
+    const prev = onFile.get(ref);
+    if (prev?.read_status === 'unread') {
+      must(await supabase.from('conversations').update({ ...fields, updated_at: now })
+        .eq('workspace_id', workspaceId).eq('ref', ref).eq('read_status', 'unread'));
+    } else if (threadGrew(c, prev)) {
+      // A read thread with a newer message: its date and people move on, its summary stays until it
+      // is read again (threadCards.mjs reads it once the new message has settled).
+      must(await supabase.from('conversations').update({
+        occurred_at: c.occurred_at, participants: c.participants, account_id: c.account_id ?? undefined,
+        read_status: 'unread', read_error: null, updated_at: now,
+      }).eq('workspace_id', workspaceId).eq('ref', ref).eq('read_status', prev.read_status));
+    }
   }
 
   // A call new to the cards gets its words indexed once; a read replaces them with its own.

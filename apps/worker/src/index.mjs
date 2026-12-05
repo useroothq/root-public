@@ -15,6 +15,7 @@ import cron from 'node-cron';
 import { runAutomationDailyPoll, emitDealEventsPoll, emitStalledDealsPoll, emitIcpEventsPoll, emitPeopleAddedPoll, pruneWebhookDeliveries, reconcileAfterCallWebhooks, processAccountSignals, detectNextStepSignalsPoll, processHubspotFieldChanges, processPostHogEvents, registerStepHandler, resumeWaitingRuns, tickMonitors, workflowAiSource } from '@useroothq/core';
 
 import { fileRecentConversationCards } from '@useroothq/core';
+import { runThreadCards } from './workers/threadCards.mjs';
 import { getSupabaseClient, sweepSupportAccess, registerCrmPushHandler, pushActivityToAllCrms, logWorkerRun, registerActivityHook, pipelineStageHook, crmAgentHook, registerCommitteeProvider, loadBuyingCommittee } from '@useroothq/core';
 import { registerEvidenceLayer } from './lib/evidence/index.mjs';
 import { registerEngineStepHandlers } from './lib/engineStepHandlers.mjs';
@@ -431,7 +432,7 @@ async function runReadRetry() {
 cron.schedule('12,27,42,57 * * * *', runReadRetry);
 console.log('[WORKER] Reads cut short — every 15 min, offset');
 
-// ── A card for every filed conversation — hourly (GET-1746) ──────────────────
+// ── A card for every filed conversation (GET-1746) ──────────────────
 // A sync files emails and calls and reads nothing; `conversations` and `search` read cards. So each
 // conversation filed in the last few hours gets an unread card (and a call's transcript is indexed
 // for search) until a read writes the full one.
@@ -441,8 +442,22 @@ async function runFiledCards() {
     if (n.emails || n.calls) console.log(`[FILED_CARDS] ${JSON.stringify(n)}`);
   } catch (err) { console.error('[WORKER] Filed cards error:', err.message); }
 }
-cron.schedule('17 * * * *', runFiledCards);
-console.log('[WORKER] Filed conversation cards — hourly at :17');
+// Every 5 minutes since GET-1813, so an email thread has its card within minutes and is read 10
+// minutes after its last message (below).
+cron.schedule('*/5 * * * *', runFiledCards);
+console.log('[WORKER] Filed conversation cards — every 5 min');
+
+// ── Email thread cards, read — every 2 min (GET-1813) ────────────────────────
+// An unread email card whose last message is 10 minutes old is read: summary, next step, who owes
+// the reply, tags. A new message puts it back to unread and it is read again once that settles.
+async function runThreadCardReads() {
+  try {
+    const n = await runThreadCards(getSupabaseClient());
+    if (n && (n.read || n.failed || n.bulk)) console.log(`[THREAD_CARDS] ${JSON.stringify(n)}`);
+  } catch (err) { console.error('[WORKER] Thread cards error:', err.message); }
+}
+cron.schedule('*/2 * * * *', runThreadCardReads);
+console.log('[WORKER] Email thread cards — every 2 min');
 
 // ── Who we are — hourly (GET-1174) ───────────────────────────────────────────
 // Every workspace's Company page and every person's About you page, written from the website and the

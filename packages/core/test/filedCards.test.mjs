@@ -5,7 +5,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { emailThreadCard, filedCallCard, threadSubject, callTitle, transcriptOf, fileConversationCards, filedSince } from '../dist/services/filedCards.mjs';
+import { emailThreadCard, filedCallCard, threadSubject, callTitle, transcriptOf, fileConversationCards, filedSince, threadGrew } from '../dist/services/filedCards.mjs';
 import { memDb } from './helpers/memDb.mjs';
 
 const WS = 'ws-1';
@@ -89,7 +89,8 @@ test('filing cards: an unread card per new conversation, a read card left alone,
   const indexed = [];
   const deps = { internalIds: async () => new Set(['me']), writePassages: async (_s, _w, ref, text) => { indexed.push([ref, text]); return 1; } };
   const out = await fileConversationCards(db, WS, { threads: ['source://gmail/t1', 'source://gmail/t2'], calls: ['source://fireflies/m1'], deps });
-  assert.deepEqual(out, { emails: 1, calls: 1, indexed: 1 });
+  // A read thread is looked at too (it can grow, GET-1813), so both threads count.
+  assert.deepEqual(out, { emails: 2, calls: 1, indexed: 1 });
   const byRef = Object.fromEntries(db.tables.conversations.map((c) => [c.ref, c]));
   assert.equal(byRef['source://gmail/t1'].read_status, 'unread');
   assert.equal(byRef['source://gmail/t1'].account_id, 'harborline');
@@ -115,3 +116,30 @@ test('an unread card already there is refreshed in place; one a read wrote is ne
   assert.equal(byRef['source://gmail/t2'].title, 'Security review');
 });
 
+
+test('a read email thread with a newer message goes back to unread, keeping its summary until it is read again (GET-1813)', async () => {
+  const db = seed();
+  db.tables.conversations[0].occurred_at = '2026-11-21T10:00:00Z';
+  db.tables.observations.push({ id: 'o5', workspace_id: WS, entity_id: 'mia', source: 'gmail', property: 'interaction.email_received', observed_at: '2026-11-25T08:00:00Z', raw: { thread_id: 't2', subject: 'Re: Security review' } });
+  await fileConversationCards(db, WS, { threads: ['source://gmail/t2'], deps: { internalIds: async () => new Set(['me']), writePassages: async () => 1 } });
+  const t2 = db.tables.conversations.find((c) => c.ref === 'source://gmail/t2');
+  assert.equal(t2.read_status, 'unread');
+  assert.equal(t2.occurred_at, '2026-11-25T08:00:00Z');
+  assert.equal(t2.summary, 'They asked for the SOC 2 report.');
+  assert.equal(t2.title, 'Security review', 'only its date and people move');
+
+  // No newer message: a read card stays read.
+  t2.read_status = 'read';
+  await fileConversationCards(db, WS, { threads: ['source://gmail/t2'], deps: { internalIds: async () => new Set(['me']), writePassages: async () => 1 } });
+  assert.equal(t2.read_status, 'read');
+});
+
+test('only an email thread grows; a call, an unread card or a card with no date never reopens', () => {
+  const card = { kind: 'email_thread', occurred_at: '2026-11-25T08:00:00Z' };
+  assert.equal(threadGrew(card, { read_status: 'read', occurred_at: '2026-11-21T10:00:00Z' }), true);
+  assert.equal(threadGrew(card, { read_status: 'failed', occurred_at: '2026-11-21T10:00:00Z' }), true);
+  assert.equal(threadGrew(card, { read_status: 'read', occurred_at: '2026-11-25T08:00:00Z' }), false);
+  assert.equal(threadGrew(card, { read_status: 'unread', occurred_at: '2026-11-21T10:00:00Z' }), false);
+  assert.equal(threadGrew(card, { read_status: 'read', occurred_at: null }), false);
+  assert.equal(threadGrew({ ...card, kind: 'call' }, { read_status: 'read', occurred_at: '2026-11-21T10:00:00Z' }), false);
+});

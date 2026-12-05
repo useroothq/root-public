@@ -198,6 +198,7 @@ import { registerRoutineRunner } from './routes/v2/workflows.mjs';
 import { registerOnboardingReportRunner } from './routes/api/onboarding.mjs';
 import { workspaceSignalsRouter } from './routes/api/workspaceSignals.mjs';
 import { startCustomSignalRuntime } from './lib/customSignalRuntime.mjs';
+import { startBriefRefresh } from './lib/recordBriefs.mjs';
 import { retiredBoxJobsRule } from './lib/retiredBoxJobs.mjs';
 import { registerRoutineAccess } from './lib/routineAccess.mjs';
 import { registerEmailVoices, registerSignalResearch } from './lib/detectorDrafts.mjs';
@@ -825,6 +826,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   bootstrapProviders();
   // The workspace signals' extraction (GET-892), with the server, never when a test imports this file.
   startCustomSignalRuntime(getSupabaseClient());
+  // Briefs rewrite themselves 10 minutes after new facts land (GET-1812).
+  startBriefRefresh(getSupabaseClient());
   // The playbook library into the database (GET-1376): the repo's files are the source, the table a copy.
   import('./lib/workflowPlaybooks.mjs').then(({ syncPlaybooks }) => syncPlaybooks(getSupabaseClient())).catch((e) => console.warn('[playbooks] sync skipped:', e?.message ?? e));
   app.listen(PORT, () => console.log(`Root API running on :${PORT}`));

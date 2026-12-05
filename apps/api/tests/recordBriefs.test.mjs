@@ -69,3 +69,67 @@ test('a viewer gets only the cause links whose both facts they can read', async 
   assert.deepEqual(out, [{ from: B, to: A }]);
   assert.deepEqual(await factLinksAmong(db, 'ws', []), []);
 });
+
+// ── On arrival (GET-1812) ─────────────────────────────────────────────────────
+import { settledRecords, refreshSettledBriefs, SETTLE_MS } from '../src/lib/recordBriefs.mjs';
+
+const NOW = Date.parse('2026-12-05T12:00:00Z');
+const ago = (min) => new Date(NOW - min * 60_000).toISOString();
+
+test('a brief is due ten minutes after the last new fact, once, and a person\'s fact moves their account', () => {
+  const people = new Map([['mia', 'harborline'], ['tom', 'fernpoint']]);
+  const companies = new Set(['harborline', 'fernpoint']);
+  const facts = [
+    { workspace_id: 'ws', entity_id: 'mia', computed_at: ago(25) },
+    { workspace_id: 'ws', entity_id: 'mia', computed_at: ago(12) },
+    { workspace_id: 'ws', entity_id: 'tom', computed_at: ago(4) },    // still arriving
+    { workspace_id: 'ws', entity_id: 'lead', computed_at: ago(30) },  // not on People
+  ];
+  const due = settledRecords({ facts, people, companies, briefs: new Map(), now: NOW });
+  assert.deepEqual(due.map((d) => [d.entityId, d.object]).sort(), [['harborline', 'company'], ['mia', 'person']]);
+  assert.equal(due[0].newest, Date.parse(ago(12)), 'the last fact, not the first');
+  assert.equal(SETTLE_MS, 10 * 60_000);
+
+  // A brief written after the last fact, or a record already looked at for it: not due again.
+  const written = settledRecords({ facts, people, companies, briefs: new Map([['mia', ago(5)]]), now: NOW });
+  assert.deepEqual(written.map((d) => d.entityId), ['harborline']);
+  const done = settledRecords({ facts, people, companies, briefs: new Map(), now: NOW, done: new Map([['mia', Date.parse(ago(12))], ['harborline', Date.parse(ago(12))]]) });
+  assert.deepEqual(done, []);
+});
+
+test('a pass rewrites each settled record once and leaves the rest', async () => {
+  const tables = {
+    claims: [
+      { workspace_id: 'ws', entity_id: 'mia', computed_at: ago(15) },
+      { workspace_id: 'ws', entity_id: 'tom', computed_at: ago(2) },
+    ],
+    contacts: [{ id: 'mia', company_id: 'harborline' }, { id: 'tom', company_id: 'harborline' }],
+    companies: [{ id: 'harborline' }],
+    record_briefs: [],
+  };
+  // The fake answers by table and filters `in` on id/entity_id, enough for the pass's lookups.
+  const db = {
+    from: (t) => {
+      let rows = tables[t] ?? [];
+      const api = {
+        select: () => api, eq: () => api, is: () => api, like: () => api, gte: () => api, order: () => api, limit: () => api,
+        in: (k, vs) => { rows = rows.filter((r) => vs.includes(r[k === 'entity_id' && t !== 'claims' ? 'entity_id' : k])); return api; },
+        then: (res, rej) => Promise.resolve({ data: rows, error: null }).then(res, rej),
+      };
+      return api;
+    },
+  };
+  const rewritten = [];
+  const n = await refreshSettledBriefs(db, {
+    now: NOW,
+    inputs: async (_db, ws, id, object) => ({ object, name: id, loadNotes: async () => [], loadEntities: async () => [] }),
+    rewrite: async (_db, ws, id, opts) => { rewritten.push([id, opts.object]); return 1; },
+  });
+  // Tom's fact is two minutes old, so Harborline waits for it; Mia's brief is due.
+  assert.deepEqual(rewritten, [['mia', 'person']]);
+  assert.equal(n, 1);
+  // The same pass again: nothing new, nothing written.
+  rewritten.length = 0;
+  await refreshSettledBriefs(db, { now: NOW, inputs: async () => ({}), rewrite: async (_d, _w, id) => { rewritten.push(id); return 1; } });
+  assert.deepEqual(rewritten, []);
+});

@@ -1,4 +1,5 @@
-import { getSupabaseClient, getInternalEmails, loadOwnDomains, isOwnEmail } from '@useroothq/core';
+import { getSupabaseClient, getInternalEmails, loadOwnDomains, isOwnEmail, slackCardBase, slackThreadText, writeThreadCard } from '@useroothq/core';
+import { threadCardAsk } from './threadCards.mjs';
 import { resolveSlackIdentity, slackIdentityContext, slackIngestionSources, slackIngestionConnection, slackIngestionContact, slackIngestionMessages, slackPersonalConnections,
   claimSlackIngestionRead, finishSlackIngestionRead, invalidateSlackIngestionOutput, slackIngestionReadConversations, isHeldSlackConversation } from '@useroothq/core/features';
 import { decrypt } from '../utils/encryption.mjs';
@@ -128,10 +129,18 @@ export async function slackIngestionAllowed(workspaceId) {
   return (await response.json()).allowed === true;
 }
 
+/** A Slack conversation's card, with its summary and tags (GET-1813). -> 'read' | 'failed' | 'empty' */
+export async function writeSlackCard(db, workspaceId, prepared, ownerUserId = null, { ask = threadCardAsk } = {}) {
+  const card = slackCardBase({ ref: prepared.sourceBase, evidence: prepared.evidence, ownerUserId });
+  if (!card) return 'empty';
+  const { data: ws } = await db.from('workspaces').select('name').eq('id', workspaceId).maybeSingle();
+  return writeThreadCard(db, workspaceId, card, { text: slackThreadText(prepared.evidence), ask: (p) => ask(p, workspaceId), company: ws?.name ?? null });
+}
+
 export async function runSlackIngestion({ db = getSupabaseClient(), sourceId = null, preview = false,
   api = slackIngestionApi, extract = extractSlackConversation, allowed = slackIngestionAllowed, now = Date.now(),
   refreshHealth = refreshTouchedAccounts, sourceToken = slackSourceToken, held = historyHeld,
-  authorsOf = resolveSlackAuthors, mayRead = mayReadWorkspace } = {}) {
+  authorsOf = resolveSlackAuthors, mayRead = mayReadWorkspace, writeCard = writeSlackCard } = {}) {
   if (running) return [];
   running = true;
   const results = [];
@@ -172,6 +181,9 @@ export async function runSlackIngestion({ db = getSupabaseClient(), sourceId = n
             await invalidateSlackIngestionOutput(db, source.workspace_id, prepared.sourceBase, prepared.sourceRef);
             const out = await extract({ supabase: db, source, messages: group, authors, conversationId, ...(owner ? { owner } : {}) });
             await finishSlackIngestionRead(db, source.id, conversationId, prepared.fingerprint);
+            // Its card, read now: the quiet window above already let it settle (GET-1813).
+            await writeCard(db, source.workspace_id, prepared, owner?.userId ?? null)
+              .catch((error) => console.warn(`[SLACK_INGEST] card ${prepared.sourceBase}: ${error.message}`));
             for (const m of prepared.external) touched.add(m.companyId);
             results.push({ sourceId: source.id, conversationId, facts: out.facts.length, skipped: out.skipped ?? null });
           } catch (error) {

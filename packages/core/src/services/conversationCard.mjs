@@ -124,13 +124,22 @@ const must = (r) => { if (r?.error) throw new Error(r.error.message ?? String(r.
  * per conversation, so a re-read never counts twice. Returns the card as written.
  */
 export async function writeConversationCard(supabase, workspaceId, run) {
-  const card = cardFromRun(run);
+  return saveConversationCard(supabase, workspaceId, cardFromRun(run));
+}
+
+/**
+ * Write (or rewrite) a card already built, and count its new topics in the vocabulary. The call
+ * read above and the email and Slack read (threadCards.mjs) both file through here.
+ */
+export async function saveConversationCard(supabase, workspaceId, card) {
   const now = new Date().toISOString();
   const [prev, vocab] = await Promise.all([
     supabase.from('conversations').select('topics').eq('workspace_id', workspaceId).eq('ref', card.ref).maybeSingle().then(must),
     supabase.from('conversation_tags').select('tag, status, aliases, conversations, origin').eq('workspace_id', workspaceId).then(must),
   ]);
   const vocabList = vocab ?? [];
+  // The topics this conversation already carried, taken before the write below changes the row.
+  const had = new Set(prev?.topics ?? []);
   const retired = new Set(vocabList.filter((v) => v.status === 'retired').map((v) => v.tag));
   const topics = [...new Set(card.topics.map((t) => resolveTopic(t, vocabList)))].filter((t) => !retired.has(t)).sort();
   // The summary by meaning, so search finds a call whose summary is about the question (GET-1272).
@@ -141,7 +150,6 @@ export async function writeConversationCard(supabase, workspaceId, run) {
   }, { onConflict: 'workspace_id,ref' }));
 
   // Count only topics this conversation did not already carry.
-  const had = new Set(prev?.topics ?? []);
   const byTag = new Map(vocabList.map((v) => [v.tag, v]));
   const rows = topics.filter((t) => !had.has(t)).map((t) => {
     const v = byTag.get(t);
@@ -168,5 +176,8 @@ export async function markConversationFailed(supabase, workspaceId, { ref, title
         occurred_at: occurredAt, owner_user_id: ownerUserId, ...status };
   must(await supabase.from('conversations').upsert(row, { onConflict: 'workspace_id,ref' }));
 }
+
+/** 'gmail' → 'email_thread', 'slack' → 'slack', anything else → 'call'. Pure. */
+export const kindOfTool = kindOf;
 
 export const isCallTool = (tool) => CALL_TOOLS.has(String(tool ?? '').toLowerCase());
