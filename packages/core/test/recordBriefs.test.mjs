@@ -17,35 +17,32 @@ const facts = [
   fact('f-c', 'Per-seat price is hard to justify next to Gong', { category: 'objection' }),
   fact('f-d', 'Wants one forecast number the CFO trusts', { category: 'goal' }),
 ];
-const topics = [
-  { label: 'Security Review', kind: 'blocker', summary: 'Infosec must clear it first.', facts: [['f-a'], ['f-b']] },
-  { label: 'Price Versus Gong', kind: 'objection', summary: '', facts: [['f-c']] },
-  { label: 'Background', kind: 'general', summary: '', facts: [['f-d']] },
-];
 const entities = [
   { id: '11111111-1111-1111-1111-111111111111', kind: 'person', name: 'Dana Whitfield', detail: 'VP Revenue Operations' },
   { id: '22222222-2222-2222-2222-222222222222', kind: 'company', name: 'Harborline', detail: 'harborline.example' },
   { id: '33333333-3333-3333-3333-333333333333', kind: 'deal', name: 'Platform', detail: 'Evaluation' },
 ];
 
-test('a record gets Where it stands first, then one brief per topic, Background left out', () => {
-  const specs = briefSpecs({ object: 'company', name: 'Harborline', facts, topics });
-  assert.deepEqual(specs.map(s => s.key), [WHERE_IT_STANDS, 'security-review', 'price-versus-gong']);
-  assert.equal(specs[0].title, 'Where it stands');
+test('a record gets one brief, Current state, over every fact (GET-1811)', () => {
+  const specs = briefSpecs({ object: 'company', name: 'Harborline', facts });
+  assert.deepEqual(specs.map(s => s.key), [WHERE_IT_STANDS]);
+  assert.equal(specs[0].title, 'Current state');
+  assert.ok(specs[0].title.split(/\s+/).length <= 2, 'a title is one or two words');
   assert.match(specs[0].question, /current state/i);
   assert.deepEqual(specs[0].factIds.sort(), ['f-a', 'f-b', 'f-c', 'f-d']);
-  assert.deepEqual(specs[1].factIds, ['f-a', 'f-b']);
-  assert.match(specs[1].question, /Security Review/);
-  assert.match(specs[1].question, /Harborline/);
+  assert.deepEqual(briefSpecs({ object: 'person', name: 'Dana', facts: [] }), []);
 });
 
-test('a record with no topics yet gets Where it stands alone; one with no facts gets nothing', () => {
-  assert.deepEqual(briefSpecs({ object: 'person', name: 'Dana', facts: facts.slice(0, 2), topics: null }).map(s => s.key), [WHERE_IT_STANDS]);
-  assert.deepEqual(briefSpecs({ object: 'person', name: 'Dana', facts: [], topics: null }), []);
+test('the writer forms paragraphs in context, under one-or-two-word headings', () => {
+  const [spec] = briefSpecs({ object: 'company', name: 'Harborline', facts });
+  const p = buildBriefPrompt({ spec, subject: { object: 'company', name: 'Harborline' }, facts, entities, today: '2026-12-05' });
+  assert.match(p, /heading of one or two words/);
+  assert.match(p, /Never set facts down one after another/);
+  assert.match(p, /no fixed set/);
 });
 
 test('a person is asked about themselves, not an account', () => {
-  const [spec] = briefSpecs({ object: 'person', name: 'Dana Whitfield', facts, topics: null });
+  const [spec] = briefSpecs({ object: 'person', name: 'Dana Whitfield', facts });
   assert.match(spec.question, /Dana Whitfield/);
   assert.doesNotMatch(spec.question, /account/i);
 });
@@ -61,7 +58,7 @@ test('the fact hash ignores order and changes when a fact joins', () => {
 });
 
 test('the prompt numbers the facts and tags the records, and never shows an id', () => {
-  const [spec] = briefSpecs({ object: 'company', name: 'Harborline', facts, topics });
+  const [spec] = briefSpecs({ object: 'company', name: 'Harborline', facts });
   const p = buildBriefPrompt({ spec, subject: { object: 'company', name: 'Harborline' }, facts, entities, today: '2026-12-05' });
   assert.match(p, /\[F1\]/);
   assert.match(p, /\[P1\] Dana Whitfield/);
@@ -71,7 +68,7 @@ test('the prompt numbers the facts and tags the records, and never shows an id',
 });
 
 test('parse turns tags into markers with real ids and drops the ones it was never given', () => {
-  const [spec] = briefSpecs({ object: 'company', name: 'Harborline', facts, topics });
+  const [spec] = briefSpecs({ object: 'company', name: 'Harborline', facts });
   const ctx = { facts: facts.filter(f => spec.factIds.includes(f.id)).sort((a, b) => b.created_at.localeCompare(a.created_at)), entities };
   const text = [
     '## Where it stands',
@@ -103,44 +100,39 @@ test('briefMarkers lists the facts and records a body points at', () => {
   assert.deepEqual(briefMarkers(body), { facts: ['x', 'y'], people: ['p1'], companies: ['c1'], deals: ['d1'] });
 });
 
-test('stale briefs: new, changed facts, or a failure an hour old; a fresh or just-failed one waits', () => {
-  const specs = briefSpecs({ object: 'company', name: 'Harborline', facts, topics });
+test('stale brief: new, changed facts, a new writing style, or a failure an hour old; a fresh or just-failed one waits', () => {
+  const specs = briefSpecs({ object: 'company', name: 'Harborline', facts });
   const now = Date.parse('2026-12-05T12:00:00Z');
-  const rows = [
-    { key: WHERE_IT_STANDS, fact_hash: briefFactHash(specs[0].factIds), status: 'ok', refreshed_at: '2026-12-05T11:00:00Z' },
-    { key: 'security-review', fact_hash: 'old', status: 'ok', refreshed_at: '2026-12-01T00:00:00Z' },
-    { key: 'price-versus-gong', fact_hash: briefFactHash(specs[2].factIds), status: 'failed', refreshed_at: '2026-12-05T11:30:00Z' },
-  ];
-  assert.deepEqual(staleBriefs(specs, rows, now).map(s => s.key), ['security-review']);
-  rows[2].refreshed_at = '2026-12-05T10:00:00Z';
-  assert.deepEqual(staleBriefs(specs, rows, now).map(s => s.key), ['security-review', 'price-versus-gong']);
-  assert.deepEqual(staleBriefs(specs, [], now).map(s => s.key), specs.map(s => s.key));
+  const row = (extra) => ({ key: WHERE_IT_STANDS, fact_hash: briefFactHash(specs[0].factIds), status: 'ok', refreshed_at: '2026-12-05T11:00:00Z', ...extra });
+  assert.deepEqual(staleBriefs(specs, [row()], now), []);
+  assert.deepEqual(staleBriefs(specs, [row({ fact_hash: 'old' })], now).map(s => s.key), [WHERE_IT_STANDS]);
+  assert.deepEqual(staleBriefs(specs, [row({ status: 'failed', refreshed_at: '2026-12-05T11:30:00Z' })], now), []);
+  assert.deepEqual(staleBriefs(specs, [row({ status: 'failed', refreshed_at: '2026-12-05T10:00:00Z' })], now).map(s => s.key), [WHERE_IT_STANDS]);
+  assert.deepEqual(staleBriefs(specs, [], now).map(s => s.key), [WHERE_IT_STANDS]);
 });
 
 // Cause links and event dates (GET-1801).
 
-test('each brief keeps only the cause links between its own facts', () => {
+test('the brief keeps only the cause links between its own facts', () => {
   const links = [{ from: 'f-b', to: 'f-a' }, { from: 'f-c', to: 'f-a' }, { from: 'f-b', to: 'f-a' }, { from: 'f-x', to: 'f-a' }];
-  const specs = briefSpecs({ object: 'company', name: 'Harborline', facts, topics, links });
-  assert.deepEqual(specs[0].links, [{ from: 'f-b', to: 'f-a' }, { from: 'f-c', to: 'f-a' }]);
-  assert.deepEqual(specs[1].links, [{ from: 'f-b', to: 'f-a' }]);
-  assert.deepEqual(specs[2].links, []);
+  const [spec] = briefSpecs({ object: 'company', name: 'Harborline', facts, links });
+  assert.deepEqual(spec.links, [{ from: 'f-b', to: 'f-a' }, { from: 'f-c', to: 'f-a' }]);
   assert.deepEqual(linksWithin(['a'], [{ from: 'a', to: 'a' }]), []);
 });
 
 test('no links hash as before; a new link makes the brief stale', () => {
   assert.equal(briefFactHash(['a', 'b'], []), briefFactHash(['a', 'b']));
   assert.notEqual(briefFactHash(['a', 'b'], [{ from: 'b', to: 'a' }]), briefFactHash(['a', 'b']));
-  const plain = briefSpecs({ object: 'company', name: 'Harborline', facts, topics });
-  const linked = briefSpecs({ object: 'company', name: 'Harborline', facts, topics, links: [{ from: 'f-b', to: 'f-a' }] });
+  const plain = briefSpecs({ object: 'company', name: 'Harborline', facts });
+  const linked = briefSpecs({ object: 'company', name: 'Harborline', facts, links: [{ from: 'f-b', to: 'f-a' }] });
   const rows = plain.map(s => ({ key: s.key, fact_hash: briefFactHash(s.factIds, s.links), status: 'ok', refreshed_at: '2026-12-05T11:00:00Z' }));
   assert.deepEqual(staleBriefs(plain, rows).map(s => s.key), []);
-  assert.deepEqual(staleBriefs(linked, rows).map(s => s.key), [WHERE_IT_STANDS, 'security-review']);
+  assert.deepEqual(staleBriefs(linked, rows).map(s => s.key), [WHERE_IT_STANDS]);
 });
 
 test('the prompt lists the causes by tag and dates an event by when it happened', () => {
   const dated = facts.map(f => f.id === 'f-b' ? { ...f, created_at: '2026-11-21T10:00:00Z', metadata: { occurred_start: '2026-10-01', occurred_end: '2026-10-14' } } : f);
-  const [spec] = briefSpecs({ object: 'company', name: 'Harborline', facts: dated, topics, links: [{ from: 'f-b', to: 'f-a' }] });
+  const [spec] = briefSpecs({ object: 'company', name: 'Harborline', facts: dated, links: [{ from: 'f-b', to: 'f-a' }] });
   const p = buildBriefPrompt({ spec, subject: { object: 'company', name: 'Harborline' }, facts: dated, entities, today: '2026-12-05' });
   // f-b is the newest, so F1; f-a is F2.
   assert.match(p, /\[F1\] because of \[F2\]/);

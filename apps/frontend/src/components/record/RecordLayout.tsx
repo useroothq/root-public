@@ -15,7 +15,9 @@ import { SourceDockHost } from "./SourceLine";
 import { RecordNav } from "./RecordNav";
 import { useT } from "@/i18n";
 
-export function RecordShell({ left, children }: { left?: ReactNode; children: ReactNode }) {
+export function RecordShell({ left, narrow = false, children }: { left?: ReactNode;
+  /** One centred reading column instead of the full pane (GET-1810): the account and person pages. */
+  narrow?: boolean; children: ReactNode }) {
   const t = useT();
   return (
     // The source dock (GET-612) opens beside the whole record, so a quote and the page it backs
@@ -31,7 +33,9 @@ export function RecordShell({ left, children }: { left?: ReactNode; children: Re
         {left != null && <aside aria-label={t("recordPage.layout.details")} className="w-full min-w-0 flex-shrink-0 border-b border-hairline pb-3 lg:h-full lg:w-[320px] lg:overflow-y-auto lg:overscroll-contain lg:border-b-0 lg:border-r">
           {left}
         </aside>}
-        <section className="flex min-w-0 flex-1 flex-col lg:h-full lg:overflow-y-auto lg:overscroll-contain">{children}</section>
+        <section className="flex min-w-0 flex-1 flex-col lg:h-full lg:overflow-y-auto lg:overscroll-contain">
+          {narrow ? <div className="mx-auto flex w-full min-w-0 max-w-[820px] flex-col">{children}</div> : children}
+        </section>
       </div>
     </div>
     </SourceDockHost>

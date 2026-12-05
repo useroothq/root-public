@@ -26,9 +26,9 @@ import { RecordHeader, RecordMenu } from "@/components/record/RecordHeader";
 import { EditCompanyDialog } from "@/components/record/EditRecordDialog";
 import { DealsCard, PeopleCard } from "@/components/record/RecordLinks";
 import { AccountLogo } from "@/components/pipeline/DealBits";
-import { PersonAvatar } from "@/components/ui/owner-filter";
 import { MemberAvatar } from "@/components/ui/member-avatar";
 import { AccountHealthTag } from "@/components/account/parts";
+import { EntityAvatar } from "@/components/EntityAvatar";
 import { RecordShell, RecordTabs, TabBody, type RecordTab } from "@/components/record/RecordLayout";
 import ShareMenu from "@/components/ShareMenu";
 import { AiOverviewCard } from "@/components/account/classic/AiOverviewCard";
@@ -278,7 +278,7 @@ export default function CompanyDetailView({
   ];
 
   return (
-    <RecordShell>
+    <RecordShell narrow>
       {/* One row for who they are (no property column, so the page doesn't read as a CRM). */}
       <RecordHeader
         avatar={<AccountLogo name={name} domain={domain} size={40} />}
@@ -292,7 +292,7 @@ export default function CompanyDetailView({
             <div className="flex items-center -space-x-1.5">
               {cd.stakeholders.slice(0, 5).map(p => (
                 <button key={p.id} type="button" title={p.name} onClick={() => onOpenPerson(p.id)} className="rounded-full ring-2 ring-background">
-                  <PersonAvatar person={{ id: p.id, name: p.name }} size={26} />
+                  <EntityAvatar kind="person" name={p.name} photoUrl={p.photo_url} className="h-[26px] w-[26px] rounded-full" textClassName="text-[10px] font-semibold" />
                 </button>
               ))}
               {cd.stakeholders.length > 5 && <span className="pl-3 text-[12px] text-muted-foreground">+{cd.stakeholders.length - 5}</span>}

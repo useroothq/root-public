@@ -233,7 +233,7 @@ export default function PersonDetailView({
 
   // The record's two panes, as the account and the deal draw them (record/RecordLayout).
   return (
-    <RecordShell>
+    <RecordShell narrow>
       {/* One row for who they are (no property column, so the page doesn't read as a CRM). */}
       <RecordHeader
         avatar={<EntityAvatar kind="person" name={name} email={c.email}

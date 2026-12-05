@@ -2,10 +2,10 @@
 // mental models. Each brief answers one question from the record's facts, as plain written text
 // with small headings, and is rewritten when, and only when, its facts change.
 //
-// Which briefs a record has is not a fixed list. The first is always "Where it stands", over every
-// fact. The rest are the record's topics (intelTopics.ts): when facts gather around a new subject
-// the topic pass names it, and it becomes a brief. Topic labels stay put between rebuilds, so a
-// brief keeps its key.
+// A record has one brief (GET-1811), "Current state", over every fact. What the record is about
+// shapes its sections, chosen by the writer from the facts, so a topic like the security review is a
+// section of the brief, never a brief of its own. Titles and headings are one or two words, and the
+// text is paragraphs that put the facts in context, the way Hindsight's mental models read.
 //
 // The writer sees facts as [F1], [F2]… and the record's people, companies and deals as [P1], [C1],
 // [D1]. It never sees an id. parseBrief turns the tags back into markers with real ids,
@@ -19,13 +19,13 @@
 // "because" where a link says so. The links are part of the brief's hash, so a new or archived link
 // rewrites the brief like a new fact does.
 //
-// Like the topics, a brief is written from the record's full fact set. The api serves its text
+// A brief is written from the record's full fact set. The api serves its text
 // only to a viewer who may read every fact behind it (apps/api/src/lib/recordBriefs.mjs).
 
 import { createHash } from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Note } from './notes.js';
-import { topicFacts, type IntelTopic } from './intelTopics.js';
+import { topicFacts } from './intelTopics.js';
 
 export const WHERE_IT_STANDS = 'where_it_stands';
 /** The newest facts "Where it stands" reads. */
@@ -79,10 +79,13 @@ export function briefKey(label: string): string {
     .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60);
 }
 
-/** The hash a brief is current for: its facts, and the cause links between them. No links hashes as before links existed. */
+/** How briefs are written. Part of the hash, so a brief written the old way is rewritten once. */
+export const BRIEF_STYLE = 'context-v2';
+
+/** The hash a brief is current for: how it is written, its facts, and the cause links between them. */
 export function briefFactHash(ids: string[], links: BriefLink[] = []): string {
   const pairs = links.map(l => `${l.from}>${l.to}`).sort();
-  return createHash('sha1').update([...ids].sort().join(',') + (pairs.length ? `|${pairs.join(',')}` : '')).digest('hex');
+  return createHash('sha1').update(`${BRIEF_STYLE}|` + [...ids].sort().join(',') + (pairs.length ? `|${pairs.join(',')}` : '')).digest('hex');
 }
 
 /** The links whose both ends are among these facts, each once. */
@@ -105,37 +108,25 @@ function whereItStandsQuestion(object: BriefObject, name: string): string {
     : `Who is ${name} to us, what do they care about, and where do things stand with them?`;
 }
 
+/** The record's brief's title: one or two words (GET-1811). */
+export const CURRENT_STATE_TITLE = 'Current state';
+
 /**
- * The briefs a record has: Where it stands over every fact, then one per topic. Background is a
- * catch-all, not a subject, so it gets no brief of its own. No facts, no briefs.
+ * The briefs a record has: one, over every fact (GET-1811). Its sections come from the facts, so a
+ * topic is a section of it. No facts, no brief.
  */
-export function briefSpecs({ object, name, facts, topics, links }: {
-  object: BriefObject; name: string; facts: Note[]; topics: IntelTopic[] | null | undefined;
-  /** The record's cause links; each brief keeps the ones between its own facts. */
+export function briefSpecs({ object, name, facts, links }: {
+  object: BriefObject; name: string; facts: Note[];
+  /** The record's cause links; the brief keeps the ones between its own facts. */
   links?: BriefLink[] | null;
 }): BriefSpec[] {
   const all = topicFacts(facts).slice(0, BRIEF_MAX_FACTS);
   if (!all.length) return [];
-  const specs: BriefSpec[] = [{
-    key: WHERE_IT_STANDS, title: 'Where it stands',
-    question: whereItStandsQuestion(object, name), factIds: all.map(f => f.id),
+  const factIds = all.map(f => f.id);
+  return [{
+    key: WHERE_IT_STANDS, title: CURRENT_STATE_TITLE,
+    question: whereItStandsQuestion(object, name), factIds, links: linksWithin(factIds, links),
   }];
-  specs[0].links = linksWithin(specs[0].factIds, links);
-  const seen = new Set([WHERE_IT_STANDS]);
-  for (const t of topics ?? []) {
-    const key = briefKey(t.label);
-    if (!key || key === 'background' || seen.has(key)) continue;
-    const ids = t.facts.flat();
-    if (!ids.length) continue;
-    seen.add(key);
-    specs.push({
-      key, title: t.label,
-      question: `What do we know about ${t.label} at ${name}, and where does it stand now?`,
-      factIds: ids,
-      links: linksWithin(ids, links),
-    });
-  }
-  return specs;
 }
 
 /** The briefs to write now: new ones, ones whose facts changed, and failures past the retry wait. */
@@ -197,7 +188,6 @@ export function buildBriefPrompt({ spec, subject, facts, entities, today }: {
   const causes = (spec.links ?? []).filter(l => tagOf.has(l.from) && tagOf.has(l.to))
     .map(l => `[${tagOf.get(l.from)}] because of [${tagOf.get(l.to)}]`).join('\n');
   const records = taggedEntities(entities).map(({ tag, e }) => `[${tag}] ${e.name}${e.detail ? ` (${e.detail})` : ''}`).join('\n');
-  const whole = spec.key === WHERE_IT_STANDS;
 
   return `You write one brief about ${subject.object === 'company' ? 'the account' : 'the person'} ${subject.name} for a sales team. Today is ${today}.
 
@@ -216,15 +206,17 @@ People, companies and deals you may name:
 ${records || '(none)'}
 
 How to write it:
-- ${whole ? 'Open with a short paragraph on where things stand now. Then sections with a short heading each (## Heading), chosen from what these facts are actually about: no fixed set, so two records can share none. A section earns its place when several facts bear on it; leave out anything the facts do not cover.' : 'Open with one or two sentences on where this stands now. Add a section with a short heading (## Heading) only when the facts need it; a short brief is fine.'}
+- Write for someone who has to act on this today and was not on the calls. Each paragraph forms one thought out of several facts: what the situation is, why it matters for where this is going, how the facts bear on each other, what changed, and what is still unknown. Never set facts down one after another; connect them into prose.
+- Open with a paragraph on where things stand now, naming the newest fact's date, so the reader knows how current this is.
+- Then sections, each with a heading of one or two words (## Security, ## Pricing, ## Buying group, ## Next steps). Choose them from what these facts are actually about: no fixed set, so two records can share none. A section earns its place when several facts bear on it; leave out anything the facts do not cover. A section is one or two paragraphs.
 - Keep what we decided, plan or think apart from what they said: "we decided", "our plan is", "we think", each tagged to its fact. Never present our view as theirs.
 - Put the date on what you state ("agreed on 20 Nov", "raised on 3 Dec"). For an event, use the day it happens or happened, not the day it was mentioned. When facts disagree, the newest wins, and say what it replaced.
 - Say one thing happened because of another ONLY when it is listed under Causes, and tag both facts. Otherwise put them side by side without "because", "so" or "led to".
 - Say plainly what the record does not show when it matters: no owner, no date, not confirmed. Never guess or fill a gap.
 - After every sentence that rests on a fact, put its tag: [F3], or [F3, F7] for several. A sentence without a fact behind it gets no tag.
 - Name a person, company or deal by its tag alone, in the sentence: "[P1] leads the evaluation for [D1]." Never write the name next to the tag. Someone not in the list is written by name, no tag.
-- A decisions or comparison table is fine when there are three or more rows: a markdown table with a header row.
-- Lists use "- " at the start of a line. Plain words, no hype, no em dashes, no bold. Short: ${whole ? 'at most about 350 words' : 'at most about 150 words'}.
+- Next steps may be a list ("- " at the start of a line), each with its owner and date when the facts give them. A decisions table is fine when there are three or more rows: a markdown table with a header row. Everything else is paragraphs.
+- Plain words, no hype, no em dashes, no bold. As long as the facts need and no longer: a few facts make a short brief; at most about 600 words.
 
 Return ONLY the brief.`;
 }

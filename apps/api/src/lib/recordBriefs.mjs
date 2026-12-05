@@ -11,7 +11,7 @@
 // text. See packages/core/src/db/recordBriefs.ts for what a brief is.
 
 import {
-  loadIntelTopics, loadRecordBriefs, briefSpecs, staleBriefs, writeRecordBrief, topicFacts,
+  loadRecordBriefs, briefSpecs, staleBriefs, writeRecordBrief, topicFacts,
   loadDealCandidates, insightBoardModel, listClaimLinks, WHERE_IT_STANDS,
 } from '@useroothq/core';
 import { createMessage, messageText } from './llm.mjs';
@@ -25,7 +25,7 @@ async function ask(prompt, workspaceId) {
   try {
     const msg = await createMessage({
       meter: { workspaceId },
-      feature: 'record-brief', model: insightBoardModel(), max_tokens: 2000,
+      feature: 'record-brief', model: insightBoardModel(), max_tokens: 2500,
       accept: (t) => String(t ?? '').trim().length > 0,
       messages: [{ role: 'user', content: prompt }],
     });
@@ -101,12 +101,10 @@ export async function briefEntities(supabase, workspaceId, { companyId = null, p
 
 /** Write the briefs of one record whose facts changed. Returns how many were written. */
 export async function rewriteRecordBriefs(supabase, workspaceId, entityId, { object, name, loadNotes, loadEntities }) {
-  const [notes, topicsRow, rows] = await Promise.all([
-    loadNotes(), loadIntelTopics(supabase, workspaceId, entityId), loadRecordBriefs(supabase, workspaceId, entityId),
-  ]);
+  const [notes, rows] = await Promise.all([loadNotes(), loadRecordBriefs(supabase, workspaceId, entityId)]);
   const facts = topicFacts(notes ?? []);
   const links = await factLinksAmong(supabase, workspaceId, facts);
-  const specs = briefSpecs({ object, name, facts, topics: topicsRow?.topics ?? null, links });
+  const specs = briefSpecs({ object, name, facts, links });
   const todo = staleBriefs(specs, rows).slice(0, MAX_PER_PASS);
   if (!todo.length) return 0;
   const entities = await loadEntities();
@@ -133,8 +131,8 @@ function scheduleRewrite(supabase, workspaceId, entityId, opts) {
 }
 
 /**
- * The briefs this viewer sees on one record, in order: Where it stands, then the topics' briefs in
- * the topics' order. `visibleNotes` is already privacy-scoped; `loadNotes` returns the record's full
+ * The brief this viewer sees on one record (GET-1811: one per record; a topic brief written before
+ * that is no longer served). `visibleNotes` is already privacy-scoped; `loadNotes` returns the record's full
  * fact set and `loadEntities` the records a brief may name (both read only for a rewrite).
  *
  * Each row: { key, title, question, status, refreshed_at, body, entities }. status is
@@ -142,13 +140,11 @@ function scheduleRewrite(supabase, workspaceId, entityId, opts) {
  * may not read every fact behind it; no body). Returns [] when the record has no facts.
  */
 export async function recordBriefsFor(supabase, workspaceId, entityId, { object, name, visibleNotes, loadNotes, loadEntities, schedule = scheduleRewrite }) {
-  const [topicsRow, rows] = await Promise.all([
-    loadIntelTopics(supabase, workspaceId, entityId), loadRecordBriefs(supabase, workspaceId, entityId),
-  ]);
+  const rows = await loadRecordBriefs(supabase, workspaceId, entityId);
   const visible = topicFacts(visibleNotes ?? []);
   const seen = new Set((visibleNotes ?? []).map((n) => n.id));
   // What the viewer's facts call for. The rewrite works from the full set; this is the page's list.
-  const specs = briefSpecs({ object, name, facts: visible, topics: topicsRow?.topics ?? null });
+  const specs = briefSpecs({ object, name, facts: visible });
   if (!specs.length && !rows.length) return [];
   schedule(supabase, workspaceId, entityId, { object, name, loadNotes, loadEntities });
 

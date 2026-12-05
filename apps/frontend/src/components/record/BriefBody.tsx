@@ -9,7 +9,6 @@ import { Link } from "react-router-dom";
 import { CiteMark, type Cite } from "@/components/record/Profile";
 import { EntityAvatar } from "@/components/EntityAvatar";
 import { AccountLogo } from "@/components/pipeline/DealBits";
-import { cn } from "@/lib/utils";
 
 export interface BriefEntity { kind: "person" | "company" | "deal"; name: string; detail?: string | null; photo_url?: string | null; domain?: string | null }
 
@@ -17,7 +16,14 @@ type Inline = { t: "text"; s: string } | { t: "fact"; ids: string[] } | { t: "en
 
 const MARK = /\[\[(f|p|c|d):([^\]\s]+)\]\]/g;
 
-function tokens(line: string): Inline[] {
+/** A fact marker is invisible, so the space the writer put before it must go too: "now [[f:a]], and"
+ *  reads "now, and", not "now , and". */
+export function tightenFacts(line: string): string {
+  return line.replace(/[ \t]+(?=\[\[f:[^\]\s]+\]\])/g, "");
+}
+
+function tokens(raw: string): Inline[] {
+  const line = tightenFacts(raw);
   const out: Inline[] = [];
   let at = 0;
   for (const m of line.matchAll(MARK)) {
@@ -40,7 +46,7 @@ function Chip({ id, kind, e }: { id: string; kind: "p" | "c" | "d"; e: BriefEnti
   const href = kind === "p" ? `/contacts/${id}` : kind === "c" ? `/companies/${id}` : `/deals/${id}`;
   return (
     <Link to={href} title={e.detail ?? undefined}
-      className="mx-[1px] inline-flex max-w-full translate-y-[2px] items-center gap-1 rounded-md border border-hairline bg-card px-1.5 py-px align-baseline text-[12.5px] font-medium leading-[18px] text-foreground no-underline transition-colors hover:bg-hover">
+      className="mx-px inline-flex max-w-full items-center gap-1 rounded-md border border-hairline bg-card px-1.5 align-middle text-[12.5px] font-medium leading-[18px] text-foreground no-underline transition-colors hover:bg-hover">
       {kind === "p" ? <EntityAvatar kind="person" name={e.name} photoUrl={e.photo_url ?? null} className="h-3.5 w-3.5 flex-shrink-0 rounded-full" textClassName="text-[7px] font-semibold" />
         : kind === "c" ? <AccountLogo name={e.name} domain={e.domain ?? null} size={14} />
         : <span className="h-1.5 w-1.5 flex-shrink-0 rounded-full bg-primary/70" />}
@@ -94,31 +100,47 @@ function blocks(body: string): Block[] {
   return out.filter((b) => b.t !== "p" || b.s);
 }
 
+/** The blocks under each heading: the text before the first heading is a section with no title. */
+function sections(bs: Block[]): { title: string | null; blocks: Block[] }[] {
+  const out: { title: string | null; blocks: Block[] }[] = [];
+  for (const b of bs) {
+    if (b.t === "h") out.push({ title: b.s.replace(/\[\[[fpcd]:[^\]]+\]\]/g, "").trim(), blocks: [] });
+    else if (out.length) out[out.length - 1].blocks.push(b);
+    else out.push({ title: null, blocks: [b] });
+  }
+  return out.filter((s) => s.title || s.blocks.length);
+}
+
 export function BriefBody({ body, cites, entities }: { body: string; cites: Map<string, Cite>; entities: Record<string, BriefEntity> }) {
-  const bs = useMemo(() => blocks(body), [body]);
+  const secs = useMemo(() => sections(blocks(body)), [body]);
   const L = (s: string) => <Line text={s} cites={cites} entities={entities} />;
+  const block = (b: Block, i: number) => b.t === "ul" ? (
+    <ul key={i} className="space-y-1.5 pl-4">
+      {b.items.map((it, j) => <li key={j} className="list-disc marker:text-muted-foreground/60">{L(it)}</li>)}
+    </ul>
+  ) : b.t === "table" ? (
+    <div key={i} className="overflow-x-auto rounded-lg border border-hairline">
+      <table className="w-full text-left text-[12.5px]">
+        <thead className="bg-muted/40 text-muted-foreground">
+          <tr>{b.rows[0].map((c, j) => <th key={j} className="px-3 py-1.5 font-medium">{c}</th>)}</tr>
+        </thead>
+        <tbody>
+          {b.rows.slice(1).map((r, j) => (
+            <tr key={j} className="border-t border-hairline align-top">{r.map((c, k) => <td key={k} className="px-3 py-1.5">{L(c)}</td>)}</tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  ) : b.t === "p" ? <p key={i}>{L(b.s)}</p> : null;
+  // Every section is spaced the same: a quiet grey title, then its text (GET-1810).
   return (
-    <div className="min-w-0 space-y-3 px-3 text-[13.5px] leading-[1.65] text-foreground/90">
-      {bs.map((b, i) => b.t === "h"
-        ? <h3 key={i} className={cn("text-[13px] font-semibold text-foreground", i > 0 && "pt-3")}>{b.s.replace(/\[\[[fpcd]:[^\]]+\]\]/g, "").trim()}</h3>
-        : b.t === "ul" ? (
-          <ul key={i} className="space-y-1.5 pl-4">
-            {b.items.map((it, j) => <li key={j} className="list-disc marker:text-muted-foreground/60">{L(it)}</li>)}
-          </ul>
-        ) : b.t === "table" ? (
-          <div key={i} className="overflow-x-auto rounded-lg border border-hairline">
-            <table className="w-full text-left text-[12.5px]">
-              <thead className="bg-muted/40 text-muted-foreground">
-                <tr>{b.rows[0].map((c, j) => <th key={j} className="px-3 py-1.5 font-medium">{c}</th>)}</tr>
-              </thead>
-              <tbody>
-                {b.rows.slice(1).map((r, j) => (
-                  <tr key={j} className="border-t border-hairline align-top">{r.map((c, k) => <td key={k} className="px-3 py-1.5">{L(c)}</td>)}</tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        ) : <p key={i}>{L(b.s)}</p>)}
+    <div className="min-w-0 space-y-8 px-3 text-[13.5px] leading-[1.65] text-foreground/90">
+      {secs.map((sec, i) => (
+        <section key={i} className="min-w-0">
+          {sec.title && <h3 className="mb-2 text-[13px] font-semibold text-foreground/75">{sec.title}</h3>}
+          <div className="space-y-3">{sec.blocks.map(block)}</div>
+        </section>
+      ))}
     </div>
   );
 }

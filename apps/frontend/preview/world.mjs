@@ -61,6 +61,13 @@ export const COMPANIES = [
 ];
 
 // ── Contacts ─────────────────────────────────────────────────────────────────
+// Stock portraits (randomuser.me) for the people on the Meridian story, so the preview shows faces
+// the way a real record does once its photo is known. Generic placeholders, nobody real.
+const PHOTO = {
+  p1: "https://randomuser.me/api/portraits/women/68.jpg",
+  p3: "https://randomuser.me/api/portraits/women/44.jpg",
+  p4: "https://randomuser.me/api/portraits/men/32.jpg",
+};
 // Owners tell the manager story: Jordan carries c1/c4/c5/c6/c10, Imogen carries
 // c2/c3/c7/c9/c11, Atlas + Dana are COLLISIONS (two reps in the conversation),
 // Orbital + Pinecrest are ORPHANS (no owner on the account).
@@ -73,7 +80,7 @@ const C = (id, first, last, title, seniority, companyId, stage, ownerId, extra =
     company: co.name, company_id: companyId, domain: co.domain,
     linkedin_url: `https://linkedin.com/in/${first.toLowerCase()}-${last.toLowerCase()}`,
     pipeline_stage: stage, source: "linkedin", status: "active", lead_source: null,
-    phone: null, city: null, country: "US", photo_url: null,
+    phone: null, city: null, country: "US", photo_url: PHOTO[id] ?? null,
     created_at: iso(90), first_seen_at: iso(90), updated_at: iso(1),
     deal_stage: null, deal_value: null, deal_health_score: co.deal_health_score,
     memory_summary: null, notes: null, enrichment_status: "enriched",
@@ -171,7 +178,7 @@ export function stagesFor(pipelineId) {
 const DEAL = (id, companyId, name, pipeline, stage, status, value, closeDays, lastDaysAgo, health, reason, wk = null) => {
   const co = COMPANIES.find((x) => x.id === companyId);
   const people = CONTACTS.filter((c) => c.company_id === companyId).slice(0, 4)
-    .map((c) => ({ id: c.id, name: `${c.first_name} ${c.last_name}`, email: c.email, photo_url: null }));
+    .map((c) => ({ id: c.id, name: `${c.first_name} ${c.last_name}`, email: c.email, photo_url: c.photo_url }));
   const row = {
     id, name, company_id: companyId, company_name: co.name, company_domain: co.domain,
     stage, status, value, close_date: closeTs(closeDays), owner_name: ACCOUNT_OWNER[companyId] ?? null,
@@ -665,46 +672,55 @@ function companyActivity(companyId) {
 }
 
 
+// Our team's position on Meridian (GET-1805), as the worker files it from an internal call's
+// summary: Avery and Jordan talked the account through on their Monday pipeline sync.
+const SYNC = "source://granola/mtg-pipeline-sync";
+const ours = (speaker, speaker_user_id, quote = null) => ({ side: "ours", team_position: true, between_us: true, on_account_id: "c1",
+  speaker, speaker_user_id, quote, source_ref: SYNC, source_title: "Monday pipeline sync (Avery, Jordan)" });
+const MERIDIAN_POSITIONS = [
+  NOTE("tp_dec1", "our_decision", "Send our security pack before they ask, so infosec starts this week instead of after the pilot is agreed", 1, ours("Avery Castellan", "u1", "let's just send them the whole security pack now, not wait for the questionnaire")),
+  NOTE("tp_dec2", "our_decision", "Offer annual pricing with onboarding as its own line, and no discount on the per-seat price", 1, ours("Avery Castellan", "u1", "annual, onboarding separate, but I'm not dropping the seat price")),
+  NOTE("tp_plan1", "our_plan", "Jordan Reyes: send the pricing and the security pack to Meera and Dana (by Wednesday)", 1, ours("Jordan Reyes", "u2")),
+  NOTE("tp_plan2", "our_plan", "Avery Castellan: ask Dana for a 30-minute call with their infosec owner", 1, ours("Avery Castellan", "u1")),
+  NOTE("tp_view1", "our_view", "Meera is the real buyer; Dana runs the evaluation but the money decision sits with finance", 1, ours(null, null)),
+  NOTE("tp_view2", "our_view", "Gong is the comparison they will use on price, not a tool they love: replace two tools, don't compete per seat", 1, ours(null, null)),
+  NOTE("tp_view3", "our_view", "Open question: who owns the security review on their side?", 1, ours(null, null)),
+].map(n => ({ ...n, intel: true }));
+
 // Written briefs (GET-1800), as apps/api/src/lib/recordBriefs.mjs serves them: Where it stands, then
 // one per topic. Markers point at Meridian's facts and records; the page turns them into quote cards
-// and chips.
+// and chips. Our team's facts (GET-1805) sit inside the topic they are about; the sections come from
+// this account's facts, not a template.
 const MERIDIAN_ENTITIES = {
-  p1: { kind: "person", name: "Dana Whitfield", detail: "VP Revenue Operations", photo_url: null },
-  p3: { kind: "person", name: "Meera Raman", detail: "CFO", photo_url: null },
-  p4: { kind: "person", name: "Nate Holloway", detail: "Head of Sales", photo_url: null },
+  p1: { kind: "person", name: "Dana Whitfield", detail: "VP Revenue Operations", photo_url: PHOTO.p1 },
+  p3: { kind: "person", name: "Meera Raman", detail: "CFO", photo_url: PHOTO.p3 },
+  p4: { kind: "person", name: "Nate Holloway", detail: "Head of Sales", photo_url: PHOTO.p4 },
   c1: { kind: "company", name: "Meridian Analytics", detail: "meridiananalytics.example", domain: "meridiananalytics.example" },
   d1: { kind: "deal", name: "Meridian Platform", detail: "Evaluation" },
 };
+const agoDay = (n) => iso(n).slice(0, 10);
+// "3 Dec": how a brief writes a date.
+const dm = (daysAgo) => new Date(Date.now() - daysAgo * 864e5).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+
 const MERIDIAN_BRIEFS = [
-  { key: "where_it_stands", title: "Where it stands", question: "What is the current state of the Meridian Analytics account: goals, open risks, decisions, people involved, next steps?",
-    status: "ok", refreshed_at: iso(2), entities: MERIDIAN_ENTITIES, body: [
-      "## Where it stands",
-      `[[c:c1]] is evaluating us on [[d:d1]], and the pilot is gated on a security review. [[p:p1]] said infosec has to clear any tool that touches customer email before a pilot starts [[f:n_obj1]], and their questionnaire usually takes two weeks [[f:n_obj1b]]. No date for the review is recorded.`,
+  { key: "where_it_stands", title: "Current state", question: "What is the current state of the Meridian Analytics account: goals, open risks, decisions, people involved, next steps?",
+    status: "ok", refreshed_at: iso(0.2), entities: MERIDIAN_ENTITIES, body: [
+      `As of ${dm(1)}, [[c:c1]] is weighing us for [[d:d1]], and the deal turns on two things: whether we clear their security review in time, and whether our price holds up next to the Gong pilot they are already running. Their own deadline sets the pace, a decision before the September board meeting [[f:n_tl1]]. On ${dm(1)} we moved on both: we decided to send our security pack before they ask [[f:tp_dec1]], and to offer annual pricing with onboarding as its own line rather than cut the seat price [[f:tp_dec2]].`,
       "",
-      "## What they want",
-      `- One forecast number the CFO trusts, in [[p:p3]]'s words [[f:n_goal2]]`,
-      `- A full day a week back for each AE by cutting rep admin [[f:n_goal1]]`,
-      `- A decision before the September board meeting [[f:n_tl1]]`,
+      "## Security",
+      `The review is the first gate, not a formality. [[p:p1]] told us on ${dm(17)} that infosec has to clear any tool that touches customer email before a pilot can start [[f:n_obj1]], and on ${dm(3)} she added that these reviews normally take about two weeks [[f:n_obj1b]]. With a September decision and two weeks of review in front of any pilot, there is little slack. Sending the pack early is meant to start that clock this week instead of after the pilot is agreed [[f:tp_dec1]]. What we still lack is a name: nobody on their side has been identified as owning the review [[f:tp_view3]].`,
       "",
-      "## Open risks",
-      "| Risk | Who | Since |",
-      "|---|---|---|",
-      `| Security review gates the pilot [[f:n_obj1]] | [[p:p1]] | ${iso(17).slice(0, 10)} |`,
-      `| Per-seat price next to Gong [[f:n_obj2]] | [[p:p4]] | ${iso(21).slice(0, 10)} |`,
-      `| Gong pilot four weeks in [[f:n_comp1]] | [[p:p1]] | ${iso(21).slice(0, 10)} |`,
+      "## Pricing",
+      `Price is the softer objection, but it is tied to a competitor. [[p:p4]] said on ${dm(21)} that the per-seat price is hard to justify while they also pay for Gong [[f:n_obj2]], and their enterprise team is four weeks into that Gong pilot [[f:n_comp1]], while Clari still owns the forecast call [[f:n_comp2]]. We think Gong is their price yardstick more than a tool they are attached to, so we argue replacing two tools rather than a cheaper seat [[f:tp_view2]]. Finance has opened a door that fits: [[p:p3]] asked on ${dm(2)} for annual pricing with onboarding broken out [[f:n_buy1]], the shape we decided to offer [[f:tp_dec2]].`,
+      "",
+      "## Buying group",
+      `[[p:p1]] runs the evaluation day to day, but our read is that the money decision sits with [[p:p3]] [[f:tp_view1]]. What [[p:p3]] wants is one forecast number she can trust [[f:n_goal2]], and she has pointed to an efficiency budget this half that this could come out of [[f:n_budget1]]. [[p:p1]]'s reasons are operational: deal reviews run on anecdotes while the CRM is three weeks stale [[f:n_pain1]], and she wants her AEs to get a full day a week back for selling [[f:n_goal1]]. The two goals point the same way, but nobody has said who signs.`,
       "",
       "## Next steps",
-      `- Send annual pricing with onboarding as its own line, which [[p:p3]] asked for ${iso(2).slice(0, 10)} [[f:n_buy1]]`,
-      "- Get the security questionnaire started now; nothing recorded says it has been sent.",
+      `- Jordan sends the pricing and the security pack to [[p:p1]] and [[p:p3]] by Wednesday [[f:tp_plan1]]`,
+      `- Avery asks [[p:p1]] for 30 minutes with their infosec owner [[f:tp_plan2]]`,
+      "- Not recorded: who signs, or the date of the board meeting.",
     ].join("\n") },
-  { key: "security-review-timing", title: "Security review timing", question: "What do we know about Security review timing at Meridian Analytics, and where does it stand now?",
-    status: "ok", refreshed_at: iso(3), entities: MERIDIAN_ENTITIES, body: [
-      `Infosec must clear any tool that touches customer email before [[c:c1]] runs a pilot [[f:n_obj1]]. [[p:p1]] said the questionnaire normally takes two weeks [[f:n_obj1b]].`,
-      "",
-      "Not recorded: who in infosec owns it, and whether the questionnaire has arrived.",
-    ].join("\n") },
-  { key: "price-versus-gong", title: "Price versus Gong", question: "What do we know about Price versus Gong at Meridian Analytics, and where does it stand now?",
-    status: "failed", refreshed_at: iso(0.1), entities: {}, body: null },
 ];
 
 export function companyDetail(companyId) {
@@ -714,7 +730,7 @@ export function companyDetail(companyId) {
   const stakeholders = people.map(c => ({
     id: c.id, name: `${c.first_name} ${c.last_name}`, title: c.job_title, seniority: c.seniority,
     pipeline_stage: c.pipeline_stage, deal_health_score: co.deal_health_score, icp_score: c.icp_score,
-    deal_value: c.deal_value, photo_url: null, last_activity_at: c.last_activity_at,
+    deal_value: c.deal_value, photo_url: c.photo_url, last_activity_at: c.last_activity_at,
     signal_count: c.intent_score > 40 ? 5 : 1,
     sentiment: ROLE_MAP[c.id]?.[1] ?? null, role: ROLE_MAP[c.id]?.[0] ?? "contact",
   }));
@@ -742,12 +758,15 @@ export function companyDetail(companyId) {
     notes: companyNotes(companyId),
     // Topics as packages/core intelTopics stores them: groups of claim ids per subject.
     intel_topics: companyId === "c1" ? [
-      { label: "Security review timing", kind: "objection", summary: "Infosec must clear the tool before a pilot, and their reviews take about two weeks.", facts: [["n_obj1"], ["n_obj1b"]] },
-      { label: "Price versus Gong", kind: "objection", summary: null, facts: [["n_obj2"]] },
+      { label: "Security review timing", kind: "objection", summary: "Infosec must clear the tool before a pilot, and their reviews take about two weeks.", facts: [["n_obj1"], ["n_obj1b"], ["tp_dec1"], ["tp_plan1"], ["tp_plan2"], ["tp_view3"]] },
+      { label: "Price versus Gong", kind: "objection", summary: "We hold the seat price and offer annual terms; Gong is their yardstick.", facts: [["n_obj2"], ["n_comp1"], ["tp_dec2"], ["tp_view2"]] },
+      { label: "Who decides", kind: "authority", summary: "Dana runs the evaluation; we think finance makes the call.", facts: [["tp_view1"], ["n_goal2"]] },
     ] : [],
     briefs: companyId === "c1" ? MERIDIAN_BRIEFS : [],
     // Cause links as the api serves them (GET-1801): from happened because of to.
-    fact_links: companyId === "c1" ? [{ from: "n_obj1b", to: "n_obj1" }, { from: "n_obj2", to: "n_comp1" }] : [],
+    fact_links: companyId === "c1" ? [{ from: "n_obj1b", to: "n_obj1" }, { from: "n_obj2", to: "n_comp1" }, { from: "tp_dec1", to: "n_obj1b" }, { from: "tp_dec2", to: "n_obj2" }] : [],
+    // Our team's position on the account (GET-1805): the briefs rest on these too.
+    team_positions: companyId === "c1" ? MERIDIAN_POSITIONS : [],
     signals: [],
     // The CRM's own customer-health bag (null for a prospect) and the record in HubSpot. The live
     // API sends hubspot_url null until the portal id is stored; here it shows what the link does.
@@ -799,10 +818,32 @@ export function personRecord(contactId) {
     activities: detail?.activity ?? [],
     memories,
     fact_links: (detail?.fact_links ?? []).filter(l => memories.some(m => m.id === l.from) && memories.some(m => m.id === l.to)),
-    briefs: contactId === "p1" ? [{ ...MERIDIAN_BRIEFS[0], key: "where_it_stands", question: "Who is Dana Whitfield to us, what do they care about, and where do things stand with them?" }] : [],
+    briefs: contactId === "p1" ? DANA_BRIEFS : [],
     signals: [],
   };
 }
+
+// Dana's own brief: a person's brief is about that person, written from what she said and what we
+// know about her, never the account's brief again.
+const DANA_BRIEFS = [{
+  key: "where_it_stands", title: "Current state",
+  question: "Who is Dana Whitfield to us, what do they care about, and where do things stand with them?",
+  status: "ok", refreshed_at: MERIDIAN_BRIEFS[0].refreshed_at,
+  entities: MERIDIAN_BRIEFS[0].entities,
+  body: [
+    `[[p:p1]] runs [[c:c1]]'s evaluation of us on [[d:d1]], and most of what we know about the deal has come through her. Her interest is practical: deal reviews at [[c:c1]] run on anecdotes while the CRM is three weeks stale [[f:n_pain1]], and she wants her AEs to get a full day a week back for selling [[f:n_goal1]]. She has also set the pace, asking for a decision before the September board meeting [[f:n_tl1]].`,
+    ``,
+    `## Security`,
+    `She is the one who raised the security gate. On ${dm(17)} she said infosec must clear any tool that touches customer email before a pilot [[f:n_obj1]], and on ${dm(3)} that their reviews normally take two weeks [[f:n_obj1b]]. With her own September deadline and a two-week review in front of any pilot, the timing is as tight for her as it is for us. Who on her side owns the review is not recorded.`,
+    ``,
+    `## Alternatives`,
+    `Her team has tried this category before: they ran Chorus for a year and dropped it because nobody opened it [[f:n_comp3]]. Today they are four weeks into a Gong pilot on the enterprise team [[f:n_comp1]], so we are being weighed against a tool already in her team's hands.`,
+    ``,
+    `## Next steps`,
+    `- Jordan sends her the security pack and the pricing by Wednesday`,
+    `- Avery asks her for 30 minutes with their infosec owner`,
+  ].join("\n"),
+}];
 
 // ── Threads (Home) ───────────────────────────────────────────────────────────
 // The same hash the app uses to turn a source's ref into the [cxxxx] token an answer cites.
