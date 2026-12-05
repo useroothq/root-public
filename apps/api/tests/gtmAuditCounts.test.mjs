@@ -25,6 +25,8 @@ const DEALS = [
   deal({ stage: 'closed_lost', close_date: ago(30), lost_reason: 'Price' }),
   deal({ stage: 'closed_lost', close_date: ago(60) }), deal({ stage: 'closed_lost', close_date: ago(400) }),
   deal({ stage: 'closed_won', close_date: ago(20) }),
+  // Logged at signature: created the day it closed (PROC-04, counted by days_to_close on HubSpot, GET-1721).
+  deal({ stage: 'closed_won', close_date: ago(15), opened_at: ago(15) }),
 ];
 const ACCOUNTS = [
   { id: 'a1', name: 'Fernpoint', domain: 'fernpoint.example', owner_id: 'o1' },
@@ -38,7 +40,9 @@ const RECORDS = { as_of: new Date(NOW).toISOString(), source: 'agent_connector',
 const TERMINAL = new Set(['closed_won', 'closed_lost']);
 const hsDeal = (d) => ({ hs_object_id: d.id, hs_is_closed: String(TERMINAL.has(d.stage)), hs_is_closed_won: String(d.stage === 'closed_won'),
   closedate: d.close_date ? String(Date.parse(d.close_date)) : null, amount: d.amount == null ? null : String(d.amount),
-  closed_lost_reason: d.lost_reason, hubspot_owner_id: d.owner_id, notes_last_contacted: d.last_touch_at ? String(Date.parse(d.last_touch_at)) : null });
+  closed_lost_reason: d.lost_reason, hubspot_owner_id: d.owner_id, notes_last_contacted: d.last_touch_at ? String(Date.parse(d.last_touch_at)) : null,
+  // HubSpot's own field: whole days from create to close, on closed deals.
+  days_to_close: TERMINAL.has(d.stage) && d.opened_at && d.close_date ? String(Math.floor((Date.parse(d.close_date) - Date.parse(d.opened_at)) / DAY)) : null });
 const hsCompany = (a) => ({ hs_object_id: a.id, name: a.name, domain: a.domain, hubspot_owner_id: a.owner_id });
 const PORTAL = { deals: DEALS.map(hsDeal), companies: ACCOUNTS.map(hsCompany) };
 
@@ -48,6 +52,7 @@ function matches(row, f) {
     case 'EQ': return v != null && String(v) === f.value;
     case 'LT': return v != null && Number(v) < Number(f.value);
     case 'GTE': return v != null && Number(v) >= Number(f.value);
+    case 'LTE': return v != null && Number(v) <= Number(f.value);
     case 'NOT_HAS_PROPERTY': return v == null || v === '';
     case 'HAS_PROPERTY': return v != null && v !== '';
     default: throw new Error(`operator ${f.operator} not in the fixture search`);
@@ -90,12 +95,15 @@ test('count mode and records mode agree on every countable check (HubSpot)', () 
     assert.deepEqual({ eligible: sent.checks[id].eligible, affected: sent.checks[id].affected }, { eligible: r.eligible, affected: r.affected }, id);
   }
   assert.ok(Object.keys(sent.checks).length >= 7);
+  assert.deepEqual(sent.checks['PROC-04'] && [sent.checks['PROC-04'].eligible, sent.checks['PROC-04'].affected], [2, 1], 'PROC-04 is counted on HubSpot');
 });
 
 test('Salesforce gets SOQL counts, with a note where Salesforce has no standard field', () => {
   const plan = countPlan(RULES, { crm: 'salesforce', now: NOW });
   for (const c of plan.checks) assert.match(c.eligible + c.affected, /^SELECT COUNT\(\) FROM/);
   assert.match(plan.checks.find(c => c.rule_id === 'PIPE-04').note, /no standard lost-reason field/);
+  // SOQL cannot compare two fields, so PROC-04 stays not countable on Salesforce.
+  assert.ok(plan.not_countable.some(x => x.rule_id === 'PROC-04'));
 });
 
 test('validation: countable checks only, whole numbers, affected never above eligible, five samples', () => {

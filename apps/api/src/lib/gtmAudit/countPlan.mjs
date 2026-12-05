@@ -15,8 +15,9 @@
 // filters inside one group ANDed; `total` in the answer is the count; `limit: 5` gives the samples.
 // Booleans are compared as the strings "true"/"false", and dates as epoch milliseconds, which is how
 // the search API takes them. Salesforce: SOQL, run as SELECT COUNT() for the number and SELECT Id
-// ... LIMIT 5 for the samples. Not yet verified against a live connector in Claude or ChatGPT: the
-// first real run should confirm each query returns a total (GET-1677, before building on it).
+// ... LIMIT 5 for the samples. The HubSpot plan was run against a live portal on 2026-12-04 (GET-1721):
+// every search returned a total, and every countable check matched records mode on the same portal.
+// Salesforce is not yet verified against a live org.
 
 import { monthsBefore } from '@useroothq/core';
 
@@ -31,6 +32,10 @@ const hsOpen = [{ propertyName: 'hs_is_closed', operator: 'EQ', value: 'false' }
 const hsLost = (since) => [
   { propertyName: 'hs_is_closed', operator: 'EQ', value: 'true' },
   { propertyName: 'hs_is_closed_won', operator: 'EQ', value: 'false' },
+  { propertyName: 'closedate', operator: 'GTE', value: String(since) },
+];
+const hsWon = (since) => [
+  { propertyName: 'hs_is_closed_won', operator: 'EQ', value: 'true' },
   { propertyName: 'closedate', operator: 'GTE', value: String(since) },
 ];
 const hs = (object, ...groups) => ({ object, body: { filterGroups: groups.map(filters => ({ filters })), properties: ['hs_object_id'], limit: SAMPLE_MAX } });
@@ -75,6 +80,15 @@ export function countableChecks(now = Date.now()) {
         note: 'Salesforce has no standard lost-reason field. Use the field your org fills on a lost deal; if there is none, every lost deal counts as affected, and say so.',
       },
     },
+    // HubSpot keeps the days from create to close on the deal (days_to_close, whole days), so a filter can
+    // answer what records mode measures from two dates (GET-1721, checked on a live portal). Salesforce
+    // cannot compare two fields in SOQL, so there it stays not countable.
+    'PROC-04': {
+      hubspot: {
+        eligible: hs('deals', hsWon(yearAgo)),
+        affected: hs('deals', [...hsWon(yearAgo), { propertyName: 'days_to_close', operator: 'LTE', value: '1' }]),
+      },
+    },
     'DQ-01': {
       hubspot: { eligible: hs('deals', hsOpen), affected: hs('deals', [...hsOpen, { propertyName: 'hubspot_owner_id', operator: 'NOT_HAS_PROPERTY' }]) },
       salesforce: {
@@ -108,7 +122,7 @@ const NEEDS = {
   scores: 'needs Root\'s ICP score on every company. A snapshot from your agent carries none, in count mode or records mode: Root scores a company from what it knows about it, not from a name and a domain. Fit against the ICP is measured once the CRM is synced to Root.',
 };
 export const NOT_COUNTABLE = Object.freeze({
-  'PIPE-06': NEEDS.history, 'PIPE-08': NEEDS.closeHistory, 'PIPE-09': NEEDS.conversations, 'PIPE-07': NEEDS.joins, 'PROC-04': NEEDS.joins,
+  'PIPE-06': NEEDS.history, 'PIPE-08': NEEDS.closeHistory, 'PIPE-09': NEEDS.conversations, 'PIPE-07': NEEDS.joins, 'PROC-04': NEEDS.joins, // PROC-04: Salesforce only, HubSpot counts it
   'PIPE-05': NEEDS.joins, 'DQ-02': NEEDS.joins, 'DQ-03': NEEDS.joins,
   'ICP-02': NEEDS.scores, 'ICP-03': NEEDS.scores, 'ICP-04': NEEDS.scores, 'ICP-05': NEEDS.scores, 'ICP-06': NEEDS.scores, 'ICP-07': NEEDS.scores,
 });
