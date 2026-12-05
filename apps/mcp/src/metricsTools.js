@@ -73,24 +73,11 @@ export function register({ tool, z, get, post, readOnly = false }) {
       group_by: z.string().optional().describe("metric: day, week, channel, type, source, stage or outcome."),
       channel: z.string().optional().describe("metric: email, linkedin, call or meeting."),
       area: z.enum(["icp", "pipeline", "process", "data_hygiene", "activity", "renewals"]).optional().describe("audit: one area only."),
-      snapshot: z.object({
-        as_of: z.string().optional().describe("When you read the CRM, ISO."),
-        deals: z.array(z.record(z.any())).min(1).max(5000).describe("The deals, one object each, fields as the gtm-audit skill lists them."),
-        stage_history: z.array(z.record(z.any())).max(20000).optional(),
-        close_date_history: z.array(z.record(z.any())).max(20000).optional(),
-        accounts: z.array(z.record(z.any())).max(10000).optional(),
-      }).optional().describe("audit only: the CRM records your own connector read (records mode). Root keeps them and audits them."),
+      // Loose on purpose (GET-1792): the API validates both (validateAgentSnapshot, validateCounts); the shape is in the gtm-audit skill.
+      snapshot: z.record(z.any()).optional().describe("audit only: the CRM records your own connector read { as_of?, deals[], stage_history?, close_date_history?, accounts? }, fields as the gtm-audit skill lists them."),
       mode: z.enum(["counts"]).optional().describe("audit: 'counts' returns the count plan (queries for your own CRM connector) instead of the audit."),
       crm: z.enum(["hubspot", "salesforce"]).optional().describe("audit with mode counts: which CRM the queries are for."),
-      counts: z.object({
-        crm: z.enum(["hubspot", "salesforce"]).describe("The CRM you counted."),
-        as_of: z.string().optional().describe("When you ran the queries, ISO."),
-        checks: z.record(z.object({
-          eligible: z.number().int().min(0).describe("The eligible query's total."),
-          affected: z.number().int().min(0).describe("The affected query's total."),
-          sample_ids: z.array(z.string()).max(5).optional().describe("Up to 5 ids from the affected query."),
-        })).describe("Per rule_id from the count plan."),
-      }).optional().describe("audit only: the totals from the count plan (count mode). Root scores and keeps them."),
+      counts: z.record(z.any()).optional().describe("audit only: the count plan's totals { crm, as_of?, checks: { <rule_id>: { eligible, affected, sample_ids? } } }, as the gtm-audit skill says."),
       period: z.enum(["month", "quarter"]).optional().describe("forecast: the calendar month (default) or quarter."),
       period_start: z.string().optional().describe("forecast: custom period start, ISO date."),
       period_end: z.string().optional().describe("forecast: custom period end, ISO date."),

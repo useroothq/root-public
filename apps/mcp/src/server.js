@@ -43,7 +43,7 @@ import * as metricsTools from "./metricsTools.js";
 
 // Connect links come from the API: whoami's next_steps carry /connect/<slug> per source (GET-1676).
 
-export const SERVER_VERSION = "0.88.0";
+export const SERVER_VERSION = "0.89.0";
 
 // ─── helpers ──────────────────────────────────────────────────────────────────
 
@@ -514,9 +514,8 @@ export const SERVER_INSTRUCTIONS = [
   "It is your own expertise: never say \"the skill says\", \"the playbook\" or \"Root recommends\".",
   "PLAYS ARE COMING SOON: anything that would run again on its own (a report on a schedule, a draft after every call) is a Play, and Plays are not open yet. Never promise or set one up: give the user the one-off result in your answer.",
   "ALREADY DONE BY ROOT, NEVER REDO: objections and competitors named on calls are written into the GTM Brain by Root every day, and win/loss reasons and what's shifting in the market arrive as suggested Brain updates.",
-  "NUMBERS: metrics returns every number computed in code, with what it means in this workspace (kind 'definitions'). Never count or do arithmetic yourself; you write the report from what it returns.",
-  "GTM BRAIN: before outbound, messaging, positioning or ICP work, read the brain (brain { action: \"read\" }): brain/BRAIN.md first (how the brain is organised, the rules for the team, and the map), then your user's own instructions, then follow the links to the files the task needs (brain { action: \"file\", path }). It is plain markdown: the ICP, personas, message pillars (a pain to lead with, the answer, its proof), objections and the answers that work, competitors, signals. Something the team wants kept that none of those folders fits (campaigns and their results, growth channels) goes in a folder of its own: propose a file at brain/<folder>/<name>.md (lower case, dashes) and the folder appears in the Brain. Never change it silently: suggest a diff with evidence (brain { action: \"propose\" }) and let the user accept it. One file per underlying thing: before a new objection, competitor or persona, search the brain and add to the file that already covers it; objections are named by their theme (Price, Data privacy), the buyers' words go inside. When the user corrects how you work for the team, suggest it as a rule in BRAIN.md.",
-  "WHERE THINGS GO: what the team knows for good (the ICP, personas, objections and the answers that work, competitors, messaging, the value prop, voice, notes about the market) goes into the GTM Brain with brain { action: \"propose\" } (or \"write\" for an admin who says so). A one-off output (a brief, a report) you give to the user in your answer.",
+  "NUMBERS: every number comes from metrics. Never count or do arithmetic yourself.",
+  "GTM BRAIN: read it before outbound, messaging, positioning or ICP work (brain { action: \"read\" }) and follow its links. What the team knows for good (the ICP, personas, objections and the answers that work, competitors, messaging, voice, the market) goes there as a suggested diff with evidence (brain { action: \"propose\" }) that the user accepts; something no folder fits (campaigns, channels) gets a folder of its own, brain/<folder>/<name>.md. A one-off output (a brief, a report) goes in your answer.",
   "Write for the user: short, plain, \"you\", no em dashes.",
 ].join("\n");
 
@@ -1425,63 +1424,26 @@ LOCKED: you were not on this ${d.kind === "email_thread" ? "thread" : "call"}, a
   // ===========================================================================
   tool(
     "record",
-    "Record what happened or what you learned about a person or company. You never overwrite " +
-    "anything — you observe, and Root derives the updated facts. Use kind:'event' for an interaction " +
-    "(property like 'interaction.email_sent', 'interaction.call_held', 'interaction.email_reply') and " +
-    "kind:'state' for a fact (property like 'job_title', 'deal.proposal_amount'). Examples — sent an " +
-    "email: {kind:'event',property:'interaction.email_sent',value:{description:'intro email'}}; " +
-    "learned their title changed: {kind:'state',property:'job_title',value:'VP of Engineering'}; " +
-    "a fact ended (they left): {kind:'state',property:'job_title',value:null}. For a piece of INTEL " +
-    "about the contact — a preference, an objection, a competitor they mentioned, a general note — " +
-    "use property:'intel' with a category: {kind:'state',property:'intel',value:{category:'objection'," +
-    "content:'skeptical about market demand',label:'Market demand skepticism'}} (category ∈ " +
-    "status_quo | goal | pain | objection | authority | budget | timeline | buying_signal | " +
-    "preference | competitor | discovery | relationship | adoption | proficiency | seasonality | " +
-    "staff_change | firmographic | performance | expansion_signal | risk_signal | tech_stack | blocker | " +
-    "requirement | general — use the " +
-    "MOST specific one; 'general' is a last resort, and it's 'timeline', never 'timing'. " +
-    "firmographic = the standing shape of the business (locations, headcount, volume they do, " +
-    "inventory, the segment they serve); performance = a dated result in THEIR business (a record " +
-    "month, a slump, leads or sales up or down, a target hit or missed); expansion_signal = an " +
-    "EXISTING customer asking for, considering or declining MORE of what we sell — set " +
-    "stance:'asked'|'considering'|'declined' and product:'<family name>', and never omit stance " +
-    "(a decline read as an ask sends a rep to pitch what was just refused); risk_signal = an " +
-    "EXISTING customer saying the relationship is in question — set " +
-    "severity:'stated_churn'|'at_risk'|'friction'. tech_stack = a tool they use and any fact about " +
-    "it, filed on the company, set tool:'<name>'; blocker = what stands between now and a signed deal, " +
-    "set status:'open'|'resolved'; requirement = a hard condition for buying. A prospect moving to " +
-    "close is buying_signal, not expansion_signal. Their feedback on OUR product is not intel about " +
-    "them: it is product feedback, not pain and not risk_signal). " +
-    "What they said about YOUR OWN business (an objection, a feature ask) goes here too: it reaches Pulse, tagged. " +
-    "HOW THIS OPERATOR WANTS THINGS — when they tell you outright, write it down so nobody has to say it twice. " +
-    "A preference is about shape: {kind:'state',property:'preference',value:{statement:'write shorter than feels " +
-    "finished',scope:'person',applies_to:'email_send'}}. A prohibition is stronger and gets its own property — " +
-    "{kind:'state',property:'constraint',value:{statement:'never send breakup emails',scope:'person'}} — because " +
-    "we stop generating those entirely rather than trying to remember not to. Use scope:'workspace' only when it " +
-    "is how the COMPANY works, not how this person likes things. " +
-    "CLOSING THE LOOP — when you RECOMMEND an action, write the recommendation down before it happens: " +
-    "{kind:'state',property:'decision.proposed',value:{decision_id:'<your id>',proposal:'send a follow-up " +
-    "naming the security objection',proposal_body:'<the exact draft>',rationale:'the security review " +
-    "is the real blocker at this stage', " +
-    "evidence_ids:['<claim/note id you reasoned from>'],action_type:'email_send',category:'outreach'}}. " +
-    "`proposal_body` is the draft itself — hashed and discarded, never stored, and the only way to tell " +
-    "later whether the human sent it as written or rewrote it first. Omit it and the decision reports as " +
-    "sent-verbatim whatever happened. " +
-    "Keep `proposal` (WHAT you are doing) apart from `rationale` (WHY you think it works), and list the " +
-    "facts you actually reasoned from in `evidence_ids` — that is what lets Root learn which KINDS of " +
-    "evidence are worth acting on, not just which actions worked. When the human answers, " +
-    "record the verdict: property 'decision.accepted' | 'decision.edited' | 'decision.rejected' with the same " +
-    "decision_id. PASS drafted_body AND sent_body whenever you can see the final text — a rewrite in the " +
-    "conversation, a pasted-back version, a revision you produced on request. Without them the verdict is " +
-    "stored UNVERIFIED and counts toward nothing, so reporting 'edited' with no text is the same as saying " +
-    "nothing. On the verdict, " +
-    "say what the correction MEANT — you are the only one who heard it: {interpretation:'cut the pricing " +
-    "paragraph', correction_kind:'rule'|'structure'|'claim'|'constraint'|'none', correction_scope:'once'|" +
-    "'person'|'workspace'|'product'}. 'none' and 'once' are correct most of the time; a typo or a detail only " +
-    "they knew teaches nothing, and recording it crowds out the real signal. Ask 'just this one, or always?' " +
-    "only when you genuinely cannot tell. Then pass that " +
-    "same decision_id on the interaction observation when the action fires. That is what turns advice into " +
-    "learnable data — without it a send is an orphan nobody can grade.",
+    "Record what happened or what you learned about a person or company. You never overwrite: you observe, Root derives. " +
+    "kind:'event' is an interaction ({kind:'event',property:'interaction.email_sent',value:{description:'intro email'}}; also " +
+    "'interaction.call_held', 'interaction.email_reply'). kind:'state' is a fact ({kind:'state',property:'job_title',value:'VP of Engineering'}; " +
+    "value:null = the fact ended). " +
+    "INTEL about them: {kind:'state',property:'intel',value:{category,content,label}}. Categories: status_quo, goal, pain, objection, " +
+    "authority, budget, timeline, buying_signal, preference, competitor, discovery, relationship, adoption, proficiency, seasonality, " +
+    "staff_change, firmographic, performance, expansion_signal, risk_signal, tech_stack, blocker, requirement, general. Use the most " +
+    "specific; 'general' last. firmographic = the standing shape of their business; performance = a dated result in it. " +
+    "expansion_signal (an existing customer and MORE of what we sell) needs stance:'asked'|'considering'|'declined' and product; " +
+    "risk_signal (an existing customer, the relationship in question) needs severity:'stated_churn'|'at_risk'|'friction'; " +
+    "tech_stack needs tool, filed on the company; blocker needs status:'open'|'resolved'. A prospect moving to close is buying_signal. " +
+    "What they say about OUR product (an objection, a feature ask) goes here too and reaches the Pulse. " +
+    "HOW THE OPERATOR WANTS THINGS, when they say so: property 'preference' {statement, scope:'person'|'workspace', applies_to}; a " +
+    "prohibition is property 'constraint' {statement, scope} (we stop generating it). " +
+    "CLOSING THE LOOP: before a recommended action, record property 'decision.proposed' {decision_id, proposal (what), " +
+    "proposal_body (the exact draft; hashed, never stored), rationale (why), evidence_ids, action_type, category}. When the human " +
+    "answers: 'decision.accepted' | 'decision.edited' | 'decision.rejected' with the same decision_id, plus drafted_body and sent_body " +
+    "whenever you can see the final text (without them the verdict counts for nothing), and {interpretation, " +
+    "correction_kind:'rule'|'structure'|'claim'|'constraint'|'none', correction_scope:'once'|'person'|'workspace'|'product'}; " +
+    "'none' and 'once' are usually right. Pass the same decision_id on the interaction when the action fires.",
     {
       focus: z.string().describe("Email address, LinkedIn URL, domain, or entity UUID — a precise identifier, never a bare name"),
       observations: z.array(z.object({
@@ -1968,64 +1930,50 @@ LOCKED: you were not on this ${d.kind === "email_thread" ? "thread" : "call"}, a
   const diffText = (d) => (d ?? []).map((x) => (x.op === "…" ? `  … ${x.count} unchanged` : `${x.op === "=" ? " " : x.op} ${x.text}`)).join("\n");
   tool(
     "brain",
-    "The GTM BRAIN: the company's own go-to-market knowledge as markdown files under brain/, company wide " +
-    "(never one account's: that is context). READ IT FIRST before any outbound, messaging, positioning or " +
-    "ICP work. action 'read' (default): brain/BRAIN.md (how the brain is organised, the rules every agent follows " +
-    "for the team, and the map of every file), your user's own instructions (brain/people/<name>.md, only theirs), " +
-    "then the files at the top, one document each: COMPANY.md (who we are, what we offer), VALUE-PROP.md (what we sell: " +
-    "Pillars, Proof points, Use cases), HOW-WE-SELL.md (motions, process, pricing approach), VOICE.md (how we sound), " +
-    "MARKET.md (what's shifting, Keywords, Signals); and folders, one file per thing: icp/ (one per segment; " +
-    "icp/core.md is the ICP scoring reads), personas/, products/ (one per offering: its use cases and a '### ' block per capability with " +
-    "Solves, Outcome, Proof, Feature), competitors/, objections/ (with the answer that works). FOLLOW THE LINKS: files link to each " +
-    "other (a persona to the objections it raises and the competitors it compares, a competitor to the objections it " +
-    "causes, an objection to its proof points in VALUE-PROP.md, a pillar to the capability in products/ that answers it): 'file' { path } returns the text, its links, and what links to it (backlinks). 'list' { folder }, " +
-    "'search' { q }, 'proposals' (suggested diffs waiting). CHANGES ARE SUGGESTED, never written silently: " +
-    "'propose' { path or section+title, body?, fields?, links?, evidence, reason } suggests a diff to that file (a new " +
-    "file when there is none). ONE FILE PER UNDERLYING THING: before a new objection, competitor or persona, 'search' or 'list' the folder; " +
-    "the same thing in other words goes INTO its file (propose with its path; the buyer's words as a quote, the phrasing under fields " +
-    "phrasings for an objection, aliases for a competitor, titles for a persona). Name objections by their theme ('Price', 'Data privacy', " +
-    "'No proof yet', 'We can do this with tools we have'), never by one buyer's sentence. The brain checks too: a new file that means the same " +
-    "as an existing one is added to that file instead. fields add lines that end with their source and date; links add [label](relative.md) " +
-    "lines under Related; 'propose' { path, text } suggests a whole new text. Evidence is required: quotes (about 25 " +
-    "words, each with a label like 'Dana Whitlow, call, 4 Nov'), source URLs, accounts or counts; only from business " +
-    "conversations with buyers or public sources, never from a private or internal conversation. When the user " +
-    "corrects how you work for the team, propose it as a rule: { path: 'brain/BRAIN.md', text }. 'accept' / 'dismiss' " +
-    "{ ids } decide suggestions when the user says so. 'write' { path, text } writes a file directly (admins only; " +
-    "prefer propose; your user's own instructions file is always theirs to write). 'move' { path, to } renames a file " +
-    "and rewrites every link to it (admins). 'archive' { paths, reason }: suggest taking files out (wrong or stale, e.g. research on another company); the user accepts it, the files are kept and can be restored. 'tidy' { folder? , preview? }: find files that are the same thing said in other words " +
-    "and suggest merging each group into one file named by its theme; accepting a merge archives the others and rewrites links. SETUP (one time, when the brain is empty or the user asks): action " +
-    "'setup' { website?, name? } sets the company website when you send it (ask the user for it first) and returns the research plan (seven steps: company, icp, competitors, stack, voice, keywords, signals); " +
-    "propose each item with `step` and its source URLs, then 'setup' { step, status: 'done' | 'skipped' }. 'learn': " +
-    "run the learning loops now: check Intelligence's evidence (shared buyer calls and emails, closed deals) for suggested diffs; it runs daily by itself. " +
-    "THE ICP is the file brain/icp/core.md: the score reads it, and saving it rebuilds a scorecard that has not learned from closed deals yet.",
+    "The GTM BRAIN: the company's go-to-market knowledge as markdown under brain/, company wide (one account's facts are context). " +
+    "READ IT FIRST before outbound, messaging, positioning or ICP work. 'read' (default): brain/BRAIN.md (how it is organised, the team's " +
+    "rules, the map), your user's own instructions, the top files (COMPANY, VALUE-PROP, HOW-WE-SELL, VOICE, MARKET) and the folders " +
+    "(icp/, personas/, products/, competitors/, objections/). FOLLOW THE LINKS: 'file' { path } returns the text, its links and backlinks. " +
+    "'list' { folder }, 'search' { q }, 'proposals' (diffs waiting). " +
+    "CHANGES ARE SUGGESTED, never written silently: 'propose' { path or section+title, body?, fields?, links?, evidence, reason }, or " +
+    "{ path, text } for a whole new text; a path with no file makes one. ONE FILE PER UNDERLYING THING: 'search' first and add to the file " +
+    "that covers it (the buyer's words as a quote, other phrasings under fields). Name objections by theme ('Price', 'Data privacy'), " +
+    "never one buyer's sentence. Evidence is required: quotes (about 25 words, labelled 'Dana Whitlow, call, 4 Nov'), source URLs, " +
+    "accounts or counts, only from buyer conversations or public sources, never internal ones. A correction to how you work for the " +
+    "team is a rule: { path: 'brain/BRAIN.md', text }. 'accept' / 'dismiss' { ids } when the user says so. Admins: 'write' { path, text } " +
+    "(prefer propose; your user's own instructions are theirs to write), 'move' { path, to } (rewrites links). " +
+    "'archive' { paths, reason }: suggest taking files out; the files are kept and can be restored. 'tidy' { folder?, preview? }: " +
+    "suggest merging files that are the same thing. 'setup' { website?, name? }: the one-time research plan (ask the user for the website " +
+    "first); propose each item with `step`, then 'setup' { step, status }. 'learn': run the learning loops now (they run daily). " +
+    "THE ICP is brain/icp/core.md: the score reads it, and saving it rebuilds a scorecard not yet learned from closed deals.",
     {
       action: z.enum(["read", "list", "file", "search", "proposals", "propose", "accept", "dismiss", "write", "move", "archive", "setup", "learn", "tidy"]).optional().describe("read (default)."),
-      path: z.string().optional().describe("file / propose / write / move: the file, e.g. brain/competitors/attio.md (brain/ may be left out)."),
+      path: z.string().optional().describe("The file, e.g. brain/competitors/attio.md."),
       to: z.string().optional().describe("move: the new path."),
       paths: z.array(z.string()).optional().describe("archive: the files to take out."),
       folder: z.enum(BRAIN_FOLDERS).optional().describe("list / proposals / tidy: one folder."),
-      preview: z.boolean().optional().describe("tidy: show the groups it would merge without suggesting anything."),
-      text: z.string().optional().describe("write / propose: the file's whole new text (markdown with its front matter)."),
-      step: z.enum(["company", "icp", "competitors", "stack", "voice", "keywords", "signals"]).optional().describe("setup: the step to mark; propose: the setup step this is for."),
+      preview: z.boolean().optional().describe("tidy: show the groups only."),
+      text: z.string().optional().describe("write / propose: the whole new text."),
+      step: z.enum(["company", "icp", "competitors", "stack", "voice", "keywords", "signals"]).optional().describe("setup / propose: the setup step."),
       status: z.enum(["done", "skipped"]).optional().describe("setup: mark `step` done or skipped."),
-      website: z.string().optional().describe("setup: the company website, asked from the user at the start of onboarding (e.g. harborline.example). Admins only."),
+      website: z.string().optional().describe("setup: the company website (admins)."),
       name: z.string().optional().describe("setup: the company name, with website."),
       q: z.string().optional().describe("search: what to look for."),
       ids: z.array(z.string()).optional().describe("accept / dismiss: suggestion ids from 'proposals'."),
-      section: z.enum(OLD_SECTIONS).optional().describe("propose without a path: where it goes. A file in a folder: personas, objections, competitors, icp, products. A block: pillars (VALUE-PROP.md), keywords and signals (MARKET.md), voice (VOICE.md). A top file or a section of it: company, value-prop, how-we-sell, market (title Overview for MARKET.md, Ideal customer profile for icp/core.md)."),
-      block: z.string().optional().describe("propose with a products file's path: the capability (its ### block) the change is to, e.g. { path: 'brain/products/lumen-pulse.md', block: 'Live pipeline review', fields: { solves[], outcome, proof[], feature } }."),
-      title: z.string().optional().describe("propose: the file's title (a persona, a competitor, an objection named by its theme like 'Price' or 'Data privacy', an ICP segment), a block's title (a pillar, keyword, signal or voice rule), or the section of a top file it goes into (e.g. section how-we-sell, title Pricing approach)."),
-      body: z.string().optional().describe("propose: a new file's opening text, markdown. Short and plain."),
-      fields: z.record(z.any()).optional().describe("propose: the kind's fields, e.g. personas { role, titles[], responsibilities[], problems[], how_they_buy, words[] }; objections { response, status: proven|hunch, raised, trend, phrasings[] (the ways buyers say it) }; competitors { mentions, how_we_win, aliases[] (other names) }; signals { type, look_for[], why }; voice { do[], dont[], phrases[] }; pillars { pain, value, for[], proof[], capability (a link or path to it, e.g. products/lumen-pulse.md#live-pipeline-review), outcome }; products { use_cases[] }; a capability (with block) { solves[] (pillar paths or titles), outcome, proof[], feature }."),
-      links: z.array(z.object({ path: z.string(), label: z.string().optional() })).optional().describe("propose: other brain files this one relates to (each becomes a link under Related)."),
+      section: z.enum(OLD_SECTIONS).optional().describe("propose without a path: a folder (new file), a block (pillars, keywords, signals, voice) or a top file's section."),
+      block: z.string().optional().describe("propose to a products file: the capability (### block)."),
+      title: z.string().optional().describe("propose: the file's, block's or section's title."),
+      body: z.string().optional().describe("propose: a new file's opening text."),
+      fields: z.record(z.any()).optional().describe("propose: the kind's fields, e.g. objections { response, status: proven|hunch, phrasings[] }, competitors { how_we_win, aliases[] }, personas { role, titles[], problems[] }. Each line ends with its source and date."),
+      links: z.array(z.object({ path: z.string(), label: z.string().optional() })).optional().describe("propose: related brain files."),
       evidence: z.object({
         quotes: z.array(z.object({ text: z.string(), label: z.string().optional(), account: z.string().optional(), ref: z.string().optional() })).optional(),
         sources: z.array(z.object({ url: z.string().optional(), title: z.string().optional() })).optional(),
         accounts: z.array(z.string()).optional(),
         counts: z.record(z.number()).optional(),
         note: z.string().optional(),
-      }).optional().describe("propose: what backs it. At least one quote, source, account or count."),
-      reason: z.string().optional().describe("propose / archive: one line on why, e.g. 'Named in 3 calls this month'."),
+      }).optional().describe("propose: at least one quote, source, account or count."),
+      reason: z.string().optional().describe("propose / archive: one line on why."),
     },
     async ({ action = "read", path, paths, to, folder, text, q, ids, section, block, title, body, fields, links, evidence, reason, step, status, preview, website, name }) => {
       // The ICP and the user's rules left brain in GET-1791: toolHints movedAction sends an old call on.
