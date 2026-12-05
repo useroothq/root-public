@@ -238,3 +238,16 @@ test('since today never compares the current snapshot with itself (GET-1782)', a
   const same = await readReport('forecast', { period: 'month', since: '2026-11-20' }, { workspaceId: 'ws', now: NOW, builders: { ...builders, kept_crm_at: async () => structuredClone(s) } });
   assert.equal(same.body.changes_since.compared_with, null);
 });
+
+test('the forecast from a kept snapshot with no since date answers (GET-1789)', async () => {
+  const s = { ...snapshot(), kept_snapshot_id: 'k2', kept_at: '2026-11-20T10:00:00.000Z' };
+  const builders = {
+    forecast: async () => forecastReading({ crm_deals: false, deals: [], period: {}, bands: {} }, null),
+    kept_crm: async () => s,
+    kept_crm_at: async () => { throw new Error('no since, no earlier snapshot read'); },
+  };
+  const r = await readReport('forecast', { period: 'quarter' }, { workspaceId: 'ws', now: NOW, builders });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.source, 'agent_connector');
+  assert.equal(r.body.changes_since, undefined);
+});
