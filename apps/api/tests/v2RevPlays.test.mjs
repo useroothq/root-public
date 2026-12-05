@@ -163,7 +163,7 @@ test('a member lists and switches their own; a teammate\'s is not there; a share
   assert.equal(list.body.limit, null);
   assert.equal(list.body.used, 1);
   assert.equal(list.body.used_shared, 1);
-  assert.equal(list.body.plan, 'Level 1');
+  assert.equal(list.body.plan, 'Starter');
   assert.equal(list.body.rev_plays[1].can_edit, false);
   assert.equal((await call('PATCH', `/${theirs.id}`, { enabled: false })).status, 404);
   assert.equal((await call('PATCH', `/${team.id}`, { enabled: false })).status, 403);

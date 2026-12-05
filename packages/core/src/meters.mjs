@@ -317,7 +317,7 @@ export function usageFromDailyRows(rows, now = Date.now()) {
     if (!day) continue;
     const usd = usageUsdFromCost(r.cost_usd);
     const category = usageCategory(r.feature, r.request_kind ? `${r.request_kind}:` : null);
-    spends.push({ at: new Date(dayEnd(day, t)).toISOString(), amount: usd });
+    spends.push({ at: new Date(dayEnd(day, t)).toISOString(), amount: usd, category });
     byDay.set(day, round((byDay.get(day) ?? 0) + usd, 6));
     tagged.push({ day, usd, category });
   }
@@ -328,6 +328,106 @@ export function usageFromDailyRows(rows, now = Date.now()) {
     return out;
   };
   return { spends, byDay, byCategory };
+}
+
+// ── The hidden ceiling (GET-1795) ───────────────────────────────────────────────────────────────
+//
+// Customers see one number, conversations. Underneath, ALL billable model spend on our models
+// (reading, backfill, workflows, brain, signals, research) runs against a dollar ceiling at list
+// price, so no path spends without a bound. Runs on the person's own Claude or Codex plan are
+// written at cost 0 by the model door and so never touch it.
+//
+// It is sized so ordinary use reaches the conversation allowance first: every included conversation
+// gets $0.15 at list, which is above what reading an hour-long meeting costs us at list, plus the
+// level's own usage room for workflows and research. Starter: 500 × 0.15 + 20 = $95. Team:
+// 2,000 × 0.15 + 80 = $380. The trial is sized like Starter. A level with no conversation limit
+// (Managed, Enterprise) has no ceiling. Never shown to a customer; a pause on it is logged.
+export const CEILING_USD_PER_CONVERSATION = 0.15;
+
+/**
+ * The hidden ceiling for one allowance ({ conversations, usageUsd }), in dollars at list, or null
+ * (no ceiling) when the conversations are unlimited.
+ */
+export function ceilingUsd(allowance) {
+  const conv = allowance?.conversations;
+  if (conv == null) return null;
+  const usage = Number(allowance?.usageUsd) || 0;
+  return Math.round((conv * CEILING_USD_PER_CONVERSATION + usage) * 100) / 100;
+}
+
+// ── Conversations (GET-1795) ────────────────────────────────────────────────────────────────────
+//
+// THE meter a customer sees: how many conversations Root read this month. Counted from the read
+// ledger, `observations` with property `noema.read`: Gmail writes one per thread (a re-read moves
+// its observed_at, so a thread counts once in the month it was last read), meetings and calls one
+// per conversation (workers/readLedger.mjs), Slack one per conversation. Each counts 1, whatever its
+// length or kind.
+//
+// Not counted: a read on the customer's own Claude or Codex plan (`own_model`), and the history
+// backfill (`backfill`, or a conversation that had gone quiet more than HISTORY_GAP_DAYS before it
+// was read: live reading reads what just happened).
+
+/** A conversation quiet this long before it was read is history, not this month's conversation. */
+export const HISTORY_GAP_DAYS = 14;
+
+const truthy = (v) => v === true || v === 'true';
+const tsOf = (v) => { const t = Date.parse(String(v ?? '')); return Number.isFinite(t) ? t : NaN; };
+
+/**
+ * Whether one ledger row counts. Row: { observed_at, own_model, backfill, said_at, last_message_at }
+ * (the flags may arrive as strings, from `value->>`).
+ */
+export function isCountedRead(row) {
+  if (!row) return false;
+  if (truthy(row.own_model) || truthy(row.backfill)) return false;
+  const readAt = tsOf(row.observed_at);
+  const saidAt = tsOf(row.last_message_at ?? row.said_at);
+  if (Number.isFinite(readAt) && Number.isFinite(saidAt) && readAt - saidAt > HISTORY_GAP_DAYS * 86_400_000) return false;
+  return true;
+}
+
+/** What kind of conversation a ledger row is: email, slack, meeting or call. */
+export function conversationKind(row) {
+  const src = String(row?.source ?? '');
+  if (src === 'gmail') return 'email';
+  if (src === 'slack') return 'slack';
+  return row?.kind === 'call' ? 'call' : 'meeting';
+}
+
+export const CONVERSATION_KINDS = Object.freeze(['email', 'slack', 'meeting', 'call']);
+
+/**
+ * Count the conversations read in [startIso, endIso): distinct (source, external_id), each 1.
+ * → { used, byKind: { email, slack, meeting, call } }
+ */
+export function countConversations(rows, startIso, endIso = null) {
+  const start = tsOf(startIso);
+  const end = endIso ? tsOf(endIso) : Infinity;
+  const seen = new Set();
+  const byKind = Object.fromEntries(CONVERSATION_KINDS.map((k) => [k, 0]));
+  for (const r of rows ?? []) {
+    const at = tsOf(r?.observed_at);
+    if (!Number.isFinite(at) || (Number.isFinite(start) && at < start) || at >= end) continue;
+    if (!isCountedRead(r)) continue;
+    const key = `${r.source ?? ''}|${r.external_id ?? r.id ?? ''}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    byKind[conversationKind(r)]++;
+  }
+  return { used: seen.size, byKind };
+}
+
+/**
+ * The conversations meter. `included` null = no limit (Enterprise, Managed, self-host).
+ * → { included, used, remaining, paused, unlimited, byKind }
+ */
+export function conversationMeter({ included, used = 0, byKind = null }) {
+  const kinds = byKind ?? Object.fromEntries(CONVERSATION_KINDS.map((k) => [k, 0]));
+  if (included === null || included === undefined) {
+    return { included: null, used, remaining: null, paused: false, unlimited: true, byKind: kinds };
+  }
+  const inc = Math.max(0, Number(included) || 0);
+  return { included: inc, used, remaining: Math.max(0, inc - used), paused: used >= inc, unlimited: false, byKind: kinds };
 }
 
 /** data_credit_usage rows ({ occurred_at, credits, category }) → { spends, byDay, byCategory(sinceIso) }. */

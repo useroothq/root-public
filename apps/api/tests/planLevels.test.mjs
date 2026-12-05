@@ -104,21 +104,24 @@ test('a Stripe trial on a level is that level, and Stripe ends it', () => {
 
 test('a checkout buys a level priced from its own env var; prices never reach the client', () => {
   assert.deepEqual(CREDIT_SIZES.map((s) => [s.id, s.credits, s.priceEnv]), [
-    ['level_1', 3_000, 'STRIPE_PRICE_LEVEL_1'], ['level_2', 4_000, 'STRIPE_PRICE_LEVEL_2'], ['level_3', 8_000, 'STRIPE_PRICE_LEVEL_3'],
-    ['level_4', 16_000, 'STRIPE_PRICE_LEVEL_4'], ['level_5', 32_000, 'STRIPE_PRICE_LEVEL_5'],
+    // Starter and Team only (GET-1795). Levels 3 to 5 keep their prices for whoever is on them.
+    ['level_1', 3_000, 'STRIPE_PRICE_LEVEL_1'], ['level_2', 4_000, 'STRIPE_PRICE_LEVEL_2'],
   ]);
   setEnvs([]);
   assert.deepEqual(offeredSizes(), []);
   assert.equal(sizeForPurchase(undefined), null);
   setEnvs(['STRIPE_PRICE_LEVEL_1', 'STRIPE_PRICE_LEVEL_3', 'STRIPE_PRICE_WHITE_GLOVE']);
-  assert.deepEqual(offeredSizes().map((s) => s.id), ['level_1', 'level_3'], 'White Glove is set up with us, not bought');
+  assert.deepEqual(offeredSizes().map((s) => s.id), ['level_1'], 'Managed is set up with us, level 3 is no longer sold');
   assert.equal(sizeForPurchase(undefined).id, 'level_1', 'nothing named buys level 1');
-  assert.equal(sizeForPurchase('level_3').id, 'level_3');
-  assert.equal(sizeForPurchase(8000).id, 'level_3', 'an older app names it by credits');
+  assert.equal(sizeForPurchase('level_3'), null);
   assert.equal(sizeForPurchase('level_2'), null, 'not configured is not offered');
+  setEnvs(['STRIPE_PRICE_LEVEL_1', 'STRIPE_PRICE_LEVEL_2']);
+  assert.equal(sizeForPurchase('level_2').id, 'level_2');
+  assert.equal(sizeForPurchase(4000).id, 'level_2', 'an older app names it by credits');
   assert.equal(recommendedSize(1000), 3000);
-  assert.equal(recommendedSize(5000), 8000);
-  assert.equal(recommendedSize(9000), 'custom');
+  assert.equal(recommendedSize(3000), 4000);
+  assert.equal(recommendedSize(5000), 'custom');
+  setEnvs(['STRIPE_PRICE_LEVEL_1', 'STRIPE_PRICE_LEVEL_3', 'STRIPE_PRICE_WHITE_GLOVE']);
   assert.equal(planIdFromPriceId('price_STRIPE_PRICE_LEVEL_3'), 'level_3');
   assert.equal(planIdFromPriceId('price_STRIPE_PRICE_WHITE_GLOVE'), 'white_glove');
   assert.equal(planIdFromPriceId('price_unknown'), null);

@@ -1,7 +1,8 @@
 // The billing contract the app reads (GET-1446 serves it, GET-1447 draws it). One plan priced per
-// workspace at levels, and two balances that run apart:
-//   usage    dollars of our model work: reading, backfill, workflows, brain, signals
-//   credits  data from providers: enrichment, signals, research
+// workspace at levels. Since GET-1795 the app shows ONE number: conversations read this month.
+//   conversations  the meter: an email thread, a Slack thread, a call or a meeting each count one
+//   usage          a hidden dollar ceiling on all our model work, reading included; never shown
+//   credits        data from providers; not sold yet, never shown
 // A workspace on its own Claude or Codex subscription spends no usage on runs.
 //
 //   GET  /api/billing/state            BillingState
@@ -19,6 +20,8 @@ export type LevelSummary = {
   priceUsd: number | null;
   includedUsageUsd: number | null;
   includedCredits: number | null;
+  /** Conversations read a month (GET-1795). Null: no limit (Managed, Enterprise). */
+  includedConversations?: number | null;
 };
 
 export type UsageCategory = "reading" | "backfill" | "workflows" | "brain" | "signals";
@@ -49,12 +52,33 @@ export type CreditBalance = {
   byCategory: Record<CreditCategory, number>;
 };
 
+export type ConversationKind = "email" | "slack" | "meeting" | "call";
+export const CONVERSATION_KINDS: readonly ConversationKind[] = ["email", "slack", "meeting", "call"];
+
+/**
+ * The one meter a customer sees (GET-1795): conversations read this month. An email thread, a
+ * Slack thread, a call and a meeting each count one. The history backfill and reads on the team's
+ * own Claude or Codex plan do not count. At the allowance, new reading pauses until next month.
+ */
+export type ConversationBalance = {
+  included: number | null;
+  used: number;
+  remaining: number | null;
+  paused: boolean;
+  unlimited: boolean;
+  byKind: Record<ConversationKind, number>;
+  resetsAt: string | null;
+};
+
 export type BillingState = {
   level: LevelSummary | null;
-  trial: { active: boolean; endsAt: string; usageUsd: number; credits: number } | null;
+  trial: { active: boolean; endsAt: string; usageUsd: number; credits: number; conversations?: number } | null;
   period: { start: string; end: string };
+  /** The hidden dollar ceiling on all our model work, reading included. Not shown to customers (GET-1795). */
   usage: UsageBalance;
   credits: CreditBalance;
+  /** Conversations read this month (GET-1795). Missing from an older server. */
+  conversations?: ConversationBalance;
   /** Who runs the AI: our models, or the team's connected Claude or Codex subscription. */
   aiSource: "ours" | "subscription";
   levels: LevelSummary[];

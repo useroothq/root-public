@@ -189,11 +189,9 @@ export const shell = {
     left: "left",
     paused: "Paused",
     low: "Low",
-    usagePaused: "Out of usage. Reading and plays wait.",
-    creditsPaused: "Out of credits. Data lookups and signals wait.",
-    usageLow: "Usage is running low.",
-    creditsLow: "Credits are running low.",
-    topUp: "Top up",
+    conversationsPaused: "You've read this month's {{total}} conversations. New ones wait until {{date}}.",
+    conversationsLow: "{{left}} of {{total}} conversations left this month.",
+    seePlans: "See plans",
   },
 
   backfill: {

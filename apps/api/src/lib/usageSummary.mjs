@@ -34,8 +34,18 @@ export function publicUsage(u) {
     self_hosted: isSelfHosted(),
     subscription_status: subscription?.status ?? null,
     period: { start: m.period.start, end: m.period.end },
-    // Our model work, in dollars at list price. Paused at zero: reading, backfill on our models,
-    // workflow AI steps, brain research and signal analysis wait; MCP and the app keep working.
+    // The conversations Root read this period (GET-1795): THE plan meter. Paused at the allowance:
+    // reading new conversations waits; MCP and the app keep working. Null when there is no limit.
+    conversations: {
+      included: m.conversations?.included ?? null,
+      used: m.conversations?.used ?? 0,
+      left: m.conversations?.remaining ?? null,
+      paused: !m.unlimited && !!m.conversations?.paused,
+      unlimited: m.conversations ? !!m.conversations.unlimited : true,
+      by_kind: m.conversations?.byKind ?? null,
+    },
+    // Our model work other than reading, in dollars at list price: a safety ceiling (GET-1795).
+    // Paused at zero: workflow AI steps, brain research and signal analysis wait.
     usage: {
       included_usd: r2(m.usage.included),
       topup_usd: r2(m.usage.topup),
@@ -67,6 +77,8 @@ export function usageBudget(u) {
     plan: full.level?.id ?? (full.trial ? 'trial' : full.plan.id),
     period_start: full.period.start,
     period_end: full.period.end,
+    conversations_left: full.conversations.unlimited ? null : full.conversations.left,
+    conversations_paused: full.conversations.paused,
     usage_left_usd: full.usage.unlimited ? null : full.usage.left_usd,
     usage_paused: full.usage.paused,
     credits_left: full.credits.unlimited ? null : full.credits.left,

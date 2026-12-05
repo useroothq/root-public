@@ -5,36 +5,39 @@
 // here, so a level is changed in one place. It has no imports and touches no database: the browser
 // bundles it as it is.
 //
-// Every level has the whole product and unlimited teammates. A level differs only in what it
-// includes each month:
-//   includedUsageUsd  dollars of our model work (reading calls and email, workflow runs, brain research)
-//   includedCredits   data credits for providers (work emails, phone numbers, research, signals)
-// A workspace on its own Claude or Codex subscription (`root runner`) spends no usage on reading.
+// Unlimited teammates on every level. What a customer sees is ONE number (GET-1795, pricing of
+// 2026-12-05): `includedConversations`, the conversations Root reads a month. An email thread, a
+// Slack thread, a call and a meeting each count 1; reads on the customer's own Claude or Codex
+// subscription and the history backfill do not count.
+//   includedUsageUsd  a HIDDEN safety ceiling on model work other than reading (workflows, brain
+//                     research, signals). Never shown to a customer.
+//   includedCredits   data credits for providers. Waits for enrichment; not shown either.
 //
-// Prices are not public yet: nothing a customer sees prints `priceUsd` until Bennet says so.
+// Sold: Starter (level 1, $79) and Team (level 2, $199). Managed (White Glove) is set up with us.
+// Levels 3 to 5 are no longer sold; they stay for workspaces already on them (comped teams: level 5).
 //
 // A workspace resolves to exactly one of: a level (level_1..level_5, white_glove, enterprise),
 // the trial, or none (resolvePlan below).
 
-/** @typedef {{ id: string, name: string, rank: number, priceUsd: number|null, includedUsageUsd: number|null, includedCredits: number|null, minimumMonths: number, stripePriceEnv: string|null, selfServe: boolean }} Level */
+/** @typedef {{ id: string, name: string, rank: number, priceUsd: number|null, includedConversations: number|null, includedUsageUsd: number|null, includedCredits: number|null, minimumMonths: number, stripePriceEnv: string|null, selfServe: boolean }} Level */
 
-/** The levels we sell, cheapest first. White Glove is set up and run with us (3-month minimum). */
+/** The levels, cheapest first. Managed (white_glove) is set up and run with us (3-month minimum). */
 export const LEVELS = Object.freeze([
-  { id: 'level_1', name: 'Level 1', rank: 1, priceUsd: 79, includedUsageUsd: 20, includedCredits: 3_000, minimumMonths: 1, stripePriceEnv: 'STRIPE_PRICE_LEVEL_1', selfServe: true },
-  { id: 'level_2', name: 'Level 2', rank: 2, priceUsd: 149, includedUsageUsd: 40, includedCredits: 4_000, minimumMonths: 1, stripePriceEnv: 'STRIPE_PRICE_LEVEL_2', selfServe: true },
-  { id: 'level_3', name: 'Level 3', rank: 3, priceUsd: 279, includedUsageUsd: 80, includedCredits: 8_000, minimumMonths: 1, stripePriceEnv: 'STRIPE_PRICE_LEVEL_3', selfServe: true },
-  { id: 'level_4', name: 'Level 4', rank: 4, priceUsd: 529, includedUsageUsd: 160, includedCredits: 16_000, minimumMonths: 1, stripePriceEnv: 'STRIPE_PRICE_LEVEL_4', selfServe: true },
-  { id: 'level_5', name: 'Level 5', rank: 5, priceUsd: 999, includedUsageUsd: 320, includedCredits: 32_000, minimumMonths: 1, stripePriceEnv: 'STRIPE_PRICE_LEVEL_5', selfServe: true },
-  { id: 'white_glove', name: 'White Glove', rank: 6, priceUsd: 3_000, includedUsageUsd: 500, includedCredits: 50_000, minimumMonths: 3, stripePriceEnv: 'STRIPE_PRICE_WHITE_GLOVE', selfServe: false },
+  { id: 'level_1', name: 'Starter', rank: 1, priceUsd: 79, includedConversations: 500, includedUsageUsd: 20, includedCredits: 3_000, minimumMonths: 1, stripePriceEnv: 'STRIPE_PRICE_LEVEL_1', selfServe: true },
+  { id: 'level_2', name: 'Team', rank: 2, priceUsd: 199, includedConversations: 2_000, includedUsageUsd: 80, includedCredits: 4_000, minimumMonths: 1, stripePriceEnv: 'STRIPE_PRICE_LEVEL_2', selfServe: true },
+  { id: 'level_3', name: 'Level 3', rank: 3, priceUsd: 279, includedConversations: 4_000, includedUsageUsd: 80, includedCredits: 8_000, minimumMonths: 1, stripePriceEnv: 'STRIPE_PRICE_LEVEL_3', selfServe: false },
+  { id: 'level_4', name: 'Level 4', rank: 4, priceUsd: 529, includedConversations: 8_000, includedUsageUsd: 160, includedCredits: 16_000, minimumMonths: 1, stripePriceEnv: 'STRIPE_PRICE_LEVEL_4', selfServe: false },
+  { id: 'level_5', name: 'Level 5', rank: 5, priceUsd: 999, includedConversations: 16_000, includedUsageUsd: 320, includedCredits: 32_000, minimumMonths: 1, stripePriceEnv: 'STRIPE_PRICE_LEVEL_5', selfServe: false },
+  { id: 'white_glove', name: 'Managed', rank: 6, priceUsd: 3_000, includedConversations: null, includedUsageUsd: 500, includedCredits: 50_000, minimumMonths: 3, stripePriceEnv: 'STRIPE_PRICE_WHITE_GLOVE', selfServe: false },
 ].map(Object.freeze));
 
 /** Enterprise: quoted per company (their own database, custom data sources). No meter we enforce. */
 export const ENTERPRISE = Object.freeze({
-  id: 'enterprise', name: 'Enterprise', rank: 7, priceUsd: null, includedUsageUsd: null, includedCredits: null, minimumMonths: 1, stripePriceEnv: null, selfServe: false,
+  id: 'enterprise', name: 'Enterprise', rank: 7, priceUsd: null, includedConversations: null, includedUsageUsd: null, includedCredits: null, minimumMonths: 1, stripePriceEnv: null, selfServe: false,
 });
 
-/** The free trial: 7 days, half of level 1. No card, no Stripe subscription. */
-export const TRIAL = Object.freeze({ id: 'trial', name: 'Trial', days: 7, usageUsd: 10, credits: 1_000 });
+/** The free trial: 7 days, Starter's conversations. No card, no Stripe subscription. */
+export const TRIAL = Object.freeze({ id: 'trial', name: 'Trial', days: 7, conversations: 500, usageUsd: 10, credits: 1_000 });
 
 /** Every plan id a subscription row may carry. */
 export const LEVEL_IDS = Object.freeze(LEVELS.map((l) => l.id));
@@ -125,11 +128,18 @@ export function resolvePlan(sub, now = Date.now()) {
   return level ? { kind: 'level', planId: level.id, level } : none;
 }
 
-/** What a resolved plan includes each month: { usageUsd, credits }, null = no limit (Enterprise). */
+/**
+ * What a resolved plan includes each month: { conversations, usageUsd, credits }, null = no limit
+ * (Enterprise; Managed's conversations are set per customer, so none we enforce).
+ */
 export function allowanceOf(resolved) {
-  if (!resolved || resolved.kind === 'none') return { usageUsd: 0, credits: 0 };
-  if (resolved.kind === 'trial') return { usageUsd: TRIAL.usageUsd, credits: TRIAL.credits };
-  return { usageUsd: resolved.level.includedUsageUsd ?? null, credits: resolved.level.includedCredits ?? null };
+  if (!resolved || resolved.kind === 'none') return { conversations: 0, usageUsd: 0, credits: 0 };
+  if (resolved.kind === 'trial') return { conversations: TRIAL.conversations, usageUsd: TRIAL.usageUsd, credits: TRIAL.credits };
+  return {
+    conversations: resolved.level.includedConversations ?? null,
+    usageUsd: resolved.level.includedUsageUsd ?? null,
+    credits: resolved.level.includedCredits ?? null,
+  };
 }
 
 const envOf = (env) => env ?? globalThis.process?.env ?? {};

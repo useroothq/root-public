@@ -109,7 +109,7 @@ export async function mayReadWorkspace(workspaceId, { fresh = false } = {}) {
         if (logged.get(workspaceId) !== answer.reason) {
           console.log(
             `[CREDIT-GATE] ws=${workspaceId} reading paused (${answer.reason}) — ` +
-            `${d.used ?? '?'} of ${d.included ?? '?'} credits, ${d.percentUsed ?? '?'}%`,
+            `${d.used ?? '?'} of ${d.included ?? '?'} ${d.meter === 'conversations' ? 'conversations' : 'credits'}`,
           );
           logged.set(workspaceId, answer.reason);
         }

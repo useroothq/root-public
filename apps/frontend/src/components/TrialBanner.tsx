@@ -1,11 +1,12 @@
 // The 7-day trial, said at the top of the app (GET-1087, GET-1447): days left, then "Trial ended",
 // when the rest of the app gives way to the wall (TrialWall). After the trial, the same strip says
-// when usage or credits run low or out, each with its own Top up. The buttons open Billing.
+// when this month's conversations run low or out (GET-1795). The buttons open Change plan.
 // GET-1464: the days left show on Home only; "Trial ended" and low balances still show everywhere.
 import { useLocation, useNavigate } from "react-router-dom";
 import { Banner } from "@/components/shell/SystemBanner";
 import { useBillingState } from "@/hooks/useBilling";
-import { balanceAlerts, trialView } from "@/lib/billingModel";
+import { balanceAlerts, conversationsView, trialView } from "@/lib/billingModel";
+import { num } from "@/lib/format";
 import { useT } from "@/i18n";
 
 export function TrialBanner() {
@@ -34,15 +35,18 @@ export function TrialBanner() {
       </Banner>
     );
   }
-  // Paused beats low; one strip at a time, the most urgent first.
-  const alert = balanceAlerts(state).sort((a, b) => (a.state === b.state ? 0 : a.state === "paused" ? -1 : 1))[0];
-  if (!alert) return null;
-  const text = alert.kind === "usage"
-    ? (alert.state === "paused" ? t("shell.balances.usagePaused") : t("shell.balances.usageLow"))
-    : (alert.state === "paused" ? t("shell.balances.creditsPaused") : t("shell.balances.creditsLow"));
+  // The conversations meter only (GET-1795): low at 80%, paused at the allowance. Nothing to top
+  // up; the way on is a bigger plan, or next month.
+  const alert = balanceAlerts(state)[0];
+  const c = conversationsView(state);
+  if (!alert || !c) return null;
+  const resets = c.resetsAt ? new Date(c.resetsAt).toLocaleDateString(undefined, { month: "short", day: "numeric" }) : "";
+  const text = alert.state === "paused"
+    ? t("shell.balances.conversationsPaused", { total: num(c.total), date: resets })
+    : t("shell.balances.conversationsLow", { left: num(c.remaining), total: num(c.total) });
   return (
     <Banner tone={alert.state === "paused" ? "risk" : "warning"}
-      action={{ label: t("shell.balances.topUp"), onClick: () => navigate(`/settings?section=billing&topup=${alert.kind}`) }}>
+      action={{ label: t("shell.balances.seePlans"), onClick: () => navigate("/settings?section=billing&change=1") }}>
       {text}
     </Banner>
   );

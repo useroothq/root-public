@@ -1,20 +1,24 @@
-// The two meters, read from the database (GET-1446). The counting rules are pure and live in
+// The meters, read from the database (GET-1446, GET-1795). The counting rules are pure and live in
 // @useroothq/core (meters.mjs); the amounts a level includes come from the level catalogue
-// (planLevels.mjs, GET-1445). This file reads the rows, runs the ledger and answers the gates.
+// (planLevels.mjs). This file reads the rows, runs the ledger and answers the gates.
 //
-//   usage    our model work, dollars at list price (llm_usage.cost_usd x 5). Pauses reading,
-//            backfill on our models, workflow AI steps, brain research and signal analysis.
-//   credits  data from providers (data_credit_usage). Pauses work emails, phone numbers,
-//            research and signals on tracked accounts.
+//   conversations  THE meter a customer sees (GET-1795): conversations Root read this month, from
+//                  the read ledger (noema.read). Pauses reading new conversations.
+//   usage          ALL our model work, dollars at list price (llm_usage.cost_usd x 5), now a HIDDEN
+//                  safety ceiling (ceilingUsd in core: $0.15 a conversation plus the level's usage
+//                  room). Reading pauses on it as well as on conversations; everything else on it
+//                  alone. Own-plan runs cost 0 and never touch it. Never shown to a customer.
+//   credits        data from providers (data_credit_usage). Waits for enrichment; not shown.
 //
-// RUNNING OUT PAUSES ONLY THAT METER. MCP, the app and the other meter keep working, and nothing
-// is billed past what was bought. Both gates FAIL OPEN: a count that errors lets the work through.
+// RUNNING OUT PAUSES ONLY THAT METER. MCP, the app and the other meters keep working, and nothing
+// is billed past what was bought. Every gate FAILS OPEN: a count that errors lets the work through.
 //
-// No limit at all (both meters unlimited) on self-host, where billing is off, and on Enterprise.
+// No limit at all on self-host, where billing is off, and on Enterprise.
 
 import {
   getSupabaseClient, resolvePlan, allowanceOf, TRIAL, LEVELS, ENTERPRISE, loadReading, workflowAiSource,
   periodWindows, meterState, usageFromDailyRows, creditsFromRows, USAGE_CATEGORIES, CREDIT_CATEGORIES,
+  ceilingUsd, countConversations, conversationMeter, CONVERSATION_KINDS,
 } from '@useroothq/core';
 import { billingEnabled } from './billingHooks.mjs';
 import { isSelfHosted } from './plans.mjs';
@@ -29,13 +33,35 @@ export function metersUnlimited() {
 }
 
 const levelForClient = (l) => (l ? {
-  id: l.id, name: l.name, priceUsd: l.priceUsd ?? null,
+  id: l.id, name: l.name, priceUsd: l.priceUsd ?? null, includedConversations: l.includedConversations ?? null,
   includedUsageUsd: l.includedUsageUsd ?? null, includedCredits: l.includedCredits ?? null,
 } : null);
 
-/** Every level the app may offer, in order, Enterprise last. */
+/**
+ * The levels the app offers, in order, Enterprise last: the ones sold (Starter, Team) and Managed.
+ * Levels 3 to 5 are no longer sold (GET-1795); a workspace on one still sees it as its own level.
+ */
 export function levelsForClient() {
-  return [...LEVELS, ENTERPRISE].map(levelForClient);
+  return [...LEVELS, ENTERPRISE].filter((l) => l.selfServe || l.id === 'white_glove' || l.id === 'enterprise').map(levelForClient);
+}
+
+/**
+ * The read ledger (noema.read) since `since`, the fields the conversations meter counts. Bounded
+ * and paged. The flags come back as text (value->>…). Columns checked against supabase/schema.sql.
+ */
+async function conversationRows(supabase, wsIds, since) {
+  if (!wsIds.length) return [];
+  const out = [];
+  for (let from = 0; from < 100_000; from += 1000) {
+    const { data, error } = await supabase.from('observations')
+      .select('id, source, external_id, observed_at, own_model:value->>own_model, backfill:value->>backfill, said_at:value->>said_at, last_message_at:value->>last_message_at, kind:value->>kind')
+      .in('workspace_id', wsIds).eq('property', 'noema.read').gte('observed_at', since)
+      .order('observed_at', { ascending: true }).range(from, from + 999);
+    if (error) throw error;
+    out.push(...(data ?? []));
+    if (!data || data.length < 1000) break;
+  }
+  return out;
 }
 
 async function teamWorkspaceIds(supabase, teamId) {
@@ -167,20 +193,33 @@ export async function computeTeamMeters(supabase, teamId, { subscription, now = 
   // Included per period: the level's; the trial's half of level 1 is a grant of its own.
   const included = (m) => (!showLimits ? null : isTrial ? 0 : allowance[m]);
 
+  // The conversations counted: this billing period, or the trial's own seven days.
+  const convFrom = trial ? trial.start : period.start;
+  const convTo = trial ? trial.end : period.end;
   const wsIds = await teamWorkspaceIds(supabase, teamId);
-  const [uRows, cRows, grants] = await Promise.all([
+  const [uRows, cRows, grants, readRows] = await Promise.all([
     usageDailyRows(supabase, wsIds, since),
     creditRows(supabase, wsIds, since),
     grantRows(supabase, teamId, since),
+    conversationRows(supabase, wsIds, convFrom),
   ]);
   const u = usageFromDailyRows(uRows, now);
   const c = creditsFromRows(cRows);
+  const counted = countConversations(readRows, convFrom, convTo);
+  const conversations = conversationMeter({
+    included: !showLimits ? null : allowance.conversations, used: counted.used, byKind: counted.byKind,
+  });
   // When the level began: a trial that converted keeps its row, so a level counts from the trial's
   // end, never from the trial's start (no grant for a period spent on the trial).
   const planSince = [sub?.created_at, isTrial ? null : sub?.trial_ends_at].filter(Boolean).sort().at(-1) ?? null;
+  // The hidden ceiling (GET-1795): every dollar of our model work counts, reading and backfill
+  // included, sized per level so the conversation allowance is reached first. The trial gets
+  // Starter's. A level with no conversation limit has none.
+  const ceiling = !showLimits ? null : isTrial ? 0 : ceilingUsd(allowance);
+  const trialCeiling = ceilingUsd(allowanceOf({ kind: 'level', planId: 'level_1', level: LEVELS[0] }));
   const usage = meterState({
-    included: included('usageUsd'), windows, topups: grants.usage, spends: u.spends, since: planSince, now,
-    trial: trial ? { amount: TRIAL.usageUsd, at: trial.start, expiresAt: trial.end } : null,
+    included: ceiling, windows, topups: grants.usage, spends: u.spends, since: planSince, now,
+    trial: trial ? { amount: trialCeiling, at: trial.start, expiresAt: trial.end } : null,
   });
   const credits = meterState({
     included: included('credits'), windows, topups: grants.credits, spends: c.spends, since: planSince, now,
@@ -188,6 +227,7 @@ export async function computeTeamMeters(supabase, teamId, { subscription, now = 
   });
   return {
     resolved, subscription: sub, period, windows, unlimited, trial,
+    conversations,
     usage: { ...usage, byCategory: u.byCategory(period.start) },
     credits: { ...credits, byCategory: c.byCategory(period.start) },
     daily: { usage: u.byDay, credits: c.byDay },
@@ -219,7 +259,30 @@ export async function workspaceMeters(supabase, workspaceId, opts = {}) {
   return teamId ? teamMeters(supabase, teamId, opts) : null;
 }
 
-const money = (n) => `$${(Math.round((Number(n) || 0) * 100) / 100).toFixed(2)}`;
+/**
+ * THE READING GATE (GET-1795): may Root read new conversations for this team now? Pure over meters.
+ * → { allowed, reason: null | 'no_plan' | 'trial_ended' | 'conversations_paused' | 'usage_ceiling' }
+ * No plan or an ended trial stops reading; so does EITHER a month's conversations used up or the
+ * hidden dollar ceiling reached (a month of unusually expensive reads). The ceiling is sized so the
+ * conversations come first; when it trips instead, that is ours to look at, so it is logged.
+ */
+export function readingGate(m) {
+  if (!m || m.unlimited) return { allowed: true, reason: null };
+  if (m.resolved.kind === 'none') return { allowed: false, reason: 'no_plan' };
+  if (m.resolved.kind === 'trial' && m.resolved.ended) return { allowed: false, reason: 'trial_ended' };
+  if (m.conversations?.paused) return { allowed: false, reason: 'conversations_paused' };
+  if (m.usage?.paused) return { allowed: false, reason: 'usage_ceiling' };
+  return { allowed: true, reason: null };
+}
+
+/** One log line when the hidden ceiling stops work (never shown to the customer). */
+export function logCeiling(m, what) {
+  const u = m?.usage;
+  const conv = m?.conversations;
+  console.warn(`[meters] hidden ceiling reached (${what}): team=${m?.subscription?.team_id ?? '?'} ` +
+    `$${Math.round((u?.used ?? 0) * 100) / 100} of $${u?.included ?? '?'} (+${u?.topup ?? 0}), ` +
+    `conversations ${conv?.used ?? '?'} of ${conv?.included ?? '∞'}`);
+}
 
 /**
  * THE USAGE GATE. Every piece of our model work a person or a workflow starts asks it first.
@@ -235,11 +298,13 @@ export async function requireUsage(supabase, workspaceId, { meters = workspaceMe
   if (!m || m.unlimited || !m.usage.paused) return { ok: true, usage: m?.usage ?? null };
   const noPlan = m.resolved.kind === 'none' || (m.resolved.kind === 'trial' && m.resolved.ended);
   const error = noPlan ? (m.resolved.kind === 'trial' ? 'trial_ended' : 'no_plan') : 'usage_paused';
+  if (error === 'usage_paused') logCeiling(m, 'usage gate');
+  // The usage meter is a hidden ceiling now (GET-1795): never name dollars to a customer.
   const message = error === 'trial_ended'
-    ? 'Your trial has ended, so reading and workflow runs are paused. Pick a level and they start again. MCP and the app keep working.'
+    ? 'Your trial has ended, so reading and workflow runs are paused. Pick a plan and they start again. MCP and the app keep working.'
     : error === 'no_plan'
-      ? 'Pick a level to start reading. MCP and the app keep working.'
-      : `You have used this month's usage (${money(m.usage.used)}), so reading and workflow runs are paused. Add usage or move up a level and they start again. MCP, the app and data credits keep working.`;
+      ? 'Pick a plan to start reading. MCP and the app keep working.'
+      : 'This month\'s room for AI work is used up, so new runs are paused until next month. Move up a plan or talk to us to start them again. MCP and the app keep working.';
   return {
     ok: false,
     status: 402,
@@ -345,8 +410,13 @@ export async function teamCreditsAlertView(supabase, teamId, subscription) {
   return creditsAlertView(await computeTeamMeters(supabase, teamId, { subscription }));
 }
 
-/** The usage meter as the usage_low alert reads it (GET-1447): { includedUsd, topupUsd, usedUsd, periodStart }. */
-export async function teamUsageForAlert(supabase, teamId, subscription) {
+/**
+ * The usage meter as the usage_low alert reads it (GET-1447): { includedUsd, topupUsd, usedUsd, periodStart }.
+ * Null since GET-1795: usage is a hidden ceiling, and no email names it to a customer. (A
+ * conversations_low email is a follow-up.) `{ force: true }` still answers, for ops.
+ */
+export async function teamUsageForAlert(supabase, teamId, subscription, { force = false } = {}) {
+  if (!force) return null;
   const m = await computeTeamMeters(supabase, teamId, { subscription });
   if (m.unlimited || m.usage.unlimited) return null;
   const r = (n) => Math.round((Number(n) || 0) * 100) / 100;
@@ -372,6 +442,17 @@ export function usageBlock(m) {
   };
 }
 
+/** The conversations block of GET /api/billing/state (GET-1795): the one number Billing shows. */
+export function conversationsBlock(m) {
+  const c = m.conversations ?? conversationMeter({ included: null });
+  return {
+    included: c.included, used: c.used, remaining: c.remaining,
+    paused: !m.unlimited && !!c.paused, unlimited: !!c.unlimited,
+    byKind: Object.fromEntries(CONVERSATION_KINDS.map((k) => [k, c.byKind?.[k] ?? 0])),
+    resetsAt: m.trial ? null : m.period?.end ?? null,
+  };
+}
+
 /** The credits block of GET /api/billing/state. */
 export function creditsBlock(m) {
   const c = m.credits;
@@ -386,12 +467,14 @@ export function creditsBlock(m) {
 export function billingStateBody(m, { aiSource = 'ours', portalAvailable = false, levels = true } = {}) {
   const level = m.resolved.kind === 'level' ? levelForClient(m.resolved.level) : null;
   const trial = m.resolved.kind === 'trial'
-    ? { active: !m.resolved.ended, endsAt: m.resolved.endsAt ?? null, usageUsd: TRIAL.usageUsd, credits: TRIAL.credits }
+    ? { active: !m.resolved.ended, endsAt: m.resolved.endsAt ?? null, conversations: TRIAL.conversations, usageUsd: TRIAL.usageUsd, credits: TRIAL.credits }
     : null;
   return {
     level,
     trial,
     period: m.period,
+    // Additive (GET-1795): the meter a customer sees. usage and credits stay for older clients.
+    conversations: conversationsBlock(m),
     usage: usageBlock(m),
     credits: creditsBlock(m),
     aiSource,

@@ -14,10 +14,12 @@ declare module '@plan-levels' {
     readonly includedUsageUsd: number | null;
     /** Data credits included each month. null = no limit we enforce. */
     readonly includedCredits: number | null;
+    /** Conversations read a month, the one meter a customer sees (GET-1795). null = no limit. */
+    readonly includedConversations: number | null;
     readonly minimumMonths: number;
     /** The env var holding this level's Stripe price id. */
     readonly stripePriceEnv: string | null;
-    /** Bought by the customer on their own (levels 1 to 5), not set up with us. */
+    /** Bought by the customer on their own (Starter and Team since GET-1795), not set up with us. */
     readonly selfServe: boolean;
   }
 
@@ -25,6 +27,7 @@ declare module '@plan-levels' {
     readonly id: 'trial';
     readonly name: string;
     readonly days: number;
+    readonly conversations: number;
     readonly usageUsd: number;
     readonly credits: number;
   }
@@ -49,7 +52,7 @@ declare module '@plan-levels' {
   export function nextLevel(id: unknown): Level | null;
   export function isTrialRow(sub: unknown): boolean;
   export function resolvePlan(sub: unknown, now?: number): ResolvedPlan;
-  export function allowanceOf(resolved: ResolvedPlan | null | undefined): { usageUsd: number | null; credits: number | null };
+  export function allowanceOf(resolved: ResolvedPlan | null | undefined): { conversations: number | null; usageUsd: number | null; credits: number | null };
   export function stripePriceIdFor(id: unknown, env?: Record<string, string | undefined>): string | null;
   export function levelIdFromPriceId(priceId: unknown, env?: Record<string, string | undefined>): LevelId | null;
 }

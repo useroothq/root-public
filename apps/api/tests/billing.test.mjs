@@ -36,10 +36,10 @@ test('getPlanFromSubscription: nothing or dead is no plan; a level is itself; cu
   assert.equal(getPlanFromSubscription({ plan_id: 'white_glove', status: 'active' }).id, 'white_glove');
 });
 
-test('the catalogue: five levels on sale, White Glove and Enterprise set up with us', async () => {
+test('the catalogue: Starter and Team on sale, Managed and Enterprise set up with us (GET-1795)', async () => {
   const { PLANS, PLAN_IDS, CREDIT_SIZES } = await import('../src/lib/plans.mjs');
   assert.deepEqual([...PLAN_IDS], ['level_1', 'level_2', 'level_3', 'level_4', 'level_5', 'white_glove', 'enterprise', 'trial']);
-  assert.deepEqual(CREDIT_SIZES.map((s) => s.id), ['level_1', 'level_2', 'level_3', 'level_4', 'level_5']);
+  assert.deepEqual(CREDIT_SIZES.map((s) => s.id), ['level_1', 'level_2']);
   assert.equal(PLANS.enterprise.monthlyPriceUsd, null, 'Enterprise is quoted');
   assert.equal(PLANS.level_1.memberLimit, null, 'unlimited teammates');
 });

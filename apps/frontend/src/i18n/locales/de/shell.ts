@@ -190,11 +190,9 @@ export const shell: Strings<typeof En> = {
     left: "übrig",
     paused: "Pausiert",
     low: "Knapp",
-    usagePaused: "Keine Nutzung mehr. Lesen und Workflows warten.",
-    creditsPaused: "Keine Credits mehr. Datenabfragen und Signale warten.",
-    usageLow: "Die Nutzung wird knapp.",
-    creditsLow: "Die Credits werden knapp.",
-    topUp: "Aufladen",
+    conversationsPaused: "Die {{total}} Gespräche dieses Monats sind gelesen. Neue warten bis {{date}}.",
+    conversationsLow: "Noch {{left}} von {{total}} Gesprächen diesen Monat.",
+    seePlans: "Pläne ansehen",
   },
 
   backfill: {

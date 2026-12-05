@@ -48,6 +48,21 @@ export const usageMeter = (u: UsageBalance) =>
 export const creditMeter = (c: CreditBalance) =>
   meter({ included: c.included, topup: c.topup, used: c.used, remaining: c.remaining, paused: c.paused });
 
+export type ConversationsView = Meter & { unlimited: boolean; resetsAt: string | null };
+
+/**
+ * The one number a customer sees (GET-1795): conversations read this month, "N of M". Null when
+ * the server sent none (an older api). Unlimited (Managed, Enterprise, billing off) has no total.
+ */
+export function conversationsView(s: Pick<BillingState, "conversations" | "unlimited"> | null | undefined): ConversationsView | null {
+  const c = s?.conversations;
+  if (!c) return null;
+  if (c.unlimited || c.included == null || s?.unlimited) {
+    return { total: 0, used: Math.max(0, c.used ?? 0), remaining: 0, pct: 0, low: false, paused: false, unlimited: true, resetsAt: c.resetsAt ?? null };
+  }
+  return { ...meter({ included: c.included, topup: 0, used: c.used, remaining: c.remaining ?? c.included - c.used, paused: c.paused }), unlimited: false, resetsAt: c.resetsAt ?? null };
+}
+
 /** A breakdown in a fixed order, each with its share of the total. Zero rows stay, so the list never jumps. */
 export function breakdown<K extends string>(by: Partial<Record<K, number>> | null | undefined, order: readonly K[]) {
   const rows = order.map((key) => ({ key, value: Math.max(0, Number(by?.[key] ?? 0)) }));
@@ -55,7 +70,7 @@ export function breakdown<K extends string>(by: Partial<Record<K, number>> | nul
   return { total, rows: rows.map((r) => ({ ...r, share: total > 0 ? Math.round((r.value / total) * 1000) / 10 : 0 })) };
 }
 
-export type TrialView = { daysLeft: number; ended: boolean; endsAt: string; usageUsd: number; credits: number };
+export type TrialView = { daysLeft: number; ended: boolean; endsAt: string; usageUsd: number; credits: number; conversations: number | null };
 
 /** The 7-day trial: days left (rounded up, so the last day reads 1), or ended. Null when not on one. */
 export function trialView(s: Pick<BillingState, "trial" | "level"> | null | undefined, now: number | Date = Date.now()): TrialView | null {
@@ -64,7 +79,7 @@ export function trialView(s: Pick<BillingState, "trial" | "level"> | null | unde
   const end = Date.parse(t.endsAt);
   const ms = (Number.isFinite(end) ? end : 0) - +now;
   const ended = !t.active || ms <= 0;
-  return { daysLeft: ended ? 0 : Math.max(1, Math.ceil(ms / DAY)), ended, endsAt: t.endsAt, usageUsd: t.usageUsd, credits: t.credits };
+  return { daysLeft: ended ? 0 : Math.max(1, Math.ceil(ms / DAY)), ended, endsAt: t.endsAt, usageUsd: t.usageUsd, credits: t.credits, conversations: t.conversations ?? null };
 }
 
 /** The trial is over and no level was picked: the app is the wall until they choose one. */
@@ -151,24 +166,18 @@ export function checkoutError(e: { code?: string; status?: number } | null | und
   return "checkoutFailed";
 }
 
-/** Which balance alerts show: none, one or both (each says what stopped or is low). */
-export function balanceAlerts(s: Pick<BillingState, "usage" | "credits" | "aiSource" | "unlimited" | "billing_disabled" | "self_hosted"> | null | undefined) {
-  if (!s || unlimited(s) || billingOff(s)) return [] as { kind: "usage" | "credits"; state: "low" | "paused" }[];
-  const out: { kind: "usage" | "credits"; state: "low" | "paused" }[] = [];
-  const u = usageMeter(s.usage);
-  // On a connected subscription the runs spend no usage, so low usage is no news.
-  if (u.paused && s.aiSource !== "subscription") out.push({ kind: "usage", state: "paused" });
-  else if (u.low && s.aiSource !== "subscription") out.push({ kind: "usage", state: "low" });
-  const c = creditMeter(s.credits);
-  if (c.paused) out.push({ kind: "credits", state: "paused" });
-  else if (c.low) out.push({ kind: "credits", state: "low" });
-  return out;
-}
+export type BalanceAlert = { kind: "conversations"; state: "low" | "paused" };
 
-/** Top-up amounts offered: dollars of usage, credits. */
-export const TOPUP_AMOUNTS = { usage: [10, 25, 50, 100], credits: [1_000, 2_500, 5_000, 10_000] } as const;
-/** A credit bought as a top-up (pricing 2026-11-19): $0.012. */
-export const TOPUP_CREDIT_USD = 0.012;
-/** What a top-up costs. Usage tops up at face value. */
-export const topupPrice = (kind: "usage" | "credits", amount: number) =>
-  kind === "usage" ? amount : Math.round(amount * TOPUP_CREDIT_USD * 100) / 100;
+/**
+ * Which alert shows, if any (GET-1795): the conversations meter only, low at 80% and paused at
+ * the allowance. Dollars and credits are never an alert a customer sees, and there is nothing to
+ * top up: the answer to a full month is a bigger plan, or next month.
+ */
+export function balanceAlerts(s: Pick<BillingState, "conversations" | "unlimited" | "billing_disabled" | "self_hosted"> | null | undefined): BalanceAlert[] {
+  if (!s || unlimited(s) || billingOff(s)) return [];
+  const c = conversationsView(s);
+  if (!c || c.unlimited) return [];
+  if (c.paused) return [{ kind: "conversations", state: "paused" }];
+  if (c.low) return [{ kind: "conversations", state: "low" }];
+  return [];
+}

@@ -434,6 +434,9 @@ export {
   usageUsdFromCost, isBillableUsageRow, usageCategory, withUsageTag, usageTag, enterUsageTag, periodWindows, planGrants,
   topupExpiresAt, runLedger, meterState, parseTopup, topupPriceCents, AI_STEP_ESTIMATE_USD, MIN_RUN_CAP_USD,
   estimateRunUsageUsd, runCapUsd, usageFromDailyRows, creditsFromRows, enrichmentCredits,
+  // The conversations meter (GET-1795) and the hidden usage ceiling it leaves model work under.
+  CEILING_USD_PER_CONVERSATION, ceilingUsd, HISTORY_GAP_DAYS, CONVERSATION_KINDS, isCountedRead, conversationKind,
+  countConversations, conversationMeter,
 } from './meters.mjs';
 export { chargeAccountSignals } from './db/dataCredits.mjs';
 export { aiStepCount, runCostUsd, runSpentUsd, workflowEstimate, ESTIMATE_RUNS } from './services/workflowCost.mjs';

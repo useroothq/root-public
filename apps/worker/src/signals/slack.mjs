@@ -122,6 +122,8 @@ export async function extractSlackConversation({ supabase, source, messages, aut
       kind: 'state', property: 'noema.read', source: 'slack', method: 'extraction',
       externalId: `slack_read_${prepared.fingerprint}`, value: { kind: 'message', credits: 1,
         source_ref: prepared.sourceRef, claims: facts.length, tasks: tasks.length, messages: prepared.external.length,
+        // When the conversation happened (GET-1795): the conversations meter leaves history out.
+        ...(prepared.occurredAt ? { said_at: prepared.occurredAt } : {}),
         ...(own ? { own_model: true } : {}) },
     });
     if (read && !own) noteCreditsSpent(source.workspace_id, CREDIT_SCALE);

@@ -70,6 +70,7 @@ function baseTables({ planId = 'level_1', sub = {} } = {}) {
     data_credit_usage: [],
     credit_grants: [],
     own_model_runners: [],
+    observations: [],
   };
 }
 
@@ -89,9 +90,11 @@ test('usage is llm_usage cost at 5x against the level allowance', async () => {
     { workspace_id: WS, feature: 'home-agent-classify', request_id: null, model: 'claude-haiku', cost_usd: 0.5, occurred_at: '2026-11-07T10:00:00Z' },
   );
   const m = await computeTeamMeters(fakeDb(t), TEAM, { now: NOW });
-  assert.equal(m.usage.included, 20);
+  // The hidden ceiling (GET-1795): Starter's 500 conversations at $0.15 plus its $20, and every
+  // dollar of our model work counts against it, reading included.
+  assert.equal(m.usage.included, 95);
   assert.equal(m.usage.used, 7);
-  assert.equal(m.usage.remaining, 13);
+  assert.equal(m.usage.remaining, 88);
   assert.equal(m.usage.paused, false);
   assert.equal(m.usage.byCategory.reading, 5);
   assert.equal(m.usage.byCategory.workflows, 2);
@@ -100,7 +103,7 @@ test('usage is llm_usage cost at 5x against the level allowance', async () => {
 
 test('running out of usage pauses usage only: the credit gate stays open', async () => {
   const t = baseTables();
-  t.llm_usage.push({ workspace_id: WS, feature: 'meeting-signals-extract', request_id: null, model: 'kimi-k2', cost_usd: 4.5, occurred_at: '2026-11-05T10:00:00Z' });
+  t.llm_usage.push({ workspace_id: WS, feature: 'automation-handoff', request_id: 'automation-run:x:step:1', model: 'kimi-k2', cost_usd: 19.5, occurred_at: '2026-11-05T10:00:00Z' });
   const db = fakeDb(t);
   const u = await requireUsage(db, WS);
   assert.equal(u.ok, false);
@@ -125,14 +128,14 @@ test('running out of credits pauses credits only: the usage gate stays open', as
 
 test('a top-up in credit_grants adds to its meter and reopens it', async () => {
   const t = baseTables();
-  t.llm_usage.push({ workspace_id: WS, feature: 'meeting-signals-extract', request_id: null, model: 'kimi-k2', cost_usd: 4.5, occurred_at: '2026-11-05T10:00:00Z' });
+  t.llm_usage.push({ workspace_id: WS, feature: 'automation-handoff', request_id: 'automation-run:x:step:1', model: 'kimi-k2', cost_usd: 19.5, occurred_at: '2026-11-05T10:00:00Z' });
   t.credit_grants.push({ team_id: TEAM, meter: 'usage', amount: 10, kind: 'usage_topup', created_at: '2026-11-10T00:00:00Z', expires_at: '2027-01-01T00:00:00Z' });
   // An old-meter row (meter null) is history and is never read.
   t.credit_grants.push({ team_id: TEAM, meter: null, amount: null, credits: 2000, kind: 'base', created_at: '2026-11-01T00:00:00Z' });
   const m = await computeTeamMeters(fakeDb(t), TEAM, { now: NOW });
   assert.equal(m.usage.topup, 10);
-  assert.equal(m.usage.used, 22.5);
-  // 20 included spent by Nov 5 (2.5 absorbed), the 10 bought on Nov 10 is whole.
+  assert.equal(m.usage.used, 97.5);
+  // 95 included spent by Nov 5 (2.5 absorbed), the 10 bought on Nov 10 is whole.
   assert.equal(m.usage.remaining, 10);
   assert.equal(m.usage.paused, false);
   assert.equal(m.credits.topup, 0);
@@ -140,11 +143,11 @@ test('a top-up in credit_grants adds to its meter and reopens it', async () => {
 
 test('last month\'s unused allowance rolls over one month', async () => {
   const t = baseTables({ sub: { current_period_start: '2026-11-01T00:00:00Z', created_at: '2026-10-01T00:00:00Z' } });
-  // October: $5 used of $20. November: nothing yet.
-  t.llm_usage.push({ workspace_id: WS, feature: 'meeting-signals-extract', request_id: null, model: 'kimi-k2', cost_usd: 1, occurred_at: '2026-10-10T10:00:00Z' });
+  // October: $5 used of $95. November: nothing yet.
+  t.llm_usage.push({ workspace_id: WS, feature: 'automation-handoff', request_id: 'automation-run:x:step:1', model: 'kimi-k2', cost_usd: 1, occurred_at: '2026-10-10T10:00:00Z' });
   const m = await computeTeamMeters(fakeDb(t), TEAM, { now: NOW });
   assert.equal(m.usage.used, 0);
-  assert.equal(m.usage.remaining, 35);
+  assert.equal(m.usage.remaining, 185);
   assert.equal(m.usage.expiresAt.slice(0, 10), '2026-12-01');
 });
 
@@ -152,7 +155,7 @@ test('the trial is half of level 1 and ends with the trial', async () => {
   const t = baseTables({ planId: 'trial', sub: { status: 'trialing', stripe_subscription_id: null, trial_ends_at: '2026-11-24T00:00:00Z', current_period_start: null } });
   const m = await computeTeamMeters(fakeDb(t), TEAM, { now: NOW });
   assert.equal(m.resolved.kind, 'trial');
-  assert.equal(m.usage.remaining, 10);
+  assert.equal(m.usage.remaining, 95, 'the trial\'s ceiling is Starter\'s');
   assert.equal(m.credits.remaining, 1000);
   const after = await computeTeamMeters(fakeDb(t), TEAM, { now: Date.parse('2026-11-25T00:00:00Z') });
   assert.equal(after.usage.paused, true);
@@ -194,13 +197,13 @@ test('billing off still shows the level and balances, and nothing pauses (GET-14
   try {
     const m = await computeTeamMeters(fakeDb(t), TEAM, { now: NOW });
     assert.equal(m.unlimited, true, 'nothing is enforced');
-    assert.equal(m.usage.included, 20, 'level 1 still shows its $20');
+    assert.equal(m.usage.included, 95, 'level 1 still shows its ceiling');
     const body = billingStateBody(m, { levels: true });
     assert.equal(body.unlimited, false, 'the balances are not "Unlimited"');
     assert.equal(body.enforced, false);
-    assert.equal(body.usage.includedUsd, 20);
+    assert.equal(body.usage.includedUsd, 95);
     assert.equal(body.usage.paused, false, 'spent past the allowance, but not paused');
-    assert.equal(body.levels.length > 5, true);
+    assert.deepEqual(body.levels.map((l) => l.id), ['level_1', 'level_2', 'white_glove', 'enterprise']);
     assert.equal((await requireUsage(fakeDb(t), WS, { meters: async () => m })).ok, true);
   } finally { process.env.STRIPE_SECRET_KEY = saved; }
 });
@@ -227,8 +230,10 @@ test('GET /api/billing/state body is the contract', async () => {
   const m = await computeTeamMeters(fakeDb(t), TEAM, { now: NOW });
   const body = billingStateBody(m, { aiSource: 'subscription', portalAvailable: true });
   assert.deepEqual(Object.keys(body).filter((k) => k !== 'unlimited' && k !== 'enforced').sort(),
-    ['aiSource', 'credits', 'level', 'levels', 'period', 'portalAvailable', 'trial', 'usage'].sort());
-  assert.deepEqual(body.level, { id: 'level_1', name: 'Level 1', priceUsd: 79, includedUsageUsd: 20, includedCredits: 3000 });
+    ['aiSource', 'conversations', 'credits', 'level', 'levels', 'period', 'portalAvailable', 'trial', 'usage'].sort());
+  assert.deepEqual(body.level, { id: 'level_1', name: 'Starter', priceUsd: 79, includedUsageUsd: 20, includedCredits: 3000, includedConversations: 500 });
+  assert.deepEqual(Object.keys(body.conversations), ['included', 'used', 'remaining', 'paused', 'unlimited', 'byKind', 'resetsAt']);
+  assert.equal(body.conversations.included, 500);
   assert.equal(body.trial, null);
   assert.deepEqual(Object.keys(body.period), ['start', 'end']);
   assert.deepEqual(Object.keys(body.usage), ['includedUsd', 'topupUsd', 'usedUsd', 'remainingUsd', 'expiresAt', 'paused', 'byCategory']);
@@ -237,8 +242,8 @@ test('GET /api/billing/state body is the contract', async () => {
   assert.deepEqual(Object.keys(body.credits.byCategory), ['enrichment', 'signals', 'research']);
   assert.equal(body.aiSource, 'subscription');
   assert.equal(body.portalAvailable, true);
-  assert.ok(body.levels.length >= 6);
-  assert.deepEqual(Object.keys(body.levels[0]), ['id', 'name', 'priceUsd', 'includedUsageUsd', 'includedCredits']);
+  assert.equal(body.levels.length, 4);
+  assert.deepEqual(Object.keys(body.levels[0]), ['id', 'name', 'priceUsd', 'includedConversations', 'includedUsageUsd', 'includedCredits']);
 });
 
 test('GET /api/usage/daily body: every day, usage dollars and credits', async () => {
@@ -256,14 +261,15 @@ test('GET /api/usage/daily body: every day, usage dollars and credits', async ()
   assert.equal(parseDays('91'), null);
 });
 
-test('the usage_low alert reads included, top-ups, used and the period, in dollars', async () => {
+test('the usage_low alert is off unless forced (GET-1795), and reads the hidden ceiling in dollars', async () => {
   const { teamUsageForAlert } = await import('../src/lib/meters.mjs');
   const t = baseTables();
-  t.llm_usage.push({ workspace_id: WS, feature: 'meeting-signals-extract', request_id: null, model: 'kimi-k2', cost_usd: 3.2, occurred_at: '2026-11-05T10:00:00Z' });
+  t.llm_usage.push({ workspace_id: WS, feature: 'automation-handoff', request_id: 'automation-run:x:step:1', model: 'kimi-k2', cost_usd: 3.2, occurred_at: '2026-11-05T10:00:00Z' });
   t.credit_grants.push({ team_id: TEAM, meter: 'usage', amount: 10, kind: 'usage_topup', created_at: '2026-11-03T00:00:00Z', expires_at: '2027-01-01T00:00:00Z' });
-  const u = await teamUsageForAlert(fakeDb(t), TEAM, t.subscriptions[0]);
+  assert.equal(await teamUsageForAlert(fakeDb(t), TEAM, t.subscriptions[0]), null);
+  const u = await teamUsageForAlert(fakeDb(t), TEAM, t.subscriptions[0], { force: true });
   assert.deepEqual(Object.keys(u), ['includedUsd', 'topupUsd', 'usedUsd', 'periodStart']);
-  assert.equal(u.includedUsd, 20);
+  assert.equal(u.includedUsd, 95);
   assert.equal(u.topupUsd, 10);
   assert.equal(u.usedUsd, 16);
 });
@@ -271,7 +277,7 @@ test('the usage_low alert reads included, top-ups, used and the period, in dolla
 test('a trial that converted counts the level from the trial\'s end, not its start', async () => {
   const t = baseTables({ sub: { created_at: '2026-10-25T00:00:00Z', trial_ends_at: '2026-11-01T00:00:00Z', current_period_start: '2026-11-01T00:00:00Z' } });
   const m = await computeTeamMeters(fakeDb(t), TEAM, { now: NOW });
-  assert.equal(m.usage.remaining, 20, 'one month of level 1, no October grant rolled over');
+  assert.equal(m.usage.remaining, 95, 'one month of level 1, no October grant rolled over');
 });
 
 test('a grant by hand with no expiry counts and never expires', async () => {
@@ -285,8 +291,84 @@ test('the daily usage rpc is read page by page', async () => {
   const t = baseTables();
   const pages = [];
   const db = fakeDb(t);
-  db.rpc = () => ({ range: async (a, b) => { pages.push([a, b]); return { data: a === 0 ? Array.from({ length: 1000 }, () => ({ day: '2026-11-05', feature: 'x', request_kind: null, model: 'm', cost_usd: 0.001 })) : [{ day: '2026-11-06', feature: 'x', request_kind: null, model: 'm', cost_usd: 1 }], error: null }; } });
+  db.rpc = () => ({ range: async (a, b) => { pages.push([a, b]); return { data: a === 0 ? Array.from({ length: 1000 }, () => ({ day: '2026-11-05', feature: 'x', request_kind: 'automation-run', model: 'm', cost_usd: 0.001 })) : [{ day: '2026-11-06', feature: 'x', request_kind: 'automation-run', model: 'm', cost_usd: 1 }], error: null }; } });
   const m = await computeTeamMeters(db, TEAM, { now: NOW });
   assert.deepEqual(pages, [[0, 999], [1000, 1999]]);
   assert.equal(m.usage.used, 10);
+});
+
+test('conversations: the read ledger counts this month, leaves out own-model, backfill and history, and pauses reading at the allowance (GET-1795)', async () => {
+  const { readingGate } = await import('../src/lib/meters.mjs');
+  const t = baseTables();
+  const read = (id, source, at, extra = {}) => ({ id, workspace_id: WS, property: 'noema.read', source, external_id: `${source}_${id}`, observed_at: at, ...extra });
+  t.observations.push(
+    read('t1', 'gmail', '2026-11-03T10:00:00Z', { last_message_at: '2026-11-02T10:00:00Z' }),
+    read('s1', 'slack', '2026-11-04T10:00:00Z', { said_at: '2026-11-04T09:00:00Z' }),
+    read('m1', 'fellow', '2026-11-05T10:00:00Z', { kind: 'meeting' }),
+    read('c1', 'ringcentral', '2026-11-05T11:00:00Z', { kind: 'call' }),
+    read('o1', 'gmail', '2026-11-06T10:00:00Z', { own_model: 'true' }),                 // their own plan
+    read('b1', 'gmail', '2026-11-06T10:00:00Z', { backfill: 'true' }),                  // the history backfill
+    read('h1', 'fellow', '2026-11-06T10:00:00Z', { said_at: '2026-08-01T10:00:00Z' }),  // said months ago
+    read('x1', 'gmail', '2026-10-28T10:00:00Z'),                                         // last month
+  );
+  const m = await computeTeamMeters(fakeDb(t), TEAM, { now: NOW });
+  assert.equal(m.conversations.included, 500);
+  assert.equal(m.conversations.used, 4);
+  assert.deepEqual(m.conversations.byKind, { email: 1, slack: 1, meeting: 1, call: 1 });
+  assert.equal(readingGate(m).allowed, true);
+
+  for (let i = 0; i < 496; i++) t.observations.push(read(`n${i}`, 'gmail', '2026-11-10T10:00:00Z'));
+  forgetTeamMeters();
+  const full = await computeTeamMeters(fakeDb(t), TEAM, { now: NOW });
+  assert.equal(full.conversations.used, 500);
+  assert.equal(full.conversations.paused, true);
+  assert.deepEqual(readingGate(full), { allowed: false, reason: 'conversations_paused' });
+  // The conversations stop reading here, not the hidden ceiling (no model spend in this fixture).
+  assert.equal(full.usage.paused, false);
+  assert.equal(billingStateBody(full).conversations.remaining, 0);
+});
+
+test('conversations: Managed never pauses reading, no plan does', async () => {
+  const { readingGate } = await import('../src/lib/meters.mjs');
+  const m = await computeTeamMeters(fakeDb(baseTables({ planId: 'white_glove' })), TEAM, { now: NOW });
+  assert.equal(m.conversations.unlimited, true);
+  assert.equal(readingGate(m).allowed, true);
+  const none = baseTables();
+  none.subscriptions = [];
+  const n = await computeTeamMeters(fakeDb(none), TEAM, { now: NOW });
+  assert.deepEqual(readingGate(n), { allowed: false, reason: 'no_plan' });
+});
+
+test('the hidden ceiling: Team is $380, Managed has none, and reading pauses on it as well as on conversations (GET-1795)', async () => {
+  const { readingGate } = await import('../src/lib/meters.mjs');
+  const team = await computeTeamMeters(fakeDb(baseTables({ planId: 'level_2' })), TEAM, { now: NOW });
+  assert.equal(team.usage.included, 380);
+  const managed = await computeTeamMeters(fakeDb(baseTables({ planId: 'white_glove' })), TEAM, { now: NOW });
+  assert.equal(managed.usage.unlimited, true);
+
+  // Starter, 10 conversations read, but an expensive month: $97.50 of reading at list.
+  const t = baseTables();
+  for (let i = 0; i < 10; i++) t.observations.push({ id: `r${i}`, workspace_id: WS, property: 'noema.read', source: 'gmail', external_id: `gmail_r${i}`, observed_at: '2026-11-05T10:00:00Z' });
+  t.llm_usage.push({ workspace_id: WS, feature: 'meeting-signals-extract', request_id: null, model: 'kimi-k2', cost_usd: 19.5, occurred_at: '2026-11-05T10:00:00Z' });
+  const warn = mock.method(console, 'warn', () => {});
+  try {
+    const m = await computeTeamMeters(fakeDb(t), TEAM, { now: NOW });
+    assert.equal(m.conversations.paused, false, 'the allowance is far off');
+    assert.equal(m.usage.paused, true);
+    assert.deepEqual(readingGate(m), { allowed: false, reason: 'usage_ceiling' });
+    // Non-reading work stops on the ceiling too, and the pause is logged, never priced to the customer.
+    const gate = await requireUsage(fakeDb(t), WS, { meters: async () => m });
+    assert.equal(gate.ok, false);
+    assert.equal(gate.body.error, 'usage_paused');
+    assert.doesNotMatch(gate.body.message, /\$/);
+    assert.ok(warn.mock.calls.some((c) => /hidden ceiling reached/.test(String(c.arguments[0]))));
+  } finally { warn.mock.restore(); }
+
+  // Own-plan reads cost nothing, so they never reach it.
+  const own = baseTables();
+  own.llm_usage.push({ workspace_id: WS, feature: 'meeting-signals-extract', request_id: null, model: 'own-model', cost_usd: 50, occurred_at: '2026-11-05T10:00:00Z' });
+  forgetTeamMeters();
+  const o = await computeTeamMeters(fakeDb(own), TEAM, { now: NOW });
+  assert.equal(o.usage.used, 0);
+  assert.equal(readingGate(o).allowed, true);
 });

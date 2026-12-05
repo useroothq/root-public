@@ -6,15 +6,15 @@ import {
   resolvePlan, allowanceOf, stripePriceIdFor, levelIdFromPriceId,
 } from '../src/planLevels.mjs';
 
-test('the levels carry the agreed price, usage and credits', () => {
-  const table = Object.fromEntries(LEVELS.map((l) => [l.id, [l.priceUsd, l.includedUsageUsd, l.includedCredits]]));
+test('the levels carry the agreed price, conversations, usage ceiling and credits', () => {
+  const table = Object.fromEntries(LEVELS.map((l) => [l.id, [l.priceUsd, l.includedConversations, l.includedUsageUsd, l.includedCredits]]));
   assert.deepEqual(table, {
-    level_1: [79, 20, 3_000],
-    level_2: [149, 40, 4_000],
-    level_3: [279, 80, 8_000],
-    level_4: [529, 160, 16_000],
-    level_5: [999, 320, 32_000],
-    white_glove: [3_000, 500, 50_000],
+    level_1: [79, 500, 20, 3_000],
+    level_2: [199, 2_000, 80, 4_000],
+    level_3: [279, 4_000, 80, 8_000],
+    level_4: [529, 8_000, 160, 16_000],
+    level_5: [999, 16_000, 320, 32_000],
+    white_glove: [3_000, null, 500, 50_000],
   });
   assert.equal(levelById('white_glove').minimumMonths, 3);
   assert.deepEqual([ENTERPRISE.id, ENTERPRISE.priceUsd, ENTERPRISE.includedUsageUsd, ENTERPRISE.includedCredits], ['enterprise', null, null, null]);
@@ -78,19 +78,21 @@ test('a no-card trial resolves to the trial, running or ended', () => {
   assert.equal(resolvePlan({ plan_id: 'level_1', status: 'trialing', trial_ends_at: new Date(NOW + DAY).toISOString(), stripe_subscription_id: 'sub_1' }, NOW).planId, 'level_1');
 });
 
-test('allowances: usage dollars and credits, none is zero, enterprise has no limit', () => {
-  assert.deepEqual(allowanceOf(resolvePlan({ plan_id: 'level_4', status: 'active' })), { usageUsd: 160, credits: 16_000 });
-  assert.deepEqual(allowanceOf(resolvePlan({ plan_id: 'trial', status: 'trialing', trial_ends_at: new Date(NOW + DAY).toISOString() }, NOW)), { usageUsd: 10, credits: 1_000 });
-  assert.deepEqual(allowanceOf(resolvePlan(null)), { usageUsd: 0, credits: 0 });
-  assert.deepEqual(allowanceOf(resolvePlan({ plan_id: 'enterprise', status: 'active' })), { usageUsd: null, credits: null });
+test('allowances: conversations, usage dollars and credits, none is zero, enterprise has no limit', () => {
+  assert.deepEqual(allowanceOf(resolvePlan({ plan_id: 'level_4', status: 'active' })), { conversations: 8_000, usageUsd: 160, credits: 16_000 });
+  assert.deepEqual(allowanceOf(resolvePlan({ plan_id: 'trial', status: 'trialing', trial_ends_at: new Date(NOW + DAY).toISOString() }, NOW)), { conversations: 500, usageUsd: 10, credits: 1_000 });
+  assert.deepEqual(allowanceOf(resolvePlan(null)), { conversations: 0, usageUsd: 0, credits: 0 });
+  assert.deepEqual(allowanceOf(resolvePlan({ plan_id: 'enterprise', status: 'active' })), { conversations: null, usageUsd: null, credits: null });
 });
 
 test('names and the way up', () => {
-  assert.equal(planDisplayName('level_2'), 'Level 2');
+  assert.equal(planDisplayName('level_2'), 'Team');
   assert.equal(planDisplayName('custom'), 'Level 5');
   assert.equal(planDisplayName('trial'), 'Trial');
   assert.equal(planDisplayName('free'), 'No plan');
   assert.equal(nextLevel(null).id, 'level_1');
-  assert.equal(nextLevel('level_4').id, 'level_5');
+  assert.equal(nextLevel('level_1').id, 'level_2');
+  // Levels 3 to 5 are no longer sold (GET-1795): past Team the way up is Managed, with us.
+  assert.equal(nextLevel('level_2'), null);
   assert.equal(nextLevel('level_5'), null);
 });

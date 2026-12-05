@@ -426,7 +426,7 @@ test('usage: whoami carries the budget block, from the same read', async () => {
   const r = await call('GET', '/v2/workspace/whoami');
   assert.equal(r.status, 200);
   const u = (await call('GET', '/v2/usage')).body;
-  assert.deepEqual(Object.keys(r.body.usage).sort(), ['credits_left', 'credits_paused', 'period_end', 'period_start', 'plan', 'usage_left_usd', 'usage_paused'].sort());
+  assert.deepEqual(Object.keys(r.body.usage).sort(), ['conversations_left', 'conversations_paused', 'credits_left', 'credits_paused', 'period_end', 'period_start', 'plan', 'usage_left_usd', 'usage_paused'].sort());
   assert.equal(r.body.usage.plan, u.level?.id ?? (u.trial ? 'trial' : u.plan.id));
   assert.equal(r.body.usage.usage_left_usd, u.usage.unlimited ? null : u.usage.left_usd);
   assert.equal(r.body.usage.period_start, u.period.start);

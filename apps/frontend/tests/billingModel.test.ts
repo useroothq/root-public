@@ -6,10 +6,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  balanceAlerts, billingOff, breakdown, checkoutError, creditMeter, unlimited, credits, fillDays, levelOptions, meter, recentDays, topupPrice,
+  balanceAlerts, billingOff, breakdown, checkoutError, conversationsView, creditMeter, unlimited, credits, fillDays, levelOptions, meter, recentDays,
   totals, trialEnded, trialView, trialWallApplies, usageMeter, usd,
 } from "../src/lib/billingModel.ts";
-import { CREDIT_CATEGORIES, USAGE_CATEGORIES, type BillingState } from "../src/lib/billingApi.ts";
+import { CONVERSATION_KINDS, CREDIT_CATEGORIES, USAGE_CATEGORIES, type BillingState } from "../src/lib/billingApi.ts";
 import { LEVELS } from "../../../packages/core/src/planLevels.mjs";
 import { billingState, usageDaily, PREVIEW_LEVELS } from "../preview/fixtures/billing.mjs";
 
@@ -55,6 +55,7 @@ test("the trial: days left rounded up, then ended; a level means no trial", () =
   assert.equal(t?.ended, false);
   assert.equal(t?.usageUsd, 10);
   assert.equal(t?.credits, 1000);
+  assert.equal(t?.conversations, 500);
   assert.equal(trialView({ level: null, trial: { active: true, endsAt: new Date(NOW + 2 * 3_600_000).toISOString(), usageUsd: 10, credits: 1000 } }, NOW)?.daysLeft, 1, "the last day reads 1");
   assert.equal(trialEnded(state("ended"), NOW), true);
   assert.equal(trialEnded({ level: null, trial: { active: true, endsAt: new Date(NOW - 1).toISOString(), usageUsd: 10, credits: 1000 } }, NOW), true, "past its end even if still marked active");
@@ -68,13 +69,15 @@ test("the wall leaves Billing, Usage, Settings and Admin open", () => {
   for (const p of ["/", "/companies", "/workflows"]) assert.equal(trialWallApplies(p), true, p);
 });
 
-test("Change level: catalogue order, current marked, up and down from here, White Glove is a conversation", () => {
+test("Change level: catalogue order, current marked, up and down from here, Managed is a conversation", () => {
   const opts = levelOptions(state().levels, state().level, LEVELS);
   assert.deepEqual(opts.map((o) => [o.id, o.action]), [
-    ["level_1", "downgrade"], ["level_2", "current"], ["level_3", "upgrade"], ["level_4", "upgrade"], ["level_5", "upgrade"], ["white_glove", "talk"],
+    ["level_1", "downgrade"], ["level_2", "current"], ["white_glove", "talk"],
   ]);
   assert.equal(opts.find((o) => o.id === "white_glove")?.minimumMonths, 3);
-  assert.equal(opts.find((o) => o.id === "level_5")?.priceUsd, 999);
+  assert.equal(opts.find((o) => o.id === "level_2")?.priceUsd, 199);
+  // Starter's way up is Team; past Team is a conversation (GET-1795).
+  assert.deepEqual(levelOptions(state().levels, state("low").level, LEVELS).map((o) => o.action), ["current", "upgrade", "talk"]);
   // On the trial every self-serve level is an upgrade.
   assert.ok(levelOptions(state("trial").levels, null, LEVELS).filter((o) => o.id.startsWith("level_")).every((o) => o.action === "upgrade"));
   // Enterprise is drawn apart, never in the list.
@@ -84,7 +87,7 @@ test("Change level: catalogue order, current marked, up and down from here, Whit
 test("the preview levels are the catalogue's numbers", () => {
   for (const l of PREVIEW_LEVELS) {
     const c = LEVELS.find((x) => x.id === l.id)!;
-    assert.deepEqual([l.priceUsd, l.includedUsageUsd, l.includedCredits], [c.priceUsd, c.includedUsageUsd, c.includedCredits], l.id);
+    assert.deepEqual([l.name, l.priceUsd, l.includedConversations, l.includedUsageUsd, l.includedCredits], [c.name, c.priceUsd, c.includedConversations, c.includedUsageUsd, c.includedCredits], l.id);
   }
 });
 
@@ -101,17 +104,27 @@ test("30 days: gaps filled with zeros, oldest first, totals and the latest days 
   assert.equal(recentDays(fixture, 7).length, 7);
 });
 
-test("alerts: paused or low, each balance apart; low usage is no news on a connected subscription", () => {
+test("alerts: the conversations meter only, paused at the allowance, low at 80%; dollars and credits never alert (GET-1795)", () => {
   assert.deepEqual(balanceAlerts(state()), []);
-  assert.deepEqual(balanceAlerts(state("low")), [{ kind: "usage", state: "paused" }, { kind: "credits", state: "low" }]);
-  assert.deepEqual(balanceAlerts({ ...state("low"), aiSource: "subscription" }), [{ kind: "credits", state: "low" }]);
+  assert.deepEqual(balanceAlerts(state("low")), [{ kind: "conversations", state: "paused" }]);
+  const near = { ...state(), conversations: { ...state().conversations!, used: 1700, remaining: 300 } };
+  assert.deepEqual(balanceAlerts(near), [{ kind: "conversations", state: "low" }]);
+  // Usage spent and credits low on their own say nothing.
+  assert.deepEqual(balanceAlerts({ ...state(), usage: state("low").usage, credits: { ...state().credits, remaining: 1 } }), []);
+  assert.deepEqual(balanceAlerts({ ...state(), conversations: undefined }), [], "an older server: no alert");
   assert.deepEqual(balanceAlerts(null), []);
 });
 
-test("top-ups: usage at face value, credits at $0.012", () => {
-  assert.equal(topupPrice("usage", 25), 25);
-  assert.equal(topupPrice("credits", 2500), 30);
-  assert.equal(topupPrice("credits", 1000), 12);
+test("conversations: N of M this month, by kind in the contract's order, unlimited has no total (GET-1795)", () => {
+  const c = conversationsView(state())!;
+  assert.deepEqual([c.used, c.total, c.remaining, c.paused, c.low, c.unlimited], [312, 2000, 1688, false, false, false]);
+  assert.equal(c.pct, 15.6);
+  assert.equal(conversationsView(state("low"))!.paused, true);
+  assert.equal(conversationsView(state("unlimited"))!.unlimited, true);
+  assert.equal(conversationsView({ conversations: undefined }), null);
+  const k = breakdown(state().conversations!.byKind, CONVERSATION_KINDS);
+  assert.deepEqual(k.rows.map((r) => r.key), ["email", "slack", "meeting", "call"]);
+  assert.equal(k.total, 312);
 });
 
 test("fixtures stay in the invented world", () => {

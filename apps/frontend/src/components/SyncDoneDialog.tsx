@@ -73,7 +73,8 @@ export function SyncDoneDialog({ open, onClose, sync, token, workspaceId, runner
         body: JSON.stringify({ workspaceId, source: "usage" }),
       });
       const d = await r.json().catch(() => ({}));
-      if (r.status === 402) { onClose(); navigate(d.error === "usage_short" ? "/settings?section=billing&topup=usage" : "/settings?section=billing&change=1"); return; }
+      // Nothing to top up since GET-1795: a short balance opens Change plan too.
+      if (r.status === 402) { onClose(); navigate("/settings?section=billing&change=1"); return; }
       if (!r.ok) throw new Error(d.message || d.error);
       toast.success("Backfill started.");
       onClose();
@@ -152,8 +153,8 @@ export function SyncDoneDialog({ open, onClose, sync, token, workspaceId, runner
                   {quote?.conversations ? <span>{num(quote.conversations)} unread{left != null && <>, {usd(left)} usage left</>}</span> : null}
                   <span className="flex-1" />
                   {short ? (
-                    <button type="button" onClick={() => { onClose(); navigate("/settings?section=billing&topup=usage"); }}
-                      className="inline-flex h-7 items-center rounded-lg border border-border bg-card px-2.5 font-medium text-foreground hover:bg-hover">Top up</button>
+                    <button type="button" onClick={() => { onClose(); navigate("/settings?section=billing&change=1"); }}
+                      className="inline-flex h-7 items-center rounded-lg border border-border bg-card px-2.5 font-medium text-foreground hover:bg-hover">See plans</button>
                   ) : (
                     <button type="button" disabled={busy || !quote?.conversations} onClick={() => void startOnUsage()}
                       className="inline-flex h-7 items-center gap-1 rounded-lg bg-foreground px-2.5 font-medium text-background disabled:opacity-50">

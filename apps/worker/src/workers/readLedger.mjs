@@ -47,6 +47,9 @@ export function readValue(claim, bill) {
   const key = claim?.meta?.api_key_id;
   return {
     source_ref: claim.ref, kind: bill.kind, credits: bill.credits, read_at: claim.valid_from,
+    // When the conversation happened (GET-1795): a read long after it is the history backfill,
+    // which the conversations meter does not count.
+    ...(claim?.said_at ? { said_at: claim.said_at } : {}),
     ...(bill.minutes ? { minutes: bill.minutes } : {}),
     api_key_id: typeof key === 'string' && key ? key : null,
     // Read on the person's own plan (GET-1085): recorded, so the Activity page is true, but not billed.
@@ -127,7 +130,7 @@ export async function sweepWorkspace(supabase, workspaceId, { since = null, now 
     // late, a transcript landing after a newer call all predate the watermark and would never
     // bill. The read happened when we wrote the claim, so it is billed then.
     const { data, error } = await supabase.from('claims')
-      .select('entity_id, valid_from:computed_at, ref:value->metadata->>source_ref, meta:value->metadata')
+      .select('entity_id, valid_from:computed_at, said_at:valid_from, ref:value->metadata->>source_ref, meta:value->metadata')
       .eq('workspace_id', workspaceId).gte('computed_at', from)
       .not('value->metadata->>source_ref', 'is', null)
       .order('computed_at').range(off, off + PAGE - 1);

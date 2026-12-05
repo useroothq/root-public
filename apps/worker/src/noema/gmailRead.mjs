@@ -25,7 +25,7 @@ import {
   emptyTaskProvenance, provenanceFromModel, dealForTask, companyOfContact,
   isAutoNotification, AUTO_NOTIFICATION_REASON, notACommitment, saveAboutUsClaims,
 } from '@useroothq/core';
-import { ownModelActive, roomPlan, groupCriteria } from '@useroothq/core';
+import { ownModelActive, roomPlan, groupCriteria, usageTag } from '@useroothq/core';
 import { routeCall } from '../signals/relationship.mjs';
 import { read, parseArray, acceptsArray } from './read.mjs';
 import { theirSideOf, sideBlocks, groundQuote } from './grounding.mjs';
@@ -145,6 +145,9 @@ export async function markThreadRead(supabase, workspaceId, thread, contactId, {
     messages: thread.messages.length,
     // Read on the person's own plan (GET-1085): this marker is not a credit.
     ...(ownModelActive() ? { own_model: true } : {}),
+    // Read by a history backfill job (GET-1795): part of the plan, not this month's conversations.
+    // (A thread quiet for weeks before it was read is told apart by last_message_at as well.)
+    ...(String(usageTag() ?? '').startsWith('backfill:') ? { backfill: true } : {}),
   };
   const written = await recordObservation(supabase, {
     workspaceId,
