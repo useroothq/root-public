@@ -1,13 +1,9 @@
 // PersonDetailView — Phase 2 person record.
 //
-// Tabs: Overview · Activity · Tasks · Meetings · Intel.
-//   Overview — record details on the LEFT; "Who they are" (AI summary, no icon) sitting
-//              ABOVE the activity heatmap on the RIGHT.
+// Tabs: Overview · Activity (GET-1804).
+//   Overview — the person's brief: the written briefs, every fact by kind, and what was heard
+//              about them elsewhere. No summary card and no activity here.
 //   Activity — the full-width interaction feed.
-//   Tasks    — action items owed on THIS person.
-//   Meetings — the per-meeting summaries (documents) for this person.
-//   Intel    — the person-scoped claims: Role (authority), How to approach (preference),
-//              Relationships, and everything else.
 //
 // Reads the existing /api/contacts/:id payload ({contact, prediction, company,
 // activities, memories, signals}).
@@ -69,7 +65,7 @@ const SAVE_ERROR: Record<string, TKey> = {
   invalid_pipeline_stage: "recordPage.person.invalidStage",
   contact_already_exists: "recordPage.person.emailTaken",
 };
-type Tab = "overview" | "activity" | "tasks" | "pages" | "intel";
+type Tab = "overview" | "activity";
 // The whole funnel, terminals included — this feeds the record's Stage select, which is
 // the manual override. Copied into a mutable array because that's what RecordOverview's
 // `pipelineStages` prop takes.
@@ -229,12 +225,10 @@ export default function PersonDetailView({
       : null;
   const nextTask = [...tasks.open].filter(t => t.due_at).sort((a, b) => new Date(a.due_at).getTime() - new Date(b.due_at).getTime())[0] || tasks.open[0] || null;
 
+  // Overview · Activity (GET-1804). The Overview IS the person's brief.
   const TABS: RecordTab<Tab>[] = [
     { id: "overview", label: tr("recordPage.tabs.overview") },
-    // Overview · Activity · Brief · Tasks, as on the account (GET-1775). The Brief took Profile and Memory.
     { id: "activity", label: tr("recordPage.activity.activity"), count: acts.length },
-    { id: "intel", label: tr("recordPage.brief.brief") },
-    ...(tasksOn ? [{ id: "tasks" as const, label: tr("recordPage.tasks.tasks"), count: tasksState === "ready" ? tasks.open.length : undefined }] : []),
   ];
 
   // The record's two panes, as the account and the deal draw them (record/RecordLayout).
@@ -290,46 +284,11 @@ export default function PersonDetailView({
       <RecordTabs<Tab> tabs={TABS} value={tab} onChange={setTab} label={tr("recordPage.person.tabs")} />
       <TabBody>
         {tab === "activity" ? <ActivityFeed acts={acts} />
-          : tab === "tasks" ? (
-              <>
-                <RecordTasks
-                  state={tasksState}
-                  sections={taskSections(tasks.open, tasks.done)}
-                  empty={tr("recordPage.person.noTasks")}
-                  onToggle={toggleTask}
-                  onAdd={token && wsId ? () => setCreatingTask(true) : undefined}
-                  recordName={company?.name ?? name} recordDomain={company?.domain ?? null}
-                />
-                {token && wsId && (
-                  // A task typed here hangs on this person: the API files one on a person as on a
-                  // company, so it shows on their page and, through their account, on the account's.
-                  <NewTaskDialog open={creatingTask} onOpenChange={setCreatingTask} token={token} workspaceId={wsId}
-                    meId={meId} meName={(userData as any)?.user?.name ?? null}
-                    accounts={[{ id: c.id, name, kind: "person", photoUrl: c.photo_url || c.avatar_url || c.profile_picture_url || null }]}
-                    onCreated={(task, created) => { if (created) setTasks(t => ({ ...t, open: [task, ...t.open.filter(x => x.id !== task.id)] })); }} />
-                )}
-              </>
-            )
-          : tab === "pages" ? <PagesPanel documents={otherDocs} meetings={meetingDocs} />
-          // One Intel for every record (GET-793): the account's and the deal's board.
-          // One Intel for every record (GET-805): Current state, then Headwinds / Tailwinds / About.
-          // One Profile for every record (GET-1170): what we learned from them, as a file.
-          // GET-1275: by topic first (what we talk about), the facts file one click away.
-          // The Brief (GET-1775): what we know about them by kind, then what was heard about them elsewhere.
-          : tab === "intel" ? <RecordBrief object="person" recordId={c.id} briefs={rel ? null : data?.briefs} links={rel ? null : data?.fact_links} facts={rel ? relFacts : facts} nameOf={id => (id === c.id ? name : null)}
+          // The Overview is the brief (GET-1804): what we know about them, each sentence opening the
+          // words it rests on, then every fact by kind and what was heard about them elsewhere.
+          : <RecordBrief object="person" recordId={c.id} briefs={rel ? null : data?.briefs} links={rel ? null : data?.fact_links} facts={rel ? relFacts : facts} nameOf={id => (id === c.id ? name : null)}
               companyId={c.company_id ?? null}
-              ours={c.relationship_notes?.ours} aboutUs={c.relationship_notes?.about_us} empty={tr("recordPage.person.nothingLearned")} />
-          : (
-            <div className="min-w-0 space-y-4">
-              {/* The same Summary card as an account's (GET-1775): "updated" top right, rewritten on its own. */}
-              <AiOverviewCard summary={c.memory_summary || teammateSummary?.text || null}
-                at={(c as { summary_generated_at?: string | null }).summary_generated_at ?? teammateSummary?.at ?? null} state="idle" />
-              <FeatureRequestsCard requests={data?.feature_requests} />
-              <ListCard className="min-w-0 px-4 pb-4 pt-3">
-                <ActivityYear acts={acts} />
-              </ListCard>
-            </div>
-          )}
+              ours={c.relationship_notes?.ours} aboutUs={c.relationship_notes?.about_us} empty={tr("recordPage.person.nothingLearned")} />}
       </TabBody>
     </RecordShell>
   );

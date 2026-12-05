@@ -1,13 +1,12 @@
 // CompanyDetailView — the account page (interface refresh, GET-608). The left pane is the refresh's;
 // the Overview and Intel tabs are the workspace redesign's, restored 2026-10-06 at the founder's ask.
 //
-// Tabs: Overview · Activity · Brief · Tasks · Org chart (GET-1775), with Share and the CRM link at the
-// end of the tab row.
+// Tabs: Overview · Activity · Org chart (GET-1804).
 //
-//   Overview  — for a customer, six CRM numbers; the summary, the next step under it; deals and people
-//               side by side; the activity year.
-//   Brief     — the account's health on top, then everything we know by kind (left) with its lines
-//               (right), and what was heard about them elsewhere (once the Memory tab).
+//   Overview  — the brief: the written briefs (Where it stands, then one per topic), then the
+//               account's health, its fields, every fact by kind and what was heard about them
+//               elsewhere. No summary card, no CRM numbers, no deal or people cards: the brief names
+//               them as chips, and the org chart has the people.
 //
 // Since GET-800 the Overview shows ACCOUNT health (engagement, decision makers covered, open
 // blockers, risk signals, adoption for a customer; packages/core accountHealthScore), not deal
@@ -61,7 +60,7 @@ import { useT } from "@/i18n";
 
 const apiUrl = import.meta.env.VITE_API_URL ?? "";
 
-type Tab = "overview" | "intel" | "activity" | "tasks" | "orgchart";
+type Tab = "overview" | "activity" | "orgchart";
 
 type Stakeholder = {
   id: string; name: string; title: string | null; seniority: string | null;
@@ -268,16 +267,11 @@ export default function CompanyDetailView({
     [decisionMakers],
   );
 
+  // Overview · Activity · Org chart (GET-1804). The Overview IS the brief: Root is built for the
+  // agent, not as a CRM, so the page opens on what we know and how we know it.
   const TABS: RecordTab<Tab>[] = [
     { id: "overview", label: tr("recordPage.tabs.overview") },
-    // EVERY fact on the account, grouped by category. A person has had this since the beginning;
-    // a company never did, so the only ways to see a company's facts were six deal fields in the
-    // sidebar and three capped lists on Overview — 19 of 53 on one account, with no screen
-    // anywhere that showed the rest. The count is the honest total.
-    // Overview · Activity · Brief · Tasks · Org chart (GET-1775). The Brief took Profile and Memory.
     { id: "activity", label: tr("recordPage.activity.activity"), count: feed.length },
-    { id: "intel", label: tr("recordPage.brief.brief") },
-    ...(tasksOn ? [{ id: "tasks" as const, label: tr("recordPage.tasks.tasks"), count: tasksState === "ready" ? tasks.open.length : undefined }] : []),
     { id: "orgchart", label: tr("recordPage.company.orgChart") },
   ];
 
@@ -316,9 +310,20 @@ export default function CompanyDetailView({
       <RecordTabs<Tab> tabs={TABS} value={tab} onChange={setTab} />
 
       <TabBody>
-        {tab === "intel" ? (
-          // The Brief (GET-1775): the account's health on top, then what we know, by kind, with what
-          // was heard about them elsewhere as its last part.
+        {tab === "activity" ? (
+          <AccountActivityTab items={feed} />
+        ) : tab === "orgchart" ? (
+          <div className="min-w-0">
+            {/* Unnamed decision roles ("the CEO", nobody met yet) as dashed placeholder nodes (GET-800). */}
+            <OrgChartFlow stakeholders={cd.stakeholders} edges={cd.edges} companyId={co.id} companyName={co.name} onOpenPerson={onOpenPerson} onRefresh={onRefresh}
+              placeholders={orgPlaceholders} />
+          </div>
+        ) : relationship && ["friend", "candidate"].includes(relationship.group) ? (
+          // A friend or a candidate (GET-1147): nothing is kept from their calls, so only what happened.
+          <RecentActivity items={feed} onAll={() => setTab("activity")} />
+        ) : (
+          // The Overview is the brief (GET-1804): the written briefs, then health, fields, every fact
+          // and what was heard about them elsewhere, one click each.
           <RecordBrief object="company" recordId={co.id ?? null} briefs={cd.briefs} links={cd.fact_links} facts={intel} nameOf={id => nameById.get(id) ?? null} companyId={co.id ?? null}
             ours={cd.relationship_notes?.ours} aboutUs={cd.relationship_notes?.about_us}
             empty={tr("recordPage.company.nothingLearned")}
@@ -333,63 +338,6 @@ export default function CompanyDetailView({
                 <ProductUsageCard usage={cd.product_usage} />
               </>
             )} />
-        ) : tab === "activity" ? (
-          <AccountActivityTab items={feed} />
-        ) : tab === "tasks" ? (
-          <>
-            <RecordTasks
-              state={tasksState}
-              sections={taskSections(tasks.open, tasks.done)}
-              empty={tr("recordPage.company.noTasks")}
-              onToggle={toggleTask}
-              personOf={id => cd.stakeholders.find(s => s.id === id) ?? null}
-              showQuote
-              onAdd={token && wsId && co.id ? () => setCreatingTask(true) : undefined}
-              recordName={name} recordDomain={domain}
-            />
-            {token && wsId && co.id && (
-              <NewTaskDialog open={creatingTask} onOpenChange={setCreatingTask} token={token} workspaceId={wsId}
-                meId={(userData as any)?.user?.id ?? null} meName={(userData as any)?.user?.name ?? null}
-                accounts={[{ id: co.id, name, domain }]}
-                onCreated={(task, created) => { if (created) setTasks(t => ({ ...t, open: [task, ...t.open.filter(x => x.id !== task.id)] })); }} />
-            )}
-          </>
-        ) : tab === "orgchart" ? (
-          <div className="min-w-0">
-            {/* Unnamed decision roles ("the CEO", nobody met yet) as dashed placeholder nodes (GET-800). */}
-            <OrgChartFlow stakeholders={cd.stakeholders} edges={cd.edges} companyId={co.id} companyName={co.name} onOpenPerson={onOpenPerson} onRefresh={onRefresh}
-              placeholders={orgPlaceholders} />
-          </div>
-        ) : relationship && ["friend", "candidate"].includes(relationship.group) ? (
-          // A friend or a candidate (GET-1147): nothing is kept from their calls, so only what happened.
-          <RecentActivity items={feed} onAll={() => setTab("activity")} />
-        ) : (
-          // The workspace-redesign Overview (restored 2026-10-06): the AI Overview, then the work
-          // beside the reference. Deals, contacts and company details stay in the left pane.
-          <div className="min-w-0 space-y-6">
-            {kind !== "prospect" && !network && <CustomerStrip cs={cs} customerSince={customerSince} ae={ae} />}
-
-            {/* Summary, then the next step under it (GET-1775). */}
-            <AiOverviewCard summary={summaryText} at={summaryAt} state="idle" />
-            <NextStepCard step={cd.next_step} />
-            <FollowUpReady recs={followUps} />
-            {/* The year at a glance, as on a person's page (GET-1775), above the records around it. */}
-            <ListCard className="min-w-0 px-4 pb-4 pt-3">
-              <ActivityYear acts={acts} />
-            </ListCard>
-            {/* The records around it, side by side (GET-1775): deals left, people right. Health is on the Brief. */}
-            {(() => {
-              const deals = co.id && !network ? <DealsCard companyId={co.id} accountName={name} /> : null;
-              const people = cd.stakeholders.length > 0 || (cd.former_people?.length ?? 0) > 0 ? (
-                <div className="min-w-0 space-y-6">
-                  {cd.stakeholders.length > 0 && <PeopleCard people={cd.stakeholders} onOpen={onOpenPerson} />}
-                  {(cd.former_people?.length ?? 0) > 0 && <PeopleCard title={tr("recordPage.links.former")} people={cd.former_people!} onOpen={onOpenPerson} />}
-                </div>
-              ) : null;
-              return deals && people ? <div className="grid min-w-0 grid-cols-1 items-start gap-6 lg:grid-cols-2">{deals}{people}</div> : (deals ?? people);
-            })()}
-            <FeatureRequestsCard requests={cd.feature_requests} />
-          </div>
         )}
       </TabBody>
     </RecordShell>

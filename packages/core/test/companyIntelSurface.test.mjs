@@ -24,13 +24,13 @@ const PARTS = readFileSync(join(FE, 'record', 'RecordParts.tsx'), 'utf8');
 
 const PROFILE = readFileSync(join(FE, 'record', 'Profile.tsx'), 'utf8');
 
-test('the company page has a Profile tab carrying every fact', () => {
-  // The Intel tab became the Profile tab (GET-1170, GET-1275): the same one document on every
-  // record. It must get the FULL fact set, never a capped slice.
-  assert.match(COMPANY, /type Tab = [^;]*"intel"/, 'intel must be a tab');
-  assert.match(COMPANY, /tab === "intel" \? \([\s\S]*?<Profile [^>]*facts=\{intel\}/,
-    'the tab must render the Profile over the whole `intel` list');
-  assert.doesNotMatch(COMPANY, /intel\.slice\(/, 'the fact list must not be truncated before it reaches the tab');
+test('the company Overview is the brief, carrying every fact', () => {
+  // GET-1804: three tabs, Overview · Activity · Org chart, and the Overview IS the brief. It must
+  // get the FULL fact set, never a capped slice.
+  assert.match(COMPANY, /type Tab = "overview" \| "activity" \| "orgchart";/, 'three tabs: overview, activity, org chart');
+  assert.match(COMPANY, /<RecordBrief object="company" [^>]*facts=\{intel\}/,
+    'the Overview must render the brief over the whole `intel` list');
+  assert.doesNotMatch(COMPANY, /intel\.slice\(/, 'the fact list must not be truncated before it reaches the brief');
 });
 
 test('an unknown category lands under Notes instead of disappearing', () => {
