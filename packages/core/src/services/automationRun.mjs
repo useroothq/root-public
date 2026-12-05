@@ -421,7 +421,7 @@ async function gatherAccount(supabase, workspaceId, entityId) {
       .eq('workspace_id', workspaceId).eq('company_id', entityId).limit(15),
     // And what we already owe them, so the new owner inherits the promises too.
     supabase.from('claims').select('value').eq('workspace_id', workspaceId).eq('entity_id', entityId)
-      .gte('property', 'action_item.').lt('property', 'action_item/').is('invalid_at', null).limit(25),
+      .like('property', 'action_item.%').is('invalid_at', null).limit(25),
     // Who WE are and what we sell. The ICP already says it, in the workspace's own words.
     supabase.from('workspaces').select('name, icp_text').eq('id', workspaceId).maybeSingle(),
     // THE DEAL ITSELF. A closed-won handoff that never says what was bought, for how much, or
@@ -4859,7 +4859,7 @@ async function accountTouches(supabase, ws, accountId, sinceIso, untilIso, peopl
   const ids = peopleCache.get(accountId);
   const { data: rows, error } = await supabase.from('observations')
     .select('entity_id, observed_at, value, property')
-    .eq('workspace_id', ws).eq('kind', 'event').gte('property', 'interaction.').lt('property', 'interaction/')
+    .eq('workspace_id', ws).eq('kind', 'event').like('property', 'interaction.%')
     .in('entity_id', ids.slice(0, 300)).gt('observed_at', sinceIso).lte('observed_at', untilIso)
     .order('observed_at', { ascending: true }).limit(500);
   if (error) throw new Error(`touches read failed: ${error.message}`);
@@ -4886,7 +4886,7 @@ export async function detectNextStepSignalsPoll({ now = Date.now(), onlyWorkspac
       for (let from = 0; from < NEXT_STEP_TASK_ROWS; from += 1000) {
         const { data, error } = await supabase.from('claims')
           .select('entity_id, property, value, valid_from, last_observed_at, supporting_observation_ids, derived_visibility')
-          .eq('workspace_id', ws).gte('property', 'action_item.').lt('property', 'action_item/')
+          .eq('workspace_id', ws).like('property', 'action_item.%')
           .is('invalid_at', null).order('property').order('entity_id').range(from, from + 999);
         if (error) throw new Error(error.message);
         claims.push(...(data ?? []));

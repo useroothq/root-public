@@ -77,7 +77,7 @@ async function lastReadAt(supabase, workspaceId) {
     .order('id').range(a, b));
   for (const m of marks) keep(m.value?.source_ref, m.value?.read_at ?? m.observed_at, m.value?.last_message_at ?? null);
   // Threads read before the marker existed are proven by their claims (see backfillGmailThreads).
-  // A RANGE on property, never a prefix LIKE — the LIKE cannot use the index (GET-396/414).
+  // A prefix LIKE, served by claims_ws_property_pattern under any collation (GET-1798).
   const claimed = await pageAll((a, b) => supabase.from('claims')
     .select('value, valid_from').eq('workspace_id', workspaceId)
     .like('property', 'note.%').is('invalid_at', null)

@@ -136,7 +136,7 @@ export async function fileInternalMeetingTasks(
   // The same call recorded twice (Fireflies and Granola) is two summaries with the same next steps.
   // A step that repeats an open task of the same owner from within two days is that task again.
   const { data: openRows, error: openErr } = await supabase.from('claims').select('property, value')
-    .eq('workspace_id', workspaceId).gte('property', 'action_item.internal_').lt('property', 'action_item.internal`').is('invalid_at', null).limit(2000);
+    .eq('workspace_id', workspaceId).like('property', 'action_item.internal\\_%').is('invalid_at', null).limit(2000);
   if (openErr) throw openErr;
   const near = (openRows ?? [])
     .map(r => r.value as Record<string, unknown>)

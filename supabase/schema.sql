@@ -16664,6 +16664,13 @@ CREATE INDEX claims_entity_property ON public.claims USING btree (entity_id, pro
 
 
 --
+-- Name: claims_live_action_items; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX claims_live_action_items ON public.claims USING btree (property text_pattern_ops) WHERE ((property ~~ 'action_item.%'::text) AND (invalid_at IS NULL));
+
+
+--
 -- Name: claims_note_external_id_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -16731,6 +16738,13 @@ CREATE INDEX claims_supporting_obs_gin ON public.claims USING gin (supporting_ob
 --
 
 CREATE INDEX claims_ws_property_live ON public.claims USING btree (workspace_id, property) WHERE (invalid_at IS NULL);
+
+
+--
+-- Name: claims_ws_property_pattern; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX claims_ws_property_pattern ON public.claims USING btree (workspace_id, property text_pattern_ops);
 
 
 --

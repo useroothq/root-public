@@ -280,17 +280,16 @@ export function retentionOf(cs, now = Date.now()) {
 // ── Reads ────────────────────────────────────────────────────────────────────
 
 const ACTION_LO = 'action_item.';
-const ACTION_HI = 'action_item/';
 const ACTION_PAGE = 1000;
 const ACTION_MAX = 5000;
 
-/** Every live action item, paged on the same half-open range the Tasks page reads (GET-396). */
+/** Every live action item, found by the same prefix the Tasks page reads (GET-1798). */
 async function actionClaims(supabase, ws) {
   const rows = [];
   for (let from = 0; from < ACTION_MAX; from += ACTION_PAGE) {
     const { data, error } = await supabase.from('claims')
       .select('entity_id, property, value, computed_at, supporting_observation_ids')
-      .eq('workspace_id', ws).gte('property', ACTION_LO).lt('property', ACTION_HI).is('invalid_at', null)
+      .eq('workspace_id', ws).like('property', `${ACTION_LO}%`).is('invalid_at', null)
       .order('entity_id').order('property')
       .range(from, from + ACTION_PAGE - 1);
     if (error) throw error;

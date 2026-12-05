@@ -142,20 +142,14 @@ export function bindAccount({ entityId, entityType, claims, companyId = null }) 
 const ACTION_CLAIM_PAGE = 1000;
 const ACTION_CLAIM_MAX = 5000;
 
-// A PREFIX `LIKE` CANNOT USE THE INDEX, so it reads as a filter and runs as a scan (GET-396).
+// Tasks are found by prefix: property LIKE 'action_item.%' (GET-1798).
 //
-// `claims_ws_property_live` is (workspace_id, property) WHERE invalid_at IS NULL — exactly this
-// query's shape — and under the database's default collation `property LIKE 'action_item.%'` is
-// invisible to it. A half-open RANGE on the same column is not. Measured on prod, one page:
-//
-//   LIKE 'action_item.%'                      Parallel Seq Scan   540 ms   20,196 buffers
-//   >= 'action_item.' AND < 'action_item/'    Index Scan           59 ms      793 buffers
-//
-// (241,500 rows read and thrown away, per page, on the page this whole feature is about.)
-//
-// '/' is the byte after '.', so the range is exactly the `action_item.` prefix and nothing else.
+// It used to be a half-open range (>= 'action_item.' AND < 'action_item/'), because a prefix LIKE
+// could not use claims_ws_property_live and ran as a scan (GET-396: 540 ms vs 59 ms on prod). But the
+// range only holds under C collation: on a self-hosted database collated en_US.utf8 it matched no task
+// at all. claims_ws_property_pattern indexes (workspace_id, property text_pattern_ops), which serves a
+// prefix LIKE under any collation, so the LIKE is both right everywhere and indexed.
 const ACTION_LO = 'action_item.';
-const ACTION_HI = 'action_item/';
 
 // An account's tasks are read by ENTITY, not by scanning the workspace (GET-400). The account
 // page used to fetch every task in the workspace and keep the ~10 on this account in the browser
@@ -167,8 +161,7 @@ async function allActionClaims(supabase, workspaceId, entityIds = null) {
       .from('claims')
       .select('entity_id, property, value, computed_at, supporting_observation_ids')
       .eq('workspace_id', workspaceId)
-      .gte('property', ACTION_LO)
-      .lt('property', ACTION_HI)
+      .like('property', `${ACTION_LO}%`)
       .is('invalid_at', null);
     if (entityIds) q = q.in('entity_id', entityIds);
     const { data, error } = await q

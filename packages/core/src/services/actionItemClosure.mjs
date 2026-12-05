@@ -189,11 +189,11 @@ const CLAIM_MAX = 10_000;
 /**
  * Every open action item in the workspace.
  *
- * Was `LIKE 'action_item.%' … limit(300)`: a prefix LIKE cannot use the index (GET-396), and 300
- * is fewer than the largest customer holds open, so which tasks were ever considered was whatever the planner
- * returned first — and the rest were never looked at. A half-open range on the same column is an
- * index scan; paging with an order terminates correctly; and `status` is filtered in the database
- * (open, or never set) so the done ones are not read to be discarded.
+ * Was `LIKE 'action_item.%' … limit(300)`: 300 is fewer than the largest customer holds open, so
+ * which tasks were ever considered was whatever the planner returned first. Paging with an order
+ * terminates correctly, the prefix LIKE is served by claims_ws_property_pattern under any collation
+ * (GET-1798), and `status` is filtered in the database (open, or never set) so the done ones are not
+ * read to be discarded.
  */
 async function openActionItems(supabase, workspaceId) {
   const rows = [];
@@ -202,8 +202,7 @@ async function openActionItems(supabase, workspaceId) {
       .from('claims')
       .select('id, entity_id, property, value, computed_at')
       .eq('workspace_id', workspaceId)
-      .gte('property', 'action_item.')
-      .lt('property', 'action_item/')
+      .like('property', 'action_item.%')
       .is('invalid_at', null)
       .or('value->>status.eq.open,value->>status.is.null')
       .order('entity_id')

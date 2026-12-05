@@ -287,13 +287,14 @@ export function statedSideOf(item, owner) {
  */
 
 /**
- * The live tasks the last read of this thread produced (GET-426). Ranged, never a prefix LIKE —
- * that scan is what GET-396/414 cost us twice.
+ * The live tasks the last read of this thread produced (GET-426). A prefix LIKE with its underscores
+ * escaped, served by claims_ws_property_pattern under any collation (GET-1798). The old half-open
+ * range matched nothing on a database collated en_US.utf8.
  */
 async function threadTaskIds(supabase, workspaceId, id) {
   const lo = `action_item.${SOURCE}_${id}_`;
   const { data, error } = await supabase.from('claims').select('id, property')
-    .eq('workspace_id', workspaceId).gte('property', lo).lt('property', `${lo}a`)
+    .eq('workspace_id', workspaceId).like('property', `${lo.replace(/[\\%_]/g, (c) => `\\${c}`)}%`)
     .is('invalid_at', null).limit(100);
   if (error) { console.warn(`[GMAIL] could not read the previous tasks for ${id}: ${error.message}`); return []; }
   return data ?? [];

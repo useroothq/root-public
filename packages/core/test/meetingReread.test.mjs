@@ -54,7 +54,7 @@ test('nothing to retire writes nothing', async () => {
 //
 // Under ICU collation '~' sorts before digits, so `< '…_~'` matched nothing and the previous read
 // was never found — measured on prod 2026-09-21. The bound has to be a letter.
-import { meetingTaskKeyRange } from '../dist/services/meetingReread.js';
+import { meetingTaskKeyRange, meetingTaskKeyPattern } from '../dist/services/meetingReread.js';
 
 test('the upper bound is a letter, so every digit-suffixed key falls inside it in any collation', () => {
   const [lo, hi] = meetingTaskKeyRange('Kx7mPq2NvT');
@@ -68,6 +68,13 @@ test('the upper bound is a letter, so every digit-suffixed key falls inside it i
 });
 
 test('a failed read throws instead of returning an empty list', async () => {
-  const supabase = { from: () => ({ select: () => ({ eq: () => ({ gte: () => ({ lt: () => ({ is: () => ({ limit: () => Promise.resolve({ data: null, error: { message: 'canceling statement due to statement timeout' } }) }) }) }) }) }) }) };
+  const supabase = { from: () => ({ select: () => ({ eq: () => ({ like: () => ({ is: () => ({ limit: () => Promise.resolve({ data: null, error: { message: 'canceling statement due to statement timeout' } }) }) }) }) }) }) };
   await assert.rejects(() => previousMeetingTasks(supabase, 'ws', 'm1'), /statement timeout/);
+});
+
+test('one meeting\'s task keys as a LIKE pattern, with LIKE\'s own characters escaped (GET-1798)', () => {
+  assert.equal(meetingTaskKeyPattern('Kx7mPq2NvT'), 'action\\_item.meeting\\_Kx7mPq2NvT\\_%');
+  const re = new RegExp(`^${meetingTaskKeyPattern('a_b').slice(0, -1).replace(/\\(.)/g, '$1').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`);
+  assert.ok(re.test('action_item.meeting_a_b_3'));
+  assert.ok(!re.test('action_item.meeting_aXb_3'));
 });

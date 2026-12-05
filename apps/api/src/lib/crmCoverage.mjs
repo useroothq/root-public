@@ -31,9 +31,9 @@ import { isTouch } from './activityKinds.mjs';
 
 const DAY = 86_400_000;
 export const GOING_DARK_DAYS = 30;
-// Half-open property ranges: '/' is the byte after '.', so [prefix., prefix/) is exactly the
-// prefix and nothing else, and it is an index scan where LIKE is a sequential one (GET-400).
-const range = (q, prefix) => q.gte('property', `${prefix}.`).lt('property', `${prefix}/`);
+// By prefix with LIKE, served by claims_ws_property_pattern under any collation (GET-1798). The old
+// half-open range [prefix., prefix/) only held under C collation and matched nothing on en_US.utf8.
+const range = (q, prefix) => q.like('property', `${prefix}.%`);
 const val = (v) => (v && typeof v === 'object' && 'value' in v ? v.value : v);
 const pct = (n, d) => (d > 0 ? Math.round((n / d) * 1000) / 10 : null);
 

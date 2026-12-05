@@ -521,7 +521,7 @@ export async function buildMetric(supabase, workspaceId, input = {}, { timezone 
     // (GET-400). `computed_at` bounds the read; the calendar split is on when it was SAID.
     const rows = await pageAll(() => supabase.from('claims')
       .select('entity_id, value, computed_at')
-      .eq('workspace_id', workspaceId).gte('property', 'action_item.').lt('property', 'action_item/')
+      .eq('workspace_id', workspaceId).like('property', 'action_item.%')
       .is('invalid_at', null).gte('computed_at', sinceIso)
       .order('computed_at', { ascending: true }).order('id', { ascending: true }));
     const items = rows.map((r) => {

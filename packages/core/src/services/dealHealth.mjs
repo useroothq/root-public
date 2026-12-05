@@ -326,7 +326,7 @@ export async function loadNextSteps(supabase, workspaceId, entityIds) {
     const { data, error } = await supabase.from('claims')
       .select('entity_id, property, value, supporting_observation_ids, derived_visibility')
       .eq('workspace_id', workspaceId).in('entity_id', ids.slice(i, i + 100))
-      .gte('property', 'action_item.').lt('property', 'action_item/')
+      .like('property', 'action_item.%')
       .is('invalid_at', null).limit(500);
     if (error) return [];
     rows.push(...(data || []));

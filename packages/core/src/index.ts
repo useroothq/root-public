@@ -366,7 +366,7 @@ export {
   emptyTaskProvenance, provenanceFromModel, matchPersonByName, dealForTask, pickOnlyOpenDeal, companyOfContact,
   type TaskProvenanceFields, type DealLink, type NamedPerson,
 } from './services/taskProvenance.js';
-export { previousMeetingTasks, carriedOver, retirePreviousMeetingTasks, retireMeetingNotes, meetingTaskKeyRange, type PreviousTask } from './services/meetingReread.js';
+export { previousMeetingTasks, carriedOver, retirePreviousMeetingTasks, retireMeetingNotes, meetingTaskKeyRange, meetingTaskKeyPattern, type PreviousTask } from './services/meetingReread.js';
 
 // Task closure. It used to live in apps/api and run ONLY as a side effect of opening the Tasks
 // page — so a workspace nobody opened never closed a task. One customer sat with nearly every task still open (GET-384).

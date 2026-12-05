@@ -636,10 +636,8 @@ export function classifyCustomers(accounts, health, { hasHealth, said = new Map(
 // marks "they owe us, we follow up", GET-425), and that is either past its due date or came out of a
 // call. An email to-do with no date that has not slipped is a to-do, and it stays on the Tasks page.
 
+// Found by prefix LIKE, which claims_ws_property_pattern serves under any collation (GET-1798).
 const ACTION_LO = 'action_item.';
-// '/' is the byte after '.', so the half-open range is exactly the prefix and can use the
-// (workspace_id, property) index, where a LIKE cannot (GET-396, measured in routes/api/tasks.mjs).
-const ACTION_HI = 'action_item/';
 const PROMISE_PAGE = 1000;
 const PROMISE_MAX = 10_000;
 const CALL_SOURCES = new Set(['meeting', 'call', 'follow_up']);
@@ -709,7 +707,7 @@ export async function loadPromises(workspaceId, supabase, companyIds, now = Date
   for (let from = 0; from < PROMISE_MAX; from += PROMISE_PAGE) {
     const { data, error } = await supabase.from('claims')
       .select('entity_id, property, value, computed_at')
-      .eq('workspace_id', workspaceId).gte('property', ACTION_LO).lt('property', ACTION_HI)
+      .eq('workspace_id', workspaceId).like('property', `${ACTION_LO}%`)
       .is('invalid_at', null)
       .order('entity_id').order('property')
       .range(from, from + PROMISE_PAGE - 1);

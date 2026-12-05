@@ -150,12 +150,12 @@ test('a seat name wins, then the recorded name, then the address made readable',
 // `claims_ws_property_live`, so it degrades to a sequential scan over every claim in the table.
 // Measured on prod: 540ms and 20,196 buffers as a LIKE, 59ms and 793 as a range (GET-396).
 
-test('the action-item scan uses a range, never a prefix LIKE', async () => {
+test('the action-item scan is a prefix LIKE, never a collation-dependent range (GET-1798)', async () => {
   const src = await readFile(new URL('../src/routes/api/tasks.mjs', import.meta.url), 'utf8');
   const code = src.replace(/\/\/[^\n]*/g, '').replace(/\/\*[\s\S]*?\*\//g, '');
-  assert.ok(!/\.like\(\s*['"]property['"]/.test(code), 'a prefix LIKE on property is a scan wearing a filter');
-  assert.ok(/\.gte\(\s*['"]property['"]/.test(code) && /\.lt\(\s*['"]property['"]/.test(code),
-    'the half-open range is what lets the index answer it');
+  // The range matched nothing on a database collated en_US.utf8; claims_ws_property_pattern indexes the LIKE.
+  assert.ok(/\.like\(\s*['"]property['"]/.test(code), 'tasks are found by prefix');
+  assert.ok(!/\.lt\(\s*['"]property['"]/.test(code), 'no half-open range on property');
 });
 
 test('the range covers exactly the action_item. prefix', () => {

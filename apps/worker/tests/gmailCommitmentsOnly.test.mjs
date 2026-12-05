@@ -32,9 +32,9 @@ test('a thread re-read retires what the previous read left behind (GET-426)', as
   assert.match(src, /invalid_at: new Date\(\)\.toISOString\(\)/);
 });
 
-test('the previous-task lookup is ranged, and a failure is logged not swallowed', async () => {
+test('the previous-task lookup is an escaped prefix LIKE, and a failure is logged not swallowed (GET-1798)', async () => {
   const src = strip(await readFile(new URL('../src/noema/gmailRead.mjs', import.meta.url), 'utf8'));
   const fn = src.slice(src.indexOf('async function threadTaskIds'));
-  assert.match(fn.slice(0, 600), /\.gte\('property', lo\)[\s\S]{0,60}\.lt\('property', `\$\{lo\}a`\)/);
+  assert.match(fn.slice(0, 600), /\.like\('property', `\$\{lo\.replace\(/);
   assert.match(fn.slice(0, 600), /console\.warn/);
 });

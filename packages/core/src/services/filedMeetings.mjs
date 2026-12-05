@@ -91,7 +91,7 @@ export async function loadReadMeetingRefs(supabase, workspaceId) {
     .order('id', { ascending: true }));
   const claims = [];
   for (const source of READABLE_MEETING_SOURCES) {
-    // A range on property, never a prefix LIKE: the LIKE cannot use the index (GET-396/414).
+    // A prefix LIKE, served by claims_ws_property_pattern under any collation (GET-1798).
     claims.push(...await paged(() => supabase.from('claims')
       .select('id, ref:value->metadata->>source_ref, filed:value->metadata->>filed_unread, doc:value->metadata->>doc_type')
       .eq('workspace_id', workspaceId).like('property', 'note.%')

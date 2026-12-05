@@ -126,7 +126,7 @@ async function tasksFiledFor(supabase, workspaceId, entityIds, sourceIds) {
   if (!entityIds.length || !sourceIds.length) return [];
   const { data } = await supabase.from('claims').select('value')
     .eq('workspace_id', workspaceId).in('entity_id', entityIds.slice(0, 200))
-    .gte('property', 'action_item.').lt('property', 'action_item/');
+    .like('property', 'action_item.%');
   return (data ?? []).map((r) => r.value ?? {})
     .filter((v) => sourceIds.includes(String(v.source_id ?? '')) && (v.status ?? 'open') === 'open' && v.title)
     .map((v) => String(v.title));

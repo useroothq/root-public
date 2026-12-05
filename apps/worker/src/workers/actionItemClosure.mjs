@@ -34,13 +34,12 @@ export async function runActionItemClosure({ workspaceIds: only = null, attempt 
 
   // Only workspaces that actually hold an open task. A sweep over every workspace would spend its
   // budget proving there is nothing to do.
-  // A half-open range, not a prefix LIKE: the LIKE cannot use claims_ws_property_live and reads
-  // every claim in the table to answer this (GET-396, GET-407).
+  // A prefix LIKE, served by claims_live_action_items (GET-1798). The old half-open range only held
+  // under C collation; this query names no workspace, so it needs that small index of its own.
   const { data: rows, error } = await supabase
     .from('claims')
     .select('workspace_id')
-    .gte('property', 'action_item.')
-    .lt('property', 'action_item/')
+    .like('property', 'action_item.%')
     .is('invalid_at', null)
     .limit(5000);
   if (error) {

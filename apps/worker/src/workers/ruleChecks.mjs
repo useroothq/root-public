@@ -122,7 +122,7 @@ export async function loadRuleData(supabase, workspaceId, rules, now = Date.now(
       const { data: rows, error } = await supabase.from('claims')
         .select('entity_id, property, value, valid_from, last_observed_at')
         .eq('workspace_id', workspaceId).in('entity_id', ids.slice(i, i + 100))
-        .gte('property', 'action_item.').lt('property', 'action_item/').is('invalid_at', null).limit(2000);
+        .like('property', 'action_item.%').is('invalid_at', null).limit(2000);
       // No tasks read is not "no tasks": every meeting would look broken and get a task.
       if (error) throw new Error(`action items: ${error.message}`);
       for (const r of rows ?? []) {

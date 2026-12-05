@@ -36,13 +36,11 @@ export async function previousMeetingTasks(
   workspaceId: string,
   meetingId: string,
 ): Promise<PreviousTask[]> {
-  const [lo, hi] = meetingTaskKeyRange(meetingId);
   const { data, error } = await supabase
     .from('claims')
     .select('id, entity_id, property, value')
     .eq('workspace_id', workspaceId)
-    .gte('property', lo)
-    .lt('property', hi)
+    .like('property', meetingTaskKeyPattern(meetingId))
     .is('invalid_at', null)
     .limit(200);
   // A failed read must not look like an empty one: "nothing there" files beside, "could not
@@ -60,6 +58,16 @@ export async function previousMeetingTasks(
  * symbols sort BEFORE digits, so `< '…_~'` matched nothing and the previous read was never found.
  * Measured on prod 2026-09-21: no rows with '~', every row with a letter, same keys.
  */
+/**
+ * One meeting's task keys as a LIKE pattern, `action_item.meeting_<id>\_%` with LIKE's own characters
+ * in the id escaped. The range above only holds under some collations: on en_US.utf8 the punctuation
+ * is ignored. A prefix LIKE is right under every collation and claims_ws_property_pattern serves it
+ * (GET-1798).
+ */
+export function meetingTaskKeyPattern(meetingId: string): string {
+  return `${`action_item.meeting_${meetingId}_`.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+}
+
 export function meetingTaskKeyRange(meetingId: string): [string, string] {
   const prefix = `action_item.meeting_${meetingId}_`;
   return [prefix, `${prefix}a`];

@@ -56,7 +56,7 @@ export async function openInternalMeetingTasks(
   supabase: SupabaseClient, workspaceId: string, before: string | null, sourceRef: string | null = null,
 ): Promise<OpenMeetingTask[]> {
   const { data, error } = await supabase.from('claims').select('id, value')
-    .eq('workspace_id', workspaceId).gte('property', 'action_item.internal_').lt('property', 'action_item.internal`')
+    .eq('workspace_id', workspaceId).like('property', 'action_item.internal\\_%')
     .is('invalid_at', null).limit(2000);
   if (error) throw error;
   return tasksOpenBefore((data ?? []) as { id: string; value: unknown }[], before, sourceRef);
