@@ -23,7 +23,7 @@ top of them, never a new tool.
 - The forecast, win/loss, revenue, CRM coverage, customer success, one metric, or the GTM audit:
   `metrics { kind }`. Narrate them; never redo the arithmetic.
 - What each number means in this workspace: `metrics { kind: "definitions" }`
-- The people's answers to the audit's interview questions: `audit_answers { answers }`
+- The people's answers to the audit's interview questions: `metrics { kind: "audit", answers }`
 
 ## Calls and emails
 

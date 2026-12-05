@@ -141,8 +141,14 @@ test('the folded names move their arguments to the tool they folded into (GET-17
   assert.deepEqual(moved('deals', { account: 'x.example', within_days: 60 }), { name: 'find', arguments: { kind: 'outlook', within_days: 60, filters: { account: 'x.example' } } });
   assert.deepEqual(moved('deals', { limit: 5 }), { name: 'find', arguments: { kind: 'outlook', limit: 5 } });
   assert.deepEqual(moved('pulse', { topic: 'Pricing' }), { name: 'search', arguments: { topic: 'Pricing', pulse: true } });
-  assert.deepEqual(moved('set_icp', { body_md: '# ICP' }), { name: 'brain', arguments: { body_md: '# ICP', action: 'set_icp' } });
-  assert.deepEqual(moved('rules', { action: 'add', statement: 'S' }), { name: 'brain', arguments: { statement: 'S', action: 'rules', rule_action: 'add' } });
+  // GET-1791: the ICP is the Brain's file, the audit's answers go to metrics, and rules is its own tool again.
+  assert.deepEqual(moved('set_icp', { body_md: '# ICP' }), { name: 'brain', arguments: { action: 'write', path: 'brain/icp/core.md', text: '# ICP' } });
+  assert.deepEqual(moved('brain', { action: 'set_icp', body_md: '# ICP' }), { name: 'brain', arguments: { action: 'write', path: 'brain/icp/core.md', text: '# ICP' } });
+  assert.deepEqual(moved('brain', { action: 'rules', rule_action: 'add', statement: 'S' }), { name: 'rules', arguments: { statement: 'S', action: 'add' } });
+  assert.deepEqual(moved('rules', { action: 'add', statement: 'S' }), { name: 'rules', arguments: { action: 'add', statement: 'S' } });
+  const answers = [{ question_id: 'q1', choice: 'unknown' }];
+  assert.deepEqual(moved('audit_answers', { answers }), { name: 'metrics', arguments: { kind: 'audit', answers } });
+  assert.deepEqual(moved('brain', { action: 'read' }), { name: 'brain', arguments: { action: 'read' } }, 'an ordinary call is untouched');
   assert.deepEqual(moved('reports', { kind: 'revenue' }), { name: 'metrics', arguments: { kind: 'revenue' } });
 });
 

@@ -23,13 +23,13 @@ CRM and the Context Graph and keeps each run, so the next one shows what moved.
   it, nor a CRM synced to Root: it is built on the audit.
 - People to answer the interview: the head of sales, whoever builds the forecast, the revenue leader.
 
-**Root tools:** `whoami`, `metrics`, `audit_answers`, `brain`.
+**Root tools:** `whoami`, `metrics`, `brain`.
 
 **Check before you run.** Call `whoami` first.
 
 - No CRM synced to Root: read the deals and companies through your own CRM connector and send them with
-  `metrics { kind: "audit", snapshot }` (records and dates only; the tool lists the fields). No CRM
-  connector either: stop and ask for one, or a CSV export.
+  `metrics { kind: "audit", snapshot }`, up to 5,000 deals (the fields are below). No CRM connector
+  either: stop and ask for one, or a CSV export.
 - A big CRM (more than a few thousand deals): don't page the records through. Use count mode:
   `metrics { kind: "audit", mode: "counts", crm }` gives the queries, you run them through your connector
   and send only the totals and sample ids as `metrics { kind: "audit", counts }`. Say which checks
@@ -37,8 +37,6 @@ CRM and the Context Graph and keeps each run, so the next one shows what moved.
 - No email, calendar or note-taker connected: the audit, the roadmap and the readout all run on the CRM
   alone. The activity checks say not assessed; say so, and offer the connect steps from whoami's
   `next_steps` as optional.
-- No `metrics` tool in your tool list: this is a self-hosted Root, and the GTM audit, its roadmap and its
-  readout are part of Root Cloud. Say so plainly and stop; do not run an audit of your own instead.
 
 ## How to think about it
 
@@ -68,8 +66,10 @@ CRM and the Context Graph and keeps each run, so the next one shows what moved.
 1. **Score it.** `metrics { kind: "audit" }` (or with `snapshot` when you read the CRM yourself). Show the
    scorecard: every area, its colour and its headline. Not-checked areas in grey, said so.
 2. **Interview.** Ask the people `interview.questions`, map each answer to one of its `choices` (keep their
-   words in `text`, who said it in `by`) and send them with `audit_answers`. At most three rounds. Answers
-   colour the areas only people can answer, such as Reporting and forecast.
+   words in `text`, who said it in `by`) and send them with `metrics { kind: "audit", answers }`. At most three rounds. Answers
+   colour the areas only people can answer, such as Reporting and forecast. Then present
+   `interview.findings` (the register), `working` (what is good: say it) and `unknowns` (open questions with
+   who should answer, never findings).
 3. **Roadmap.** `metrics { kind: "roadmap" }`. If it answers `ready: false`, do the `missing` steps first.
    Present it as Root ordered it: now, next, later. Each fix with its owner, effort (one to three dots) and
    `order_reason`; each area's lead fix (`lead: true`) in full with `what_changes` and `done_when`. Then
@@ -82,3 +82,22 @@ CRM and the Context Graph and keeps each run, so the next one shows what moved.
    - **Written summary:** under 400 words in five short sections.
    Use only what the readout holds: its headline, bands, areas, roadmap, fixes in full, open questions and
    since last time. Nothing is saved into Root; the reading and the roadmap already are.
+
+## The snapshot: what to read from your own CRM
+
+Records and dates only, never notes, emails or transcripts. From HubSpot:
+
+- Deals: `id`, `name`, `amount`, `currency`, `stage` (the dealstage id), `stage_label`, `is_closed` and
+  `is_won` (the stage's closed and won flags), `stage_probability` (the stage's pipeline probability),
+  `pipeline_id`, `close_date` (closedate), `opened_at` (createdate), `owner_id` (hubspot_owner_id),
+  `account_id` (the associated company id), `lost_reason` (closed_lost_reason), `forecast_category`,
+  `next_step`, `next_step_at` (hs_next_step_updated_at), and `last_touch_at` (notes_last_contacted, optional).
+- `stage_history` (`deal_id`, `stage`, `stage_label`, `changed_at`) and `close_date_history` (`deal_id`,
+  `close_date`, `changed_at`), from property history when your connector reads it.
+- Companies (`accounts` in the snapshot): `id`, `name`, `domain`, `owner_id`.
+
+Count mode, for a CRM too big to send: `metrics { kind: "audit", mode: "counts", crm: "hubspot" }` (or
+`"salesforce"`) returns two queries per check (eligible and affected) and `how` to run them. Run each and send
+only the totals and up to 5 sample ids as `metrics { kind: "audit", counts: { crm, as_of, checks: { "<rule_id>":
+{ eligible, affected, sample_ids } } } }`, never the records. What a count cannot answer (stage history,
+checks across records) comes back not assessed, listed in the plan's `not_countable`.

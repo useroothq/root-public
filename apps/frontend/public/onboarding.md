@@ -47,7 +47,7 @@ Do the first step, call `whoami` again, and do the next one. These are the steps
    - No CRM connector and no CSV export: say the audit needs one, offer to come back to it, and go on
      with the next step.
    - Show the scorecard: each area's colour and its one line. Ask the interview questions it returns,
-     one round at a time, and send the answers with `audit_answers`.
+     one round at a time, and send the answers with `metrics { kind: "audit", answers }`.
 3. **The GTM Brain** (`gtm_brain`). Ask for the company website if the step says so, then
    `brain { action: "setup" }`. They decide what goes in. In the app this is already done, so you
    will not see it.

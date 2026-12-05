@@ -22,7 +22,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 // their own module (src/metricsTools.js), so they are not in this literal set.
 const DOCUMENTED = ['whoami', 'brain', 'context', 'search', 'find', 'conversations', 'score', 'record', 'sql', 'my_desk'];
 // Off the default list since GET-1712, listed and served with toolset=all. Their routes are untouched.
-const UNLISTED = ['activity', 'inbox', 'tasks', 'assign', 'records', 'webhooks', 'plays'];
+const UNLISTED = ['activity', 'inbox', 'tasks', 'assign', 'records', 'webhooks', 'plays', 'rules'];
 const EXPECTED = [...DOCUMENTED, ...UNLISTED];
 
 async function pluginTools() {
@@ -101,7 +101,7 @@ test('the default toolset lists and serves the everyday set; all adds the rest',
     assert.ok(every.has(t), `${t} is served with toolset=all`);
   }
   // Folded names are never registered under their own name, with any toolset.
-  for (const t of ['get_account', 'deals', 'pulse', 'set_icp', 'rules', 'reports', 'workflows']) assert.ok(!every.has(t), t);
+  for (const t of ['get_account', 'deals', 'pulse', 'set_icp', 'reports', 'workflows', 'audit_answers']) assert.ok(!every.has(t), t);
 });
 
 // GET-1744: an agent can suggest archiving Brain files (never delete them); the person accepts it in the app.

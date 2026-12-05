@@ -48,7 +48,7 @@ note-taker connected.
   kept; the trend over time comes from the full GTM audit's readings.
 - **Ask what the data cannot show.** The pipeline run also returns `interview_questions`: where the forecast
   is built, whether there is a weekly review, and whether the forecast categories are defined. Ask the ones
-  with `answered: null` once, and send the answers with `audit_answers`.
+  with `answered: null` once, and send the answers with `metrics { kind: "audit", answers }`.
 - **What good looks like.** The hygiene score, totals and how they moved against last week, then Moved forward, Slipped (close
   date pushed, stage back, no reply in 14 days), At risk (an objection, a competitor, the champion quiet),
   and Work these this week (five deals, one next step each).

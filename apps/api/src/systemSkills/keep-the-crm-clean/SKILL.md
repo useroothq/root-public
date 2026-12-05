@@ -23,7 +23,7 @@ read these fields, so a past close date or a stage nobody updated quietly mislea
 - The GTM Brain's HOW-WE-SELL.md, for the team's own rules (which fixes may go through, what a next
   step must look like).
 
-**Root tools:** `whoami`, `metrics`, `audit_answers`, `find`, `context`, `conversations`, `sql`,
+**Root tools:** `whoami`, `metrics`, `find`, `context`, `conversations`, `sql`,
 `brain`, `record`.
 
 **Check before you run.** Call `whoami` first. It says whether Root has a CRM, an email account and a
@@ -37,9 +37,6 @@ note-taker connected. Then check whether you have a CRM connector of your own, a
   note-taker and email in Root (Settings > Integrations) to get fixes with evidence.
 - No CRM connector that can write: the review list is the result. The owner makes each change in the
   CRM.
-- No `metrics` or `audit_answers` tool in your tool list: this is a self-hosted Root, and the audit's checks
-  are part of Root Cloud. Find the gaps with `sql` over the warehouse views instead, and say the list
-  comes from your own queries.
 
 ## How to think about it
 
@@ -85,7 +82,7 @@ never fills in a guess, because a guessed value in the CRM looks exactly like a 
    `metrics { kind: "audit", area: "pipeline" }`: each check with how many records fail, a red, yellow
    or green, and sample records, all computed in code. Use those numbers; don't count again. Checks that
    say not_assessed could not run: say so, never fill them in. When the audit asks interview questions
-   (`interview.questions`), ask the person and send their answers with `audit_answers`.
+   (`interview.questions`), ask the person and send their answers with `metrics { kind: "audit", answers }`.
    `metrics { kind: "crm_coverage" }` adds what the CRM never heard: unlogged calls, open commitments,
    close dates moved twice, deals gone quiet.
 2. **Build the list.** `find { kind: "deals" }` with `filters: { status: "open" }` and `sort: "close_date"`,

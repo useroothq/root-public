@@ -60,7 +60,7 @@ Every agent reads its skills through `my_desk`: no arguments lists them, `my_des
 opens one, and `my_desk { skill: "<id>", reference: "<name>" }` opens one of a skill's reference files.
 A skill also shows up as a slash command in clients that list them (Claude Code, Codex).
 
-The tools a skill can call are these, and only these: `whoami`, `brain`, `metrics`, `audit_answers`,
+The tools a skill can call are these, and only these: `whoami`, `brain`, `metrics`,
 `context`, `conversations`, `search`, `find`, `score`, `record`, `sql` and `my_desk`. Plus the person's
 own connectors in their agent (their CRM, email, calendar) when Root doesn't hold the data. Read
 `references/tool-map.md` when a skill needs data and you are not sure which tool holds it. A new job is a

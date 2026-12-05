@@ -130,7 +130,7 @@ test('the Brain\'s gap calls for the ICP fix even when no check measured it', ()
   const r = buildRoadmap(audit([]), { brain: { has_icp: false } });
   assert.deepEqual(r.fixes.map(f => f.id), ['FIX-ICP']);
   assert.match(r.fixes[0].why_first, /no ICP yet/);
-  assert.deepEqual(r.fixes[0].do, { tool: 'brain', args: { action: 'set_icp' } });
+  assert.deepEqual(r.fixes[0].do, { tool: 'my_desk', args: { skill: 'system:build-icp' } });
 });
 
 test('explained findings and green checks call for nothing; what could not run is listed', () => {

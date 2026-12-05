@@ -17,15 +17,16 @@
  *   IDENTITY  whoami (who the key acts as, scope, GTM role, usage left, next setup steps)
  *   ORIENT    search (the front door; the Pulse by topic with pulse: true) · my_desk (the skills and GTM jobs)
  *   READ      find (lists of people, accounts and deals; kind outlook for deal health) · context (one record; intent full_record for all of it) · conversations (call and email cards, then one source's words) · sql (read-only SQL over the warehouse views, held to the caller's book)
- *   KNOW      brain (the GTM Brain; the ICP with action set_icp, the user's rules with action rules)
+ *   KNOW      brain (the GTM Brain; the ICP is its file brain/icp/core.md)
  *   SCORE     score
  *   WRITE     record
- *   NUMBERS   metrics (numbers and definitions, computed in code) · audit_answers (the GTM audit's interview answers)
+ *   NUMBERS   metrics (numbers and definitions, computed in code; the GTM audit, its snapshot and its interview answers)
  * Off the default list, listed and served with ?toolset=all (hosted) or ROOT_TOOLSET=all (stdio), routes untouched:
- *   ALL       activity · inbox · tasks · assign · records · webhooks · plays · api_search · execute
+ *   ALL       activity · inbox · tasks · assign · records · webhooks · plays · rules · api_search · execute
  *   A call to one on the default list gets upgradePath.js's pointer to what does the job now.
  * Old names (toolHints OLD_TOOL_NAMES) still answer: get_context and get_account → context, deals → find,
- * pulse, insights and get_insights → search, set_icp and rules → brain, reports → metrics, query → activity,
+ * pulse, insights and get_insights → search, set_icp → brain (a write of brain/icp/core.md), audit_answers → metrics,
+ * reports → metrics, query → activity,
  * attention and priorities → inbox, data_model → records, workflows → plays. Removed tools (RETIRED_TOOLS in
  * upgradePath.js) answer with what to use instead.
  */
@@ -42,7 +43,7 @@ import * as metricsTools from "./metricsTools.js";
 
 // Connect links come from the API: whoami's next_steps carry /connect/<slug> per source (GET-1676).
 
-export const SERVER_VERSION = "0.87.0";
+export const SERVER_VERSION = "0.88.0";
 
 // ─── helpers ──────────────────────────────────────────────────────────────────
 
@@ -495,7 +496,7 @@ export const READ_ONLY_TOOLS = new Set(["search", "context", "find", "conversati
  */
 export const CORE_TOOLS = new Set([
   "whoami", "brain", "context", "search", "find", "conversations", "score", "record", "sql", "my_desk",
-  // metricsTools.js's listed tools (metrics, audit_answers).
+  // metricsTools.js's listed tool (metrics).
   ...metricsTools.coreToolNames,
 ]);
 
@@ -555,7 +556,7 @@ export function createServer({ tools = null, skills = [], toolset = "core" } = {
   const PLUGIN_TOOLS = new Set([
     // The everyday set, listed by default (CORE_TOOLS, GET-1712), in the order tools/list shows them.
     "whoami", "brain", "context", "search", "find", "conversations", "score", "record", "sql", "my_desk",
-    // metricsTools.js: metrics and audit_answers listed, api_search and execute with toolset=all.
+    // metricsTools.js: metrics listed, api_search and execute with toolset=all.
     ...metricsTools.toolNames,
     // Off the default list since GET-1712, listed and callable with toolset=all. Their /v2 routes are
     // untouched. activity: retrieve and summarise across many people. inbox: who to go back to. tasks:
@@ -563,9 +564,12 @@ export function createServer({ tools = null, skills = [], toolset = "core" } = {
     // webhooks: events pushed to the operator's stack (GET-559). plays: automations (GET-1087), coming soon
     // in the product. Old names that land here (query, attention, data_model, workflows) follow them.
     "activity", "inbox", "tasks", "assign", "records", "webhooks", "plays",
+    // rules: the user's own deal rules, a brain action from GET-1712 and its own tool again off the default
+    // list since GET-1791 (no one called it).
+    "rules",
     // Folded in GET-1712 and never registered under their own names: get_account (context
-    // { intent: "full_record" }), deals (find { kind: "outlook" }), pulse (search { pulse: true }),
-    // set_icp and rules (brain actions). Their handlers below serve the tools they folded into.
+    // { intent: "full_record" }), deals (find { kind: "outlook" }), pulse (search { pulse: true }).
+    // Their handlers below serve the tools they folded into. set_icp is a write of the Brain's ICP file (GET-1791).
   ]);
   // Registrations are collected, then made in PLUGIN_TOOLS order at the end, so tools/list
   // shows the documented core first and the legacy tools after it, whatever order the code
@@ -1530,61 +1534,6 @@ LOCKED: you were not on this ${d.kind === "email_thread" ? "thread" : "call"}, a
 
   // TOOL: record_insight retired (GET-1302).
 
-  // ===========================================================================
-  // TOOL: set_icp  —  PUT /v2/icp
-  // Write the workspace's ICP (the buyer definition + scoring rules). The API saves the text and
-  // builds a scoring model from it ONLY when none exists yet: an existing model is never rebuilt
-  // here, so what the learning loop trained on real outcomes is not wiped by a text edit.
-  // ===========================================================================
-  tool(
-    "set_icp",
-    "Write (or replace) this workspace's ICP as markdown (body_md): who the ideal customer is, plus the " +
-    "scoring rules (a base, persona weights, firmographic weights, observed-signal boosts/cuts, and hard " +
-    "disqualifiers). The written ICP is replaced and versioned. The SCORING MODEL that score, context and " +
-    "the reports use is built from it only when the workspace has no model yet (a fresh workspace: whoami's " +
-    "setup says whether an ICP is set). When a model already exists it is KEPT as is, so the outcome-trained " +
-    "weights survive a text edit; the result says which happened. Read the current ICP first with " +
-    "query { scope: { foundation: 'icp' } } and keep what is still true. Required sections: how the score works, " +
-    "the buyer, personas, firmographics, signals, hard disqualifiers.",
-    {
-      body_md: z.string().describe("the full ICP as markdown — the buyer definition + the scoring rules (see the required sections above)"),
-    },
-    async ({ body_md }) => {
-      const r = await put("/v2/icp", { body_md });
-      const v = r.icp?.version;
-      const lines = [`ICP saved${v ? ` (v${v})` : ""}.`];
-      const m = r.model ?? {};
-      const n = Array.isArray(m.signals) ? m.signals.length : null;
-      const sig = n != null ? ` (${n} signal${n === 1 ? "" : "s"})` : "";
-      switch (m.status) {
-        case "created":
-          lines.push(`Scoring model built from it${sig}. score / context now judge accounts against this ICP.`);
-          break;
-        case "exists":
-          lines.push(`A scoring model already existed, so it was NOT rebuilt${sig}: score / context keep using it, ` +
-            "including what it learned from closed deals. The new text is what brain { action: 'read' } " +
-            "returns and what the next model build reads. Tell the operator the scores themselves have not changed.");
-          break;
-        case "no_icp_memory":
-          lines.push("No scoring model was built: the engine found no ICP text to build from. Check body_md was not empty and retry.");
-          break;
-        case "translation_failed":
-          lines.push("No scoring model was built: it came back empty. Make sure the ICP has the scoring sections " +
-            "(base, persona and firmographic weights, signal boosts/cuts, disqualifiers), then set it again.");
-          break;
-        case "external_scorer":
-          lines.push("No scoring model was built: this workspace scores accounts with its own scorer and posts them " +
-            "with score { scorer, scores }. The ICP text is saved for agents to read.");
-          break;
-        case "build_failed":
-          lines.push("The text is saved, but building the scoring model failed. score keeps the previous model, if any. Say so.");
-          break;
-        default:
-          lines.push(m.status ? `Model status: ${m.status}.` : "No model status came back.");
-      }
-      return { content: [{ type: "text", text: lines.join("\n") }] };
-    }
-  );
 
   // TOOL: record_closed_deals retired (GET-1302).
 
@@ -2048,22 +1997,9 @@ LOCKED: you were not on this ${d.kind === "email_thread" ? "thread" : "call"}, a
     "'setup' { website?, name? } sets the company website when you send it (ask the user for it first) and returns the research plan (seven steps: company, icp, competitors, stack, voice, keywords, signals); " +
     "propose each item with `step` and its source URLs, then 'setup' { step, status: 'done' | 'skipped' }. 'learn': " +
     "run the learning loops now: check Intelligence's evidence (shared buyer calls and emails, closed deals) for suggested diffs; it runs daily by itself. " +
-    "ICP SCORING: 'set_icp' { body_md } writes (or replaces) the ICP as markdown with its scoring rules (how the score works, the buyer, " +
-    "personas, firmographics, signals, hard disqualifiers; admins). Read the current ICP first; the result says whether the scoring model was rebuilt. " +
-    "RULES: 'rules' holds the user's own rules for their deals, said once (\"a dated next step within 48 hours of every meeting\"). " +
-    "rule_action 'add' { statement, check?, hours?, days?, weight? }: with a check (next_step_after_meeting, reply_to_buyer_email: hours; " +
-    "stage_without_meeting: days) Root holds them to it and a broken rule opens a flag and a task; with none it is guidance you apply " +
-    "yourself (say so). 'list' (default), 'checks', and 'pause' / 'resume' / 'remove' { id }.",
+    "THE ICP is the file brain/icp/core.md: the score reads it, and saving it rebuilds a scorecard that has not learned from closed deals yet.",
     {
-      action: z.enum(["read", "list", "file", "search", "proposals", "propose", "accept", "dismiss", "write", "move", "archive", "setup", "learn", "tidy", "set_icp", "rules"]).optional().describe("read (default)."),
-      body_md: z.string().optional().describe("set_icp: the full ICP as markdown, the buyer definition and the scoring rules."),
-      rule_action: z.enum(["list", "add", "pause", "resume", "remove", "checks"]).optional().describe("rules: list (default), add, pause, resume, remove, checks."),
-      statement: z.string().optional().describe("rules add: the rule in the user's words."),
-      check: z.enum(["next_step_after_meeting", "reply_to_buyer_email", "stage_without_meeting"]).optional().describe("rules add: the check it maps onto. Omit for guidance."),
-      hours: z.number().optional().describe("rules add: the window in hours."),
-      days: z.number().optional().describe("rules add: the window in days (stage_without_meeting)."),
-      weight: z.enum(["low", "normal", "high"]).optional().describe("rules add: how hard a broken rule pushes the account up."),
-      id: z.string().optional().describe("rules pause/resume/remove: the rule id from list."),
+      action: z.enum(["read", "list", "file", "search", "proposals", "propose", "accept", "dismiss", "write", "move", "archive", "setup", "learn", "tidy"]).optional().describe("read (default)."),
       path: z.string().optional().describe("file / propose / write / move: the file, e.g. brain/competitors/attio.md (brain/ may be left out)."),
       to: z.string().optional().describe("move: the new path."),
       paths: z.array(z.string()).optional().describe("archive: the files to take out."),
@@ -2091,13 +2027,8 @@ LOCKED: you were not on this ${d.kind === "email_thread" ? "thread" : "call"}, a
       }).optional().describe("propose: what backs it. At least one quote, source, account or count."),
       reason: z.string().optional().describe("propose / archive: one line on why, e.g. 'Named in 3 calls this month'."),
     },
-    async ({ action = "read", path, paths, to, folder, text, q, ids, section, block, title, body, fields, links, evidence, reason, step, status, preview, body_md, rule_action, statement, check, hours, days, weight, id, website, name }) => {
-      // The ICP and the user's rules, once tools of their own (GET-1712).
-      if (action === "set_icp") {
-        if (!body_md?.trim()) return { isError: true, content: [{ type: "text", text: "Pass `body_md`: the full ICP as markdown." }] };
-        return handlerOf("set_icp")({ body_md });
-      }
-      if (action === "rules") return handlerOf("rules")({ action: rule_action, statement, check, hours, days, weight, id });
+    async ({ action = "read", path, paths, to, folder, text, q, ids, section, block, title, body, fields, links, evidence, reason, step, status, preview, website, name }) => {
+      // The ICP and the user's rules left brain in GET-1791: toolHints movedAction sends an old call on.
       if (action === "tidy") {
         const r = await post("/v2/gtm-brain/tidy", { ...(folder ? { folder } : {}), ...(preview ? { preview: true } : {}) });
         const lines = [];
@@ -2322,7 +2253,7 @@ LOCKED: you were not on this ${d.kind === "email_thread" ? "thread" : "call"}, a
         return { content: [{ type: "text", text: `${how}.\n"${rule.statement}"\nid: ${rule.id}` }] };
       }
       if (action === "pause" || action === "resume" || action === "remove") {
-        if (!id) return { isError: true, content: [{ type: "text", text: "Pass `id`: the rule id from brain { action: 'rules' }." }] };
+        if (!id) return { isError: true, content: [{ type: "text", text: "Pass `id`: the rule id from rules { action: 'list' }." }] };
         if (action === "remove") {
           await del(`/v2/rules/${encodeURIComponent(id)}`);
           return { content: [{ type: "text", text: `Removed rule ${id}. Its open flags and tasks clear on the next check.` }] };
@@ -2936,7 +2867,7 @@ LOCKED: you were not on this ${d.kind === "email_thread" ? "thread" : "call"}, a
       return v?.name ? `${v.name}${v.version ? `/${v.version}` : ""}` : undefined;
     } catch { return undefined; }
   };
-  metricsTools.register({ tool, z, ...helpers });
+  metricsTools.register({ tool, z, ...helpers, readOnly: toolset === "read" });
   for (const name of PLUGIN_TOOLS) {
     if (!pending.has(name) || (tools && !tools.has(name))) continue;
     // Read only (GET-1375): a write tool is not registered at all, so it can't be called by name either.

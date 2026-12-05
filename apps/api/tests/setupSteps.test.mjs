@@ -74,7 +74,7 @@ test('no CRM synced to Root and no audit yet: the audit runs through the agent\'
 test('a Brain set up without an ICP asks for the ICP', () => {
   const steps = setupSteps({ has_icp: false, brain: { setup: 'done' }, crm_connected: true, email_connected: true, notetaker_connected: true }, APP);
   assert.deepEqual(ids(steps), ['icp']);
-  assert.deepEqual([steps[0].do.tool, steps[0].do.args.action], ['brain', 'set_icp']);
+  assert.deepEqual([steps[0].do.tool, steps[0].do.args.skill], ['my_desk', 'system:build-icp']);
 });
 
 test('a setup still running says finish, not start', () => {

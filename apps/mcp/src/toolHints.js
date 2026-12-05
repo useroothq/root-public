@@ -20,17 +20,18 @@ export const TOOL_HINTS = {
   plays: OVERWRITES, records: OVERWRITES,
   // Code Mode's read-only script tools (GET-1636).
   api_search: READ, execute: READ,
-  // The numbers computed in code (GET-1665), `reports` until GET-1712.
+  // The numbers computed in code (GET-1665), `reports` until GET-1712. It also takes the audit's snapshot and the
+  // interview's answers (GET-1791), kept as stated facts: marked a read so every number is not a permission prompt.
   metrics: READ,
-  // The audit interview's answers (GET-1671): kept as stated facts, and a defining one becomes a Brain suggestion.
-  audit_answers: ADDS,
+  // The user's own deal rules, a tool of their own again off the default list (GET-1791).
+  rules: ADDS,
 };
 
 // What a client shows for each tool (GET-1304): Grok made "Conversationsed" out of the bare name.
 export const TOOL_TITLES = {
   search: 'Search memory', conversations: 'Read conversation', inbox: 'Check Inbox', brain: 'GTM Brain', tasks: 'Tasks', record: 'Record',
   whoami: 'Who am I', find: 'Find', context: 'Get context', activity: 'Activity', sql: 'Run SQL',
-  metrics: 'Get metrics', audit_answers: 'Answer the audit',
+  metrics: 'Get metrics',
 };
 
 export const toolHints = (name) => ({ ...(TOOL_HINTS[name] ?? { readOnlyHint: false }), ...(TOOL_TITLES[name] ? { title: TOOL_TITLES[name] } : {}) });
@@ -57,8 +58,11 @@ export async function allowedTools(whoami, { timeoutMs = 3000 } = {}) {
 export const OLD_TOOL_NAMES = {
   data_model: 'records', get_context: 'context', query: 'activity', attention: 'inbox', priorities: 'inbox',
   get_insights: 'search', insights: 'search', pulse: 'search',
-  get_account: 'context', deals: 'find', set_icp: 'brain', rules: 'brain', reports: 'metrics',
+  get_account: 'context', deals: 'find', set_icp: 'brain', reports: 'metrics',
   workflows: 'plays',
+  // GET-1791: the audit's answers are metrics { kind: 'audit', answers }. `rules` is its own tool again, off the
+  // default list, so it is no longer an old name.
+  audit_answers: 'metrics',
 };
 
 /** An old insights call as a pulse call: its kind becomes a tag, its account a focus. Pure. */
@@ -86,19 +90,41 @@ export function movedArgs(old, args) {
     case 'get_account': { const { id, intent: _shape, ...rest } = a; return { ...rest, focus: id ?? a.focus, intent: 'full_record' }; }
     // Deal health and odds to close are find { kind: 'outlook' } (GET-1712).
     case 'deals': { const { account, ...rest } = a; return { ...rest, kind: 'outlook', ...(account ? { filters: { account } } : {}) }; }
-    case 'set_icp': return { ...a, action: 'set_icp' };
-    case 'rules': { const { action, ...rest } = a; return { ...rest, action: 'rules', ...(action ? { rule_action: action } : {}) }; }
+    // The ICP is the Brain's ICP file (GET-1791): writing it saves the ICP and rebuilds a scorecard that has learned nothing.
+    case 'set_icp': return icpWrite(a.body_md);
+    case 'audit_answers': return { kind: 'audit', answers: a.answers };
     default: return args;
   }
 }
 
-/** A JSON-RPC body with any old tool name in tools/call replaced. Pure. */
+// An empty ICP is never written: with no text the brain asks for it.
+const icpWrite = (text) => ({ action: 'write', path: 'brain/icp/core.md', ...(String(text ?? '').trim() ? { text } : {}) });
+
+/**
+ * A brain action that left brain (GET-1791), as the call that does it now: { name, arguments }, or null.
+ * set_icp writes the ICP file; rules is the rules tool, its rule_action as action. Pure.
+ */
+export function movedAction(name, args) {
+  if (name !== 'brain') return null;
+  const a = args ?? {};
+  if (a.action === 'set_icp') return { name: 'brain', arguments: icpWrite(a.body_md) };
+  if (a.action === 'rules') {
+    const { action: _a, rule_action, body_md: _b, ...rest } = a;
+    return { name: 'rules', arguments: { ...rest, ...(rule_action ? { action: rule_action } : {}) } };
+  }
+  return null;
+}
+
+/** A JSON-RPC body with any old tool name, or moved brain action, in tools/call replaced. Pure. */
 export function withCurrentToolNames(body) {
   const fix = (m) => {
     const old = m?.method === 'tools/call' ? m.params?.name : undefined;
-    const now = old && Object.hasOwn(OLD_TOOL_NAMES, old) ? OLD_TOOL_NAMES[old] : undefined;
-    if (!now) return m;
-    return { ...m, params: { ...m.params, name: now, arguments: movedArgs(old, m.params.arguments) } };
+    if (!old) return m;
+    const now = Object.hasOwn(OLD_TOOL_NAMES, old) ? OLD_TOOL_NAMES[old] : old;
+    const args = now === old ? m.params.arguments : movedArgs(old, m.params.arguments);
+    const moved = movedAction(now, args);
+    if (moved) return { ...m, params: { ...m.params, ...moved } };
+    return now === old ? m : { ...m, params: { ...m.params, name: now, arguments: args } };
   };
   return Array.isArray(body) ? body.map(fix) : fix(body);
 }

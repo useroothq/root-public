@@ -263,21 +263,14 @@ test('whoami renders both meters; null fields read as unlimited, a paused meter 
   assert.match(b.text, /Usage: unavailable right now/);
 });
 
-test('set_icp: PUT /v2/icp; reports the version and whether the model was rebuilt', async () => {
-  const created = await callTool('set_icp', { body_md: '# ICP' }, {
-    'PUT /v2/icp': () => [200, { icp: { version: 2 }, model: { status: 'created', signals: [{}, {}, {}] } }],
+test('set_icp writes the Brain\'s ICP file (GET-1791)', async () => {
+  const { calls } = await callTool('set_icp', { body_md: '# ICP' }, {
+    'PUT /v2/gtm-brain/file': () => [200, { file: { path: 'brain/icp/core.md', title: 'Ideal customer profile' } }],
   });
-  assert.equal(created.calls[0].method, 'PUT');
-  assert.deepEqual(created.calls[0].body, { body_md: '# ICP' });
-  assert.match(created.text, /ICP saved \(v2\)\.\nScoring model built from it \(3 signals\)/);
-  const exists = await callTool('set_icp', { body_md: '# ICP' }, {
-    'PUT /v2/icp': () => [200, { icp: { version: 5 }, model: { status: 'exists', signals: [{}] } }],
-  });
-  assert.match(exists.text, /ICP saved \(v5\)\.\nA scoring model already existed, so it was NOT rebuilt \(1 signal\)/);
-  const failed = await callTool('set_icp', { body_md: '# ICP' }, {
-    'PUT /v2/icp': () => [200, { icp: { version: 6 }, model: { status: 'build_failed' } }],
-  });
-  assert.match(failed.text, /building the scoring model failed/);
+  assert.equal(calls[0].method, 'PUT');
+  assert.equal(calls[0].path, '/v2/gtm-brain/file');
+  assert.equal(calls[0].body.path, 'brain/icp/core.md');
+  assert.equal(calls[0].body.text, '# ICP');
 });
 
 // GET-830: the task list is readable AND closable. Before, an agent told "that's done" had no

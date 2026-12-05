@@ -13,11 +13,11 @@ export const RETIRED_TOOLS = {
   set_workspace_profile: 'brain { action: "setup" }',
   get_playbook: 'brain { action: "read" }',
   sync_playbook: 'brain { action: "propose" }',
-  sync_icp: 'brain { action: "set_icp", body_md }',
+  sync_icp: 'brain { action: "write", path: "brain/icp/core.md", text }',
   get_icp: 'brain { action: "read" } for the ICP',
   export_icp_model: 'score',
   get_icp_model: 'score',
-  build_scoring_model: 'brain { action: "set_icp", body_md } (it builds the model on a fresh workspace)',
+  build_scoring_model: 'brain { action: "write", path: "brain/icp/core.md", text } (it builds the model on a fresh workspace)',
   save_note: 'record',
   search_notes: 'search',
   get_action_items: 'the Tasks list in the app; record logs a new commitment',
@@ -42,10 +42,12 @@ export const RETIRED_TOOLS = {
   webhooks: 'the Webhooks settings in the app',
   execute: 'sql for questions across many accounts',
   api_search: 'sql for questions across many accounts',
+  // Off the default list since GET-1791: no one called it. A team rule goes into the GTM Brain's BRAIN.md instead.
+  rules: 'brain { action: "propose", path: "brain/BRAIN.md", text } for a rule the team follows',
 };
 
 /** Tools still served with toolset=all, off the default list since GET-1712. */
-export const UNLISTED_TOOLS = new Set(['activity', 'inbox', 'tasks', 'assign', 'records', 'plays', 'webhooks', 'execute', 'api_search']);
+export const UNLISTED_TOOLS = new Set(['activity', 'inbox', 'tasks', 'assign', 'records', 'plays', 'webhooks', 'execute', 'api_search', 'rules']);
 
 /** "Use X instead.", or for a job with no tool yet ("nothing for now: …") that sentence itself. Pure. */
 const pointer = (instead) => !instead ? '' : instead.startsWith('nothing') ? `${instead[0].toUpperCase()}${instead.slice(1)}. ` : `Use ${instead} instead. `;

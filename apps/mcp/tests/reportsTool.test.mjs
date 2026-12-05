@@ -3,6 +3,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import { readFile } from 'node:fs/promises';
 
 const calls = [];
 let routes = {};
@@ -148,8 +149,23 @@ test('a snapshot on any other kind is refused without a call', async () => {
   assert.equal(calls.length, 0);
 });
 
-test('the metrics description tells the agent which HubSpot fields to read, and never content', async () => {
-  // `reports` is `metrics` since GET-1712; the old name still lands on it, but only the new one is listed.
+test('the gtm-audit skill tells the agent which HubSpot fields to read, and never content; metrics points to it', async () => {
+  // The field list left the metrics description for the skill (GET-1791): every session paid for it.
   const t = (await client.listTools()).tools.find((x) => x.name === 'metrics');
-  for (const f of ['is_closed', 'closedate', 'hubspot_owner_id', 'closed_lost_reason', 'property history', 'never notes, emails']) assert.ok(t.description.includes(f), f);
+  assert.match(t.description, /gtm-audit skill/);
+  const skill = await readFile(new URL('../../api/src/systemSkills/gtm-audit/SKILL.md', import.meta.url), 'utf8');
+  for (const f of ['is_closed', 'closedate', 'hubspot_owner_id', 'closed_lost_reason', 'property history', 'never notes, emails']) assert.ok(skill.includes(f), f);
+});
+
+test('metrics takes the interview answers (GET-1791), the old audit_answers name lands there', async () => {
+  const answers = [{ question_id: 'q1', choice: 'unknown', by: 'Odile, head of sales' }];
+  const route = { 'POST /v2/report/audit/answers': () => [200, { kind: 'audit', interview: { questions: [] } }] };
+  for (const [name, args] of [['audit_answers', { answers }], ['metrics', { kind: 'audit', answers }]]) {
+    const r = await callTool(name, args, route);
+    assert.equal(r.isError, false, r.text);
+    assert.deepEqual(r.calls.map((c) => `${c.method} ${c.path}`), ['POST /v2/report/audit/answers'], name);
+  }
+  const wrong = await callTool('metrics', { kind: 'revenue', answers }, route);
+  assert.equal(wrong.isError, true);
+  assert.equal(wrong.calls.length, 0);
 });

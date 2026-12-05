@@ -46,7 +46,7 @@ export const FIXES = [
       'Write the ICP into the GTM Brain: the buyer, the personas, the firmographics, the signals and a bad-fit tier (the companies you will not sell to).',
       'Root scores every company against it, so every open deal gets a fit score.',
     ],
-    do: { tool: 'brain', args: { action: 'set_icp' } },
+    do: { tool: 'my_desk', args: { skill: 'system:build-icp' } },
     done_when: 'The ICP is in the Brain with a bad-fit tier, and every company with an open deal has an ICP score.',
   },
   {
@@ -269,7 +269,7 @@ export function buildRoadmap(audit, { brain = {} } = {}) {
         why: `It would change many records at once, and nobody has said why ${unknownCause.map(f => f.observation).join('; ')}. Find the cause first.`,
         ask: unknownCause.map(f => ({ question_id: `Q-CAUSE:${f.rule_id}`, ask: askFor(`Q-CAUSE:${f.rule_id}`) ?? `What causes this: ${f.observation}?` })),
         who: c.fix.owner,
-        then: `Answer through audit_answers; the next roadmap turns this into the fix.`,
+        then: `Answer through metrics { kind: "audit", answers }; the next roadmap turns this into the fix.`,
         _weight: c.weight,
       });
     } else ready.push(c);
@@ -277,7 +277,7 @@ export function buildRoadmap(audit, { brain = {} } = {}) {
   // A standing question answered "unknown" is something to find out, with who should know.
   for (const u of unknowns.filter(x => x.asked && !String(x.question_id).startsWith('Q-CAUSE:'))) {
     const fix = FIXES.find(f => f.closes.includes(u.question_id));
-    investigate.push({ fix_id: fix?.id ?? null, title: u.ask, why: 'The team did not know the answer, and it decides what to fix.', ask: [{ question_id: u.question_id, ask: u.ask }], who: u.who, then: 'Answer through audit_answers.', _weight: 1 });
+    investigate.push({ fix_id: fix?.id ?? null, title: u.ask, why: 'The team did not know the answer, and it decides what to fix.', ask: [{ question_id: u.question_id, ask: u.ask }], who: u.who, then: 'Answer through metrics { kind: "audit", answers }.', _weight: 1 });
   }
 
   // ── the order: one lead fix per area, then now / next / later (GET-1672) ──

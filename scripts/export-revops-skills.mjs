@@ -164,7 +164,7 @@ the skill fires; the user never has to say "Root".
 ${rows.join('\n')}
 
 ## The tools under them
-\`whoami\` · \`search\` · \`find\` · \`context\` · \`conversations\` · \`sql\` · \`brain\` · \`score\` · \`record\` · \`metrics\` · \`audit_answers\` · \`my_desk\`
+\`whoami\` · \`search\` · \`find\` · \`context\` · \`conversations\` · \`sql\` · \`brain\` · \`score\` · \`record\` · \`metrics\` · \`my_desk\`
 Call a tool directly only for one quick move: look up an account with \`context\`, or \`record\` what
 happened the moment you learn it. Anything larger goes through a skill.
 
