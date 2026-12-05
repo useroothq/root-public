@@ -448,6 +448,8 @@ export async function processContactEnrichmentJobs() {
         windowDays: job.window_days ?? null,
         // Bought by the day (GET-1087): the window paid for, past the plan's and the watermark.
         paidWindow: !!job.state?.paid_backfill,
+        // The plan went up (GET-1796): read the plan's longer window, past the watermark.
+        deepen: !!job.state?.deepen,
         // A member's own backfill (GET-571): their connections only, no workspace watermark.
         ownerUserId: job.state?.owner_user_id ?? null,
         creditGuard,

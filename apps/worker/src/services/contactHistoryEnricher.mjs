@@ -17,7 +17,7 @@ import { syncGmailConnection } from './gmailSync.mjs';
 import { syncCalendarConnection } from './calendarSync.mjs';
 import { isNativeGoogle } from '../utils/googleNative.mjs';
 import { nativeConnections } from '../utils/googleClient.mjs';
-import { logActivity as coreLogActivity, replySignalToSentiment, isSyncOnly, syncOnlyStore, normalizeLevelPlanId } from '@useroothq/core';
+import { logActivity as coreLogActivity, replySignalToSentiment, isSyncOnly, syncOnlyStore, normalizeLevelPlanId, backfillDaysForSubscription, DEFAULT_BACKFILL_DAYS } from '@useroothq/core';
 import { classifyReplySignal } from '../signals/replySentiment.mjs';
 import { extractAfterActivity } from '../signals/index.mjs';
 // The Fireflies backfill REPLAYS each recent transcript through the same handler the
@@ -95,16 +95,9 @@ export const enrichmentJobs = new Map();
 // is_outbound) is no longer silently dropped.
 // ── Per-plan history backfill window ──────────────────────────────────────────
 //
-// When a source connects we pull an account's PAST activity, but only as far back as
-// the plan allows: Starter 30 days, Growth 6 months, Enterprise 12 months. KEEP IN SYNC
-// with BACKFILL_WINDOW_DAYS in apps/api/src/lib/plans.mjs (the worker can't import the
-// API package). null window = unlimited.
-// Three months on every plan (GET-514) — see BACKFILL_WINDOW_DAYS in apps/api/src/lib/plans.mjs.
-const BACKFILL_WINDOW_DAYS = {
-  starter: 90, growth: 90, enterprise: 90,
-  free: 90, api: 90, pro: 90, custom: 90, headless: 90, scale: 90, workspace: 90,
-};
-const DEFAULT_BACKFILL_DAYS = 90;
+// When a source connects we pull an account's PAST activity, but only as far back as the plan
+// allows (GET-1796): the trial and Starter 90 days, Team 180, Managed and Enterprise 730. One copy,
+// in @useroothq/core (backfillWindow.mjs), which apps/api/src/lib/plans.mjs reads too.
 
 // One run's state: its cutoff (any activity older is dropped before it's written, null = no limit),
 // whose backfill it is, and the workspace's members. Per run, not per module: a sync and a backfill
@@ -116,7 +109,7 @@ const cutoffMs = () => runState().cutoffMs;
 
 // Resolve the workspace's plan and turn it into a cutoff. Fails OPEN (null = no limit) on
 // any lookup glitch — a metering hiccup must never silently discard a customer's history.
-export async function resolveBackfillCutoffMs(supabase, workspaceId, overrideDays = null, ownerUserId = null, { paidWindow = false, ownPlan = false } = {}) {
+export async function resolveBackfillCutoffMs(supabase, workspaceId, overrideDays = null, ownerUserId = null, { paidWindow = false, ownPlan = false, deepen = false } = {}) {
   if (isSelfHosted()) return null; // own key, own data — no cap
   // A paid backfill reads the days it bought (GET-1087). The plan's 90 is what a plan includes,
   // and the watermark says what was read before, which is not what this customer paid for.
@@ -127,10 +120,9 @@ export async function resolveBackfillCutoffMs(supabase, workspaceId, overrideDay
       .from('workspaces').select('team_id, history_backfilled_at').eq('id', workspaceId).maybeSingle();
     if (!ws?.team_id) return null;
     const { data: sub } = await supabase
-      .from('subscriptions').select('plan_id, status').eq('team_id', ws.team_id).maybeSingle();
+      .from('subscriptions').select('plan_id, plan_name, status, is_comp, stripe_subscription_id, trial_ends_at, current_period_end').eq('team_id', ws.team_id).maybeSingle();
     const dead = sub && (sub.status === 'canceled' || sub.status === 'incomplete_expired' || sub.status === 'past_due');
-    const planId = (!sub || dead) ? 'free' : (sub.plan_id || 'free');
-    const planDays = BACKFILL_WINDOW_DAYS[planId] ?? DEFAULT_BACKFILL_DAYS;
+    const planDays = (!sub || dead) ? DEFAULT_BACKFILL_DAYS : backfillDaysForSubscription(sub);
     // A job can ask for a NARROWER window than the plan allows, never a wider one.
     // Except on the person's own plan (GET-1085): the plan's window caps what we pay for, and we pay nothing.
     const days = overrideDays != null ? (ownPlan ? overrideDays : Math.min(overrideDays, planDays ?? overrideDays)) : planDays;
@@ -141,7 +133,10 @@ export async function resolveBackfillCutoffMs(supabase, workspaceId, overrideDay
     // re-run only fetches what's new. First-ever backfill has no watermark → full window.
     // The watermark is the WORKSPACE backfill's. A member's first backfill reads their whole
     // window, not only what arrived after the founder's (GET-571).
-    const watermarkMs = !ownerUserId && ws.history_backfilled_at ? new Date(ws.history_backfilled_at).getTime() : null;
+    // A DEEPER PASS (GET-1796) ignores it: the plan went up (Starter to Team), so the days past the
+    // last read's window are new to us even though the watermark says history is covered. It reads
+    // the whole new window; what was read already is skipped (the enricher dedups by external id).
+    const watermarkMs = !ownerUserId && !deepen && ws.history_backfilled_at ? new Date(ws.history_backfilled_at).getTime() : null;
     if (windowMs == null) return watermarkMs;                 // unlimited plan: bound only by watermark
     if (watermarkMs == null) return windowMs;                 // first backfill: full window
     return Math.max(windowMs, watermarkMs);
@@ -1474,7 +1469,7 @@ async function enrichOneRun(supabase, workspaceId, input, jobId, opts) {
   // opts.creditGuard — async (phase) => throws CreditsExhausted when the API-plan wallet
   //                    hits the floor, so a long run stops between source phases instead of
   //                    spending into the red. A no-op on non-wallet plans.
-  const { windowDays = null, creditGuard = null, ownerUserId = null, paidWindow = false, ownPlan = false } = opts;
+  const { windowDays = null, creditGuard = null, ownerUserId = null, paidWindow = false, ownPlan = false, deepen = false } = opts;
   runState().ownerUserId = ownerUserId;
   runState().memberIds = ownerUserId ? new Set() : await loadMemberIds(supabase, workspaceId).catch(() => new Set());
   const guard = creditGuard ? (phase) => creditGuard(phase) : async () => {};
@@ -1485,7 +1480,7 @@ async function enrichOneRun(supabase, workspaceId, input, jobId, opts) {
   // A sync takes the full twelve months whatever the plan or the watermark says (GET-1087).
   runState().cutoffMs = syncOnly
     ? Date.now() - SYNC_WINDOW_DAYS * 86_400_000
-    : await resolveBackfillCutoffMs(supabase, workspaceId, windowDays, ownerUserId, { paidWindow, ownPlan });
+    : await resolveBackfillCutoffMs(supabase, workspaceId, windowDays, ownerUserId, { paidWindow, ownPlan, deepen });
   if (cutoffMs() != null) {
     console.log(`[BACKFILL_WINDOW] ws=${workspaceId} cutoff=${new Date(cutoffMs()).toISOString().slice(0, 10)}`);
   }

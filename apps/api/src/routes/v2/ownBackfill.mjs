@@ -5,6 +5,7 @@ import { resolveTeamAndPlan } from '../../lib/access.mjs';
 import { isSelfHosted } from '../../lib/plans.mjs';
 import { ensureReport, writingPrompt, saveWriting } from '../../lib/intelligenceReport.mjs';
 import { appUrl } from '../../lib/linearSend.mjs';
+import { historyDaysOf } from '../../lib/runner.mjs';
 import { OWN_MODELS, DEFAULT_DAYS, ownBackfillEstimate, ownBackfillRefusal, startOwnBackfill, ownJob, leaseOwnCalls, answerOwnCall, readNow } from '../../lib/ownBackfill.mjs';
 
 export const ownBackfillRouter = Router();
@@ -39,14 +40,17 @@ export async function ownPlanAccess(req, res, next) {
 }
 ownBackfillRouter.use(ownPlanAccess);
 
-const daysOf = (v) => {
-  const n = Number(v ?? DEFAULT_DAYS);
+// No days given: the plan's window (GET-1796), 90 on Starter and the trial, 180 on Team. Asked for
+// outright (`root backfill --days`), it is the person's own plan reading, which costs us nothing.
+const daysOf = async (v, workspaceId) => {
+  if (v === undefined || v === null || v === '') return historyDaysOf(getSupabaseClient(), workspaceId).catch(() => DEFAULT_DAYS);
+  const n = Number(v);
   return Number.isInteger(n) && n >= 1 && n <= 730 ? n : null;
 };
 
 ownBackfillRouter.post('/estimate', async (req, res, next) => {
   try {
-    const days = daysOf(req.body?.days);
+    const days = await daysOf(req.body?.days, req.workspaceId);
     if (!days) return res.status(400).json({ error: 'invalid_days' });
     res.json(await ownBackfillEstimate(getSupabaseClient(), req.workspaceId, req.memberUserId, { days }));
   } catch (err) { next(err); }
@@ -54,7 +58,7 @@ ownBackfillRouter.post('/estimate', async (req, res, next) => {
 
 ownBackfillRouter.post('/', async (req, res, next) => {
   try {
-    const days = daysOf(req.body?.days);
+    const days = await daysOf(req.body?.days, req.workspaceId);
     if (!days) return res.status(400).json({ error: 'invalid_days' });
     const started = await startOwnBackfill(getSupabaseClient(), req.workspaceId, req.memberUserId, { days, confirm: req.body?.confirm });
     if (started.sync_running) return res.status(409).json({ error: 'sync_running', message: 'Your sync is still running. Run this again when it finishes.' });

@@ -7,19 +7,17 @@ import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { SettingsGroup, SettingsRow, SettingsSegmented, SettingsSelect } from "@/components/settings/SettingsKit";
+import { SettingsGroup, SettingsRow, SettingsSegmented } from "@/components/settings/SettingsKit";
 
 const apiUrl = import.meta.env.VITE_API_URL ?? "";
 
 type AccountAccess = "everyone" | "owners";
 type MessageContent = "participants" | "account";
 type PersonalAddresses = "private" | "share" | "skip";
-type Permissions = { account_access: AccountAccess; message_content: MessageContent; personal_addresses?: PersonalAddresses; history_days?: number;
+type Permissions = { account_access: AccountAccess; message_content: MessageContent; personal_addresses?: PersonalAddresses;
   share_memory?: boolean; partner_calls_business?: boolean; can_edit: boolean };
 type OnOff = "on" | "off";
-/** How far back the first history read goes (GET-1328). Longer: talk to us. */
-const HISTORY = ["90", "180", "365"] as const;
-type Pending = { account_access: AccountAccess } | { message_content: MessageContent } | { history_days: number }
+type Pending = { account_access: AccountAccess } | { message_content: MessageContent }
   | { share_memory: boolean } | { partner_calls_business: boolean };
 
 /**
@@ -67,31 +65,10 @@ export function PermissionsSettings() {
     }
   };
 
-  // Historical backfill (GET-1328): saved at once, no confirm; nothing is opened up by it. Personal
-  // addresses are each person's since GET-1337 (Profile → Permissions, below).
-  const saveNow = async (change: { history_days?: number }) => {
-    if (!wsId || !token) return;
-    setSaving(true);
-    try {
-      const r = await fetch(`${apiUrl}/api/workspaces/${wsId}/permissions`, {
-        method: "PATCH", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify(change),
-      });
-      if (!r.ok) throw new Error(String(r.status));
-      setPerms(await r.json());
-      toast.success(t("settings.permissions.saved"));
-    } catch {
-      toast.error(t("settings.permissions.saveFailed"));
-    } finally {
-      setSaving(false);
-    }
-  };
-
   if (!perms) return null;
   const locked = !perms.can_edit || saving;
 
   const dialog = !pending ? null
-    : "history_days" in pending
-      ? { title: t("settings.permissions.raiseHistoryTitle", { count: Math.round(pending.history_days / 30) }), body: t("settings.permissions.raiseHistoryBody") }
     : "share_memory" in pending
       ? pending.share_memory
         ? { title: t("settings.permissions.shareMemoryOnTitle"), body: t("settings.permissions.shareMemoryOnBody") }
@@ -177,23 +154,6 @@ export function PermissionsSettings() {
         </div>
       </SettingsGroup>
 
-      <SettingsGroup title={t("settings.permissions.mail")} description={perms.can_edit ? t("settings.permissions.mailHint") : t("settings.permissions.adminsOnly")}>
-        <div className={locked ? "pointer-events-none opacity-60" : undefined}>
-          <SettingsRow label={t("settings.permissions.history")} hint={t("settings.permissions.historyHint")}>
-            <SettingsSelect<(typeof HISTORY)[number]>
-              label={t("settings.permissions.history")}
-              value={(HISTORY as readonly string[]).includes(String(perms.history_days)) ? (String(perms.history_days) as (typeof HISTORY)[number]) : "90"}
-              onChange={(v) => {
-                // Further back reads the extra months, so it asks first (GET-1339); less just saves.
-                const d = Number(v);
-                if (d > (perms.history_days ?? 90)) setPending({ history_days: d }); else void saveNow({ history_days: d });
-              }}
-              options={HISTORY.map((d) => ({ value: d, label: t("settings.permissions.months", { count: Math.round(Number(d) / 30) }) }))}
-            />
-          </SettingsRow>
-        </div>
-      </SettingsGroup>
-
       <AlertDialog open={!!pending} onOpenChange={(o) => { if (!o) setPending(null); }}>
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -202,7 +162,7 @@ export function PermissionsSettings() {
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>
-            <AlertDialogAction onClick={() => void apply()}>{pending && "history_days" in pending ? t("settings.permissions.raiseHistoryConfirm") : t("settings.permissions.confirm")}</AlertDialogAction>
+            <AlertDialogAction onClick={() => void apply()}>{t("settings.permissions.confirm")}</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

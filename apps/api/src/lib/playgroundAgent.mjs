@@ -1453,7 +1453,7 @@ const TOOLS = [
   {
     name: 'show_backfill',
     description:
-      "Put the BACKFILL ESTIMATE on screen: what the connected tools hold from the last 3 months, what reading it costs in backfill credits against the plan's allowance, and the buttons to start it (or read the last 30 days, or contact us when it is too big). A hand-off like connect_sources: the turn ends, they decide, their reply comes back. Use it once the CRM and their email and meeting notes are connected — never quote the numbers yourself, the card has them. The backfill runs on the server; once started they can leave and a progress bar shows it.",
+      "Put the BACKFILL ESTIMATE on screen: what the connected tools hold from the plan's history window (90 days on Starter and the trial, 180 on Team; nobody picks it), what reading it costs in backfill credits against the plan's allowance, and the buttons to start it (or read the last 30 days, or contact us when it is too big). A hand-off like connect_sources: the turn ends, they decide, their reply comes back. Use it once the CRM and their email and meeting notes are connected — never quote the numbers yourself, the card has them. The backfill runs on the server; once started they can leave and a progress bar shows it.",
     input_schema: {
       type: 'object',
       properties: {

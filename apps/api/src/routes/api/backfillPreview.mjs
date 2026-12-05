@@ -19,7 +19,8 @@ import { getSupabaseClient } from '@useroothq/core';
 import { verifySupabaseAuth } from '../../middleware/supabaseAuth.mjs';
 import { finishOnboarding } from './onboarding.mjs';
 import { workspaceMeters } from '../../lib/meters.mjs';
-import { countBackfill, parseBackfillDays, usageCovers } from '../../lib/backfillUsage.mjs';
+import { countBackfill, usageCovers } from '../../lib/backfillUsage.mjs';
+import { historyDaysOf } from '../../lib/runner.mjs';
 import { AWAITING, startAwaitingBackfill, rememberStartOnPayment, workspacePlanLive, workspaceOnFree, workspacePlanCredits, backfillOwnerFor, ownerJobFilter } from '../../lib/backfillStart.mjs';
 
 export const backfillRouter = Router();
@@ -211,8 +212,8 @@ backfillRouter.post('/confirm', verifySupabaseAuth, async (req, res) => {
     // ON USAGE (GET-1446): count, price, and refuse when usage is short.
     let usage = null;
     if (req.body?.source === 'usage') {
-      const days = parseBackfillDays(req.body?.days);
-      if (!days) return res.status(400).json({ error: 'invalid_days' });
+      // How far back is the plan's (GET-1796), whatever the app sends: nobody picks it any more.
+      const days = await historyDaysOf(supabase, workspaceId);
       const quote = await countBackfill(supabase, workspaceId, days);
       const covered = usageCovers(await workspaceMeters(supabase, workspaceId, { fresh: true }).catch(() => null), quote.usageUsd);
       if (!covered.ok) return res.status(covered.status).json({ ...covered.body, conversations: quote.conversations });

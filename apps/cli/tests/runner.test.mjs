@@ -123,11 +123,12 @@ test("with no history read yet, the runner starts that read itself, once, and re
   const logs = [];
   let n = 0;
   await runRunner({ api, agent: "claude", host: "mac", run: async () => "", sleep: async () => {}, log: (l) => logs.push(l), stop: () => ++n > 3 });
-  assert.deepEqual(asked, [{ days: 180, confirm: "yes" }]);
-  assert.match(logs.join("\n"), /Reading your last 6 months/);
+  // No backfill_days from the server: no days sent, the server uses the plan's window (GET-1796).
+  assert.deepEqual(asked, [{ confirm: "yes" }]);
+  assert.match(logs.join("\n"), /Reading your history/);
 });
 
-test("the history read goes as far back as the workspace chose (GET-1328)", async () => {
+test("the history read goes as far back as the workspace's plan (GET-1796)", async () => {
   const { api } = fakeApi([{ calls: [], models: MODELS, needs_backfill: true, backfill_days: 90 }]);
   const asked = [];
   api.startBackfill = async (body) => { asked.push(body); };
@@ -135,7 +136,7 @@ test("the history read goes as far back as the workspace chose (GET-1328)", asyn
   let n = 0;
   await runRunner({ api, agent: "claude", host: "mac", run: async () => "", sleep: async () => {}, log: (l) => logs.push(l), stop: () => ++n > 2 });
   assert.deepEqual(asked, [{ days: 90, confirm: "yes" }]);
-  assert.match(logs.join("\n"), /last 3 months/);
+  assert.match(logs.join("\n"), /last 90 days/);
 });
 
 test("an idle runner asks the server to hold its poll open, and asks again at once when it was held", async () => {

@@ -15,10 +15,12 @@ import { sendEmail, loadFiledMeetingRows, loadReadMeetingRefs, unreadFiledMeetin
 // Debounced: if a backfill is already pending/running for the workspace, we skip rather
 // than stack jobs when someone connects two tools back to back. Best-effort — a failure
 // here must never break the connect flow.
-export async function enqueueWorkspaceHistoryBackfill(supabase, workspaceId, { limit = 2000, reason = 'integration_connected', windowDays = 90, ownerUserId = null, paid = null } = {}) {
+export async function enqueueWorkspaceHistoryBackfill(supabase, workspaceId, { limit = 2000, reason = 'integration_connected', windowDays = 90, ownerUserId = null, paid = null, deepen = null } = {}) {
   if (!workspaceId) return null;
-  // A paid read is the one thing in sync mode that is not a sync: it was chosen and bought.
-  if (!paid && await workspaceSyncMode(supabase, workspaceId)) {
+  // A paid read is the one thing in sync mode that is not a sync: it was chosen and bought. A deeper
+  // pass on upgrade (GET-1796, historyDeepen.mjs) is the other: the plan pays for it, and it starts
+  // at once, nobody is asked again.
+  if (!paid && !deepen && await workspaceSyncMode(supabase, workspaceId)) {
     return enqueueWorkspaceSync(supabase, workspaceId, { limit, reason, ownerUserId });
   }
   try {
@@ -39,7 +41,7 @@ export async function enqueueWorkspaceHistoryBackfill(supabase, workspaceId, { l
       .in('status', ['pending', 'running'])
       .is('state->>sync_only', null), ownerUserId);
     // A paid backfill (GET-1087) is never skipped: it queues behind whatever is there.
-    if (!paid && (inflight ?? []).some(j => j.status === 'pending')) {
+    if (!paid && !deepen && (inflight ?? []).some(j => j.status === 'pending')) {
       console.log(`[BACKFILL_ON_CONNECT] ws=${workspaceId} a backfill is queued and will pick this up — skipping (${reason})`);
       return null;
     }
@@ -82,7 +84,7 @@ export async function enqueueWorkspaceHistoryBackfill(supabase, workspaceId, { l
     // workspace-level replays run.
     if (!contacts.length) {
       const discoverer = await hasDiscoverySource(supabase, workspaceId);
-      if (!discoverer && !paid) return null;
+      if (!discoverer && !paid && !deepen) return null;
       console.log(`[BACKFILL_ON_CONNECT] ws=${workspaceId} no accounts yet — ${discoverer} can discover them (${reason})`);
     }
 
@@ -92,6 +94,8 @@ export async function enqueueWorkspaceHistoryBackfill(supabase, workspaceId, { l
     // plan's own backfill pool says (GET-1087).
     const budget = paid
       ? { credits: paid.credits, allowance: paid.allowance, estimateUsd: 0, ceilingUsd: null, basis: 'counted', windowDays, byType: {}, needsSupport: false }
+      : deepen
+      ? { credits: 0, allowance: null, estimateUsd: 0, ceilingUsd: null, basis: 'plan', windowDays, byType: {}, needsSupport: false }
       : await assessBackfillBudget(supabase, workspaceId, { windowDays, ownerUserId, addresses: contacts.map(c => c.email).filter(Boolean) });
     // THE SMALLER OFFER (GET-515). When three months is over the plan's backfill allowance, the
     // last thirty days often is not — so the customer is offered that, and only a history too big
@@ -111,7 +115,8 @@ export async function enqueueWorkspaceHistoryBackfill(supabase, workspaceId, { l
     // ONE WAITING BACKFILL PER WORKSPACE (GET-549). Each connect used to write its own job, so a
     // customer connecting a CRM, Gmail and a notetaker left three waiting and confirmed one. A
     // job nobody has said yes to yet is re-priced in place instead: same row, the newest count.
-    const { data: waiting } = await ownerJobFilter(supabase
+    // A deeper pass is its own job, started at once: it never takes over a read still waiting for a yes.
+    const { data: waiting } = deepen ? { data: null } : await ownerJobFilter(supabase
       .from('contact_enrichment_jobs')
       .select('job_id, state')
       .eq('workspace_id', workspaceId)
@@ -120,21 +125,25 @@ export async function enqueueWorkspaceHistoryBackfill(supabase, workspaceId, { l
       .limit(1)
       .maybeSingle();
     const jobId = waiting?.job_id ?? randomUUID();
+    const now = new Date().toISOString();
     const row = {
       contact_ids: contacts.map(c => c.id),
       contacts,
       window_days: windowDays,
-      status: 'paused_awaiting_confirmation',
-      paused_reason: needsSupport ? 'over_ceiling' : overAllowance ? 'over_allowance' : 'awaiting_confirmation',
-      paused_at: new Date().toISOString(),
+      status: deepen ? 'pending' : 'paused_awaiting_confirmation',
+      paused_reason: deepen ? null : needsSupport ? 'over_ceiling' : overAllowance ? 'over_allowance' : 'awaiting_confirmation',
+      paused_at: deepen ? null : now,
       // What the estimate card shows: the full window and, when that is over, the last 30 days.
       // A yes already given before paying (start_on_payment) survives the re-price.
       state: {
         estimate: budget ?? null, estimate_30: budget30 ?? null,
         ...(ownerUserId ? { owner_user_id: ownerUserId } : {}),
         ...(paid ? { paid_backfill: { session_id: paid.session_id, credits: paid.credits, days: paid.days } } : {}),
+        // The deeper pass on upgrade (GET-1796): how it is told apart from any other backfill, and
+        // what lets the worker read past the watermark. Started now, the way a yes starts one.
+        ...(deepen ? { deepen: { ...deepen, at: now }, started_at: now, confirmed_window_days: windowDays } : {}),
         // Everything is filed: the job reads and pulls nothing (GET-1087). No sync yet: it files first.
-        ...(paid && (await historyFiledState(supabase, workspaceId, { days: windowDays })) === 'filed' ? { filed_only: true } : {}),
+        ...((paid || deepen) && (await historyFiledState(supabase, workspaceId, { days: windowDays })) === 'filed' ? { filed_only: true } : {}),
         ...(waiting?.state?.start_on_payment ? { start_on_payment: waiting.state.start_on_payment } : {}),
       },
     };
@@ -158,7 +167,7 @@ export async function enqueueWorkspaceHistoryBackfill(supabase, workspaceId, { l
       return null;
     }
     console.log(
-      `[BACKFILL_ON_CONNECT] ws=${workspaceId} job=${jobId} awaiting confirmation — ` +
+      `[BACKFILL_ON_CONNECT] ws=${workspaceId} job=${jobId} ${deepen ? 'started (deeper pass)' : 'awaiting confirmation'} — ` +
       `${priced}, ${contacts.length} accounts (${reason})`,
     );
     return jobId;

@@ -70,7 +70,6 @@ export const BUSY_MS = 2000;
 export const IDLE_MS = 20_000;
 /** A history read the runner started that the server could not start yet: try again after this. */
 export const BACKFILL_RETRY_MS = 30 * 60_000;
-export const BACKFILL_DAYS = 180;
 /** At the plan's limit: take nothing, keep the heartbeat. */
 export const LIMITED_POLL_MS = 60_000;
 /** A limit whose message gives no reset time is tried again after this. */
@@ -206,11 +205,12 @@ export async function runRunner({ api, agent, host = hostname(), version = null,
     // read itself, on this plan, and answers its calls like any other.
     if (page.needs_backfill && api.startBackfill && now() - backfillAt >= BACKFILL_RETRY_MS) {
       backfillAt = now();
-      // How far back comes from the workspace (GET-1328: 3 months unless they chose 6 or 12).
-      const days = Number(page.backfill_days) > 0 ? Number(page.backfill_days) : BACKFILL_DAYS;
+      // How far back is the workspace's plan (GET-1796), sent as backfill_days. An older server that
+      // sends none: no days, and the server uses the plan's window.
+      const days = Number(page.backfill_days) > 0 ? Number(page.backfill_days) : null;
       try {
-        await api.startBackfill({ days, confirm: "yes" });
-        log(`Reading your last ${Math.round(days / 30)} months of calls and email on your plan. This can take a while; everything new is read after.`);
+        await api.startBackfill({ ...(days ? { days } : {}), confirm: "yes" });
+        log(`Reading ${days ? `your last ${days} days` : "your history"} of calls and email on your plan. This can take a while; everything new is read after.`);
       } catch (err) {
         log(`Your history read can't start yet (${err.message}). Trying again in ${BACKFILL_RETRY_MS / 60000} minutes.`);
       }

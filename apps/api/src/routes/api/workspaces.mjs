@@ -386,8 +386,9 @@ async function readPermissions(supabase, workspaceId) {
   // Read on its own: before the GET-1254 migration the column is missing, and the page still shows
   // the account setting with content at its default.
   const { data: mc } = await supabase.from('workspaces').select('message_content_visibility').eq('id', workspaceId).maybeSingle();
-  // How mail is read (GET-1328); before its migration, the defaults.
-  const { data: mail } = await supabase.from('workspaces').select('personal_addresses, history_days').eq('id', workspaceId).maybeSingle();
+  // How mail is read (GET-1328); before its migration, the defaults. How far back history is read is
+  // the plan's since GET-1796 (lib/runner.mjs historyDaysOf), not a setting here.
+  const { data: mail } = await supabase.from('workspaces').select('personal_addresses').eq('id', workspaceId).maybeSingle();
   // Memory (2026-11-17); before its migration, the defaults.
   const { data: mem } = await supabase.from('workspaces').select('share_business_memory, partner_calls_business').eq('id', workspaceId).maybeSingle();
   return {
@@ -396,12 +397,8 @@ async function readPermissions(supabase, workspaceId) {
     account_access: ws.open_account_visibility === false ? 'owners' : 'everyone',
     message_content: mc?.message_content_visibility === 'account' ? 'account' : 'participants',
     personal_addresses: personalAddressesOf(mail?.personal_addresses),
-    history_days: HISTORY_DAYS.includes(mail?.history_days) ? mail.history_days : 90,
   };
 }
-
-/** How far back a first history read may go from onboarding (GET-1328). Longer is "Talk to us". */
-const HISTORY_DAYS = [90, 180, 365];
 
 workspacesRouter.get('/:workspaceId/permissions', verifySupabaseAuth, async (req, res) => {
   try {
@@ -421,14 +418,15 @@ workspacesRouter.patch('/:workspaceId/permissions', verifySupabaseAuth, async (r
   try {
     const supabase = getSupabaseClient();
     const { workspaceId } = req.params;
-    const { account_access, message_content, personal_addresses, history_days, share_memory, partner_calls_business } = req.body ?? {};
+    // `history_days` is ignored (GET-1796): the plan sets how far back history is read. An app open
+    // from before still sends it with the rest; dropping it quietly lets that save the rest.
+    const { account_access, message_content, personal_addresses, share_memory, partner_calls_business } = req.body ?? {};
     if (share_memory !== undefined && typeof share_memory !== 'boolean') return res.status(400).json({ error: 'invalid_share_memory' });
     if (partner_calls_business !== undefined && typeof partner_calls_business !== 'boolean') return res.status(400).json({ error: 'invalid_partner_calls_business' });
     if (account_access !== undefined && !['everyone', 'owners'].includes(account_access)) return res.status(400).json({ error: 'invalid_account_access' });
     if (message_content !== undefined && !MESSAGE_CONTENT_VALUES.includes(message_content)) return res.status(400).json({ error: 'invalid_message_content' });
     if (personal_addresses !== undefined && !PERSONAL_ADDRESSES.includes(personal_addresses)) return res.status(400).json({ error: 'invalid_personal_addresses' });
-    if (history_days !== undefined && !HISTORY_DAYS.includes(history_days)) return res.status(400).json({ error: 'invalid_history_days' });
-    if ([account_access, message_content, personal_addresses, history_days, share_memory, partner_calls_business].every((v) => v === undefined)) return res.status(400).json({ error: 'nothing_to_change' });
+    if ([account_access, message_content, personal_addresses, share_memory, partner_calls_business].every((v) => v === undefined)) return res.status(400).json({ error: 'nothing_to_change' });
     const member = await permissionsMember(supabase, req, workspaceId);
     if (!member) return res.status(403).json({ error: 'workspace_not_found_or_unauthorized' });
     if (!member.admin) return res.status(403).json({ error: 'insufficient_permissions' });
@@ -439,7 +437,6 @@ workspacesRouter.patch('/:workspaceId/permissions', verifySupabaseAuth, async (r
     if (account_access !== undefined) update.open_account_visibility = account_access === 'everyone';
     if (message_content !== undefined) update.message_content_visibility = message_content;
     if (personal_addresses !== undefined) update.personal_addresses = personal_addresses;
-    if (history_days !== undefined) update.history_days = history_days;
     if (share_memory !== undefined) update.share_business_memory = share_memory;
     if (partner_calls_business !== undefined) update.partner_calls_business = partner_calls_business;
     const { error } = await supabase.from('workspaces').update(update).eq('id', workspaceId);
@@ -451,7 +448,7 @@ workspacesRouter.patch('/:workspaceId/permissions', verifySupabaseAuth, async (r
     }
     forgetMessageViewers(workspaceId);
     const after = await readPermissions(supabase, workspaceId);
-    for (const key of ['account_access', 'message_content', 'personal_addresses', 'history_days', 'share_memory', 'partner_calls_business']) {
+    for (const key of ['account_access', 'message_content', 'personal_addresses', 'share_memory', 'partner_calls_business']) {
       if (after[key] !== before[key]) {
         auditFromReq(req, { action: 'permissions.changed', target_type: 'workspace', target_id: workspaceId, target_workspace_id: workspaceId, metadata: { setting: key, from: before[key], to: after[key] } });
       }

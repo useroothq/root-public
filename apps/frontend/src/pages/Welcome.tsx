@@ -40,8 +40,7 @@ import { Logo, ToolRow } from "@/components/connect/ToolRow";
 import { activeTeam } from "@/lib/activeTeam";
 import { faviconUrl } from "@/lib/externalImages";
 import { CALENDAR, MAIL, NOTES, toolName } from "@/lib/getStarted";
-import { cleanDomain, currentStep, firstRunSteps, HISTORY_CHOICES, nameFromDomain, SETUP_MAX_MS, setupLines, setupStepMs } from "@/lib/firstRun";
-import { contactUrl } from "@/config/contact";
+import { cleanDomain, currentStep, firstRunSteps, nameFromDomain, SETUP_MAX_MS, setupLines, setupStepMs } from "@/lib/firstRun";
 import { BrainResearch } from "@/components/brain/BrainResearch";
 import { AgentVisual, CallVisual, CompanyVisual, MailVisual, SetupVisual, StepDots, WelcomeFrame } from "@/components/welcome/WelcomeFrame";
 import { ClientLogo } from "@/components/connect/shared";
@@ -431,7 +430,7 @@ function MailRow({ label, sub, children }: { label: string; sub: string; childre
   );
 }
 
-type MailSettings = { account_access: "everyone" | "owners"; message_content: "participants" | "account"; personal_addresses: "private" | "share" | "skip"; history_days: number };
+type MailSettings = { account_access: "everyone" | "owners"; message_content: "participants" | "account"; personal_addresses: "private" | "share" | "skip" };
 
 /** "Your email and calendar" (GET-1328): another inbox, and how the workspace reads mail. */
 function MailStep({ creator, calendar = true, preview, workspaceId, headers, inboxes, onAddInbox, onDone }: {
@@ -440,7 +439,7 @@ function MailStep({ creator, calendar = true, preview, workspaceId, headers, inb
   creator: boolean; preview: boolean; workspaceId: string; headers: Record<string, string>;
   inboxes: string[]; onAddInbox: () => void; onDone: () => void;
 }) {
-  const [v, setV] = useState<MailSettings>({ account_access: "everyone", message_content: "participants", personal_addresses: "private", history_days: 90 });
+  const [v, setV] = useState<MailSettings>({ account_access: "everyone", message_content: "participants", personal_addresses: "private" });
   const [saving, setSaving] = useState(false);
   useEffect(() => {
     if (preview || !workspaceId) return;
@@ -450,8 +449,7 @@ function MailStep({ creator, calendar = true, preview, workspaceId, headers, inb
       .catch(() => {});
     if (!creator) return;
     fetch(`${apiUrl}/api/workspaces/${workspaceId}/permissions`, { headers }).then((r) => (r.ok ? r.json() : null))
-      .then((j) => { if (j) setV((x) => ({ ...x, account_access: j.account_access ?? x.account_access, message_content: j.message_content ?? x.message_content,
-        history_days: HISTORY_CHOICES.some((h) => h.days === j.history_days && !h.talk) ? j.history_days : 90 })); })
+      .then((j) => { if (j) setV((x) => ({ ...x, account_access: j.account_access ?? x.account_access, message_content: j.message_content ?? x.message_content })); })
       .catch(() => {});
   }, [creator, preview, workspaceId, headers]);
   const save = async () => {
@@ -496,12 +494,6 @@ function MailStep({ creator, calendar = true, preview, workspaceId, headers, inb
             <select aria-label="Raw data" className={selectCls} value={v.message_content} onChange={(e) => set({ message_content: e.target.value as MailSettings["message_content"] })}>
               <option value="participants">Participants only</option>
               <option value="account">Everyone with access</option>
-            </select>
-          </MailRow>
-          <MailRow label="Historical backfill" sub="How far back we read">
-            <select aria-label="Historical backfill" className={selectCls} value={v.history_days}
-              onChange={(e) => { const d = Number(e.target.value); const c = HISTORY_CHOICES.find((h) => h.days === d); if (c?.talk) window.open(contactUrl(), "_blank", "noopener"); else set({ history_days: d }); }}>
-              {HISTORY_CHOICES.map((h) => <option key={h.days} value={h.days}>{h.talk ? `${h.label} · Talk to us` : h.label}</option>)}
             </select>
           </MailRow>
           </>}

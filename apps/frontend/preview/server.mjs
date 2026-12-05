@@ -34,7 +34,7 @@ import {
 
 
 // ── Memory, permissions and mail (2026-11-17) ──
-const previewPermissions = { account_access: "everyone", message_content: "participants", personal_addresses: "private", history_days: 90, share_memory: true, partner_calls_business: false, can_edit: true };
+const previewPermissions = { account_access: "everyone", message_content: "participants", personal_addresses: "private", share_memory: true, partner_calls_business: false, can_edit: true };
 const previewMail = { personal_addresses: "private", chosen: true, share_meetings: false, mailboxes: [
   { email: "jordan@root.example", personal: false }, { email: "jordan.reyes@mail.example", personal: true },
 ] };

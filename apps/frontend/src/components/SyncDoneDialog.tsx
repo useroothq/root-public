@@ -21,7 +21,7 @@ import { cn } from "@/lib/utils";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { CodeSnippet } from "@/components/connect/shared";
 import type { SyncStatus } from "@/hooks/useOnboardingChecklist";
-import { SYNC_DAYS, runnerCommand, syncHeadline } from "@/lib/getStarted";
+import { runnerCommand, syncHeadline } from "@/lib/getStarted";
 import { apiBaseUrl } from "@/config/agentEndpoints";
 import { useBillingState } from "@/hooks/useBilling";
 import { usageMeter } from "@/lib/billingModel";
@@ -41,7 +41,8 @@ export function SyncDoneDialog({ open, onClose, sync, token, workspaceId, runner
   /** Their AI subscription is connected: the backfill starts by itself, so no command to paste. */
   runnerConnected?: boolean; backfillDays?: number;
 }) {
-  const [days, setDays] = useState<number>(90);
+  // How far back is the plan's (GET-1796): 90 days on Starter and the trial, 180 on Team. No choice.
+  const days = backfillDays ?? 90;
   const [quote, setQuote] = useState<Quote | null>(null);
   const [quoted, setQuoted] = useState(false);
   const [how, setHow] = useState<"subscription" | "usage">("subscription");
@@ -69,7 +70,7 @@ export function SyncDoneDialog({ open, onClose, sync, token, workspaceId, runner
     try {
       const r = await fetch(`${apiUrl}/api/backfill/confirm`, {
         method: "POST", headers: { ...headers, "Content-Type": "application/json" },
-        body: JSON.stringify({ workspaceId, source: "usage", days, ...(days <= 30 ? { window: "last_30_days" } : {}) }),
+        body: JSON.stringify({ workspaceId, source: "usage" }),
       });
       const d = await r.json().catch(() => ({}));
       if (r.status === 402) { onClose(); navigate(d.error === "usage_short" ? "/settings?section=billing&topup=usage" : "/settings?section=billing&change=1"); return; }
@@ -91,7 +92,6 @@ export function SyncDoneDialog({ open, onClose, sync, token, workspaceId, runner
   // Paying us to read it only where there is billing to pay with (GET-1190).
   const billing = !!(userData as { billing_enabled?: boolean } | null)?.billing_enabled;
   const cost = !quote ? (quoted ? "Price unavailable" : "Counting…") : quote.conversations ? `About ${usd(quote.usd)}` : "Nothing unread";
-  const months = Math.max(1, Math.round((backfillDays ?? 90) / 30));
 
   return (
     <Dialog open={open} onOpenChange={(o) => { if (!o) onClose(); }}>
@@ -109,7 +109,7 @@ export function SyncDoneDialog({ open, onClose, sync, token, workspaceId, runner
         <div className="border-t border-hairline px-6 py-5">
           <p className="text-[14px] font-medium">Read your calls and email</p>
           <p className="mt-1 text-[12.5px] leading-relaxed text-muted-foreground">
-            Your last {months} months first, then everything new as it comes in. Files deals, objections, competitors and next steps.
+            Your last {days} days first, then everything new as it comes in. Files deals, objections, competitors and next steps.
           </p>
 
           {runnerConnected ? (
@@ -148,12 +148,7 @@ export function SyncDoneDialog({ open, onClose, sync, token, workspaceId, runner
 
               {billing && how === "usage" && (
                 <div className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-2 text-[12px] tabular-nums text-muted-foreground">
-                  <span role="radiogroup" aria-label="How far back" className="inline-flex gap-0.5">
-                    {SYNC_DAYS.map((d) => (
-                      <button key={d} type="button" role="radio" aria-checked={d === days} onClick={() => setDays(d)}
-                        className={cn("rounded px-1.5 py-0.5 font-medium", d === days ? "bg-muted text-foreground" : "hover:text-foreground")}>{d}d</button>
-                    ))}
-                  </span>
+                  <span>Last {days} days</span>
                   {quote?.conversations ? <span>{num(quote.conversations)} unread{left != null && <>, {usd(left)} usage left</>}</span> : null}
                   <span className="flex-1" />
                   {short ? (

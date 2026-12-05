@@ -316,7 +316,6 @@ export function planFitLine(fit: PlanFit | null | undefined): { lead: string; re
   return { lead, rec: `Recommended: ${num(fit.recommended_credits)} credits.`, credits: fit.recommended_credits };
 }
 
-export const SYNC_DAYS = [90, 180, 365] as const;
 /** Once history is in, the company brain gets checked against it (GET-1135). brain-health only proposes. */
 export const BRAIN_CHECK_PROMPT = "Run brain-health: check our company brain against our real calls and deals.";
 export const INSTALL_PROMPT = "Get me started with Root: call my_desk, then read the GTM Brain (brain { action: \"read\" }). If the Brain is empty, run its setup (brain { action: \"setup\" }).";

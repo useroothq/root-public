@@ -18,6 +18,7 @@ import {
   isNoCardTrial, trialHasLapsed, inCancelGrace,
   LEVELS, ENTERPRISE, TRIAL, PLAN_IDS as CATALOGUE_PLAN_IDS, LEGACY_PLAN_IDS as CATALOGUE_LEGACY_PLAN_IDS,
   normalizeLevelPlanId, levelById, planDisplayName, resolvePlan, stripePriceIdFor, levelIdFromPriceId,
+  BACKFILL_DAYS, DEFAULT_BACKFILL_DAYS,
 } from '@useroothq/core';
 import { HAS_HOSTED } from './hosted.mjs';
 
@@ -50,10 +51,13 @@ export function canMakeArtifact(planId, artifact) {
 }
 
 /**
- * HISTORY BACKFILL WINDOW, in days: how far back a backfill READS conversations. Three months on
- * every plan (GET-514). The worker's history enricher keeps its own copy (default 90).
+ * HISTORY BACKFILL WINDOW, in days: how far back a backfill READS conversations, set by the plan
+ * (GET-1796): the trial and level 1 read 90, level 2 (Team) and up 180, White Glove and Enterprise
+ * 730, no plan 90. Nobody picks it. One copy in @useroothq/core (backfillWindow.mjs), which the
+ * worker's history enricher reads too.
  */
-export const BACKFILL_WINDOW_DAYS = Object.fromEntries(PLAN_IDS.map((id) => [id, 90]));
+export const BACKFILL_WINDOW_DAYS = Object.freeze(Object.fromEntries(
+  [...PLAN_IDS, NO_PLAN_ID].map((id) => [id, BACKFILL_DAYS[id] ?? DEFAULT_BACKFILL_DAYS])));
 
 // ── Features ────────────────────────────────────────────────────────────────
 //

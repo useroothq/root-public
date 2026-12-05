@@ -6,8 +6,9 @@
 // waits for each person with a runner online, with the readers' own selection, and starts an own-plan
 // job marked `live` when anything does. In own-plan mode the hosted readers leave new conversations
 // unread (creditGate.ownPlanHolds), so that is what reads them.
-import { OWN_BACKFILL_OPEN, loadReading, runnerOnline } from '@useroothq/core';
-import { historyFiledState } from './historyBackfill.mjs';
+import { OWN_BACKFILL_OPEN, loadReading, runnerOnline, backfillDaysForSubscription, DEFAULT_BACKFILL_DAYS } from '@useroothq/core';
+import { historyFiledState, SYNC_WINDOW_DAYS } from './historyBackfill.mjs';
+import { billingEnabled } from './billingHooks.mjs';
 import { leasePersonCalls } from './ownBackfill.mjs';
 import { isSelfHosted } from './plans.mjs';
 
@@ -108,10 +109,22 @@ export function historyReadDue({ readAt, syncedAt, readDays = null, wantDays = n
   return !!syncedAt && Date.parse(syncedAt) > Date.parse(readAt);
 }
 
-/** How far back the workspace's history read goes: Historical backfill (GET-1328), 90 by default. */
-export async function historyDaysOf(supabase, workspaceId) {
-  const { data } = await supabase.from('workspaces').select('history_days').eq('id', workspaceId).maybeSingle();
-  return [90, 180, 365].includes(data?.history_days) ? data.history_days : 90;
+/**
+ * How far back the workspace's history read goes: the plan's window (GET-1796), not a choice. The
+ * trial and Starter read 90 days, Team 180. Where billing is off (self-host, an open-source build)
+ * there is no plan to pay for it, so it reads as far as the sync files: 365 days.
+ * workspaces.history_days (GET-1328) is no longer read.
+ */
+export async function historyDaysOf(supabase, workspaceId, { unlimited = isSelfHosted() || !billingEnabled() } = {}) {
+  if (unlimited) return SYNC_WINDOW_DAYS;
+  try {
+    const { data: ws } = await supabase.from('workspaces').select('team_id').eq('id', workspaceId).maybeSingle();
+    if (!ws?.team_id) return DEFAULT_BACKFILL_DAYS;
+    const { data: sub } = await supabase.from('subscriptions').select('*').eq('team_id', ws.team_id).maybeSingle();
+    return backfillDaysForSubscription(sub);
+  } catch {
+    return DEFAULT_BACKFILL_DAYS;
+  }
 }
 
 /** This person's last finished history read (a live read is not one): { at, days }, or null. */
@@ -205,7 +218,7 @@ export async function runnerPoll(supabase, workspaceId, userId, runner, { limit,
   const { data: job } = await supabase.from('contact_enrichment_jobs')
     .select('job_id, status, state').eq('workspace_id', workspaceId).in('status', OWN_BACKFILL_OPEN)
     .eq('state->own_model->>owner_user_id', userId).order('created_at', { ascending: false }).limit(1).maybeSingle();
-  // How far back the runner's history read goes: the workspace's Historical backfill (GET-1328).
+  // How far back the runner's history read goes: the plan's window (GET-1796).
   let backfillDays = null;
   if (started?.needs_backfill) backfillDays = await historyDaysOf(supabase, workspaceId);
   return {

@@ -67,3 +67,16 @@ test('nothing but a paid or own-plan run gets past the 90-day clamp', async (t) 
     assert.equal(days(await resolveBackfillCutoffMs(sb, 'w', d, null)), 90);
   }
 });
+
+test('the window is the plan, and a deeper pass reads past the watermark (GET-1796)', async (t) => {
+  if (isSelfHosted()) return t.skip('no cutoff on self-host');
+  const days = (ms) => Math.round((Date.now() - ms) / D);
+  const ws = { team_id: 't', history_backfilled_at: new Date(Date.now() - 2 * D).toISOString() };
+  const team = { plan_id: 'level_2', status: 'active', stripe_subscription_id: 'sub_1' };
+  const sb = fakeDb(ws, team);
+  assert.equal(days(await resolveBackfillCutoffMs(sb, 'w', 180, null, { deepen: true })), 180, 'Team reads 180 past the watermark');
+  assert.ok(await resolveBackfillCutoffMs(sb, 'w', 180, null) > Date.now() - 3 * D, 'an ordinary job stops at the watermark');
+  assert.equal(days(await resolveBackfillCutoffMs(fakeDb({ ...ws, history_backfilled_at: null }, team), 'w', null, null)), 180, 'no days asked: the plan');
+  const starter = fakeDb(ws, { plan_id: 'level_1', status: 'active', stripe_subscription_id: 'sub_1' });
+  assert.equal(days(await resolveBackfillCutoffMs(starter, 'w', 180, null, { deepen: true })), 90, 'a deeper pass never reads past the plan');
+});

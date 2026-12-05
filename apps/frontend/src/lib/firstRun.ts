@@ -52,12 +52,6 @@ export function currentStep(s: FirstRunState): FirstRunStep {
   return "setup";
 }
 
-/** How far back the first read goes (GET-1328): three choices, and longer is "Talk to us". */
-export const HISTORY_CHOICES: { days: number; label: string; talk?: boolean }[] = [
-  { days: 90, label: "3 months" }, { days: 180, label: "6 months" }, { days: 365, label: "12 months" },
-  { days: 730, label: "24 months", talk: true }, { days: 1460, label: "48 months", talk: true },
-];
-
 /** A typed website or email domain as a bare domain, or null when it isn't one. */
 export function cleanDomain(raw: string): string | null {
   const d = String(raw ?? "").trim().toLowerCase()

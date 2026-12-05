@@ -425,6 +425,8 @@ export {
   normalizePlanId as normalizeLevelPlanId, levelById, planDisplayName, nextLevel, isTrialRow, resolvePlan,
   allowanceOf, stripePriceIdFor, levelIdFromPriceId,
 } from './planLevels.mjs';
+// How far back history is read, set by the plan (GET-1796).
+export { BACKFILL_DAYS, DEFAULT_BACKFILL_DAYS, backfillDaysForPlanId, backfillDaysForSubscription } from './backfillWindow.mjs';
 // The two meters (GET-1446): usage in dollars at list price and data credits, with their ledger.
 export {
   USAGE_MARKUP, USAGE_TOPUP_STEP_USD, USAGE_TOPUP_MAX_USD, CREDIT_TOPUP_STEP, CREDIT_TOPUP_MAX, CREDIT_TOPUP_USD,
