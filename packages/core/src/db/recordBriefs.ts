@@ -13,6 +13,12 @@
 // body can only point at facts and records that exist. The page renders a fact marker as the quote
 // card on hover and a record marker as a photo, logo or deal chip.
 //
+// Cause links and event dates (GET-1801): the writer is also shown the record's cause links between
+// a brief's facts ("[F3] because of [F1]", claim_links kind caused_by, GET-1053) and, for an event,
+// when it happened (metadata.occurred_start, GET-1051) beside when it was said. It may only write
+// "because" where a link says so. The links are part of the brief's hash, so a new or archived link
+// rewrites the brief like a new fact does.
+//
 // Like the topics, a brief is written from the record's full fact set. The api serves its text
 // only to a viewer who may read every fact behind it (apps/api/src/lib/recordBriefs.mjs).
 
@@ -42,11 +48,16 @@ export interface BriefEntity {
   domain?: string | null;
 }
 
+/** A cause link between two facts: `from` happened because of `to` (claim_links caused_by). */
+export interface BriefLink { from: string; to: string }
+
 export interface BriefSpec {
   key: string;
   title: string;
   question: string;
   factIds: string[];
+  /** The cause links with both ends among factIds. */
+  links?: BriefLink[];
 }
 
 export interface RecordBriefRow {
@@ -68,8 +79,24 @@ export function briefKey(label: string): string {
     .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60);
 }
 
-export function briefFactHash(ids: string[]): string {
-  return createHash('sha1').update([...ids].sort().join(',')).digest('hex');
+/** The hash a brief is current for: its facts, and the cause links between them. No links hashes as before links existed. */
+export function briefFactHash(ids: string[], links: BriefLink[] = []): string {
+  const pairs = links.map(l => `${l.from}>${l.to}`).sort();
+  return createHash('sha1').update([...ids].sort().join(',') + (pairs.length ? `|${pairs.join(',')}` : '')).digest('hex');
+}
+
+/** The links whose both ends are among these facts, each once. */
+export function linksWithin(ids: string[], links: BriefLink[] | null | undefined): BriefLink[] {
+  const have = new Set(ids);
+  const seen = new Set<string>();
+  const out: BriefLink[] = [];
+  for (const l of links ?? []) {
+    const k = `${l.from}>${l.to}`;
+    if (l.from === l.to || !have.has(l.from) || !have.has(l.to) || seen.has(k)) continue;
+    seen.add(k);
+    out.push({ from: l.from, to: l.to });
+  }
+  return out;
 }
 
 function whereItStandsQuestion(object: BriefObject, name: string): string {
@@ -82,8 +109,10 @@ function whereItStandsQuestion(object: BriefObject, name: string): string {
  * The briefs a record has: Where it stands over every fact, then one per topic. Background is a
  * catch-all, not a subject, so it gets no brief of its own. No facts, no briefs.
  */
-export function briefSpecs({ object, name, facts, topics }: {
+export function briefSpecs({ object, name, facts, topics, links }: {
   object: BriefObject; name: string; facts: Note[]; topics: IntelTopic[] | null | undefined;
+  /** The record's cause links; each brief keeps the ones between its own facts. */
+  links?: BriefLink[] | null;
 }): BriefSpec[] {
   const all = topicFacts(facts).slice(0, BRIEF_MAX_FACTS);
   if (!all.length) return [];
@@ -91,6 +120,7 @@ export function briefSpecs({ object, name, facts, topics }: {
     key: WHERE_IT_STANDS, title: 'Where it stands',
     question: whereItStandsQuestion(object, name), factIds: all.map(f => f.id),
   }];
+  specs[0].links = linksWithin(specs[0].factIds, links);
   const seen = new Set([WHERE_IT_STANDS]);
   for (const t of topics ?? []) {
     const key = briefKey(t.label);
@@ -102,6 +132,7 @@ export function briefSpecs({ object, name, facts, topics }: {
       key, title: t.label,
       question: `What do we know about ${t.label} at ${name}, and where does it stand now?`,
       factIds: ids,
+      links: linksWithin(ids, links),
     });
   }
   return specs;
@@ -113,7 +144,7 @@ export function staleBriefs(specs: BriefSpec[], rows: Pick<RecordBriefRow, 'key'
   return specs.filter(s => {
     const r = byKey.get(s.key);
     if (!r) return true;
-    if (r.fact_hash !== briefFactHash(s.factIds)) return true;
+    if (r.fact_hash !== briefFactHash(s.factIds, s.links)) return true;
     return r.status === 'failed' && now - Date.parse(r.refreshed_at) >= BRIEF_RETRY_MS;
   });
 }
@@ -139,6 +170,16 @@ export function briefFacts(spec: BriefSpec, facts: Note[]): Note[] {
 }
 
 const day = (iso?: string | null) => (iso ?? '').slice(0, 10);
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}/;
+
+/** When an event fact happens or happened (GET-1051), apart from when it was said: "2026-03-01" or "2026-03-01 to 2026-03-31". */
+export function happenedOf(f: Note): string | null {
+  const m = f.metadata ?? {};
+  const start = typeof m.occurred_start === 'string' && ISO_DAY.test(m.occurred_start) ? day(m.occurred_start) : null;
+  if (!start) return null;
+  const end = typeof m.occurred_end === 'string' && ISO_DAY.test(m.occurred_end) ? day(m.occurred_end) : null;
+  return end && end !== start ? `${start} to ${end}` : start;
+}
 
 export function buildBriefPrompt({ spec, subject, facts, entities, today }: {
   spec: BriefSpec; subject: { object: BriefObject; name: string };
@@ -148,8 +189,12 @@ export function buildBriefPrompt({ spec, subject, facts, entities, today }: {
   const mine = briefFacts(spec, facts);
   const factList = mine.map((f, i) => {
     const who = typeof f.metadata?.speaker === 'string' ? ` (said by ${f.metadata.speaker})` : '';
-    return `[F${i + 1}] ${day((f as Note & { said_at?: string | null }).said_at ?? f.created_at)} [${f.category || 'general'}] ${(f.content ?? '').replace(/\s+/g, ' ').trim().slice(0, 400)}${who}`;
+    const happened = happenedOf(f);
+    return `[F${i + 1}] ${day((f as Note & { said_at?: string | null }).said_at ?? f.created_at)} [${f.category || 'general'}] ${(f.content ?? '').replace(/\s+/g, ' ').trim().slice(0, 400)}${happened ? ` (happens or happened ${happened})` : ''}${who}`;
   }).join('\n');
+  const tagOf = new Map(mine.map((f, i) => [f.id, `F${i + 1}`]));
+  const causes = (spec.links ?? []).filter(l => tagOf.has(l.from) && tagOf.has(l.to))
+    .map(l => `[${tagOf.get(l.from)}] because of [${tagOf.get(l.to)}]`).join('\n');
   const records = taggedEntities(entities).map(({ tag, e }) => `[${tag}] ${e.name}${e.detail ? ` (${e.detail})` : ''}`).join('\n');
   const whole = spec.key === WHERE_IT_STANDS;
 
@@ -163,12 +208,16 @@ Write it ONLY from the facts below. They are what the team learned on calls, ema
 Facts:
 ${factList}
 
+Causes the record states (the first fact happened because of the second):
+${causes || '(none)'}
+
 People, companies and deals you may name:
 ${records || '(none)'}
 
 How to write it:
 - ${whole ? 'Open with a short paragraph on where things stand now, then sections with a short heading each (## Heading): the goals, the open risks and unresolved questions, the decisions and their status, the people involved, and the next steps the record supports. Leave out a section the facts say nothing about.' : 'Open with one or two sentences on where this stands now. Add a section with a short heading (## Heading) only when the facts need it; a short brief is fine.'}
-- Put the date on what you state ("agreed on 20 Nov", "raised on 3 Dec"). When facts disagree, the newest wins, and say what it replaced.
+- Put the date on what you state ("agreed on 20 Nov", "raised on 3 Dec"). For an event, use the day it happens or happened, not the day it was mentioned. When facts disagree, the newest wins, and say what it replaced.
+- Say one thing happened because of another ONLY when it is listed under Causes, and tag both facts. Otherwise put them side by side without "because", "so" or "led to".
 - Say plainly what the record does not show when it matters: no owner, no date, not confirmed. Never guess or fill a gap.
 - After every sentence that rests on a fact, put its tag: [F3], or [F3, F7] for several. A sentence without a fact behind it gets no tag.
 - Name a person, company or deal by its tag alone, in the sentence: "[P1] leads the evaluation for [D1]." Never write the name next to the tag. Someone not in the list is written by name, no tag.
@@ -262,7 +311,7 @@ export async function writeRecordBrief(
   }
   await saveRecordBrief(supabase, workspaceId, entityId, {
     key: spec.key, title: spec.title, question: spec.question, body,
-    fact_ids: spec.factIds, fact_hash: briefFactHash(spec.factIds), entities: snapshot,
+    fact_ids: spec.factIds, fact_hash: briefFactHash(spec.factIds, spec.links), entities: snapshot,
     status: body ? 'ok' : 'failed', model, refreshed_at: new Date().toISOString(),
   });
   return body ? 'built' : 'failed';

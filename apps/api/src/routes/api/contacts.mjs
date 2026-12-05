@@ -16,7 +16,7 @@ import { itemsFor, sectionsForPage, writeSections, teammateMentionFacts, summary
 import { fetchIcpByEntity, fetchIntentByEntity, fetchReplySignalByEntity } from '../../lib/icpFit.mjs';
 import { verifySupabaseAuth } from '../../middleware/supabaseAuth.mjs';
 import { intelTopicsFor } from '../../lib/intelTopics.mjs';
-import { recordBriefsFor, briefEntities } from '../../lib/recordBriefs.mjs';
+import { recordBriefsFor, briefEntities, factLinksAmong } from '../../lib/recordBriefs.mjs';
 import { auditFromReq } from '../../lib/audit.mjs';
 import { getVisibilityScope, memberVisibleAccounts, entityVisibleToMember, requestBook, inBook, requestHidden, requestOpens, openableIds, forgetPrivateIds } from '../../lib/visibility.mjs';
 import { shareRecords, shareIds } from '../../lib/shareRecords.mjs';
@@ -808,6 +808,8 @@ contactsApiRouter.get('/:id', verifySupabaseAuth, async (req, res) => {
       loadNotes: () => listNotes(supabase, contact.workspace_id, { entityId: id, limit: 200 }, teamReadContext(contact.workspace_id)),
       loadEntities: () => briefEntities(supabase, contact.workspace_id, { companyId: contact.company_id ?? null, personId: id }),
     }).catch(() => []);
+    // Which of the facts the viewer sees happened because of which (GET-1801): the quote card's Because of / Led to.
+    const fact_links = await factLinksAmong(supabase, contact.workspace_id, memories || []);
     // Linked to a CRM record (GET-788), and whether there is a CRM to be linked to at all.
     // Read off the identifiers, not the view's columns: a cold lead's record is built from the leads
     // view, which has none of them.
@@ -830,7 +832,7 @@ contactsApiRouter.get('/:id', verifySupabaseAuth, async (req, res) => {
     // it came from. Only changes this viewer may see.
     const affiliations = await personAffiliations(supabase, contact.workspace_id, id, viewerReadContext(req, contact.workspace_id))
       .catch(() => ({ current: [], former: [] }));
-    return res.json({ contact, activities, company, memories, intel_topics, briefs, signals, prediction, crm_connected, feature_requests, affiliations });
+    return res.json({ contact, activities, company, memories, intel_topics, briefs, fact_links, signals, prediction, crm_connected, feature_requests, affiliations });
   } catch (err) {
     return res.status(500).json({ error: 'internal_error', ...(process.env.NODE_ENV !== 'production' && { detail: String(err.message) }) });
   }

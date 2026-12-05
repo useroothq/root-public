@@ -4,12 +4,12 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { recordBriefsFor } from '../src/lib/recordBriefs.mjs';
+import { recordBriefsFor, factLinksAmong } from '../src/lib/recordBriefs.mjs';
 
 function fakeDb(tables) {
   const q = (rows) => {
     const api = {
-      select: () => api, eq: () => api, in: () => api, limit: () => api,
+      select: () => api, eq: () => api, in: () => api, limit: () => api, is: () => api, or: () => api,
       maybeSingle: async () => ({ data: rows[0] ?? null, error: null }),
       then: (res, rej) => Promise.resolve({ data: rows, error: null }).then(res, rej),
     };
@@ -49,4 +49,15 @@ test('a record with no facts and no briefs gets none, and asks for nothing', asy
   });
   assert.deepEqual(out, []);
   assert.equal(asked, 0);
+});
+
+test('a viewer gets only the cause links whose both facts they can read', async () => {
+  const A = '11111111-1111-4111-8111-111111111111', B = '22222222-2222-4222-8222-222222222222', HIDDEN = '33333333-3333-4333-8333-333333333333';
+  const db = fakeDb({ claim_links: [
+    { id: 'l1', from_claim_id: B, to_claim_id: A, kind: 'caused_by', archived_at: null },
+    { id: 'l2', from_claim_id: HIDDEN, to_claim_id: A, kind: 'caused_by', archived_at: null },
+  ] });
+  const out = await factLinksAmong(db, 'ws', [note(A, 'a'), note(B, 'b')]);
+  assert.deepEqual(out, [{ from: B, to: A }]);
+  assert.deepEqual(await factLinksAmong(db, 'ws', []), []);
 });

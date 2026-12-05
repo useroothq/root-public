@@ -257,6 +257,8 @@ export const recordPage: Strings<typeof En> = {
     markNetwork: "Als Netzwerk markieren",
   },
   profile: {
+    becauseOf: "Weil",
+    ledTo: "Führte zu",
     situation: "Situation",
     goals: "Ziele",
     pains: "Probleme",

@@ -256,6 +256,8 @@ export const recordPage = {
     markNetwork: "Mark as network",
   },
   profile: {
+    becauseOf: "Because of",
+    ledTo: "Led to",
     situation: "Situation",
     goals: "Goals",
     pains: "Pains",

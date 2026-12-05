@@ -12,7 +12,7 @@
 
 import {
   loadIntelTopics, loadRecordBriefs, briefSpecs, staleBriefs, writeRecordBrief, topicFacts,
-  loadDealCandidates, insightBoardModel, WHERE_IT_STANDS,
+  loadDealCandidates, insightBoardModel, listClaimLinks, WHERE_IT_STANDS,
 } from '@useroothq/core';
 import { createMessage, messageText } from './llm.mjs';
 
@@ -34,6 +34,27 @@ async function ask(prompt, workspaceId) {
     console.warn('[RECORD_BRIEF] model failed:', err.message);
     return null;
   }
+}
+
+/**
+ * The cause links between these facts (claim_links caused_by, GET-1053) as { from, to }: `from`
+ * happened because of `to`. Only links with both ends among the facts given, so a viewer never
+ * learns of a fact they may not read. [] on any failure.
+ */
+export async function factLinksAmong(supabase, workspaceId, notes) {
+  const ids = [...new Set((notes ?? []).map((n) => n?.id).filter(Boolean))];
+  if (!ids.length) return [];
+  const have = new Set(ids);
+  const links = await listClaimLinks(supabase, workspaceId, ids).catch(() => []);
+  const seen = new Set();
+  const out = [];
+  for (const l of links) {
+    const k = `${l.from_claim_id}>${l.to_claim_id}`;
+    if (!have.has(l.from_claim_id) || !have.has(l.to_claim_id) || seen.has(k)) continue;
+    seen.add(k);
+    out.push({ from: l.from_claim_id, to: l.to_claim_id });
+  }
+  return out;
 }
 
 const personName = (c) => [c.first_name, c.last_name].filter(Boolean).join(' ').trim() || c.email || null;
@@ -84,7 +105,8 @@ export async function rewriteRecordBriefs(supabase, workspaceId, entityId, { obj
     loadNotes(), loadIntelTopics(supabase, workspaceId, entityId), loadRecordBriefs(supabase, workspaceId, entityId),
   ]);
   const facts = topicFacts(notes ?? []);
-  const specs = briefSpecs({ object, name, facts, topics: topicsRow?.topics ?? null });
+  const links = await factLinksAmong(supabase, workspaceId, facts);
+  const specs = briefSpecs({ object, name, facts, topics: topicsRow?.topics ?? null, links });
   const todo = staleBriefs(specs, rows).slice(0, MAX_PER_PASS);
   if (!todo.length) return 0;
   const entities = await loadEntities();

@@ -79,6 +79,28 @@ export interface Cite {
   context?: string | null;
   /** More to do with it, under the quote (Memory's Yes / Not them, Open source). */
   extra?: ReactNode;
+  /** The facts the record says this one happened because of, and the ones it led to (GET-1801). */
+  because?: CiteLink[];
+  ledTo?: CiteLink[];
+}
+/** A fact at the other end of a cause link, as the quote card lists it. */
+export interface CiteLink { id: string; text: string; at: string | null }
+/** A cause link between two facts: `from` happened because of `to` (claim_links caused_by). */
+export interface CauseLink { from: string; to: string }
+
+/** Per fact id, the facts it happened because of and the ones it led to. Ends the page lacks are skipped. */
+export function causesByFact(links: CauseLink[] | null | undefined, facts: Note[]): Map<string, { because: CiteLink[]; ledTo: CiteLink[] }> {
+  const byId = new Map(facts.map((n) => [n.id, n]));
+  const line = (n: Note): CiteLink => ({ id: n.id, text: String(n.content || n.label || "").trim(), at: n.created_at ?? null });
+  const out = new Map<string, { because: CiteLink[]; ledTo: CiteLink[] }>();
+  const slot = (id: string) => { let s = out.get(id); if (!s) { s = { because: [], ledTo: [] }; out.set(id, s); } return s; };
+  for (const l of links ?? []) {
+    const effect = byId.get(l.from), cause = byId.get(l.to);
+    if (!effect || !cause || l.from === l.to) continue;
+    slot(l.from).because.push(line(cause));
+    slot(l.to).ledTo.push(line(effect));
+  }
+  return out;
 }
 export interface DocLine { id: string; text: ReactNode; cite?: Cite | null; after?: ReactNode; dot?: string }
 export interface DocSectionData { key: string; title: string; lines: DocLine[] }
@@ -165,6 +187,12 @@ export function CiteMark({ cite: c, children }: { cite: Cite; children: ReactNod
             : <p className="text-[12.5px] text-muted-foreground">{t("recordPage.profile.noQuote")}</p>}
           {c.was && <p className="mt-3 text-[12px] text-muted-foreground">{t("recordPage.profile.earlier")} {c.was.text}{c.was.at ? ` · ${day(c.was.at)}` : ""}</p>}
         </div>
+        {(c.because?.length || c.ledTo?.length) ? (
+          <div className="space-y-1.5 border-t border-hairline px-4 py-2.5">
+            <CauseList label={t("recordPage.profile.becauseOf")} items={c.because} />
+            <CauseList label={t("recordPage.profile.ledTo")} items={c.ledTo} />
+          </div>
+        ) : null}
         <div className="flex items-center gap-3 border-t border-hairline px-4 py-2">
           <div className="min-w-0 flex-1">
             <p className="truncate text-[12px] font-semibold text-foreground">{c.who || c.title || t("recordPage.profile.source")}</p>
@@ -177,6 +205,24 @@ export function CiteMark({ cite: c, children }: { cite: Cite; children: ReactNod
         {c.extra && <div className="border-t border-hairline px-4 py-2">{c.extra}</div>}
       </HoverCardContent>
     </HoverCard>
+  );
+}
+
+/** "Because of" or "Led to" on the quote card: the linked facts, each with its day. */
+function CauseList({ label, items }: { label: string; items?: CiteLink[] }) {
+  if (!items?.length) return null;
+  return (
+    <div className="min-w-0">
+      <p className="text-[10.5px] font-medium uppercase tracking-[0.04em] text-muted-foreground/80">{label}</p>
+      <ul className="mt-0.5 space-y-0.5">
+        {items.slice(0, 3).map((x) => (
+          <li key={x.id} className="flex min-w-0 items-baseline gap-2 text-[12px] leading-snug text-foreground/85">
+            <span className="min-w-0 flex-1">{x.text}</span>
+            {x.at && <span className="flex-shrink-0 text-[11px] tabular-nums text-muted-foreground">{day(x.at)}</span>}
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
@@ -227,6 +273,8 @@ export interface ProfileInput {
   /** What we said we would do, and what they said about us: kept apart from what they told us. */
   ours?: { id: string; content: string; at: string | null }[];
   aboutUs?: { id: string; content: string; speaker: string | null; at: string | null }[];
+  /** Which fact happened because of which (GET-1801): Because of / Led to on the quote card. */
+  links?: CauseLink[] | null;
 }
 
 export function Profile({ title, recordId, object, facts, nameOf, companyId, ours, aboutUs, empty, scope }: ProfileInput & {
@@ -262,7 +310,7 @@ export function Profile({ title, recordId, object, facts, nameOf, companyId, our
  * The Profile's sections as data (GET-1775): what we learned from them, by kind (Situation, Goals, Pains…),
  * each line with its source, names linked and hand-made links as chips. The file and the Brief both read it.
  */
-export function useProfileDoc({ recordId, facts, nameOf, companyId, ours, aboutUs }: ProfileInput) {
+export function useProfileDoc({ recordId, facts, nameOf, companyId, ours, aboutUs, links: causeLinks }: ProfileInput) {
   const story = useIntelStory(companyId, "all");
   const t = useT();
   const retired = useMemo(() => new Map((story.data?.facts ?? []).map(f => [f.id, f])), [story.data]);
@@ -279,6 +327,7 @@ export function useProfileDoc({ recordId, facts, nameOf, companyId, ours, aboutU
     };
     const by = new Map<string, DocLine[]>();
     const seen = new Set<string>();
+    const causes = causesByFact(causeLinks, facts);
     for (const n of [...facts].sort((a, b) => ts(b.created_at) - ts(a.created_at))) {
       const key = sectionOf(n);
       const tag = `${key}|${titleOf(n).toLowerCase()}`;
@@ -289,7 +338,7 @@ export function useProfileDoc({ recordId, facts, nameOf, companyId, ours, aboutU
       by.get(key)!.push({
         id: n.id, text: lineOf(n),
         after: was ? <span className="ml-1 text-[12.5px] text-muted-foreground/70">({t("recordPage.profile.was")} <span className="line-through">{was.text}</span>)</span> : undefined,
-        cite: citeOfNote(n, who(n), was),
+        cite: { ...citeOfNote(n, who(n), was), ...causes.get(n.id) },
       });
     }
     const out: DocSectionData[] = SECTIONS.map(s => ({ key: s.key, title: t(s.title), lines: by.get(s.key) ?? [] }));
@@ -301,7 +350,7 @@ export function useProfileDoc({ recordId, facts, nameOf, companyId, ours, aboutU
       lines: ours.map(o => ({ id: o.id, text: o.content, cite: { key: `ours:${o.id}`, system: null, at: o.at } })) });
     out.splice(notesAt, 0, ...extra);
     return out.filter(s => s.lines.length);
-  }, [facts, retired, ours, aboutUs, nameOf, t]);
+  }, [facts, retired, ours, aboutUs, nameOf, t, causeLinks]);
 
   // Who each fact names (GET-1174): chips after the line, and + to link one by hand.
   const factIds = useMemo(() => facts.map((n) => n.id).filter(Boolean).slice(0, 400), [facts]);

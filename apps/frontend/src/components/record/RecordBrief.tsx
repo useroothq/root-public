@@ -12,7 +12,7 @@
 // and when it was last refreshed. A new topic brings a new brief; a brief is rewritten when its facts
 // change. The kinds stay one click away under All facts.
 import { useEffect, useMemo, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
-import { DocSection, Properties, Sources, citeOfNote, numberSources, useProfileDoc, useShownProperties, type Cite, type DocSectionData, type ProfileInput } from "@/components/record/Profile";
+import { DocSection, Properties, Sources, causesByFact, citeOfNote, numberSources, useProfileDoc, useShownProperties, type Cite, type DocSectionData, type ProfileInput } from "@/components/record/Profile";
 import { BriefBody, type BriefEntity } from "@/components/record/BriefBody";
 import { useHeardElsewhere } from "@/components/record/MemoryTab";
 import { cn } from "@/lib/utils";
@@ -62,16 +62,17 @@ export function RecordBrief({ health, object, empty, briefs, ...input }: Profile
       : doc.sections.map((s) => ({ key: s.key, title: s.title, count: s.lines.length }))),
   ], [doc.sections, props.shown.length, t, !!health, written.length]);
   // Each fact's quote card, by claim id, for the sentences of a brief.
-  const { facts, nameOf } = input;
+  const { facts, nameOf, links } = input;
   const cites = useMemo(() => {
     const m = new Map<string, Cite>();
+    const causes = causesByFact(links, facts);
     for (const n of facts) {
       const id = n.metadata?.voiced_by_contact_id;
       const who = (typeof id === "string" && nameOf(id)) || (typeof n.metadata?.speaker === "string" ? n.metadata.speaker : null);
-      m.set(n.id, citeOfNote(n, who));
+      m.set(n.id, { ...citeOfNote(n, who), ...causes.get(n.id) });
     }
     return m;
-  }, [facts, nameOf]);
+  }, [facts, nameOf, links]);
   const [picked, setPicked] = useState<string | null>(null);
   useEffect(() => { setPicked(null); }, [input.recordId]);
   const current = picked ?? (written[0] ? BRIEF + written[0].key : items[0]?.key ?? HEARD);

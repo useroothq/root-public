@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   briefSpecs, briefKey, briefFactHash, buildBriefPrompt, parseBrief, briefMarkers, staleBriefs,
-  WHERE_IT_STANDS,
+  linksWithin, happenedOf, WHERE_IT_STANDS,
 } from '../dist/db/recordBriefs.js';
 
 const fact = (id, content, extra = {}) => ({ id, content, category: 'pain', intel: true, created_at: '2026-11-20T10:00:00Z', metadata: {}, ...extra });
@@ -115,4 +115,44 @@ test('stale briefs: new, changed facts, or a failure an hour old; a fresh or jus
   rows[2].refreshed_at = '2026-12-05T10:00:00Z';
   assert.deepEqual(staleBriefs(specs, rows, now).map(s => s.key), ['security-review', 'price-versus-gong']);
   assert.deepEqual(staleBriefs(specs, [], now).map(s => s.key), specs.map(s => s.key));
+});
+
+// Cause links and event dates (GET-1801).
+
+test('each brief keeps only the cause links between its own facts', () => {
+  const links = [{ from: 'f-b', to: 'f-a' }, { from: 'f-c', to: 'f-a' }, { from: 'f-b', to: 'f-a' }, { from: 'f-x', to: 'f-a' }];
+  const specs = briefSpecs({ object: 'company', name: 'Harborline', facts, topics, links });
+  assert.deepEqual(specs[0].links, [{ from: 'f-b', to: 'f-a' }, { from: 'f-c', to: 'f-a' }]);
+  assert.deepEqual(specs[1].links, [{ from: 'f-b', to: 'f-a' }]);
+  assert.deepEqual(specs[2].links, []);
+  assert.deepEqual(linksWithin(['a'], [{ from: 'a', to: 'a' }]), []);
+});
+
+test('no links hash as before; a new link makes the brief stale', () => {
+  assert.equal(briefFactHash(['a', 'b'], []), briefFactHash(['a', 'b']));
+  assert.notEqual(briefFactHash(['a', 'b'], [{ from: 'b', to: 'a' }]), briefFactHash(['a', 'b']));
+  const plain = briefSpecs({ object: 'company', name: 'Harborline', facts, topics });
+  const linked = briefSpecs({ object: 'company', name: 'Harborline', facts, topics, links: [{ from: 'f-b', to: 'f-a' }] });
+  const rows = plain.map(s => ({ key: s.key, fact_hash: briefFactHash(s.factIds, s.links), status: 'ok', refreshed_at: '2026-12-05T11:00:00Z' }));
+  assert.deepEqual(staleBriefs(plain, rows).map(s => s.key), []);
+  assert.deepEqual(staleBriefs(linked, rows).map(s => s.key), [WHERE_IT_STANDS, 'security-review']);
+});
+
+test('the prompt lists the causes by tag and dates an event by when it happened', () => {
+  const dated = facts.map(f => f.id === 'f-b' ? { ...f, created_at: '2026-11-21T10:00:00Z', metadata: { occurred_start: '2026-10-01', occurred_end: '2026-10-14' } } : f);
+  const [spec] = briefSpecs({ object: 'company', name: 'Harborline', facts: dated, topics, links: [{ from: 'f-b', to: 'f-a' }] });
+  const p = buildBriefPrompt({ spec, subject: { object: 'company', name: 'Harborline' }, facts: dated, entities, today: '2026-12-05' });
+  // f-b is the newest, so F1; f-a is F2.
+  assert.match(p, /\[F1\] because of \[F2\]/);
+  assert.match(p, /happened 2026-10-01 to 2026-10-14/);
+  assert.match(p, /ONLY when it is listed under Causes/);
+  const none = buildBriefPrompt({ spec: { ...spec, links: [] }, subject: { object: 'company', name: 'Harborline' }, facts, entities, today: '2026-12-05' });
+  assert.match(none, /Causes the record states[^\n]*\n\(none\)/);
+});
+
+test('happenedOf reads only real dates', () => {
+  assert.equal(happenedOf({ metadata: { occurred_start: '2026-03-01' } }), '2026-03-01');
+  assert.equal(happenedOf({ metadata: { occurred_start: '2026-03-01', occurred_end: '2026-03-01' } }), '2026-03-01');
+  assert.equal(happenedOf({ metadata: { occurred_start: 'March' } }), null);
+  assert.equal(happenedOf({ metadata: {} }), null);
 });

@@ -18,7 +18,7 @@ import {
 import { itemsFor, sectionsForPage, writeSections } from '../../lib/intelSections.mjs';
 import { verifySupabaseAuth } from '../../middleware/supabaseAuth.mjs';
 import { intelTopicsFor } from '../../lib/intelTopics.mjs';
-import { recordBriefsFor, briefEntities } from '../../lib/recordBriefs.mjs';
+import { recordBriefsFor, briefEntities, factLinksAmong } from '../../lib/recordBriefs.mjs';
 import { loadIntelTimeline, timelineDays } from '../../lib/intelTimeline.mjs';
 import { auditFromReq } from '../../lib/audit.mjs';
 import { getVisibilityScope, memberVisibleAccounts, entityVisibleToMember, viewerVisibleAccountSet, requestBook, inBook, requestHidden, forgetPrivateIds, requestOpens } from '../../lib/visibility.mjs';
@@ -1196,6 +1196,8 @@ companiesApiRouter.get('/:id/detail', verifySupabaseAuth, async (req, res) => {
       loadNotes: () => listAccountNotes(supabase, workspaceId, id, contactIds, {}, teamReadContext(workspaceId)),
       loadEntities: () => briefEntities(supabase, workspaceId, { companyId: id }),
     }).catch(() => []);
+    // Which of the facts the viewer sees happened because of which (GET-1801): the quote card's Because of / Led to.
+    const fact_links = await factLinksAmong(supabase, workspaceId, notes || []);
 
     // Owner — the rep carrying this account. Prefer the company entity's own owner;
     // else the primary owner of the healthiest contact, so the company shows who's
@@ -1325,6 +1327,7 @@ companiesApiRouter.get('/:id/detail', verifySupabaseAuth, async (req, res) => {
       notes: notes || [],
       intel_topics,
       briefs,
+      fact_links,
       deal_health,
       account_health,
       next_step,

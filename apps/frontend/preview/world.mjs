@@ -746,6 +746,8 @@ export function companyDetail(companyId) {
       { label: "Price versus Gong", kind: "objection", summary: null, facts: [["n_obj2"]] },
     ] : [],
     briefs: companyId === "c1" ? MERIDIAN_BRIEFS : [],
+    // Cause links as the api serves them (GET-1801): from happened because of to.
+    fact_links: companyId === "c1" ? [{ from: "n_obj1b", to: "n_obj1" }, { from: "n_obj2", to: "n_comp1" }] : [],
     signals: [],
     // The CRM's own customer-health bag (null for a prospect) and the record in HubSpot. The live
     // API sends hubspot_url null until the portal id is stored; here it shows what the link does.
@@ -796,6 +798,7 @@ export function personRecord(contactId) {
     company: co ? { name: co.name, domain: co.domain, industry: co.industry } : null,
     activities: detail?.activity ?? [],
     memories,
+    fact_links: (detail?.fact_links ?? []).filter(l => memories.some(m => m.id === l.from) && memories.some(m => m.id === l.to)),
     briefs: contactId === "p1" ? [{ ...MERIDIAN_BRIEFS[0], key: "where_it_stands", question: "Who is Dana Whitfield to us, what do they care about, and where do things stand with them?" }] : [],
     signals: [],
   };
