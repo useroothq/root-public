@@ -5,8 +5,10 @@ import {
   Search, Home, Building2, Brain, Settings as SettingsIcon, Workflow } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
 import { dealPagePath } from "@/lib/dealPages";
+import { filterPaletteDeals } from "@/lib/accountDeals";
+import { money } from "@/lib/format";
 import type { DealsPayload, PipelineDeal } from "@/components/pipeline/dealModel";
-import { fetchPipelineDeals, pipelineDealsKey, readRememberedCountry } from "@/components/pipeline/usePipelineData";
+import { fetchPipelineDeals, pipelineDealsKey } from "@/components/pipeline/usePipelineData";
 import { faviconUrl } from "@/lib/externalImages";
 import { useT, type TKey } from "@/i18n";
 
@@ -94,15 +96,14 @@ export function CommandPalette() {
   const workspaceId = userData?.workspace?.id ?? "";
   const token = session?.access_token ?? "";
 
-  // Deals to search, filtered here like the companies beside them. The whole team's list (the
-  // server still limits it to what this viewer may see), fetched the first time somebody types and
-  // shared with the Pipeline page's "Anyone" view through the same cache key.
-  const country = workspaceId ? readRememberedCountry(workspaceId) : undefined;
+  // Deals to search, filtered here like the companies beside them. Fetches the whole team's deals
+  // across all countries as soon as the palette opens (the server still limits to what this viewer
+  // may see), so typing a deal name jumps straight to /deals/:dealId without waiting on a filter.
   const { data: teamDeals } = useQuery<DealsPayload>({
-    queryKey: pipelineDealsKey(workspaceId, "team", country),
-    enabled: open && !!query.trim() && !!token && !!workspaceId,
+    queryKey: pipelineDealsKey(workspaceId, "team", "all"),
+    enabled: open && !!token && !!workspaceId,
     staleTime: 5 * 60_000,
-    queryFn: () => fetchPipelineDeals(token, workspaceId, "team", country),
+    queryFn: () => fetchPipelineDeals(token, workspaceId, "team", "all"),
   });
   // Plus anything the Pipeline page already loaded under another owner or market, so a deal on
   // screen a moment ago is findable before the team list arrives.
@@ -160,15 +161,17 @@ export function CommandPalette() {
       action: () => go(`/companies/${c.id}`),
     }));
 
-    // Open deals first (the ones you are likely to be looking for), then the most recently worked.
-    const dealItems: Item[] = (q ? deals.filter((d) =>
-      `${d.name ?? ""} ${d.company_name ?? ""}`.toLowerCase().includes(lq)) : []
-    ).sort((a, b) => Number(b.status === "open") - Number(a.status === "open")
-      || String(b.last_activity_at ?? "").localeCompare(String(a.last_activity_at ?? "")))
-    .slice(0, 6).map((d) => ({
-      id: `de-${d.id}`, label: d.name || t("shell.palette.untitledDeal"),
-      sublabel: [d.company_name, d.status === "won" ? t("shell.palette.won") : d.status === "lost" ? t("shell.palette.lost") : d.stage?.trim()].filter(Boolean).join(" · ") || undefined,
-      group: "deals", badge: (d.company_name || d.name || "?").charAt(0).toUpperCase(),
+    // Real CRM deals, open first then most recently worked. Clicking jumps straight to /deals/:dealId.
+    const dealItems: Item[] = filterPaletteDeals(deals, q, 6).map((d) => ({
+      id: `de-${d.id}`,
+      label: d.name || t("shell.palette.untitledDeal"),
+      sublabel: [
+        d.company_name,
+        d.status === "won" ? t("shell.palette.won") : d.status === "lost" ? t("shell.palette.lost") : d.stage?.trim(),
+        d.value != null && d.value > 0 ? money(d.value) : null,
+      ].filter(Boolean).join(" · ") || undefined,
+      group: "deals",
+      badge: (d.company_name || d.name || "?").charAt(0).toUpperCase(),
       domain: d.company_domain ?? null,
       action: () => go(dealPagePath(d.company_id, d.id)),
     }));

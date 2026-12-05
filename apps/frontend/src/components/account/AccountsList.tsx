@@ -3,14 +3,16 @@ import { OwnerPicker } from "@/components/table/OwnerPicker";
 import { MemberAvatar } from "@/components/ui/member-avatar";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Search, X, MoreHorizontal, Check } from "lucide-react";
+import { Search, X, MoreHorizontal, Check, ArrowUpDown } from "lucide-react";
 import { PageToolbar } from "@/components/ui/page-top-bar";
 import { ViewTabs } from "@/components/ui/view-tabs";
 import { UNASSIGNED, avatarTint, initialsOf, type Person } from "@/components/ui/owner-filter";
 import { DataTable, type Column } from "@/components/ui/data-table";
 import { ShareSelectionBar } from "@/components/ShareSelectionBar";
 import { EmptyState } from "@/components/ui/empty-state";
-import { Button } from "@/components/ui/button";
+import { Button, toolbarButtonCls } from "@/components/ui/button";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { DEAL_STATUS_OPTIONS, sortAccountRows, summarizeAccountDeals, type AccountSortKey } from "@/lib/accountDeals";
 import { AccountTile, OwnerAvatar } from "@/components/pipeline/DealBits";
 import { RecordPreview } from "@/components/record/RecordPreview";
 import { RowMenu } from "@/components/RowMenu";
@@ -205,6 +207,7 @@ type WorkspaceDeal = {
   // Why this open deal looks dead, from the API (GET-352). Evidence, never a status: the rep
   // reads it and closes the deal in HubSpot, and the status returns through the sync.
   verdict?: DealVerdict | null;
+  health_score?: number | null;
 };
 type DealSignal = { kind: string; text: string; detail: string | null; days: number | null; at: string | null };
 type DealVerdict = { headline: DealSignal; signals: DealSignal[]; count: number };
@@ -214,6 +217,7 @@ type DealRow = {
   value: number | null; closeDate: string | null; people: ContactInfo[]; peopleTotal: number; lastActivityAt: string | null;
   owners: string[];
   verdict: DealVerdict | null;
+  healthScore: number | null;
   // Which pipeline the deal is in. A deal outside the primary one is marked, never hidden.
   pipeline: string | null; pipelineId: string | null; isPrimaryPipeline: boolean;
 };
@@ -572,12 +576,26 @@ export default function AccountsList({ onOpen, only, defaultView = "accounts", p
     showsOnce: "records.accounts.showsOnceDeal", showingOf: "records.accounts.showingOfAccounts", counted: "records.accounts.countedSoFar",
   } as const;
 
-  const [hiddenAccountCols, toggleAccountCol, replaceAccountCols] = useHiddenColumns(`accounts.${personal ? "home" : company ? "company" : "all"}`, ["industry"]);
+  const tableScope = personal ? "home" : company ? "company" : "all";
+  const [hiddenAccountCols, toggleAccountCol, replaceAccountCols] = useHiddenColumns(`accounts.${tableScope}`, ["industry", "open", "pipeline"]);
   const [addingField, setAddingField] = useState(false);
-  const [accountFilters, setAccountFilters] = useRecordFilters(`accounts.${personal ? "home" : company ? "company" : "all"}`);
+  const [accountFilters, setAccountFilters] = useRecordFilters(`accounts.${tableScope}`);
+  const sortStorageKey = `root.table.accounts.${tableScope}.sort`;
+  const [accountSort, setAccountSortState] = useState<AccountSortKey>(() => {
+    try {
+      const saved = sessionStorage.getItem(sortStorageKey);
+      if (saved === "activity" || saved === "open_value" || saved === "open_deals" || saved === "at_risk" || saved === "name") return saved;
+    } catch { /* storage off */ }
+    return "activity";
+  });
+  const setAccountSort = (next: AccountSortKey) => {
+    setAccountSortState(next);
+    try { sessionStorage.setItem(sortStorageKey, next); } catch { /* storage off */ }
+  };
+  const [sortOpen, setSortOpen] = useState(false);
   // Saved views (GET-1167), like Twenty's: the filters and the columns under a name, for the team or just you.
-  const accountViews = useListViews(`accounts.${personal ? "home" : company ? "company" : "all"}`, {
-    filters: accountFilters, setFilters: setAccountFilters, hidden: hiddenAccountCols, replaceHidden: replaceAccountCols, defaultHidden: ["industry"],
+  const accountViews = useListViews(`accounts.${tableScope}`, {
+    filters: accountFilters, setFilters: setAccountFilters, hidden: hiddenAccountCols, replaceHidden: replaceAccountCols, defaultHidden: ["industry", "open", "pipeline"],
   });
   const [industryEdits, setIndustryEdits] = useState<Record<string, string | null>>({});
   // An owner picked in the list shows at once, before the next read.
@@ -626,6 +644,7 @@ export default function AccountsList({ onOpen, only, defaultView = "accounts", p
       lastActivityAt: d.last_activity_at ?? co?.lastActivityAt ?? null,
       owners: d.owner_name ? [d.owner_name] : [],
       verdict: d.verdict ?? null,
+      healthScore: d.health_score ?? null,
       // Only a deal we KNOW sits outside the primary pipeline gets marked; unknown reads as primary.
       pipeline: d.pipeline?.trim() || null, pipelineId: d.pipeline_id ?? null,
       isPrimaryPipeline: inPrimaryPipeline(d.pipeline_id, primaryPipelineRef),
@@ -641,6 +660,7 @@ export default function AccountsList({ onOpen, only, defaultView = "accounts", p
       // An implied deal is an account with no CRM deal behind it. There is no close date to pass
       // and no deal record to correct in HubSpot, so it carries no dead-deal verdict.
       verdict: null,
+      healthScore: null,
       // The account's own deal is owned by everyone who owns the account.
       owners: [...new Set((c.contacts ?? []).flatMap(p => (p.ownerMembers ?? []).map(m => m.name)).filter(Boolean) as string[])],
       // The account's own deal is in no CRM pipeline, so there is nothing to mark it against.
@@ -715,26 +735,30 @@ export default function AccountsList({ onOpen, only, defaultView = "accounts", p
     [scopedPipelineRows, activeLadder, ladder],
   );
 
+  // Per account: open deals, open value, primary active stage, risk flag, and won deals.
+  const dealSummaryByCompany = useMemo(
+    () => summarizeAccountDeals(pipelineRows, handoffRows),
+    [pipelineRows, handoffRows],
+  );
+
   // Per account: its open deals and what they add up to — the Accounts table's money (GET-268).
   const pipelineByCompany = useMemo(() => {
     const m = new Map<string, { count: number; value: number }>();
-    for (const r of pipelineRows) {
-      const cur = m.get(r.companyId) ?? { count: 0, value: 0 };
-      m.set(r.companyId, { count: cur.count + 1, value: cur.value + (r.value ?? 0) });
+    for (const [companyId, s] of dealSummaryByCompany) {
+      if (s.openCount > 0) m.set(companyId, { count: s.openCount, value: s.openValue });
     }
     return m;
-  }, [pipelineRows]);
+  }, [dealSummaryByCompany]);
 
   // Per account: what it has WON, so the table shows the whole picture — what is still in play
   // beside what the account has actually paid us (GET-278). Same won deals the Handoff chip lists.
   const wonByCompany = useMemo(() => {
     const m = new Map<string, { count: number; value: number }>();
-    for (const r of handoffRows) {
-      const cur = m.get(r.companyId) ?? { count: 0, value: 0 };
-      m.set(r.companyId, { count: cur.count + 1, value: cur.value + (r.value ?? 0) });
+    for (const [companyId, s] of dealSummaryByCompany) {
+      if (s.wonCount > 0) m.set(companyId, { count: s.wonCount, value: s.wonValue });
     }
     return m;
-  }, [handoffRows]);
+  }, [dealSummaryByCompany]);
 
   const dealRows = (view === "handoff" ? handoffRows : scopedPipelineRows)
     .filter(r => matches(`${r.name} ${r.companyName} ${r.companyDomain ?? ""}`))
@@ -1021,10 +1045,53 @@ export default function AccountsList({ onOpen, only, defaultView = "accounts", p
 
   const col = (key: string) => workspaceAccountColumns.find(c => c.key === key)!;
   const dealsColumn: Column<AccountRow> = { key: 'deals', header: tr("records.accounts.deals"), cell: c => {
+    if (isPersonal(c.id)) return dash;
+    const summary = dealSummaryByCompany.get(c.id);
+    if (summary?.primaryDeal) {
+      const { primaryDeal, openCount, openValue, atRisk, riskReason } = summary;
+      const tip = [primaryDeal.name, primaryDeal.stageLabel, openValue > 0 ? money(openValue) : null, atRisk ? (riskReason || tr("records.accounts.atRisk")) : null]
+        .filter(Boolean).join(" · ");
+      return (
+        <button
+          type="button"
+          title={tip}
+          onClick={(e) => {
+            e.stopPropagation();
+            navigate(recordDealPath(c.id, primaryDeal.dealId));
+          }}
+          className="inline-flex max-w-[220px] items-center gap-1.5 rounded-md px-1.5 py-0.5 -ml-1.5 text-[12px] transition-colors hover:bg-muted"
+        >
+          <span
+            className="h-1.5 w-1.5 shrink-0 rounded-full"
+            style={{ backgroundColor: atRisk ? "#e11d48" : primaryDeal.stageColor }}
+          />
+          <span className={cn("truncate", atRisk ? "font-medium text-rose-600 dark:text-rose-400" : "text-foreground/90")}>
+            {primaryDeal.stageLabel}
+          </span>
+          {openValue > 0 && (
+            <span className="shrink-0 tabular-nums text-muted-foreground">
+              {fmtMoney(openValue)}
+            </span>
+          )}
+          {openCount > 1 && (
+            <span className="shrink-0 rounded bg-muted px-1 text-[10.5px] tabular-nums text-muted-foreground">
+              +{openCount - 1}
+            </span>
+          )}
+        </button>
+      );
+    }
+    if (summary?.wonCount) {
+      return (
+        <span className="inline-flex items-center gap-1.5 text-[12px] text-muted-foreground" title={tr("records.accounts.wonDeals", { count: summary.wonCount })}>
+          <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ backgroundColor: WON_COLOR }} />
+          <span>{summary.wonValue > 0 ? fmtMoney(summary.wonValue) : tr("records.accounts.wonCount", { count: summary.wonCount })}</span>
+        </span>
+      );
+    }
     const total = overviewById.get(c.id)?.deal_count;
     if (total === undefined) return accountOverview.error ? tr("records.accounts.unavailable") : accountOverview.isLoading ? '…' : dash;
-    if (isPersonal(c.id)) return dash;
-    return total ? <span className="tabular-nums">{total}</span> : dash;
+    return total ? <span className="tabular-nums text-muted-foreground">{total}</span> : dash;
   } };
   // The latest signal (GET-894): a tinted pill for the kind, then what was said; the full line on hover.
   const signalColumn: Column<AccountRow> = { key: 'signal', header: tr("records.accounts.latestSignal"), cell: c => {
@@ -1065,7 +1132,7 @@ export default function AccountsList({ onOpen, only, defaultView = "accounts", p
   const accountColumns: Column<AccountRow>[] = personal ? [
     col('company'), websiteColumn, { ...col('people'), header: tr("records.accounts.contacts") }, signalColumn, col('activity'), col('menu'),
   ] : [
-    col('company'), websiteColumn, { ...col('people'), header: tr("records.accounts.contacts") }, dealsColumn, signalColumn,
+    col('company'), websiteColumn, { ...col('people'), header: tr("records.accounts.contacts") }, dealsColumn, col('open'), col('pipeline'), signalColumn,
     { ...col('activity'), header: tr("records.accounts.lastActivity") },
   ];
 
@@ -1074,7 +1141,7 @@ export default function AccountsList({ onOpen, only, defaultView = "accounts", p
   const ACCOUNT_COLUMN_META: Record<string, { label: string; icon?: typeof Building2; value?: (c: AccountRow) => unknown; numeric?: boolean; aggregate?: "count" }> = {
     company: { label: tr("records.accounts.company"), icon: Building2, value: (c) => c.name, aggregate: "count" },
     people: { label: tr("records.accounts.contacts"), icon: Users, value: (c) => c.contactCount ?? c.contacts?.length ?? 0, numeric: true },
-    deals: { label: tr("records.accounts.deals"), icon: Handshake, value: (c) => overviewById.get(c.id)?.deal_count, numeric: true },
+    deals: { label: tr("records.accounts.deals"), icon: Handshake, value: (c) => dealSummaryByCompany.get(c.id)?.primaryDeal?.stageLabel ?? null },
     signal: { label: tr("records.accounts.latestSignal"), icon: Radio, value: (c) => overviewById.get(c.id)?.latest_signal ? signalTag(overviewById.get(c.id)!.latest_signal!).label : null },
     pipeline: { label: tr("records.accounts.pipeline"), icon: DollarSign, value: (c) => { const v = pipelineByCompany.get(c.id)?.value; return v && !isPersonal(c.id) ? v : null; }, numeric: true },
     open: { label: tr("records.accounts.openDeals"), icon: Handshake, value: (c) => pipelineByCompany.get(c.id)?.count || null, numeric: true },
@@ -1114,24 +1181,56 @@ export default function AccountsList({ onOpen, only, defaultView = "accounts", p
   // Columns are not added from the list (GET-1258): fields are added in Settings › Data model.
   const canAddField = false;
   void fieldsState;
-  // Filter (GET-1113): any column, shown or hidden, by what its footer counts.
+  // Filter (GET-1113): any column, shown or hidden, by what its footer counts, plus Deal status
+  // on non-personal lists so anyone can scan open or at-risk accounts in one click.
   const ACCOUNT_FILTER_TYPE: Record<string, FieldType> = {
-    people: "number", deals: "number", pipeline: "currency", open: "number", won: "currency", mrr: "currency",
+    people: "number", pipeline: "currency", open: "number", won: "currency", mrr: "currency",
     icp: "number", tier: "number", activity: "date",
   };
-  const accountFilterFields: FilterField[] = decoratedAccountColumns.filter((c) => c.value && c.key !== "pick" && c.key !== "menu").map((c) => {
-    const custom = companyFields.find((f) => `field.${f.key}` === c.key);
-    return {
-      key: c.key,
-      label: ACCOUNT_COLUMN_META[c.key]?.label ?? custom?.label ?? c.key,
-      icon: ACCOUNT_COLUMN_META[c.key]?.icon,
-      type: custom?.type ?? ACCOUNT_FILTER_TYPE[c.key] ?? "text",
-      options: custom?.options,
-      hidden: hiddenAccountCols.has(c.key),
-    };
-  });
-  const accountValueOf = (key: string, row: AccountRow) => decoratedAccountColumns.find((c) => c.key === key)?.value?.(row);
-  const filteredAccountRows = applyFilters(accountRows, accountFilters, accountValueOf);
+  const dealStatusFilterField: FilterField | null = !personal ? {
+    key: "dealStatus",
+    label: tr("records.accounts.dealStatus"),
+    icon: Handshake,
+    type: "select",
+    options: DEAL_STATUS_OPTIONS,
+    hidden: false,
+  } : null;
+  const accountFilterFields: FilterField[] = [
+    ...(dealStatusFilterField ? [dealStatusFilterField] : []),
+    ...decoratedAccountColumns.filter((c) => c.value && c.key !== "pick" && c.key !== "menu").map((c) => {
+      const custom = companyFields.find((f) => `field.${f.key}` === c.key);
+      return {
+        key: c.key,
+        label: ACCOUNT_COLUMN_META[c.key]?.label ?? custom?.label ?? c.key,
+        icon: ACCOUNT_COLUMN_META[c.key]?.icon,
+        type: custom?.type ?? ACCOUNT_FILTER_TYPE[c.key] ?? "text",
+        options: custom?.options,
+        hidden: hiddenAccountCols.has(c.key),
+      };
+    }),
+  ];
+  const accountValueOf = (key: string, row: AccountRow) => {
+    if (key === "dealStatus") return isPersonal(row.id) ? "None" : (dealSummaryByCompany.get(row.id)?.dealStatus ?? "None");
+    return decoratedAccountColumns.find((c) => c.key === key)?.value?.(row);
+  };
+  const filteredAccountRows = sortAccountRows(
+    applyFilters(accountRows, accountFilters, accountValueOf),
+    accountSort,
+    dealSummaryByCompany,
+  );
+  const sortOptions: { key: AccountSortKey; label: string }[] = personal
+    ? [
+        { key: "activity", label: tr("records.accounts.lastActivity") },
+        { key: "name", label: tr("records.accounts.company") },
+      ]
+    : [
+        { key: "activity", label: tr("records.accounts.lastActivity") },
+        { key: "open_value", label: tr("records.accounts.sortOpenValue") },
+        { key: "open_deals", label: tr("records.accounts.sortOpenDeals") },
+        { key: "at_risk", label: tr("records.accounts.sortAtRisk") },
+        { key: "name", label: tr("records.accounts.company") },
+      ];
+  const activeSortLabel = sortOptions.find((o) => o.key === accountSort)?.label ?? tr("records.accounts.lastActivity");
 
   const hasStrip = (view === "sales_pipeline" && (pipelineOptions.length > 1 || stageChips.length > 0)) || view === "customer_success";
 
@@ -1164,6 +1263,32 @@ export default function AccountsList({ onOpen, only, defaultView = "accounts", p
           )}
         </label>
         {view === "accounts" && <FilterButton fields={accountFilterFields} filters={accountFilters} onChange={setAccountFilters} />}
+        {view === "accounts" && (
+          <Popover open={sortOpen} onOpenChange={setSortOpen}>
+            <PopoverTrigger asChild>
+              <button
+                type="button"
+                className={cn(toolbarButtonCls, accountSort !== "activity" && "border-foreground/30 text-foreground")}
+              >
+                <ArrowUpDown className="h-3.5 w-3.5" strokeWidth={1.6} />
+                <span>{accountSort === "activity" ? tr("records.accounts.sort") : activeSortLabel}</span>
+              </button>
+            </PopoverTrigger>
+            <PopoverContent align="end" className="w-48 p-1">
+              {sortOptions.map((opt) => (
+                <button
+                  key={opt.key}
+                  type="button"
+                  onClick={() => { setAccountSort(opt.key); setSortOpen(false); }}
+                  className="flex h-8 w-full items-center justify-between gap-2 rounded-md px-2 text-left text-[13px] hover:bg-hover"
+                >
+                  <span className="truncate">{opt.label}</span>
+                  {accountSort === opt.key && <Check className="h-3.5 w-3.5 shrink-0 text-foreground" />}
+                </button>
+              ))}
+            </PopoverContent>
+          </Popover>
+        )}
         {view === "accounts" && (
           <ColumnPicker columns={pickableAccountColumns} hidden={hiddenAccountCols} onToggle={toggleAccountCol}
             onAddField={canAddField ? () => setAddingField(true) : undefined} />
