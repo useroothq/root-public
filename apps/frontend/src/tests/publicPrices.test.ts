@@ -34,15 +34,19 @@ test("the Terms bill per workspace, with no old unit", () => {
   assert.match(terms, /billed per workspace for the plan you choose/);
 });
 
-test("the plan line recommends a size without a price", () => {
-  const line = planFitLine({ monthly_credits: 1600, sizes: [{ credits: 2000, price_usd: 99 }], recommended_credits: 2000 });
+const SIZES = [{ id: "level_1", name: "Starter", conversations: 500 }, { id: "level_2", name: "Team", conversations: 2000 }];
+
+test("the plan line recommends a plan by conversations, without a price or credits (GET-1799)", () => {
+  const line = planFitLine({ monthly_conversations: 1600, sizes: SIZES, recommended: "level_2" });
   assert.ok(line);
-  assert.equal(line.credits, 2000);
-  assert.doesNotMatch(`${line.lead} ${line.rec}`, /\$/);
+  assert.equal(line.lead, "About 1,600 conversations a month.");
+  assert.equal(line.rec, "Team fits.");
+  assert.equal(line.level, "level_2");
+  assert.doesNotMatch(`${line.lead} ${line.rec}`, /\$|credit/i);
 });
 
-test("the plan line still shows when the API sends no price", () => {
-  const line = planFitLine({ monthly_credits: 1600, sizes: [{ credits: 2000 }], recommended_credits: 2000 });
-  assert.ok(line);
-  assert.equal(line.rec, "Recommended: 2,000 credits.");
+test("the plan line sends a bigger month to Managed, and says nothing with nothing synced", () => {
+  assert.deepEqual(planFitLine({ monthly_conversations: 3200, sizes: SIZES, recommended: "white_glove" })?.level, null);
+  assert.equal(planFitLine({ monthly_conversations: 3200, sizes: SIZES, recommended: "white_glove" })?.rec, "Managed fits. Talk to us.");
+  assert.equal(planFitLine({ monthly_conversations: 0, sizes: SIZES, recommended: "level_1" }), null);
 });

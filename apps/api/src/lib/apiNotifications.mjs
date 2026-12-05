@@ -10,13 +10,16 @@
 //   credits_low       kind 'api_credits_low', period_start = the billing period's start. Data credits
 //                     are counted per team (creditsAlertView in lib/meters.mjs, GET-1447), so this
 //                     is once per billing period per team. Never usage dollars: that is usage_low.
-//   usage_low         kind 'usage_low', period_start = the billing period's start (GET-1447): the
-//                     usage balance (our models) at 80%, apart from credits (data). Read through
-//                     db.usage (teamUsageForAlert, GET-1446); null where nothing is metered.
+//   conversations_low kinds 'conversations_80' and 'conversations_100', period_start = the billing
+//                     month's start (the trial's start on a trial), GET-1799: once when this month's
+//                     conversations reach 80% of the allowance, once when reading pauses at 100%.
+//                     Read through db.conversations (teamConversationsForAlert); null where nothing
+//                     is limited (Managed, Enterprise, self-host, billing off). Never dollars: the
+//                     usage meter is a hidden ceiling since GET-1795 (it replaced usage_low).
 //
 // Who gets them: the members of the workspace, read from workspace_members.notification_prefs.
-// A member who never set the key gets webhook failures when they are an owner or admin, and
-// credits running low whatever their role; a member who set it gets what they set. The API plan has no in-app inbox, so email is the channel, and a
+// A member who never set the key gets webhook failures when they are an owner or admin,
+// conversations running low when they are an owner, and credits running low whatever their role; a member who set it gets what they set. The API plan has no in-app inbox, so email is the channel, and a
 // row reads as on when either stored channel is (the same rule the Settings switch shows).
 //
 // Only metered plans (every level and the trial; not Enterprise) are alerted (GET-1446).
@@ -24,9 +27,9 @@
 // after the fact, on a schedule, so it cannot slow or fail a delivery.
 
 import { getPlanFromSubscription, planIsLive } from './plans.mjs';
-import { teamCreditsAlertView, teamUsageForAlert } from './meters.mjs';
+import { teamCreditsAlertView, teamConversationsForAlert } from './meters.mjs';
 
-export const API_ALERT_KEYS = ['webhook_failures', 'usage_low', 'credits_low'];
+export const API_ALERT_KEYS = ['webhook_failures', 'conversations_low', 'credits_low'];
 
 export const WEBHOOK_FAILURE_THRESHOLD = 3;
 export const WEBHOOK_ALERT_COOLDOWN_MS = 24 * 60 * 60 * 1000;
@@ -34,7 +37,9 @@ export const CREDITS_LOW_PCT = 80;
 
 const ADMIN_ROLES = new Set(['owner', 'admin']);
 /** Alerts on for every member who never set them, not just owners and admins. */
-const ON_FOR_EVERYONE = new Set(['usage_low', 'credits_low']);
+const ON_FOR_EVERYONE = new Set(['credits_low']);
+/** Alerts on, when never set, for the workspace's owners only: the plan is theirs to change. */
+const OWNERS_ONLY = new Set(['conversations_low']);
 const BATCH = 100; // PostgREST .in() stays well under the URL limit at this size
 
 // ── The preference model ────────────────────────────────────────────────────
@@ -44,7 +49,9 @@ export function wantsAlert(prefs, key, role) {
   const v = prefs && typeof prefs === 'object' ? prefs[key] : undefined;
   if (v && typeof v === 'object') return !!(v.email || v.app);
   if (typeof v === 'boolean') return v;
-  return ON_FOR_EVERYONE.has(key) || ADMIN_ROLES.has(String(role ?? '').toLowerCase());
+  const r = String(role ?? '').toLowerCase();
+  if (OWNERS_ONLY.has(key)) return r === 'owner' || r === 'founder';
+  return ON_FOR_EVERYONE.has(key) || ADMIN_ROLES.has(r);
 }
 
 /** Unique emails of the members who want `key`. members: [{ role, notification_prefs, email }] */
@@ -100,18 +107,18 @@ export function creditsLowDue(credits) {
   return pct >= CREDITS_LOW_PCT && pct < 100;
 }
 
+/** The two moments a team hears about its conversations (GET-1799): 80%, and the pause at 100%. */
+export const CONVERSATIONS_LOW_PCT = 80;
+
 /**
- * Usage (our models, in dollars) at 80% of what there is this period (GET-1447). From 90% the
- * credits_warn90 ops email (the usage meter since GET-1446) says it, and at 100% credits_over does,
- * so this one stops below 90.
+ * Which conversations alert is due: 100 once reading has paused, 80 from 80% of the allowance,
+ * else null. view: teamConversationsForAlert's { included, used, paused }.
  */
-export const USAGE_OPS_WARN_PCT = 90;
-export function usageLowDue(usage) {
-  if (!usage) return false;
-  const total = Number(usage.includedUsd ?? 0) + Number(usage.topupUsd ?? 0);
-  if (!(total > 0)) return false;
-  const pct = (Number(usage.usedUsd) || 0) / total * 100;
-  return pct >= CREDITS_LOW_PCT && pct < USAGE_OPS_WARN_PCT;
+export function conversationsAlertDue(view) {
+  if (!view || !(Number(view.included) > 0)) return null;
+  const used = Number(view.used) || 0;
+  if (view.paused || used >= view.included) return 100;
+  return used / view.included * 100 >= CONVERSATIONS_LOW_PCT ? 80 : null;
 }
 
 /** Start of the UTC day — the webhook alert's period_start. */
@@ -133,7 +140,7 @@ export async function sweepApiNotifications(db, { kinds = API_ALERT_KEYS, now = 
     try { queued.push(...await sweepWebhooks(db, now)); }
     catch (e) { console.error('[api-notifications] webhooks:', e?.message); }
   }
-  if (want.has('credits_low') || want.has('usage_low')) {
+  if (want.has('credits_low') || want.has('conversations_low')) {
     try { queued.push(...await sweepBalances(db, want)); }
     catch (e) { console.error('[api-notifications] balances:', e?.message); }
   }
@@ -190,7 +197,7 @@ async function sweepWebhooks(db, now) {
   return out;
 }
 
-/** The two balance alerts (GET-1447): usage and credits, each once per billing period per team. */
+/** The balance alerts: conversations (GET-1799), once per threshold per billing month per team, and credits. */
 async function sweepBalances(db, want) {
   const out = [];
   for (const { team_id: teamId, sub } of await db.allSubscriptions()) {
@@ -202,15 +209,18 @@ async function sweepBalances(db, want) {
       return workspaces.length ? alertRecipients(await db.members(workspaces.map((w) => w.id)), key) : [];
     };
 
-    if (want.has('usage_low') && db.usage) {
-      let usage = null;
-      try { usage = await db.usage(teamId, sub); }
-      catch (e) { console.error('[api-notifications] usage failed for team', teamId, e?.message); }
-      if (usageLowDue(usage)) {
-        const to = await recipients('usage_low');
-        if (to.length && await db.reserve(teamId, 'usage_low', usage.periodStart)) {
-          const total = Number(usage.includedUsd ?? 0) + Number(usage.topupUsd ?? 0);
-          out.push({ kind: 'usage_low', to, team_id: teamId, usedUsd: usage.usedUsd, totalUsd: total, percentUsed: Math.round((usage.usedUsd / total) * 100) });
+    if (want.has('conversations_low') && db.conversations) {
+      let view = null;
+      try { view = await db.conversations(teamId, sub); }
+      catch (e) { console.error('[api-notifications] conversations failed for team', teamId, e?.message); }
+      const threshold = conversationsAlertDue(view);
+      if (threshold) {
+        const to = await recipients('conversations_low');
+        // One send per threshold per month, reserved in team_ops_email_log. A team that went past 80%
+        // and paused between two sweeps hears only about the pause, so the 80 is reserved with it.
+        if (to.length && await db.reserve(teamId, `conversations_${threshold}`, view.periodStart)) {
+          if (threshold === 100) await db.reserve(teamId, 'conversations_80', view.periodStart);
+          out.push({ kind: 'conversations_low', threshold, to, team_id: teamId, used: view.used, included: view.included, resetsAt: view.resetsAt });
         }
       }
     }
@@ -313,10 +323,10 @@ export function supabaseDb(supabase) {
       // The data-credits meter (GET-1447): credits_low follows data credits, never usage dollars.
       return teamCreditsAlertView(supabase, teamId, sub);
     },
-    // The usage meter for the usage_low alert (GET-1447): { includedUsd, topupUsd, usedUsd, periodStart },
-    // null where nothing is metered (Enterprise, self-host, billing off).
-    usage(teamId, sub) {
-      return teamUsageForAlert(supabase, teamId, sub);
+    // The conversations meter for the conversations_low alert (GET-1799): { included, used, paused,
+    // periodStart, resetsAt }, null where nothing is limited.
+    conversations(teamId, sub) {
+      return teamConversationsForAlert(supabase, teamId, sub);
     },
   };
 }

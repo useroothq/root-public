@@ -1,4 +1,5 @@
-// API-plan notification emails (GET-635): webhook failures, usage low (GET-1447) and credits low.
+// API-plan notification emails (GET-635): webhook failures, conversations running low (GET-1799)
+// and credits low.
 //
 // The api decides who is due one and reserves it (POST /internal/api-notifications/sweep, see
 // apps/api/src/lib/apiNotifications.mjs); this worker only writes the email and sends it, like
@@ -10,6 +11,12 @@ import { apiInternalBase } from '../lib/apiInternal.mjs';
 
 const n = (x) => Number(x || 0).toLocaleString('en-US');
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+/** "December 1": the day the month's conversations start again, or null. */
+function resetDay(at) {
+  const t = Date.parse(at ?? '');
+  return Number.isFinite(t) ? new Date(t).toLocaleDateString('en-US', { month: 'long', day: 'numeric', timeZone: 'UTC' }) : null;
+}
 
 function appUrl(path) {
   return `${process.env.APP_URL || 'https://app.useroothq.com'}${path}`;
@@ -28,12 +35,21 @@ export function template(item) {
     intro = `${intro.trim()} You can resend any delivery from the Webhooks page.`;
     cta = 'View deliveries';
     path = '/webhooks';
-  } else if (item.kind === 'usage_low') {
-    const usd = (x) => `$${Number(x || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-    subject = `You've used ${item.percentUsed}% of this month's usage`;
-    intro = `You've used ${usd(item.usedUsd)} of the ${usd(item.totalUsd)} usage on your plan this month (${item.percentUsed}%). When it runs out, reading and workflows wait until you top up. Runs on a connected Claude or Codex subscription use no usage.`;
-    cta = 'Top up usage';
-    path = '/settings?section=billing&topup=usage';
+  } else if (item.kind === 'conversations_low') {
+    // Conversations, never dollars (GET-1799). 80%: a heads-up. 100%: reading has paused.
+    const reset = resetDay(item.resetsAt);
+    if (item.threshold === 100) {
+      subject = reset ? `Reading is paused until ${reset}` : 'Reading is paused for this month';
+      intro = `You've read all ${n(item.included)} conversations in your plan this month, so Root has paused reading new ones${reset ? ` until ${reset}` : ''}. ` +
+        'Everything already read keeps working: the app, MCP and your agents. Move up a plan to start reading again today.';
+    } else {
+      subject = `You've read ${n(item.used)} of your ${n(item.included)} conversations this month`;
+      intro = `You've read ${n(item.used)} of your ${n(item.included)} conversations this month. ` +
+        `When you reach ${n(item.included)}, Root pauses reading new ones${reset ? ` until ${reset}` : ' until next month'}. ` +
+        'The app, MCP and your agents keep working either way. Move up a plan if you need more.';
+    }
+    cta = 'See plans';
+    path = '/settings?section=billing&change=1';
   } else { // credits_low
     // The usage meter, in dollars (GET-1446).
     subject = `You've used ${item.percentUsed}% of this month's usage`;

@@ -44,10 +44,23 @@ test('sends each queued alert to each recipient, and nothing without the secret'
   }
 });
 
-test('usage low (GET-1447): dollars, what stops, and the top-up link', async () => {
+test('conversations running low (GET-1799): conversations, the reset date, what keeps working, no dollars', async () => {
   const { template } = await import('../src/workers/apiNotificationEmails.mjs');
-  const t = template({ kind: 'usage_low', usedUsd: 32, totalUsd: 40, percentUsed: 80 });
-  assert.equal(t.subject, "You've used 80% of this month's usage");
-  assert.match(t.text, /\$32\.00 of the \$40\.00 usage/);
-  assert.match(t.text, /section=billing&topup=usage/);
+  const low = template({ kind: 'conversations_low', threshold: 80, used: 400, included: 500, resetsAt: '2026-12-01T00:00:00.000Z' });
+  assert.equal(low.subject, "You've read 400 of your 500 conversations this month");
+  assert.match(low.text, /pauses reading new ones until December 1/);
+  assert.match(low.text, /The app, MCP and your agents keep working/);
+  assert.match(low.text, /See plans: .*section=billing&change=1/);
+
+  const paused = template({ kind: 'conversations_low', threshold: 100, used: 2000, included: 2000, resetsAt: '2026-12-01T00:00:00.000Z' });
+  assert.equal(paused.subject, 'Reading is paused until December 1');
+  assert.match(paused.text, /all 2,000 conversations/);
+  assert.match(paused.html, /See plans/);
+
+  for (const t of [low, paused]) {
+    assert.doesNotMatch(t.text + t.subject, /\$|usage|credit|top up/i, 'no dollars, usage or credits');
+    assert.doesNotMatch(t.text + t.subject, /—/, 'no em dashes');
+  }
+  // No reset date known: still reads.
+  assert.equal(template({ kind: 'conversations_low', threshold: 100, used: 500, included: 500 }).subject, 'Reading is paused for this month');
 });

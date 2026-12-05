@@ -161,13 +161,9 @@ export const settings = {
         label: "Webhook failures",
         desc: "Your endpoint keeps returning errors.",
       },
-      usage_low: {
-        label: "Usage running low",
-        desc: "You've used 80% of this month's usage.",
-      },
-      credits_low: {
-        label: "Credits running low",
-        desc: "You've used 80% of this month's credits.",
+      conversations_low: {
+        label: "Conversations running low",
+        desc: "You've read 80% of this month's conversations, or reading has paused.",
       },
     },
   },

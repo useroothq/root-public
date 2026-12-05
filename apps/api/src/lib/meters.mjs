@@ -411,16 +411,20 @@ export async function teamCreditsAlertView(supabase, teamId, subscription) {
 }
 
 /**
- * The usage meter as the usage_low alert reads it (GET-1447): { includedUsd, topupUsd, usedUsd, periodStart }.
- * Null since GET-1795: usage is a hidden ceiling, and no email names it to a customer. (A
- * conversations_low email is a follow-up.) `{ force: true }` still answers, for ops.
+ * The conversations meter as the conversations_low alert reads it (GET-1799):
+ * { included, used, paused, periodStart, resetsAt }, the period being this billing month (the
+ * trial's own days on a trial). Null where nothing is limited: billing off, self-host, a level
+ * with no conversation limit (Managed, Enterprise). The usage dollars are never in it.
  */
-export async function teamUsageForAlert(supabase, teamId, subscription, { force = false } = {}) {
-  if (!force) return null;
-  const m = await computeTeamMeters(supabase, teamId, { subscription });
-  if (m.unlimited || m.usage.unlimited) return null;
-  const r = (n) => Math.round((Number(n) || 0) * 100) / 100;
-  return { includedUsd: r(m.usage.included), topupUsd: r(m.usage.topup), usedUsd: r(m.usage.used), periodStart: m.period.start };
+export async function teamConversationsForAlert(supabase, teamId, subscription, { now = Date.now() } = {}) {
+  const m = await computeTeamMeters(supabase, teamId, { subscription, now });
+  const c = m.conversations;
+  if (m.unlimited || !c || c.unlimited || !(Number(c.included) > 0)) return null;
+  return {
+    included: c.included, used: c.used, paused: !!c.paused,
+    periodStart: m.trial ? m.trial.start : m.period.start,
+    resetsAt: m.trial ? m.trial.end : m.period.end,
+  };
 }
 
 /** usageAlertView for a team, now. */

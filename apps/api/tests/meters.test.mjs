@@ -261,17 +261,14 @@ test('GET /api/usage/daily body: every day, usage dollars and credits', async ()
   assert.equal(parseDays('91'), null);
 });
 
-test('the usage_low alert is off unless forced (GET-1795), and reads the hidden ceiling in dollars', async () => {
-  const { teamUsageForAlert } = await import('../src/lib/meters.mjs');
+test('the conversations_low alert reads conversations this billing month, never dollars, and nothing where unlimited (GET-1799)', async () => {
+  const { teamConversationsForAlert } = await import('../src/lib/meters.mjs');
   const t = baseTables();
+  for (let i = 0; i < 400; i++) t.observations.push({ id: `a${i}`, workspace_id: WS, property: 'noema.read', source: 'gmail', external_id: `gmail_a${i}`, observed_at: '2026-11-10T10:00:00Z' });
   t.llm_usage.push({ workspace_id: WS, feature: 'automation-handoff', request_id: 'automation-run:x:step:1', model: 'kimi-k2', cost_usd: 3.2, occurred_at: '2026-11-05T10:00:00Z' });
-  t.credit_grants.push({ team_id: TEAM, meter: 'usage', amount: 10, kind: 'usage_topup', created_at: '2026-11-03T00:00:00Z', expires_at: '2027-01-01T00:00:00Z' });
-  assert.equal(await teamUsageForAlert(fakeDb(t), TEAM, t.subscriptions[0]), null);
-  const u = await teamUsageForAlert(fakeDb(t), TEAM, t.subscriptions[0], { force: true });
-  assert.deepEqual(Object.keys(u), ['includedUsd', 'topupUsd', 'usedUsd', 'periodStart']);
-  assert.equal(u.includedUsd, 95);
-  assert.equal(u.topupUsd, 10);
-  assert.equal(u.usedUsd, 16);
+  const v = await teamConversationsForAlert(fakeDb(t), TEAM, t.subscriptions[0], { now: NOW });
+  assert.deepEqual(v, { included: 500, used: 400, paused: false, periodStart: '2026-11-01T00:00:00.000Z', resetsAt: '2026-12-01T00:00:00.000Z' });
+  assert.equal(await teamConversationsForAlert(fakeDb(baseTables({ planId: 'white_glove' })), TEAM, baseTables({ planId: 'white_glove' }).subscriptions[0], { now: NOW }), null);
 });
 
 test('a trial that converted counts the level from the trial\'s end, not its start', async () => {

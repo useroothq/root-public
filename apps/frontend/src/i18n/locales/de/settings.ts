@@ -162,13 +162,9 @@ export const settings: Strings<typeof En> = {
         label: "Webhook-Fehler",
         desc: "Dein Endpunkt liefert wiederholt Fehler.",
       },
-      usage_low: {
-        label: "Nutzung wird knapp",
-        desc: "Du hast 80 % der Nutzung dieses Monats verbraucht.",
-      },
-      credits_low: {
-        label: "Credits werden knapp",
-        desc: "Du hast 80 % der Credits dieses Monats verbraucht.",
+      conversations_low: {
+        label: "Gespräche werden knapp",
+        desc: "Du hast 80% der Gespräche dieses Monats gelesen, oder das Lesen ist pausiert.",
       },
     },
   },

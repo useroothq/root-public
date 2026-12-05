@@ -296,7 +296,9 @@ export default function Settings({ embedded = false, forceSection }: { embedded?
   // What the member stored (null until loaded / never set). The shown prefs merge it over the
   // role's defaults on every render, so a role that resolves after the load still counts.
   const [notifStored, setNotif] = useState<Partial<NotifPrefs> | null>(null);
-  const notif = useMemo(() => effectiveNotifPrefs(notifStored, isWorkspaceAdmin), [notifStored, isWorkspaceAdmin]);
+  // Conversations running low goes to owners by default (GET-1799), as the api sends it.
+  const isWorkspaceOwner = !!userData?.is_founder || ["founder", "owner"].includes(myWsRole);
+  const notif = useMemo(() => effectiveNotifPrefs(notifStored, isWorkspaceAdmin, isWorkspaceOwner), [notifStored, isWorkspaceAdmin, isWorkspaceOwner]);
   const [notifLoaded, setNotifLoaded] = useState(false);
   const [notifSaving, setNotifSaving] = useState(false);
 

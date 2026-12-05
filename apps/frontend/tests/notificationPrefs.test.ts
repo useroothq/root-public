@@ -8,22 +8,20 @@ import {
   API_NOTIF_KEYS, defaultNotifPrefs, effectiveNotifPrefs, isOn, modeOf, notifRowsFor, setMode, setOn,
 } from "../src/components/settings/notificationPrefs.ts";
 
-test("every plan shows the same five rows (GET-1447, GET-1446)", () => {
+test("every plan shows the same four rows: no dollars, no credits (GET-1799)", () => {
   assert.deepEqual(notifRowsFor().map((r) => r.key),
-    ["account_signals", "sync_failures", "webhook_failures", "usage_low", "credits_low"]);
+    ["account_signals", "sync_failures", "webhook_failures", "conversations_low"]);
   assert.deepEqual(notifRowsFor().slice(2).map((r) => r.label),
-    ["Webhook failures", "Usage running low", "Credits running low"]);
-  for (const k of ["webhook_failures", "usage_low", "credits_low"]) assert.ok(API_NOTIF_KEYS.includes(k));
+    ["Webhook failures", "Conversations running low"]);
+  for (const k of ["webhook_failures", "conversations_low"]) assert.ok(API_NOTIF_KEYS.includes(k));
 });
 
-test("webhook failures default on for owners and admins only, usage and credits low for everyone (what the api sends)", () => {
-  assert.equal(isOn(defaultNotifPrefs({ admin: false }), "usage_low"), true);
-  for (const k of ["webhook_failures", "usage_low", "credits_low"]) {
-    assert.equal(isOn(defaultNotifPrefs(), k), true);
-    assert.equal(isOn(defaultNotifPrefs({ admin: true }), k), true);
-  }
+test("webhook failures default on for owners and admins, conversations running low for owners (what the api sends)", () => {
+  assert.equal(isOn(defaultNotifPrefs(), "conversations_low"), true);
+  assert.equal(isOn(defaultNotifPrefs({ admin: true, owner: false }), "conversations_low"), false, "an admin who is not an owner");
+  assert.equal(isOn(defaultNotifPrefs({ admin: false, owner: false }), "conversations_low"), false);
+  assert.equal(isOn(defaultNotifPrefs({ admin: true }), "webhook_failures"), true);
   assert.equal(isOn(defaultNotifPrefs({ admin: false }), "webhook_failures"), false);
-  assert.equal(isOn(defaultNotifPrefs({ admin: false }), "credits_low"), true);
   assert.equal(isOn(defaultNotifPrefs({ admin: false }), "sync_failures"), true);
 });
 

@@ -297,23 +297,25 @@ export const SKIP_LOSS: Partial<Record<StepKey, string>> = {
   notes: "Without a notetaker, your calls stay off your accounts.",
 };
 
-/** GET /api/billing/plan-fit (GET-1087). */
+/** GET /api/billing/plan-fit (GET-1087, GET-1799): conversations a month and the plan that fits. */
 export type PlanFit = {
-  monthly_credits: number;
-  sizes: { credits: number; price_usd?: number; priceUsd?: number; usd?: number; price?: number }[];
-  recommended_credits: number | "custom";
+  monthly_conversations: number;
+  by_kind?: { email: number; slack: number; meeting: number; call: number };
+  sizes: { id: string; name: string; conversations: number | null }[];
+  /** level_1 (Starter), level_2 (Team) or white_glove (Managed, set up with us). */
+  recommended: string;
   basis?: string;
   months_measured?: number;
 };
 
-/** One line under the counts: "About 1,600 credits a month. Recommended: 2,000 credits." Null when
- *  there is nothing to say. `credits` is what the upgrade passes; a custom size is Talk to us.
- *  No price: prices stay off the app until the new model launches (GET-1443). */
-export function planFitLine(fit: PlanFit | null | undefined): { lead: string; rec: string; credits: number | null } | null {
-  if (!fit || !fit.monthly_credits) return null;
-  const lead = `About ${num(fit.monthly_credits)} credits a month.`;
-  if (fit.recommended_credits === "custom") return { lead, rec: "Talk to us", credits: null };
-  return { lead, rec: `Recommended: ${num(fit.recommended_credits)} credits.`, credits: fit.recommended_credits };
+/** One line under the counts: "About 1,600 conversations a month. Team fits." Null when there is
+ *  nothing to say. `level` is what the upgrade passes; Managed is Talk to us. No price, no credits. */
+export function planFitLine(fit: PlanFit | null | undefined): { lead: string; rec: string; level: string | null } | null {
+  if (!fit || !fit.monthly_conversations) return null;
+  const lead = `About ${num(fit.monthly_conversations)} conversations a month.`;
+  if (fit.recommended === "white_glove") return { lead, rec: "Managed fits. Talk to us.", level: null };
+  const size = fit.sizes.find((s) => s.id === fit.recommended);
+  return { lead, rec: `${size?.name ?? "Starter"} fits.`, level: fit.recommended };
 }
 
 /** Once history is in, the company brain gets checked against it (GET-1135). brain-health only proposes. */

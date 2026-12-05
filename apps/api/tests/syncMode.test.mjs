@@ -146,8 +146,11 @@ test('the size plan-fit recommends is a size /subscribe sells', async () => {
   const { recommendedSize, sizeForPurchase } = await import('../src/lib/plans.mjs');
   process.env.STRIPE_PRICE_LEVEL_1 = 'price_a'; process.env.STRIPE_PRICE_LEVEL_2 = 'price_b'; process.env.STRIPE_PRICE_LEVEL_3 = 'price_c';
   try {
-    assert.equal(sizeForPurchase(recommendedSize(3000)).priceEnv, 'STRIPE_PRICE_LEVEL_2');
+    // Conversations a month (GET-1799): Starter to 500, Team to 2,000, Managed above (set up with us).
+    assert.equal(sizeForPurchase(recommendedSize(1500)).priceEnv, 'STRIPE_PRICE_LEVEL_2');
     assert.equal(sizeForPurchase(recommendedSize(100)).priceEnv, 'STRIPE_PRICE_LEVEL_1');
+    assert.equal(recommendedSize(3000), 'white_glove');
+    assert.equal(sizeForPurchase(recommendedSize(3000)), null, 'Managed is never a checkout');
     assert.equal(sizeForPurchase(3333), null, 'a size not on sale is refused, never swapped');
   } finally {
     delete process.env.STRIPE_PRICE_LEVEL_1; delete process.env.STRIPE_PRICE_LEVEL_2; delete process.env.STRIPE_PRICE_LEVEL_3;

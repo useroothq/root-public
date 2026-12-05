@@ -5,8 +5,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   wantsAlert, alertRecipients, consecutiveFailures, webhookAlertDue, webhookCooldownClear,
-  creditsLowDue, usageLowDue, dayBucket, sweepApiNotifications,
-  WEBHOOK_FAILURE_THRESHOLD, CREDITS_LOW_PCT,
+  creditsLowDue, conversationsAlertDue, dayBucket, sweepApiNotifications,
+  WEBHOOK_FAILURE_THRESHOLD, CREDITS_LOW_PCT, CONVERSATIONS_LOW_PCT,
 } from '../src/lib/apiNotifications.mjs';
 
 const NOW = Date.parse('2026-10-03T12:00:00Z');
@@ -211,46 +211,69 @@ test('credits: no api_credits_low once the 90% ops email (state warn) covers it'
   assert.equal(creditsLowDue({ included: 2000, percentUsed: 92, state: 'warn' }), false);
 });
 
-test('usage low (GET-1447): 80% of included plus top-up, not once it is out', () => {
-  assert.equal(usageLowDue({ includedUsd: 40, topupUsd: 10, usedUsd: 40 }), true);
-  assert.equal(usageLowDue({ includedUsd: 40, topupUsd: 10, usedUsd: 39 }), false);
-  assert.equal(usageLowDue({ includedUsd: 40, topupUsd: 0, usedUsd: 40 }), false, 'out is said by the pause, not this');
-  assert.equal(usageLowDue({ includedUsd: 0, topupUsd: 0, usedUsd: 3 }), false);
-  assert.equal(usageLowDue(null), false);
+test('conversations (GET-1799): 80% is a heads-up, the pause is 100%, below 80% nothing', () => {
+  assert.equal(CONVERSATIONS_LOW_PCT, 80);
+  assert.equal(conversationsAlertDue({ included: 500, used: 399, paused: false }), null);
+  assert.equal(conversationsAlertDue({ included: 500, used: 400, paused: false }), 80);
+  assert.equal(conversationsAlertDue({ included: 500, used: 499, paused: false }), 80);
+  assert.equal(conversationsAlertDue({ included: 500, used: 500, paused: true }), 100);
+  assert.equal(conversationsAlertDue({ included: 500, used: 10, paused: true }), 100, 'paused is the pause, whatever the count');
+  assert.equal(conversationsAlertDue({ included: 0, used: 3 }), null);
+  assert.equal(conversationsAlertDue(null), null, 'unlimited, self-host and billing off answer null');
 });
 
-test('sweep: usage low is its own alert, to every member, once per period (GET-1447)', async () => {
-  const db = fakeDb({ credits: { used: 100, included: 2000, percentUsed: 5, unlimited: false, periodStart: '2026-09-20T00:00:00.000Z' } });
-  db.usage = async () => ({ includedUsd: 40, topupUsd: 0, usedUsd: 34, periodStart: '2026-09-20T00:00:00.000Z' });
-  const queued = await sweepApiNotifications(db, { kinds: ['usage_low', 'credits_low'], now: NOW });
-  assert.deepEqual(queued.map((q) => q.kind), ['usage_low']);
-  assert.deepEqual(queued[0].to, ['owner@acme.co', 'rep@acme.co']);
-  assert.equal(queued[0].percentUsed, 85);
-  assert.deepEqual(await sweepApiNotifications(db, { kinds: ['usage_low'], now: NOW }), []);
+test('toggle: conversations running low is on for owners only when never set', () => {
+  assert.equal(wantsAlert(null, 'conversations_low', 'owner'), true);
+  assert.equal(wantsAlert(null, 'conversations_low', 'admin'), false);
+  assert.equal(wantsAlert(null, 'conversations_low', 'member'), false);
+  assert.equal(wantsAlert({ conversations_low: { email: true, app: false } }, 'conversations_low', 'member'), true);
+  assert.equal(wantsAlert({ conversations_low: { email: false, app: false } }, 'conversations_low', 'owner'), false);
 });
 
-test('sweep: no usage meter yet, no usage alert', async () => {
-  const queued = await sweepApiNotifications(fakeDb(), { kinds: ['usage_low'], now: NOW });
-  assert.deepEqual(queued, []);
+const PERIOD = '2026-09-20T00:00:00.000Z';
+const RESET = '2026-10-20T00:00:00.000Z';
+
+test('sweep: conversations at 80% email the owner once per month, then once more when reading pauses', async () => {
+  const db = fakeDb();
+  db.conversations = async () => ({ included: 500, used: 400, paused: false, periodStart: PERIOD, resetsAt: RESET });
+  const first = await sweepApiNotifications(db, { kinds: ['conversations_low'], now: NOW });
+  assert.deepEqual(first.map((q) => [q.kind, q.threshold, q.used, q.included, q.resetsAt]), [['conversations_low', 80, 400, 500, RESET]]);
+  assert.deepEqual(first[0].to, ['owner@acme.co'], 'the owner, not every member');
+  assert.ok(!('usedUsd' in first[0]) && !('totalUsd' in first[0]), 'no dollars');
+  assert.deepEqual(await sweepApiNotifications(db, { kinds: ['conversations_low'], now: NOW }), [], 'once per threshold');
+
+  db.conversations = async () => ({ included: 500, used: 500, paused: true, periodStart: PERIOD, resetsAt: RESET });
+  const paused = await sweepApiNotifications(db, { kinds: ['conversations_low'], now: NOW });
+  assert.deepEqual(paused.map((q) => q.threshold), [100]);
+  assert.deepEqual(await sweepApiNotifications(db, { kinds: ['conversations_low'], now: NOW }), []);
+  assert.deepEqual(db.log.map((r) => [r.kind, r.period_start]), [['conversations_80', PERIOD], ['conversations_100', PERIOD]]);
+
+  // Next month starts over.
+  db.conversations = async () => ({ included: 500, used: 420, paused: false, periodStart: RESET, resetsAt: '2026-11-20T00:00:00.000Z' });
+  assert.deepEqual((await sweepApiNotifications(db, { kinds: ['conversations_low'], now: NOW })).map((q) => q.threshold), [80]);
 });
 
-test('credits_low follows data credits and usage_low follows usage dollars, never each other (GET-1447)', async () => {
-  const { creditsAlertView, usageAlertView } = await import('../src/lib/meters.mjs');
+test('sweep: a team that went straight to the pause hears only about the pause', async () => {
+  const db = fakeDb();
+  db.conversations = async () => ({ included: 500, used: 500, paused: true, periodStart: PERIOD, resetsAt: RESET });
+  assert.deepEqual((await sweepApiNotifications(db, { kinds: ['conversations_low'], now: NOW })).map((q) => q.threshold), [100]);
+  assert.deepEqual(db.log.map((r) => r.kind).sort(), ['conversations_100', 'conversations_80']);
+});
+
+test('sweep: no limit (Managed, Enterprise, self-host, billing off) or no meter, no conversations email', async () => {
+  const db = fakeDb();
+  db.conversations = async () => null;
+  assert.deepEqual(await sweepApiNotifications(db, { kinds: ['conversations_low'], now: NOW }), []);
+  assert.deepEqual(await sweepApiNotifications(fakeDb(), { kinds: ['conversations_low'], now: NOW }), []);
+  // A failing count is skipped, never thrown.
+  const boom = fakeDb();
+  boom.conversations = async () => { throw new Error('db down'); };
+  assert.deepEqual(await sweepApiNotifications(boom, { kinds: ['conversations_low'], now: NOW }), []);
+});
+
+test('credits_low follows data credits only (GET-1447)', async () => {
+  const { creditsAlertView } = await import('../src/lib/meters.mjs');
   const period = { start: '2026-11-01T00:00:00.000Z', end: '2026-12-01T00:00:00.000Z' };
-  // Usage nearly gone, data credits barely touched.
-  const usageHeavy = {
-    unlimited: false, period,
-    usage: { included: 40, topup: 0, used: 34, remaining: 6, paused: false, unlimited: false },
-    credits: { included: 4000, topup: 0, used: 400, remaining: 3600, paused: false, unlimited: false },
-  };
-  const cv = creditsAlertView(usageHeavy);
-  assert.equal(cv.unit, 'credits');
-  assert.deepEqual([cv.used, cv.included, cv.percentUsed, cv.periodStart], [400, 4000, 10, period.start]);
-  assert.equal(creditsLowDue(cv), false, 'usage at 85% does not fire credits_low');
-  assert.equal(usageLowDue({ includedUsd: 40, topupUsd: 0, usedUsd: 34 }), true, 'it fires usage_low');
-  assert.equal(usageAlertView(usageHeavy).unit, 'usd');
-
-  // Data credits nearly gone, usage barely touched.
   const creditsHeavy = {
     unlimited: false, period,
     usage: { included: 40, topup: 0, used: 4, remaining: 36, paused: false, unlimited: false },
@@ -259,24 +282,15 @@ test('credits_low follows data credits and usage_low follows usage dollars, neve
   const cv2 = creditsAlertView(creditsHeavy);
   assert.deepEqual([cv2.included, cv2.percentUsed, cv2.state], [5000, 92, 'ok'], 'top-ups count, and no ops email covers credits at 90%');
   assert.equal(creditsLowDue(cv2), true, 'credits at 92% fire credits_low');
-  assert.equal(usageLowDue({ includedUsd: 40, topupUsd: 0, usedUsd: 4 }), false, 'usage at 10% does not fire usage_low');
-
-  // Out of credits: 'over', and the 80% alert is past.
   const out = creditsAlertView({ ...creditsHeavy, credits: { ...creditsHeavy.credits, used: 5000, remaining: 0, paused: true } });
   assert.equal(out.state, 'over');
   assert.equal(creditsLowDue(out), false);
-  // Enterprise: nothing to alert on.
   assert.equal(creditsLowDue(creditsAlertView({ ...creditsHeavy, unlimited: true })), false);
 });
 
-test('usage_low stops at 90%, where the ops usage email takes over', () => {
-  assert.equal(usageLowDue({ includedUsd: 40, topupUsd: 0, usedUsd: 35.9 }), true);
-  assert.equal(usageLowDue({ includedUsd: 40, topupUsd: 0, usedUsd: 36 }), false);
-});
-
-test('sweep: credits_low reads the credits meter, usage_low the usage meter', async () => {
+test('sweep: credits_low reads the credits meter, conversations_low the conversations', async () => {
   const db = fakeDb({ credits: { unit: 'credits', used: 4600, included: 5000, percentUsed: 92, state: 'ok', unlimited: false, periodStart: '2026-09-20T00:00:00.000Z' } });
-  db.usage = async () => ({ includedUsd: 40, topupUsd: 0, usedUsd: 4, periodStart: '2026-09-20T00:00:00.000Z' });
-  const queued = await sweepApiNotifications(db, { kinds: ['usage_low', 'credits_low'], now: NOW });
+  db.conversations = async () => ({ included: 500, used: 40, paused: false, periodStart: PERIOD, resetsAt: RESET });
+  const queued = await sweepApiNotifications(db, { kinds: ['conversations_low', 'credits_low'], now: NOW });
   assert.deepEqual(queued.map((q) => [q.kind, q.used, q.included]), [['credits_low', 4600, 5000]]);
 });

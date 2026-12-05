@@ -12,7 +12,10 @@
 // (usage, at the counted estimate). Connect agent, Invite team and Brain check left it, and the
 // separate Inference pop-up on Home is gone. It flips to "Reading on your subscription" as soon as
 // the runner checks in.
-import { useEffect, useState } from "react";
+// GET-1799: no prices, estimates or dollars. It says how many days of history Root reads (the plan's
+// window, GET-1796) and starts it. The history is part of the plan and does not count toward the
+// month's conversations. The backfill quote is no longer asked for.
+import { useState } from "react";
 import { toast } from "sonner";
 import { useNavigate } from "react-router-dom";
 import { Check, Loader2 } from "lucide-react";
@@ -23,15 +26,10 @@ import { CodeSnippet } from "@/components/connect/shared";
 import type { SyncStatus } from "@/hooks/useOnboardingChecklist";
 import { runnerCommand, syncHeadline } from "@/lib/getStarted";
 import { apiBaseUrl } from "@/config/agentEndpoints";
-import { useBillingState } from "@/hooks/useBilling";
-import { usageMeter } from "@/lib/billingModel";
 import { appLocale } from "@/i18n/languages";
 
 const apiUrl = import.meta.env.VITE_API_URL ?? "";
 const num = (n: number) => n.toLocaleString(appLocale("en-US"));
-const usd = (n: number) => `$${n.toLocaleString(appLocale("en-US"), { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-// usd is the usage estimate (GET-1446); checkoutUsd is what the paid read below charges.
-type Quote = { conversations: number; credits: number; usd: number; checkoutUsd?: number; basis?: string };
 type Agent = "claude" | "codex";
 
 export function SyncDoneDialog({ open, onClose, sync, token, workspaceId, runnerConnected = false, backfillDays }: {
@@ -43,28 +41,15 @@ export function SyncDoneDialog({ open, onClose, sync, token, workspaceId, runner
 }) {
   // How far back is the plan's (GET-1796): 90 days on Starter and the trial, 180 on Team. No choice.
   const days = backfillDays ?? 90;
-  const [quote, setQuote] = useState<Quote | null>(null);
-  const [quoted, setQuoted] = useState(false);
   const [how, setHow] = useState<"subscription" | "usage">("subscription");
   const [agent, setAgent] = useState<Agent>("claude");
   const [busy, setBusy] = useState(false);
   const navigate = useNavigate();
   const { userData } = useAuth();
   const headers = { Authorization: `Bearer ${token}` };
-  const qs = workspaceId ? `workspace_id=${encodeURIComponent(workspaceId)}` : "";
 
-  useEffect(() => {
-    if (!open || !token) return;
-    let alive = true;
-    setQuote(null); setQuoted(false);
-    fetch(`${apiUrl}/api/billing/backfill-quote?days=${days}${qs ? `&${qs}` : ""}`, { headers })
-      .then((r) => (r.ok ? r.json() : null)).then((d) => { if (alive) { setQuote(d); setQuoted(true); } })
-      .catch(() => { if (alive) setQuoted(true); });
-    return () => { alive = false; };
-  }, [open, days, token]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // Our models: start the waiting backfill; usage pays for it as it reads. No level or a trial that
-  // ended: Billing first.
+  // Root reads it: start the waiting backfill, the plan's window. No plan or a trial that ended:
+  // Choose a plan first.
   const startOnUsage = async () => {
     setBusy(true);
     try {
@@ -73,7 +58,6 @@ export function SyncDoneDialog({ open, onClose, sync, token, workspaceId, runner
         body: JSON.stringify({ workspaceId, source: "usage" }),
       });
       const d = await r.json().catch(() => ({}));
-      // Nothing to top up since GET-1795: a short balance opens Change plan too.
       if (r.status === 402) { onClose(); navigate("/settings?section=billing&change=1"); return; }
       if (!r.ok) throw new Error(d.message || d.error);
       toast.success("Backfill started.");
@@ -86,13 +70,9 @@ export function SyncDoneDialog({ open, onClose, sync, token, workspaceId, runner
 
   const c = sync?.counts;
   const stats: [string, number][] = [["Accounts", c?.accounts ?? 0], ["People", c?.people ?? 0], ["Conversations", c?.conversations ?? 0]];
-  const state = useBillingState(open && !!token).data;
-  const left = state ? usageMeter(state.usage).remaining : null;
-  const short = !!quote && left != null && quote.usd > left;
   const headline = syncHeadline(sync);
-  // Paying us to read it only where there is billing to pay with (GET-1190).
+  // Root reading it only where there is a plan to read on (GET-1190).
   const billing = !!(userData as { billing_enabled?: boolean } | null)?.billing_enabled;
-  const cost = !quote ? (quoted ? "Price unavailable" : "Counting…") : quote.conversations ? `About ${usd(quote.usd)}` : "Nothing unread";
 
   return (
     <Dialog open={open} onOpenChange={(o) => { if (!o) onClose(); }}>
@@ -110,19 +90,19 @@ export function SyncDoneDialog({ open, onClose, sync, token, workspaceId, runner
         <div className="border-t border-hairline px-6 py-5">
           <p className="text-[14px] font-medium">Read your calls and email</p>
           <p className="mt-1 text-[12.5px] leading-relaxed text-muted-foreground">
-            Your last {days} days first, then everything new as it comes in. Files deals, objections, competitors and next steps.
+            Your last {days} days first, then everything new as it comes in. Files deals, objections, competitors and next steps. Your history doesn't count toward this month's conversations.
           </p>
 
           {runnerConnected ? (
             <div className="mt-4 flex items-center gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2.5 text-[12.5px]">
               <Check className="h-3.5 w-3.5 text-positive" strokeWidth={2.6} aria-hidden />
-              <span>Reading on your own subscription. Free.</span>
+              <span>Reading on your own subscription.</span>
             </div>
           ) : (
             <>
               {billing && (
                 <div role="radiogroup" aria-label="Who reads it" className="mt-4 grid grid-cols-2 gap-2">
-                  {([["subscription", "Your Claude or Codex subscription", "Free"], ["usage", "Our models", `${cost} from usage`]] as const).map(([v, label, sub]) => (
+                  {([["subscription", "Your Claude or Codex subscription", "Runs on your computer"], ["usage", "Root reads it", "Included in your plan"]] as const).map(([v, label, sub]) => (
                     <button key={v} type="button" role="radio" aria-checked={how === v} onClick={() => setHow(v)}
                       className={cn("rounded-lg border px-3 py-2 text-left transition-colors", how === v ? "border-foreground/60 bg-muted/40" : "border-border hover:bg-hover")}>
                       <span className="block text-[12.5px] font-medium text-foreground">{label}</span>
@@ -149,19 +129,13 @@ export function SyncDoneDialog({ open, onClose, sync, token, workspaceId, runner
 
               {billing && how === "usage" && (
                 <div className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-2 text-[12px] tabular-nums text-muted-foreground">
-                  <span>Last {days} days</span>
-                  {quote?.conversations ? <span>{num(quote.conversations)} unread{left != null && <>, {usd(left)} usage left</>}</span> : null}
+                  <span>Root reads your last {days} days</span>
                   <span className="flex-1" />
-                  {short ? (
-                    <button type="button" onClick={() => { onClose(); navigate("/settings?section=billing&change=1"); }}
-                      className="inline-flex h-7 items-center rounded-lg border border-border bg-card px-2.5 font-medium text-foreground hover:bg-hover">See plans</button>
-                  ) : (
-                    <button type="button" disabled={busy || !quote?.conversations} onClick={() => void startOnUsage()}
-                      className="inline-flex h-7 items-center gap-1 rounded-lg bg-foreground px-2.5 font-medium text-background disabled:opacity-50">
-                      {busy && <Loader2 className="h-3 w-3 animate-spin" />}Start
-                    </button>
-                  )}
-                  <p className="w-full text-[11.5px]">Everything new is then read on usage too.</p>
+                  <button type="button" disabled={busy} onClick={() => void startOnUsage()}
+                    className="inline-flex h-7 items-center gap-1 rounded-lg bg-foreground px-2.5 font-medium text-background disabled:opacity-50">
+                    {busy && <Loader2 className="h-3 w-3 animate-spin" />}Start
+                  </button>
+                  <p className="w-full text-[11.5px]">Everything new is then read as it comes in.</p>
                 </div>
               )}
             </>

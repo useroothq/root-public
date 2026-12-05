@@ -234,7 +234,7 @@ export function notLiveReason(subscription) {
 
 /** One entry per self-serve level, cheapest first. */
 export const CREDIT_SIZES = LEVELS.filter((l) => l.selfServe).map((l) => Object.freeze({
-  id: l.id, name: l.name, credits: l.includedCredits, usageUsd: l.includedUsageUsd, priceUsd: l.priceUsd,
+  id: l.id, name: l.name, conversations: l.includedConversations, credits: l.includedCredits, usageUsd: l.includedUsageUsd, priceUsd: l.priceUsd,
   priceEnv: l.stripePriceEnv, yearlyPriceEnv: null, team: true,
 }));
 
@@ -244,8 +244,11 @@ export function priceIdFor(size) {
   return stripePriceIdFor(size.id, process.env);
 }
 
-/** What the billing state says about a level on sale. No price: prices are not public yet. */
-export const sizeForClient = (s) => ({ id: s.id, name: s.name, credits: s.credits, usageUsd: s.usageUsd, yearlyUsd: null, team: true });
+/**
+ * What the app is told about a level (GET-1799): its name and conversations a month. No price,
+ * no credits, no usage dollars.
+ */
+export const sizeForClient = (s) => ({ id: s.id, name: s.name, conversations: s.conversations ?? null });
 
 
 /** The levels on sale here: the ones with a Stripe price configured. */
@@ -261,15 +264,15 @@ export function sizeForPurchase(levelOrCredits) {
   return offered.find((s) => s.id === id || s.credits === Number(levelOrCredits)) ?? null;
 }
 
-/** About a fifth of room over what a workspace uses, so an ordinary busy month does not stop it. */
-export const PLAN_FIT_HEADROOM = 1.2;
-
-/** The smallest level covering a month with headroom (its credits), 'custom' past the top, null if none is on sale. */
-export function recommendedSize(monthlyCredits) {
-  const offered = offeredSizes();
-  if (!offered.length) return null;
-  const need = (Number(monthlyCredits) || 0) * PLAN_FIT_HEADROOM;
-  return offered.find((s) => s.credits >= need)?.credits ?? 'custom';
+/**
+ * The level that fits a month of conversations (GET-1799): the smallest self-serve level whose
+ * allowance covers it (Starter up to 500, Team up to 2,000), else Managed ('white_glove'), which is
+ * set up with us. Read from the catalogue, not from what Stripe has configured here, so the advice
+ * is the same everywhere.
+ */
+export function recommendedSize(monthlyConversations) {
+  const need = Math.max(0, Number(monthlyConversations) || 0);
+  return CREDIT_SIZES.find((s) => s.conversations != null && s.conversations >= need)?.id ?? 'white_glove';
 }
 
 /** The plan a subscription row is on, as the api works with it. */

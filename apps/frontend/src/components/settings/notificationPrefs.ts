@@ -15,11 +15,10 @@ export const NOTIF_ROWS: { key: string; label: string; desc: string }[] = [
   { key: "sync_failures",    label: "Sync failures",         desc: "A connected integration stops syncing." },
 ];
 
-// The two balances (GET-1447): usage (our models) and credits (data), each its own alert at 80%.
-// On every billed plan.
+// The one balance a customer sees (GET-1799): conversations, at 80% and when reading pauses. On
+// every plan with a conversation limit. Usage dollars and data credits are never an alert row.
 export const BALANCE_ALERT_ROWS: { key: string; label: string; desc: string }[] = [
-  { key: "usage_low",        label: "Usage running low",     desc: "You've used 80% of this month's usage." },
-  { key: "credits_low",      label: "Credits running low",   desc: "You've used 80% of this month's credits." },
+  { key: "conversations_low", label: "Conversations running low", desc: "You've read 80% of this month's conversations, or reading has paused." },
 ];
 
 // Only on the API plan: it is the plan with keys and webhooks.
@@ -37,20 +36,20 @@ export type NotifPrefs = { daily_digest: boolean } & Record<string, boolean | No
 
 /** Rows off for a member who never saved anything (the api sends nothing for them unset). */
 const OFF_BY_DEFAULT = ["account_signals"];
-/** Alerts on for every member who never saved anything, not just owners and admins. */
-const ON_FOR_EVERYONE = ["usage_low", "credits_low"];
+/** Alerts on, for a member who never saved anything, for the workspace's owners only. */
+const OWNERS_ONLY = ["conversations_low"];
 
 /**
  * What a member who never saved anything sees. Webhook failures are on for owners and admins and
- * off for everyone else; usage and credits running low are on for everyone. That is what the api sends to a
- * member with nothing stored.
+ * off for everyone else; conversations running low is on for owners. That is what the api sends to
+ * a member with nothing stored.
  */
-export function defaultNotifPrefs({ admin = true }: { admin?: boolean } = {}): NotifPrefs {
+export function defaultNotifPrefs({ admin = true, owner = admin }: { admin?: boolean; owner?: boolean } = {}): NotifPrefs {
   // The digest and account signals are emails nobody asked for yet: off until turned on.
   const p: NotifPrefs = { daily_digest: false };
   for (const r of NOTIF_ROWS) p[r.key] = OFF_BY_DEFAULT.includes(r.key) ? { email: false, app: false } : { email: true, app: true };
   for (const k of API_ALERT_KEYS) {
-    const on = admin || ON_FOR_EVERYONE.includes(k);
+    const on = OWNERS_ONLY.includes(k) ? owner : admin;
     p[k] = { email: on, app: on };
   }
   return p;
@@ -61,11 +60,11 @@ export function defaultNotifPrefs({ admin = true }: { admin?: boolean } = {}): N
  * defaults depend on the role (webhook failures are on for owners/admins only), and the role can arrive
  * after the stored prefs do, so this is recomputed from both rather than frozen at first load.
  */
-export function effectiveNotifPrefs(stored: Partial<NotifPrefs> | null | undefined, admin: boolean): NotifPrefs {
-  return { ...defaultNotifPrefs({ admin }), ...(stored ?? {}) } as NotifPrefs;
+export function effectiveNotifPrefs(stored: Partial<NotifPrefs> | null | undefined, admin: boolean, owner: boolean = admin): NotifPrefs {
+  return { ...defaultNotifPrefs({ admin, owner }), ...(stored ?? {}) } as NotifPrefs;
 }
 
-/** The rows the Notifications section shows. One plan (GET-1446): the same five for everyone. */
+/** The rows the Notifications section shows. One plan (GET-1446): the same four for everyone. */
 export function notifRowsFor() {
   return [...NOTIF_ROWS, ...API_ALERT_ROWS].filter((r) => API_NOTIF_KEYS.includes(r.key));
 }

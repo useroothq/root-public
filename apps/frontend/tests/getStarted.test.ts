@@ -156,16 +156,18 @@ test("the pop-up is due once, when the sync is done", () => {
   assert.equal(syncDoneDue(syncFlow), false);
 });
 
-test("plan fit is one line, names the size, and above the sizes it's Talk to us", () => {
-  const sizes = [{ credits: 1000, priceUsd: 49 }, { credits: 2000, priceUsd: 99 }, { credits: 4000, priceUsd: 199 }, { credits: 10000, priceUsd: 499 }];
-  assert.deepEqual(planFitLine({ monthly_credits: 1600, sizes, recommended_credits: 2000 }),
-    { lead: "About 1,600 credits a month.", rec: "Recommended: 2,000 credits.", credits: 2000 });
-  // Prices are not public (GET-1445): the line never prints one.
-  assert.doesNotMatch(planFitLine({ monthly_credits: 1600, sizes, recommended_credits: 2000 })!.rec, /\$/);
-  assert.deepEqual(planFitLine({ monthly_credits: 12000, sizes, recommended_credits: "custom" }),
-    { lead: "About 12,000 credits a month.", rec: "Talk to us", credits: null });
+test("plan fit is one line in conversations, names the plan, and above Team it's Managed (GET-1799)", () => {
+  const sizes = [{ id: "level_1", name: "Starter", conversations: 500 }, { id: "level_2", name: "Team", conversations: 2000 }];
+  assert.deepEqual(planFitLine({ monthly_conversations: 320, sizes, recommended: "level_1" }),
+    { lead: "About 320 conversations a month.", rec: "Starter fits.", level: "level_1" });
+  assert.deepEqual(planFitLine({ monthly_conversations: 1600, sizes, recommended: "level_2" }),
+    { lead: "About 1,600 conversations a month.", rec: "Team fits.", level: "level_2" });
+  assert.deepEqual(planFitLine({ monthly_conversations: 12000, sizes, recommended: "white_glove" }),
+    { lead: "About 12,000 conversations a month.", rec: "Managed fits. Talk to us.", level: null });
+  // Never a price or credits.
+  assert.doesNotMatch(JSON.stringify(planFitLine({ monthly_conversations: 1600, sizes, recommended: "level_2" })), /\$|credit/i);
   assert.equal(planFitLine(null), null);
-  assert.equal(planFitLine({ monthly_credits: 0, sizes, recommended_credits: 2000 }), null);
+  assert.equal(planFitLine({ monthly_conversations: 0, sizes, recommended: "level_1" }), null);
 });
 
 test("A's command works from nothing, and a later tool gets its own line (GET-1087)", () => {

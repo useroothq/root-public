@@ -118,14 +118,18 @@ test('a checkout buys a level priced from its own env var; prices never reach th
   setEnvs(['STRIPE_PRICE_LEVEL_1', 'STRIPE_PRICE_LEVEL_2']);
   assert.equal(sizeForPurchase('level_2').id, 'level_2');
   assert.equal(sizeForPurchase(4000).id, 'level_2', 'an older app names it by credits');
-  assert.equal(recommendedSize(1000), 3000);
-  assert.equal(recommendedSize(3000), 4000);
-  assert.equal(recommendedSize(5000), 'custom');
+  // Plan fit by conversations a month (GET-1799), from the catalogue whatever Stripe has here.
+  assert.equal(recommendedSize(0), 'level_1');
+  assert.equal(recommendedSize(500), 'level_1');
+  assert.equal(recommendedSize(501), 'level_2');
+  assert.equal(recommendedSize(2000), 'level_2');
+  assert.equal(recommendedSize(2001), 'white_glove');
   setEnvs(['STRIPE_PRICE_LEVEL_1', 'STRIPE_PRICE_LEVEL_3', 'STRIPE_PRICE_WHITE_GLOVE']);
   assert.equal(planIdFromPriceId('price_STRIPE_PRICE_LEVEL_3'), 'level_3');
   assert.equal(planIdFromPriceId('price_STRIPE_PRICE_WHITE_GLOVE'), 'white_glove');
   assert.equal(planIdFromPriceId('price_unknown'), null);
-  for (const s of CREDIT_SIZES) assert.equal('priceUsd' in sizeForClient(s), false, `${s.id}: no price to the client`);
+  for (const s of CREDIT_SIZES) assert.deepEqual(Object.keys(sizeForClient(s)), ['id', 'name', 'conversations'], `${s.id}: no price, credits or dollars to the client`);
+  assert.deepEqual(CREDIT_SIZES.map((s) => [s.id, sizeForClient(s).name, sizeForClient(s).conversations]), [['level_1', 'Starter', 500], ['level_2', 'Team', 2000]]);
   setEnvs([]);
 });
 
