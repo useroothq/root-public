@@ -158,3 +158,16 @@ test('briefForViewer returns clean brief for workspace scope', async () => {
     refreshed_at: '2026-12-05T10:00:00Z',
   });
 });
+
+test('settledRecords also marks open deals belonging to an account with new settled facts', () => {
+  const facts = [{ workspace_id: 'ws', entity_id: 'harborline', computed_at: ago(15) }];
+  const due = settledRecords({
+    facts,
+    people: new Map(),
+    companies: new Set(['harborline']),
+    deals: new Map([['harborline', ['deal-1']]]),
+    briefs: new Map(),
+    now: NOW,
+  });
+  assert.deepEqual(due.map((d) => [d.entityId, d.object]), [['harborline', 'company'], ['deal-1', 'deal']]);
+});

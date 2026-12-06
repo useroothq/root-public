@@ -12,6 +12,7 @@ import { ChevronDown, ChevronRight } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { cn } from "@/lib/utils";
 import { dealPagePath } from "@/lib/dealPages";
+import type { RecordBriefView } from "@/components/record/RecordBrief";
 import { stageLabel } from "@/config/pipeline";
 import { type DealHealth, type Note, type IntelTopic } from "@/components/record/RecordParts";
 import { appLocale } from "@/i18n/languages";
@@ -43,6 +44,8 @@ export type DealDetail = {
   close_why?: CloseWhy[] | null;
   /** "How to win this deal" as last written (GET-793); null until the page asks for one. */
   overview?: { text: string; at: string | null } | null;
+  /** The written per-deal brief (Current state), matching account and person pages. */
+  briefs?: RecordBriefView[] | null;
 };
 export type CloseWhy = { label: string; text: string };
 export type CloseEvent = {

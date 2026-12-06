@@ -46,7 +46,7 @@ Sections in this order. Leave out any that don't apply; don't add empty ones.
 
 A skill for a GTM job (objections, win/loss, the pre-meeting brief, pipeline review, forecast, quiet deals,
 call coaching, CRM cleanup, the ICP) is our expertise for the person's agent. Its header adds `match`, the
-words that find it when someone starts on the topic (`my_desk { topic }` matches them):
+words that find it when someone starts on the topic (`skills { topic }` matches them):
 
 ```
 ---
@@ -77,7 +77,7 @@ quarter. I can ..."); when they ask for one thing, it builds exactly that. It ne
 ## Reference files
 
 A skill can carry reference files: long templates, rubrics, glossaries, worked examples. The agent opens
-one with `my_desk { skill: "<id>", reference: "<name>" }` only when the skill tells it to. Use them to
+one with `skills { skill: "<id>", reference: "<name>" }` only when the skill tells it to. Use them to
 keep the skill under about 500 lines. In the skill, say when to open each one:
 
 > For the document layouts, open `references/page-templates.md` before writing.

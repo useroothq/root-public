@@ -106,7 +106,7 @@ the readout is yours to write in your own host (an artifact, a canvas or markdow
    a weight in its table, a Nice to have a smaller one, an Exclude a line under its hard disqualifiers (or
    Who is NOT a fit); put the evidence and the call in `evidence` and in the readout. With no ICP yet, use
    the layout in `references/icp-layout.md` (open it with
-   `my_desk { skill: "system:build-icp", reference: "<name>" }`). Keep any `<!-- root:icp start -->`
+   `skills { skill: "system:build-icp", reference: "<name>" }`). Keep any `<!-- root:icp start -->`
    block as it is. A segment or persona the review changes gets its own
    proposal on its existing file (search first with `brain { action: "search", q }`); a new one goes in
    brain/icp/ or brain/personas/. Open ICP suggestions you folded in: say so in `reason`.

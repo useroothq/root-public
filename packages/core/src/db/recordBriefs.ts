@@ -33,7 +33,7 @@ export const BRIEF_MAX_FACTS = 120;
 /** A brief that failed is tried again after this long, even when its facts have not changed. */
 export const BRIEF_RETRY_MS = 60 * 60 * 1000;
 
-export type BriefObject = 'company' | 'person';
+export type BriefObject = 'company' | 'person' | 'deal';
 export type BriefEntityKind = 'person' | 'company' | 'deal';
 
 /** A record the writer may name: a person, a company or a deal, with a line that says who or what. */
@@ -103,6 +103,9 @@ export function linksWithin(ids: string[], links: BriefLink[] | null | undefined
 }
 
 function whereItStandsQuestion(object: BriefObject, name: string): string {
+  if (object === 'deal') {
+    return `What is the current state of the ${name} deal: stage and momentum, buying criteria, blockers and risks, stakeholders involved, and next steps?`;
+  }
   return object === 'company'
     ? `What is the current state of the ${name} account: goals, open risks, decisions, people involved, next steps?`
     : `Who is ${name} to us, what do they care about, and where do things stand with them?`;

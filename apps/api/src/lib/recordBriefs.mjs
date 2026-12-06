@@ -211,12 +211,19 @@ export async function briefForViewer(supabase, workspaceId, entityId, { object =
     if (object === 'person') {
       visibleNotes = await listNotes(supabase, workspaceId, entityId, {}, readCtx).catch(() => []);
     } else {
+      let companyId = entityId;
+      if (object === 'deal') {
+        const { data: rel } = await supabase.from('relationships').select('to_entity_id')
+          .eq('workspace_id', workspaceId).eq('from_entity_id', entityId).eq('type', 'belongs_to').limit(1).maybeSingle();
+        companyId = rel?.to_entity_id ?? null;
+      }
+      if (!companyId) return null;
       const { data: rels } = await supabase.from('relationships').select('from_entity_id')
-        .eq('workspace_id', workspaceId).eq('to_entity_id', entityId).eq('type', 'works_at').limit(500);
+        .eq('workspace_id', workspaceId).eq('to_entity_id', companyId).eq('type', 'works_at').limit(500);
       const contactIds = (rels ?? []).map((r) => r.from_entity_id);
       const [notes, teamPositions] = await Promise.all([
-        listAccountNotes(supabase, workspaceId, entityId, contactIds, {}, readCtx).catch(() => []),
-        listTeamPositions(supabase, workspaceId, entityId, readCtx).catch(() => []),
+        listAccountNotes(supabase, workspaceId, companyId, contactIds, {}, readCtx).catch(() => []),
+        listTeamPositions(supabase, workspaceId, companyId, readCtx).catch(() => []),
       ]);
       visibleNotes = [...(notes ?? []), ...(teamPositions ?? [])];
     }
@@ -251,11 +258,14 @@ const companyOfPerson = new Map();     // personId -> their account, as last loo
  * `companies`: Set of account ids on Companies; `briefs`: Map<entityId, refreshed_at>. Pure.
  * -> [{ workspaceId, entityId, object: 'company'|'person', newest }], oldest wait first
  */
-export function settledRecords({ facts, people, companies, briefs, now = Date.now(), done = new Map() }) {
+export function settledRecords({ facts, people, companies, deals = new Map(), briefs, now = Date.now(), done = new Map() }) {
   const newest = new Map();   // entityId -> { workspaceId, object, at }
   const bump = (ws, id, object, at) => {
     const cur = newest.get(id);
     if (!cur || at > cur.at) newest.set(id, { workspaceId: ws, object, at });
+  };
+  const bumpDeals = (ws, companyId, at) => {
+    for (const dealId of deals.get(companyId) ?? []) bump(ws, dealId, 'deal', at);
   };
   for (const f of facts ?? []) {
     const at = Date.parse(f.computed_at);
@@ -263,9 +273,13 @@ export function settledRecords({ facts, people, companies, briefs, now = Date.no
     if (people.has(f.entity_id)) {
       bump(f.workspace_id, f.entity_id, 'person', at);
       const co = people.get(f.entity_id);
-      if (co && companies.has(co)) bump(f.workspace_id, co, 'company', at);
+      if (co && companies.has(co)) {
+        bump(f.workspace_id, co, 'company', at);
+        bumpDeals(f.workspace_id, co, at);
+      }
     } else if (companies.has(f.entity_id)) {
       bump(f.workspace_id, f.entity_id, 'company', at);
+      bumpDeals(f.workspace_id, f.entity_id, at);
     }
   }
   const out = [];
@@ -284,6 +298,24 @@ const nameOf = (c) => [c?.first_name, c?.last_name].filter(Boolean).join(' ').tr
 /** What a rewrite of one record reads, as the record pages build it, unscoped. */
 export async function briefInputs(supabase, workspaceId, entityId, object) {
   const team = teamReadContext(workspaceId);
+  if (object === 'deal') {
+    const { data: ent } = await supabase.from('entities').select('id, display_name').eq('workspace_id', workspaceId).eq('id', entityId).maybeSingle();
+    if (!ent) return null;
+    const { data: rel } = await supabase.from('relationships').select('to_entity_id')
+      .eq('workspace_id', workspaceId).eq('from_entity_id', entityId).eq('type', 'belongs_to').limit(1).maybeSingle();
+    const companyId = rel?.to_entity_id ?? null;
+    if (!companyId) return null;
+    const { data: ppl } = await supabase.from('contacts').select('id').eq('workspace_id', workspaceId).eq('company_id', companyId);
+    const contactIds = (ppl ?? []).map((p) => p.id);
+    return {
+      object, name: ent.display_name ?? 'this deal',
+      loadNotes: async () => [
+        ...await listAccountNotes(supabase, workspaceId, companyId, contactIds, {}, team),
+        ...await listTeamPositions(supabase, workspaceId, companyId, team),
+      ],
+      loadEntities: () => briefEntities(supabase, workspaceId, { companyId }),
+    };
+  }
   if (object === 'company') {
     const { data: co } = await supabase.from('companies').select('id, name').eq('workspace_id', workspaceId).eq('id', entityId).maybeSingle();
     if (!co) return null;
@@ -350,12 +382,33 @@ export async function refreshSettledBriefs(supabase, { now = Date.now(), rewrite
   for (const part of chunk(accountIds)) {
     for (const c of must(await supabase.from('companies').select('id').in('id', part))) companies.add(c.id);
   }
-  const targets = [...people.keys(), ...companies];
+  const deals = new Map();
+  const companyIdsList = [...companies];
+  for (const part of chunk(companyIdsList)) {
+    const rels = must(await supabase.from('relationships').select('from_entity_id, to_entity_id')
+      .eq('type', 'belongs_to').in('to_entity_id', part));
+    if (!rels.length) continue;
+    const dealIds = [...new Set(rels.map((r) => r.from_entity_id))];
+    const openSet = new Set();
+    for (const dpart of chunk(dealIds)) {
+      for (const row of must(await supabase.from('entities').select('id').eq('type', 'deal').is('merged_into', null).in('id', dpart))) {
+        openSet.add(row.id);
+      }
+    }
+    for (const r of rels) {
+      if (!openSet.has(r.from_entity_id)) continue;
+      const list = deals.get(r.to_entity_id) ?? [];
+      if (!list.includes(r.from_entity_id)) list.push(r.from_entity_id);
+      deals.set(r.to_entity_id, list);
+    }
+  }
+  const allDealIds = [...new Set([...deals.values()].flat())];
+  const targets = [...people.keys(), ...companies, ...allDealIds];
   const briefs = new Map();
   for (const part of chunk(targets)) {
     for (const b of must(await supabase.from('record_briefs').select('entity_id, refreshed_at').eq('key', WHERE_IT_STANDS).in('entity_id', part))) briefs.set(b.entity_id, b.refreshed_at);
   }
-  const due = settledRecords({ facts, people, companies, briefs, now, done: handled }).slice(0, MAX_RECORDS_PER_PASS);
+  const due = settledRecords({ facts, people, companies, deals, briefs, now, done: handled }).slice(0, MAX_RECORDS_PER_PASS);
   let n = 0;
   for (const r of due) {
     if (inFlight.has(r.entityId)) continue;

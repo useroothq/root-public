@@ -91,7 +91,7 @@ For a self-hosted install, add `--url https://api.yourdomain.com`. To configure 
 | `score` | Scores accounts against your ICP |
 | `record` | The single write verb: logs new observations and facts |
 | `sql` | Read-only SQL over the warehouse views, scoped to the caller's book |
-| `my_desk` | Your team's rules, skills, and GTM jobs |
+| `skills` | Your team's rules, skills, and GTM jobs |
 | `metrics` | Semantic-layer numbers and definitions computed in code, plus GTM audit snapshot and answers |
 
 Every response is scoped to what the person behind the key may see. The same context is available over the REST API at `/v2/context`.

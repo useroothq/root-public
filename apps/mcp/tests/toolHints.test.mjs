@@ -103,7 +103,7 @@ test('a member is offered no operator tools, an admin all of them, and one table
   }
   // my_desk took the assignment log in (GET-1498). Everyone still gets the tool, because everyone has a
   // desk to read; /v2/changes refuses the log and the rollback to anyone who is not an operator.
-  assert.ok(member.includes('my_desk') && member.includes('brief') && toolsFor(principal('viewer')).includes('my_desk'));
+  assert.ok(member.includes('skills') && member.includes('brief') && toolsFor(principal('viewer')).includes('skills'));
 });
 
 test('skills become slash commands, one name each, and never take start', () => {

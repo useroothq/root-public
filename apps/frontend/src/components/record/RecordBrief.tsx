@@ -30,7 +30,7 @@ export function RecordBrief({ health, object, empty, briefs, positions, ...input
   positions?: ProfileInput["facts"] | null;
   /** An account's health, the first category of its Brief. A person has none. */
   health?: ReactNode;
-  object: "company" | "person";
+  object: "company" | "person" | "deal";
   /** What to say when nothing has been learned yet. */
   empty: string;
 }) {

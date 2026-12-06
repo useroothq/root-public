@@ -32,7 +32,7 @@ write it with me": do that. Be flexible; the steps serve the person, not the oth
 **Data:** whatever the new skill will read. Look before you write: a skill about deals needs CRM deals,
 a skill about calls needs calls, a skill about positioning needs the GTM Brain.
 
-**Root tools:** `whoami`, `my_desk`, and the tools the new skill will call (see references/tool-map.md).
+**Root tools:** `whoami`, `skills`, and the tools the new skill will call (see references/tool-map.md).
 
 **Check before you run.** Call `whoami` first. It says who the person is (an operator or a member),
 and whether Root has a CRM, an email account and a note-taker connected. Tell the person when the skill
@@ -52,16 +52,16 @@ the person sees on the Skills page in Root:
   copy one into the workspace and change the copy; a workspace skill with the same name then takes over.
 - **Workspace**: written by an operator (an owner or admin) for everyone, or for one GTM role such as
   `sdr` or `account_executive`. An operator shares it from the Skills page in Root; every change is
-  logged and can be undone (`my_desk { changes: true }`, `my_desk { rollback }`).
-- **Personal**: a skill a person keeps for themselves. Saved with `my_desk { save_title, save_body }`.
+  logged and can be undone (`skills { changes: true }`, `skills { rollback }`).
+- **Personal**: a skill a person keeps for themselves. Saved with `skills { save_title, save_body }`.
   Only they and their operators see it.
 
-Every agent reads its skills through `my_desk`: no arguments lists them, `my_desk { skill: "<id>" }`
-opens one, and `my_desk { skill: "<id>", reference: "<name>" }` opens one of a skill's reference files.
+Every agent reads its skills through `skills`: no arguments lists them, `skills { skill: "<id>" }`
+opens one, and `skills { skill: "<id>", reference: "<name>" }` opens one of a skill's reference files.
 A skill also shows up as a slash command in clients that list them (Claude Code, Codex).
 
 The tools a skill can call are these, and only these: `whoami`, `brain`, `metrics`,
-`brief`, `conversations`, `search`, `find`, `score`, `record`, `sql` and `my_desk`. Plus the person's
+`brief`, `conversations`, `search`, `find`, `score`, `record`, `sql` and `skills`. Plus the person's
 own connectors in their agent (their CRM, email, calendar) when Root doesn't hold the data. Read
 `references/tool-map.md` when a skill needs data and you are not sure which tool holds it. A new job is a
 new skill on top of these tools, never a new tool. A recurring run is a schedule in the person's own
@@ -219,18 +219,18 @@ If it triggers when it shouldn't, narrow it. `references/description-patterns.md
 
 ### Listing
 
-`my_desk` lists every skill that reaches this person, with ids. Present them in the three groups:
+`skills` lists every skill that reaches this person, with ids. Present them in the three groups:
 System (read-only), Workspace, Personal.
 
 ### Editing
 
-1. Find the skill and open it with `my_desk { skill }`.
+1. Find the skill and open it with `skills { skill }`.
 2. Summarise what it does now in two or three lines.
 3. Ask what to change.
 4. Make the change and show the before and after of the part you changed.
-5. Save it: a personal skill with `my_desk { skill, save_title, save_body }`. A workspace skill is
+5. Save it: a personal skill with `skills { skill, save_title, save_body }`. A workspace skill is
    changed by an operator on the Skills page in Root; give them the new text. Workspace changes are
-   logged and can be undone (`my_desk { rollback }`).
+   logged and can be undone (`skills { rollback }`).
 6. Offer to rerun the test cases.
 
 A System skill can't be edited. Offer to copy it into the workspace or into their personal skills under
@@ -257,7 +257,7 @@ with the fix.
 ### Removing
 
 Confirm the name and group first. An operator removes a workspace skill on the Skills page in Root (it
-can be restored with `my_desk { rollback }`). A System skill can't be removed.
+can be restored with `skills { rollback }`). A System skill can't be removed.
 
 ### Sharing a personal skill with the team
 
@@ -269,7 +269,7 @@ owner or admin can share it there.
 
 Before saving, show the final text and get a yes. Then:
 
-- **Personal**: `my_desk { save_title: "<name>", save_body: "<whole skill, header included>" }`
+- **Personal**: `skills { save_title: "<name>", save_body: "<whole skill, header included>" }`
 - **Workspace** (operators): save it as personal first, then share it from the Skills page in Root,
   for everyone or for one role.
 

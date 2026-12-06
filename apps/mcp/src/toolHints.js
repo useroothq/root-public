@@ -12,8 +12,8 @@ export const TOOL_HINTS = {
   conversations: READ, search: READ, sql: READ,
   score: ADDS, record: ADDS,
   assign: OVERWRITES,
-  // my_desk saves a skill and rolls an assignment back (GET-1498), so it is not a read any more.
-  my_desk: OVERWRITES,
+  // skills (was my_desk) saves a skill and rolls an assignment back (GET-1498), so it is not a read any more.
+  skills: OVERWRITES,
   tasks: ADDS, inbox: ADDS,
   // brain writes the ICP and the rules too since GET-1712.
   brain: OVERWRITES, webhooks: OVERWRITES,
@@ -29,7 +29,7 @@ export const TOOL_HINTS = {
 export const TOOL_TITLES = {
   search: 'Search memory', conversations: 'Read conversation', inbox: 'Check Inbox', brain: 'GTM Brain', tasks: 'Tasks', record: 'Record',
   whoami: 'Who am I', find: 'Find', brief: 'Get brief', activity: 'Activity', sql: 'Run SQL',
-  metrics: 'Get metrics',
+  skills: 'Skills', metrics: 'Get metrics',
 };
 
 export const toolHints = (name) => ({ ...(TOOL_HINTS[name] ?? { readOnlyHint: false }), ...(TOOL_TITLES[name] ? { title: TOOL_TITLES[name] } : {}) });
@@ -54,7 +54,7 @@ export async function allowedTools(whoami, { timeoutMs = 3000 } = {}) {
 // home with its arguments moved (movedArgs), on stdio and hosted alike. A name whose target is off the
 // default list (activity, inbox, records, plays) gets upgradePath.js's pointer unless toolset=all.
 export const OLD_TOOL_NAMES = {
-  data_model: 'records', context: 'brief', get_context: 'brief', query: 'activity', attention: 'inbox', priorities: 'inbox',
+  data_model: 'records', context: 'brief', get_context: 'brief', my_desk: 'skills', query: 'activity', attention: 'inbox', priorities: 'inbox',
   get_insights: 'search', insights: 'search', pulse: 'search',
   get_account: 'brief', deals: 'find', set_icp: 'brain', reports: 'metrics',
   workflows: 'plays',

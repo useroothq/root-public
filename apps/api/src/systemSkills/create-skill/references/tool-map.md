@@ -53,9 +53,9 @@ top of them, never a new tool.
 
 ## Skills
 
-- What reaches this person, and open one: `my_desk`, `my_desk { skill }`, `my_desk { skill, reference }`
-- Save a personal skill, or change one they made: `my_desk { save_title, save_body }`, with `skill` to change one
-- The log of skill changes and undo (operators): `my_desk { changes: true }`, `my_desk { rollback }`
+- What reaches this person, and open one: `skills`, `skills { skill }`, `skills { skill, reference }`
+- Save a personal skill, or change one they made: `skills { save_title, save_body }`, with `skill` to change one
+- The log of skill changes and undo (operators): `skills { changes: true }`, `skills { rollback }`
 - Share a skill with the workspace or a role: an operator, on the Skills page in Root
 
 ## Running on a schedule

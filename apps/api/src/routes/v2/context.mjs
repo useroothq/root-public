@@ -81,9 +81,13 @@ contextV2Router.post('/', async (req, res) => {
     // GET-1042: what the workspace has learned (the Intelligence files), the sections that bear on
     // this account. Always present, null when there is no account or no Intelligence.
     const intelligence = await accountIntelligence(supabase, workspaceId, context.entity, { intent }).catch(() => null);
-    const brief = await briefForViewer(supabase, workspaceId, resolution.entity_id, {
+    const readCtx = readContextFromReq(req);
+    const dealBrief = deal && dealRef.status === 'ok' && !dealRef.implied
+      ? await briefForViewer(supabase, workspaceId, deal.id, { object: 'deal', readCtx }).catch(() => null)
+      : null;
+    const brief = dealBrief ?? await briefForViewer(supabase, workspaceId, resolution.entity_id, {
       object: context.entity?.type === 'person' ? 'person' : 'company',
-      readCtx: readContextFromReq(req),
+      readCtx,
     }).catch(() => null);
     return res.json({
       // A deal focus leads with the deal it was asked about.

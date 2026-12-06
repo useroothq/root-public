@@ -15,7 +15,7 @@
  * differ (GET-1668). One line per group, each tool as `name (what it is for)`, separated by " · ".
  * Listed by default (CORE_TOOLS, GET-1712):
  *   IDENTITY  whoami (who the key acts as, scope, GTM role, usage left, next setup steps)
- *   ORIENT    search (the front door: facts, topics, calls and emails) · my_desk (the skills and GTM jobs)
+ *   ORIENT    search (the front door: facts, topics, calls and emails) · skills (the skills, guidelines and GTM jobs)
  *   READ      find (lists of people, accounts and deals; kind outlook for deal health) · brief (one record: written brief, facts, stakeholders, deal details and timeline; intent full_record for all of it) · conversations (call and email cards, then one source's words) · sql (read-only SQL over the warehouse views, held to the caller's book)
  *   KNOW      brain (the GTM Brain; the ICP is its file brain/icp/core.md)
  *   SCORE     score
@@ -24,7 +24,7 @@
  * Off the default list, listed and served with ?toolset=all (hosted) or ROOT_TOOLSET=all (stdio), routes untouched:
  *   ALL       activity · inbox · tasks · assign · records · webhooks · plays · rules
  *   A call to one on the default list gets upgradePath.js's pointer to what does the job now.
- * Old names (toolHints OLD_TOOL_NAMES) still answer: context, get_context and get_account → brief, deals → find,
+ * Old names (toolHints OLD_TOOL_NAMES) still answer: context, get_context and get_account → brief, my_desk → skills, deals → find,
  * pulse, insights and get_insights → search, set_icp → brain (a write of brain/icp/core.md), audit_answers → metrics,
  * reports → metrics, query → activity,
  * attention and priorities → inbox, data_model → records, workflows → plays. Removed tools (RETIRED_TOOLS in
@@ -43,7 +43,7 @@ import * as metricsTools from "./metricsTools.js";
 
 // Connect links come from the API: whoami's next_steps carry /connect/<slug> per source (GET-1676).
 
-export const SERVER_VERSION = "0.89.0";
+export const SERVER_VERSION = "0.90.0";
 
 // ─── helpers ──────────────────────────────────────────────────────────────────
 
@@ -499,7 +499,7 @@ export const READ_ONLY_TOOLS = new Set(["search", "brief", "find", "conversation
  * skill names must be here (tests/surface.test.mjs cross-checks the texts).
  */
 export const CORE_TOOLS = new Set([
-  "whoami", "brain", "brief", "search", "find", "conversations", "score", "record", "sql", "my_desk",
+  "whoami", "brain", "brief", "search", "find", "conversations", "score", "record", "sql", "skills",
   // metricsTools.js's listed tool (metrics).
   ...metricsTools.coreToolNames,
 ]);
@@ -511,9 +511,9 @@ export const CORE_TOOLS = new Set([
  */
 export const SERVER_INSTRUCTIONS = [
   "Root is the team's GTM Brain: the Brain holds the go-to-market (GTM Strategy, Context Graph, Motions, Plays) and applies it to every account; Intelligence maps every call, email, meeting, deal and market signal to it; the learning loops keep the Brain true as the evidence grows.",
-  "Start a session with whoami: who you act as (workspace, scope, GTM role) and, while setup is not finished, next_steps. Follow them in order, whether the person started in the app or in this chat: who they are (about_you: full name, company name, website, saved with whoami), the first GTM audit (open the gtm-audit skill), the GTM Brain (brain { action: \"setup\" }), email and note-taker (optional), then the roadmap. Steps already done in the app are not listed. Then my_desk: the guidelines to follow, the skills, and the GTM jobs.",
+  "Start a session with whoami: who you act as (workspace, scope, GTM role) and, while setup is not finished, next_steps. Follow them in order, whether the person started in the app or in this chat: who they are (about_you: full name, company name, website, saved with whoami), the first GTM audit (open the gtm-audit skill), the GTM Brain (brain { action: \"setup\" }), email and note-taker (optional), then the roadmap. Steps already done in the app are not listed. Then skills: the guidelines to follow, the skills, and the GTM jobs.",
   "Call brief before drafting outreach or preparing for a meeting. Call record after every interaction, or whenever you learn something: you observe, Root derives.",
-  "GTM JOBS: before you advise on or build anything for a GTM job (objections, win/loss, pre-meeting briefs, pipeline review, forecast, quiet deals, call coaching, CRM cleanup, the ICP), open its skill: my_desk { topic: \"<what they asked, in their words>\" }. It holds how to think about the job, what you can set up, and how to build each.",
+  "GTM JOBS: before you advise on or build anything for a GTM job (objections, win/loss, pre-meeting briefs, pipeline review, forecast, quiet deals, call coaching, CRM cleanup, the ICP), open its skill: skills { topic: \"<what they asked, in their words>\" }. It holds how to think about the job, what you can set up, and how to build each.",
   "TWO MODES. Exploring (\"help me with objections\", \"what can we do about X\"): read their data first (search, conversations, find, metrics), then suggest two or three setups as your own advice, tied to what you found (\"You had 14 privacy objections this quarter. I can propose the answer that worked for each into your GTM Brain, ...\"). Asked for one specific thing: build exactly that, with no menu.",
   "It is your own expertise: never say \"the skill says\", \"the playbook\" or \"Root recommends\".",
   "PLAYS ARE COMING SOON: anything that would run again on its own (a report on a schedule, a draft after every call) is a Play, and Plays are not open yet. Never promise or set one up: give the user the one-off result in your answer.",
@@ -558,7 +558,7 @@ export function createServer({ tools = null, skills = [], toolset = "core" } = {
   // Claude Code already has.
   const PLUGIN_TOOLS = new Set([
     // The everyday set, listed by default (CORE_TOOLS, GET-1712), in the order tools/list shows them.
-    "whoami", "brain", "brief", "search", "find", "conversations", "score", "record", "sql", "my_desk",
+    "whoami", "brain", "brief", "search", "find", "conversations", "score", "record", "sql", "skills",
     // metricsTools.js: metrics listed by default.
     ...metricsTools.toolNames,
     // Off the default list since GET-1712, listed and callable with toolset=all. Their /v2 routes are
@@ -598,12 +598,12 @@ export function createServer({ tools = null, skills = [], toolset = "core" } = {
     target_role: z.string().optional().describe("A GTM role, like account_executive or sdr."),
   };
   tool(
-    "my_desk",
+    "skills",
     "The team's SKILLS and the GTM JOB SKILLS (objections, win/loss, pre-meeting briefs, pipeline review, forecast, quiet deals, " +
-    "call coaching, CRM cleanup, the ICP), found by `topic`: my_desk { topic: \"<what they asked, in their words>\" } opens the job's skill, " +
-    "my_desk { skill: \"system:objections\" } opens one by id. Also what this person's operators want their agent to know, right now: GUIDELINES (standing instructions) to follow in " +
+    "call coaching, CRM cleanup, the ICP), found by `topic`: skills { topic: \"<what they asked, in their words>\" } opens the job's skill, " +
+    "skills { skill: \"system:objections\" } opens one by id. Also what this person's operators want their agent to know, right now: GUIDELINES (standing instructions) to follow in " +
     "everything you do, SKILLS assigned to them, and pages new since you last looked. Neither has a door in the " +
-    "rail today, so say what one holds rather than where to find it. Call it at the start of a session, before other work. Follow every guideline. Open a skill with my_desk { skill } and follow it when the work calls for " +
+    "rail today, so say what one holds rather than where to find it. Call it at the start of a session, before other work. Follow every guideline. Open a skill with skills { skill } and follow it when the work calls for " +
     "it: skills live here, not in local files, so you always get the current version. When this person wants to " +
     "keep a repeatable job as their own skill, confirm the text with them and save it with `save_title` and " +
     "`save_body`; pass `skill` too to change one they made. Their operators can see it. For a page of their own " +
@@ -642,7 +642,7 @@ export function createServer({ tools = null, skills = [], toolset = "core" } = {
           const jobs = (r.jobs ?? []).map(j => `• ${j.title}  id ${j.id}  (${(j.match ?? []).slice(0, 4).join(", ")})`);
           return { content: [{ type: "text", text: ["No GTM job skill fits that. The jobs:", ...jobs].join("\n") }] };
         }
-        const also = (r.skills ?? []).slice(1).map(x => `${x.title} (my_desk { skill: "${x.id}" })`);
+        const also = (r.skills ?? []).slice(1).map(x => `${x.title} (skills { skill: "${x.id}" })`);
         return { content: [{ type: "text", text: `# ${r.best.title}\n\n${r.best.body}${also.length ? `\n\nAlso close: ${also.join(", ")}.` : ""}` }] };
       }
       if (save_title !== undefined || save_body !== undefined) {
@@ -656,16 +656,16 @@ export function createServer({ tools = null, skills = [], toolset = "core" } = {
       const d = await get("/v2/desk");
       const lines = [];
       if (d.pins.length) lines.push("GUIDELINES (follow these):", ...d.pins.map(p => `• ${p.new ? "[new] " : ""}${p.title}: ${p.body}`), "");
-      if (d.skills.length) lines.push("SKILLS (open with my_desk { skill }; System skills ship with Root):", ...d.skills.map(s => `• ${s.new ? "[new] " : ""}${s.system ? "[System] " : ""}${s.title}  id ${s.id}`), "");
-      if (d.jobs?.length) lines.push("GTM JOBS (open the one that fits before you advise or build: my_desk { topic } or { skill }):", ...d.jobs.map(j => `• ${j.title}  id ${j.id}  (${(j.match ?? []).slice(0, 4).join(", ")})`), "");
+      if (d.skills.length) lines.push("SKILLS (open with skills { skill }; System skills ship with Root):", ...d.skills.map(s => `• ${s.new ? "[new] " : ""}${s.system ? "[System] " : ""}${s.title}  id ${s.id}`), "");
+      if (d.jobs?.length) lines.push("GTM JOBS (open the one that fits before you advise or build: skills { topic } or { skill }):", ...d.jobs.map(j => `• ${j.title}  id ${j.id}  (${(j.match ?? []).slice(0, 4).join(", ")})`), "");
       return { content: [{ type: "text", text: lines.length ? lines.join("\n").trim() : "Nothing on your desk." }] };
     }
   );
   tool(
     "assign",
     "OPERATORS: give a SKILL (instructions for a recurring job) or a GUIDELINE (kind `pin`: a standing instruction, " +
-    "like an email voice or a discount rule) to one person, a GTM role or everyone. Skills have no door in the rail today, so tell the person what you saved rather than where to find it. Their agent sees it through my_desk on its next run. Every change is logged and can be " +
-    "rolled back with my_desk { changes: true } and my_desk { rollback }. Confirm what and who with the operator first. No arguments lists what's assigned; " +
+    "like an email voice or a discount rule) to one person, a GTM role or everyone. Skills have no door in the rail today, so tell the person what you saved rather than where to find it. Their agent sees it through skills on its next run. Every change is logged and can be " +
+    "rolled back with skills { changes: true } and skills { rollback }. Confirm what and who with the operator first. No arguments lists what's assigned; " +
     "`user` lists what one person gets; `remove` takes one away; pass `id` with only the fields to change: who it reaches stays as it was.",
     {
       kind: z.enum(["skill", "pin"]).optional(), title: z.string().optional(), body: z.string().optional().describe("The whole text."),
@@ -2448,7 +2448,7 @@ LOCKED: you were not on this ${d.kind === "email_thread" ? "thread" : "call"}, a
     "Plays: automations that run on Root by themselves, on a trigger or a schedule, without this agent. " +
     "They are set up and changed only here, by the user's agent; the app only shows them. " +
     "RULE: propose first (the trigger, the steps, where the output lands), and create or update only after the user says yes.\n" +
-    "Each playbook belongs to a GTM job skill (my_desk { topic }): the skill is how to think about the job and what you can set up; the playbook is how to build it as a Play.\n" +
+    "Each playbook belongs to a GTM job skill (skills { topic }): the skill is how to think about the job and what you can set up; the playbook is how to build it as a Play.\n" +
     "PLAYBOOKS FIRST, for any request they cover (win/loss, pipeline review, forecast, quiet deals, call coaching, CRM cleanup, ICP, objections, pre-meeting brief), " +
     "including a one-off (\"build my win/loss analysis\"): call `playbooks`, then `playbook` with its slug and `request` (the user's own words). " +
     "A playbook is the FOUNDATION, not a menu: set up ONE Play, the one it names for the request. Add a second only if the user explicitly asks. " +
@@ -2750,7 +2750,7 @@ LOCKED: you were not on this ${d.kind === "email_thread" ? "thread" : "call"}, a
       // The orientation line — what the agent should do NEXT, right now.
       // Where setup stands (GET-1666): the API ranks the steps; the first is what to do now. An
       // older API sends no list, and the line falls back to the onboarded flag.
-      const how = (st) => (st.skill ? `open the skill first, my_desk {"skill":"${st.skill}"}, and follow it; it will ` : "") + (st.do?.tool
+      const how = (st) => (st.skill ? `open the skill first, skills {"skill":"${st.skill}"}, and follow it; it will ` : "") + (st.do?.tool
         ? `call \`${st.do.tool}\`${Object.keys(st.do.args ?? {}).length ? ` ${JSON.stringify(st.do.args)}` : ""}`
         : st.do?.open ? `ask the user to open ${st.do.open} (you can't connect it for them)` +
           (Array.isArray(st.do.choices) && st.do.choices.length
@@ -2766,7 +2766,7 @@ LOCKED: you were not on this ${d.kind === "email_thread" ? "thread" : "call"}, a
             (steps.length > 1 ? `\nAfter that: ${steps.slice(1).map((st) => `${st.what}${st.optional ? " (optional)" : ""}`).join("; ")}.` : "")
           : `Setup: done · ${num(s.accounts || 0)} accounts · ICP ${s.has_icp ? "set" : "not set"}. NEXT → ask what they want to work on; the RevOps skills (pipeline review, forecast, win/loss, ICP, CRM hygiene) run from here.`)
         : !s.onboarded
-        ? "Setup: NOT onboarded yet (fresh workspace). NEXT → run the first GTM audit (my_desk {\"skill\":\"system:gtm-audit\"}), then `brain` { action: \"setup\" } if the GTM Brain is empty."
+        ? "Setup: NOT onboarded yet (fresh workspace). NEXT → run the first GTM audit (skills {\"skill\":\"system:gtm-audit\"}), then `brain` { action: \"setup\" } if the GTM Brain is empty."
         : `Setup: onboarded · ${num(s.accounts || 0)} accounts` +
           `${s.people != null ? ` · ${num(s.people)} people` : ""} · ICP ${s.has_icp ? "set" : "not set"}. ` +
           "NEXT → ask what they want to work on; the RevOps skills (pipeline review, forecast, win/loss, ICP, CRM hygiene) run from here.";

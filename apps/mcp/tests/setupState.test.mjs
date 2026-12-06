@@ -66,7 +66,7 @@ test('the first audit opens the gtm-audit skill before the call', async () => {
       { id: 'first_audit', skill: 'system:gtm-audit', what: 'Run the GTM audit', why: 'A scorecard.', do: { tool: 'metrics', args: { kind: 'audit' } } },
     ] }],
   });
-  assert.match(text, /NEXT → Run the GTM audit: open the skill first, my_desk \{"skill":"system:gtm-audit"\}, and follow it; it will call `metrics` \{"kind":"audit"\}\./);
+  assert.match(text, /NEXT → Run the GTM audit: open the skill first, skills \{"skill":"system:gtm-audit"\}, and follow it; it will call `metrics` \{"kind":"audit"\}\./);
 });
 
 test('a step the agent cannot do points the user at the page', async () => {

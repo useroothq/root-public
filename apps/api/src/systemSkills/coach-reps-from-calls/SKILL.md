@@ -21,7 +21,7 @@ from their own words, one thing at a time, and managers rarely have the hours to
   answer. From Root's synced CRM, or from your own CRM connector (HubSpot or Salesforce) when Root has none.
 - The GTM Brain: the team's call rubric and its Objections (brain/objections/).
 
-**Root tools:** `whoami`, `find`, `conversations`, `brief`, `search`, `brain`, `my_desk`.
+**Root tools:** `whoami`, `find`, `conversations`, `brief`, `search`, `brain`, `skills`.
 
 **Check before you run.** Call `whoami` first. It says whose book you can see and whether Root has a
 note-taker, an email account and a CRM connected.
@@ -64,7 +64,7 @@ opinion, and reps rightly ignore opinions. If the calls don't show it, it doesn'
 - **Know who the reps are.** `whoami` says whose book you can see. A member key sees only its own book:
   coaching a team needs a manager or admin key. If you can't see a rep's calls, say so instead of
   coaching from half of them.
-- **Read the team's standard.** `my_desk` for guidelines, and `brain { action: "search", q: "coaching" }` for the
+- **Read the team's standard.** `skills` for guidelines, and `brain { action: "search", q: "coaching" }` for the
   team's call rubric. For the objection handbook, read the GTM Brain's Objections:
   `brain { action: "read" }`, then `brain { action: "list", folder: "objections" }`. It is kept current each month; when it is empty,
   try the Brain's objections folder (`brain { action: "list", folder: "objections" }`). When the team has written down how a good call goes or how to answer

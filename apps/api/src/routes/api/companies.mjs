@@ -1507,11 +1507,26 @@ companiesApiRouter.get('/:id/deals/:dealId', verifySupabaseAuth, async (req, res
     const out = await getAccountDeal(supabase, req, req.query.workspaceId, company, dealId);
     if (!out) return res.status(404).json({ error: 'not_found' });
     if (dealId !== ACCOUNT_DEAL_ID) logView(req, 'deal', dealId);
-    const [linked, overview] = await Promise.all([
+    const briefEntityId = dealId === ACCOUNT_DEAL_ID ? company.id : dealId;
+    const dealNotes = (out.notes ?? []).filter(n => n.filed_to_deal);
+    const visibleDealNotes = dealNotes.length ? dealNotes : (out.notes ?? []);
+    const contactIds = (out.people ?? []).map(p => p.id).filter(Boolean);
+    const loadDealBriefNotes = async () => [
+      ...await listAccountNotes(supabase, req.query.workspaceId, company.id, contactIds, {}, teamReadContext(req.query.workspaceId)),
+      ...await listTeamPositions(supabase, req.query.workspaceId, company.id, teamReadContext(req.query.workspaceId)),
+    ];
+    const [linked, overview, briefs] = await Promise.all([
       out.deal ? withDealLinks(supabase, req.query.workspaceId, [out.deal]).then(r => r[0]) : null,
-      dealOverviewOf(supabase, req.query.workspaceId, dealId === ACCOUNT_DEAL_ID ? company.id : dealId),
+      dealOverviewOf(supabase, req.query.workspaceId, briefEntityId),
+      recordBriefsFor(supabase, req.query.workspaceId, briefEntityId, {
+        object: dealId === ACCOUNT_DEAL_ID ? 'company' : 'deal',
+        name: out.deal?.name ?? company.name ?? 'this deal',
+        visibleNotes: visibleDealNotes,
+        loadNotes: loadDealBriefNotes,
+        loadEntities: () => briefEntities(supabase, req.query.workspaceId, { companyId: company.id }),
+      }).catch(() => []),
     ]);
-    return res.json({ ...(linked ? { ...out, deal: linked } : out), overview });
+    return res.json({ ...(linked ? { ...out, deal: linked } : out), overview, briefs });
   } catch (err) {
     console.error('[GET /api/companies/:id/deals/:dealId]', err);
     return res.status(500).json({ error: 'internal_error' });

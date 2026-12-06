@@ -64,7 +64,7 @@ test('tools/list leads with the documented core, list_people is gone', async () 
   const cloud = (await import('../src/metricsTools.js')).toolNames;
   const names = tools.map((t) => t.name).filter((n) => !cloud.includes(n));
   // The everyday set (GET-1712), in order. Everything else is listed only with toolset=all.
-  const core = ['whoami', 'brain', 'brief', 'search', 'find', 'conversations', 'score', 'record', 'sql', 'my_desk'];
+  const core = ['whoami', 'brain', 'brief', 'search', 'find', 'conversations', 'score', 'record', 'sql', 'skills'];
   assert.deepEqual(names, core);
   assert.ok(!names.includes('list_people'));
   // `dashboards` left with Artifacts (GET-1489) and its tool was removed (GET-1765).
@@ -738,7 +738,7 @@ test('plays playbook passes the request on; create passes what the user asked fo
 test('the server instructions: open the GTM job skill first, two modes, our expertise as its own', async () => {
   const { SERVER_INSTRUCTIONS } = await import('../src/server.js');
   assert.equal(client.getInstructions(), SERVER_INSTRUCTIONS, 'sent to every host as the MCP instructions');
-  assert.match(SERVER_INSTRUCTIONS, /open its skill: my_desk \{ topic: /);
+  assert.match(SERVER_INSTRUCTIONS, /open its skill: skills \{ topic: /);
   assert.match(SERVER_INSTRUCTIONS, /TWO MODES\. Exploring/);
   assert.match(SERVER_INSTRUCTIONS, /suggest two or three setups as your own advice, tied to what you found/);
   assert.match(SERVER_INSTRUCTIONS, /Asked for one specific thing: build exactly that, with no menu\./);
@@ -746,21 +746,21 @@ test('the server instructions: open the GTM job skill first, two modes, our expe
   assert.ok(!/—/.test(SERVER_INSTRUCTIONS), 'no em dashes');
 });
 
-test('my_desk { topic } opens the GTM job skill that fits, and the desk lists the jobs', async () => {
-  const r = await callTool('my_desk', { topic: 'help me with objections' }, {
+test('skills { topic } opens the GTM job skill that fits, and lists the jobs', async () => {
+  const r = await callTool('skills', { topic: 'help me with objections' }, {
     'GET /v2/desk/find': () => [200, { topic: 'help me with objections', skills: [{ id: 'system:objections', title: 'Objections' }, { id: 'system:coach-reps-from-calls', title: 'Coach reps from their calls' }],
       best: { id: 'system:objections', title: 'Objections', body: 'How to use this: ...\n\n## How to think about it' } }],
   });
   assert.equal(r.calls[0].query.topic, 'help me with objections');
   assert.match(r.text, /^# Objections\n\nHow to use this/);
-  assert.match(r.text, /Also close: Coach reps from their calls \(my_desk \{ skill: "system:coach-reps-from-calls" \}\)/);
-  const none = await callTool('my_desk', { topic: 'make me a sandwich' }, { 'GET /v2/desk/find': () => [200, { skills: [], jobs: [{ id: 'system:objections', title: 'Objections', match: ['objection', 'pushback'] }] }] });
+  assert.match(r.text, /Also close: Coach reps from their calls \(skills \{ skill: "system:coach-reps-from-calls" \}\)/);
+  const none = await callTool('skills', { topic: 'make me a sandwich' }, { 'GET /v2/desk/find': () => [200, { skills: [], jobs: [{ id: 'system:objections', title: 'Objections', match: ['objection', 'pushback'] }] }] });
   assert.match(none.text, /No GTM job skill fits that\. The jobs:\n• Objections  id system:objections  \(objection, pushback\)/);
-  const desk = await callTool('my_desk', {}, { 'GET /v2/desk': () => [200, { pins: [], skills: [], new_documents: [], jobs: [{ id: 'system:objections', title: 'Objections', match: ['objection', 'objections', 'pushback', 'push back', 'concern'] }] }] });
+  const desk = await callTool('skills', {}, { 'GET /v2/desk': () => [200, { pins: [], skills: [], new_documents: [], jobs: [{ id: 'system:objections', title: 'Objections', match: ['objection', 'objections', 'pushback', 'push back', 'concern'] }] }] });
   assert.match(desk.text, /GTM JOBS \(open the one that fits before you advise or build/);
   assert.match(desk.text, /• Objections  id system:objections  \(objection, objections, pushback, push back\)/);
   const { tools } = await client.listTools();
-  const d = tools.find(t => t.name === 'my_desk');
+  const d = tools.find(t => t.name === 'skills');
   assert.match(d.description, /pass `topic` with what the person asked/);
   assert.ok(d.inputSchema.properties.topic);
 });

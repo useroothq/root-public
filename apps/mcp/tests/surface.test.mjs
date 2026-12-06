@@ -20,7 +20,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 // The everyday set (GET-1712), listed by default and in this order. The tool list was about 22k tokens
 // of the user's agent's context; this set is about half that. metrics and audit_answers come from
 // their own module (src/metricsTools.js), so they are not in this literal set.
-const DOCUMENTED = ['whoami', 'brain', 'brief', 'search', 'find', 'conversations', 'score', 'record', 'sql', 'my_desk'];
+const DOCUMENTED = ['whoami', 'brain', 'brief', 'search', 'find', 'conversations', 'score', 'record', 'sql', 'skills'];
 // Off the default list since GET-1712, listed and served with toolset=all. Their routes are untouched.
 const UNLISTED = ['activity', 'inbox', 'tasks', 'assign', 'records', 'webhooks', 'plays', 'rules'];
 const EXPECTED = [...DOCUMENTED, ...UNLISTED];
@@ -77,7 +77,7 @@ test('a member is offered no operator tools, and an admin all of them (GET-1121)
     assert.ok(admin.includes(t), t);
     assert.ok(!member.includes(t), t);
   }
-  assert.ok(member.includes('my_desk') && member.includes('brief'));
+  assert.ok(member.includes('skills') && member.includes('brief'));
 });
 
 test('a person\'s skills are listed as prompts, and nobody else gets them (GET-1131)', async () => {
@@ -135,15 +135,15 @@ test('the default list is about half the tokens it was (GET-1712)', async () => 
 // GET-1386: a fresh Claude Code agent told to open my_desk { skill } found no my_desk. Claude Code calls
 // only tools it is shown, so every tool the instructions, the server description or a System skill tells
 // the agent to call must be in the default list.
-test('a default tools/list includes my_desk, described as where the skills are, found by topic', async () => {
+test('a default tools/list includes skills, described as where the skills are, found by topic', async () => {
   process.env.ROOT_API_KEY ??= 'k';
   const { createServer } = await import('../src/server.js');
   const every = new Set(Object.keys(createServer({ toolset: 'all' })._registeredTools));
   const listed = createServer({ tools: every })._registeredTools;
-  assert.ok(listed.my_desk, 'my_desk is listed by default');
-  assert.match(listed.my_desk.description, /skills/i);
-  assert.match(listed.my_desk.description, /GTM JOB SKILLS/);
-  assert.match(listed.my_desk.description, /topic/);
+  assert.ok(listed.skills, 'skills is listed by default');
+  assert.match(listed.skills.description, /skills/i);
+  assert.match(listed.skills.description, /GTM JOB SKILLS/);
+  assert.match(listed.skills.description, /topic/);
 });
 
 test('every tool the instructions, the description and the System skills name is listed by default', async () => {

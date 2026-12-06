@@ -28,7 +28,7 @@ export const RETIRED_TOOLS = {
   set_trigger: 'nothing for now: Plays are coming soon',
   list_triggers: 'nothing for now: Plays are coming soon',
   rev_plays: 'nothing for now: Plays are coming soon',
-  get_routing_preferences: 'my_desk',
+  get_routing_preferences: 'skills',
   scrape_engagers: 'nothing for now: Plays are coming soon',
   // Off the default list since GET-1712, so the agent's context holds about half the tool text. Their
   // /v2 routes are untouched, and ?toolset=all (hosted) or ROOT_TOOLSET=all (stdio) still lists and
@@ -36,7 +36,7 @@ export const RETIRED_TOOLS = {
   activity: 'search for what was said, find for lists, or sql for counts across many accounts',
   inbox: 'find { kind: "accounts", filters: { last_activity_before: "14d" } } for who went quiet, or brief { focus } for one account',
   tasks: 'the Tasks list in the app; record logs a new commitment',
-  assign: 'my_desk for the team\'s skills; assigning is done in the app',
+  assign: 'skills for the team\'s skills; assigning is done in the app',
   records: 'find and brief to read records, record to add what you learned',
   plays: 'nothing for now: Plays are coming soon',
   webhooks: 'the Webhooks settings in the app',

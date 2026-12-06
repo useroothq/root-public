@@ -69,7 +69,7 @@ never fills in a guess, because a guessed value in the CRM looks exactly like a 
   and scores contacts nobody created in Root, and proposes writing the ICP score back. Those proposals
   wait in its own review. Don't propose them again here: two proposals for one field get approved twice
   or contradict each other.
-- **Read the team's rules.** `my_desk` guidelines and `brain { action: "search", q: "next step" }` say
+- **Read the team's rules.** `skills` guidelines and `brain { action: "search", q: "next step" }` say
   what a good next step is and which fix kinds the team lets through without asking each time (for
   example "fill missing next steps from the last call"). Even those you write only with a quote, and only
   through your own CRM connector. No such rule means every fix waits for approval.

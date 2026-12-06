@@ -10,7 +10,7 @@ export const TOOL_RULES = {
   // my_desk absorbed the assignment log and its rollback (GET-1498), so it is no longer a pure read:
   // anyone reads their desk, an operator reads the log and puts a change back. /v2/changes guards
   // that itself (changesV2Router.use(operator)), so a member is refused there, not here.
-  my_desk: { read: 'viewer', write: 'admin' },
+  skills: { read: 'viewer', write: 'admin' },
   get_account: { use: 'viewer' }, deals: { use: 'viewer' },
   // Reads only; the Permissions settings decide what comes back (GET-1271).
   conversations: { use: 'viewer' },

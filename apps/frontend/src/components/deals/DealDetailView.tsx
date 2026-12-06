@@ -27,6 +27,7 @@ import { Profile, profileCountOf } from "@/components/record/Profile";
 import { SegmentedControl } from "@/components/ui/view-tabs";
 import { CardHead, EventRow, Tile, TileStrip } from "@/components/record/OverviewParts";
 import { DealOverviewCard } from "./DealOverviewCard";
+import { RecordBrief } from "@/components/record/RecordBrief";
 import { ListCard, ListEmpty, ListMeta, ListText, listRowClass } from "@/components/ui/list";
 import { stageGroup } from "@/components/record/stageGroup";
 import { usePipelineStages } from "@/components/pipeline/usePipelineData";
@@ -127,7 +128,17 @@ export default function DealDetailView({ dd, onOpenAccount, onOpenPerson }: {
           ) : (
             <div className="min-w-0 space-y-4">
               {/* The deal's own overview, where the account has its AI Overview (GET-793). */}
-              {account.id && <DealOverviewCard accountId={account.id} dealId={deal.id} initial={dd.overview} />}
+              {dd.briefs?.length ? (
+                <RecordBrief
+                  object="deal"
+                  facts={deal.implied ? intelNotes : (intelOnDeal.length ? intelOnDeal : intelNotes)}
+                  nameOf={id => nameById.get(id) ?? null}
+                  empty="No brief written for this deal yet."
+                  briefs={dd.briefs}
+                />
+              ) : (
+                account.id && <DealOverviewCard accountId={account.id} dealId={deal.id} initial={dd.overview} />
+              )}
               <TileStrip>
                 {deal.status === "open"
                   ? <Tile label="Time in stage" value={deal.days_in_stage != null ? `${deal.days_in_stage} ${deal.days_in_stage === 1 ? "day" : "days"}` : "—"} sub={dealStageText(deal)} />
