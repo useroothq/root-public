@@ -21,7 +21,7 @@ where the team can learn from it.
 - The GTM Brain's competitors and objections, to name a competitor or a known objection the same way the
   team does.
 
-**Root tools:** `whoami`, `metrics`, `find`, `sql`, `context`, `conversations`, `search`, `brain`.
+**Root tools:** `whoami`, `metrics`, `find`, `sql`, `brief`, `conversations`, `search`, `brain`.
 
 **Check before you run.** Call `whoami` first. It says whether Root has a CRM, an email account and a
 note-taker connected.
@@ -78,7 +78,7 @@ Nothing is saved into Root.
    no arithmetic on them.
 3. The deals: `find { kind: "deals" }` with `filters: { status: "won" }` and again with `status: "lost"`.
    Skip deals already in your previous table.
-4. For each deal, `context { focus: "<deal id>", intent: "account_review" }`, then its calls and emails
+4. For each deal, `brief { focus: "<deal id>", intent: "account_review" }`, then its calls and emails
    with `conversations { account: "<account id>" }`. Open the last two or three with `ref` and `find` for
    the buyer's exact words. `search` across calls and emails finds a reason said in other words ("went
    with the incumbent", "budget moved").

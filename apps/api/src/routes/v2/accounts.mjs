@@ -8,6 +8,7 @@ import {
   compressAccount, budgetForIntent, getLatestScorecard, accountStage, ALL_PIPELINE_STAGES, getEntity, listAccountSignals,
   featureRequestsFor } from '@useroothq/core';
 import { icpFit, fetchIcpByEntity } from '../../lib/icpFit.mjs';
+import { briefForViewer } from '../../lib/recordBriefs.mjs';
 import { resolveFocusFor, entityVisibleToMember, viewerVisibleAccountSet } from '../../lib/visibility.mjs';
 import { hasListRows, listRows, hasOwnershipColumns, personStagesForAccounts } from '../../lib/listRows.mjs';
 import { listAccountDeals } from '../../lib/accountDeals.mjs';
@@ -434,8 +435,12 @@ accountsV2Router.get('/:id', async (req, res) => {
 
     // Who works here and what is being sold to them, in the list shapes (/v2/people, /v2/deals).
     const { people, people_count, deals } = await accountPeopleAndDeals(supabase, req, workspaceId, resolution.entity_id);
+    const brief = await briefForViewer(supabase, workspaceId, resolution.entity_id, {
+      object: record.type === 'person' ? 'person' : 'company',
+      readCtx: readContextFromReq(req),
+    }).catch(() => null);
 
-    let out = { ...record, ...(icp ? { icp } : {}), ...(scorecard ? { scorecard } : {}), people, people_count, deals, feature_requests };
+    let out = { ...record, ...(brief ? { brief } : {}), ...(icp ? { icp } : {}), ...(scorecard ? { scorecard } : {}), people, people_count, deals, feature_requests };
 
     if (intent || compress) {
       const { key_activity, activity_summary } = compressAccount(record, budgetForIntent(intent));

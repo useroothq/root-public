@@ -23,7 +23,7 @@ read these fields, so a past close date or a stage nobody updated quietly mislea
 - The GTM Brain's HOW-WE-SELL.md, for the team's own rules (which fixes may go through, what a next
   step must look like).
 
-**Root tools:** `whoami`, `metrics`, `find`, `context`, `conversations`, `sql`,
+**Root tools:** `whoami`, `metrics`, `find`, `brief`, `conversations`, `sql`,
 `brain`, `record`.
 
 **Check before you run.** Call `whoami` first. It says whether Root has a CRM, an email account and a
@@ -87,7 +87,7 @@ never fills in a guess, because a guessed value in the CRM looks exactly like a 
    close dates moved twice, deals gone quiet.
 2. **Build the list.** `find { kind: "deals" }` with `filters: { status: "open" }` and `sort: "close_date"`,
    with `owner` or `pipeline` when scoped, paged through to the end (or your own CRM connector).
-   `context { focus: "<deal id>" }` for each deal gives its stage, amount, close date, owner and people.
+   `brief { focus: "<deal id>" }` for each deal gives its stage, amount, close date, owner and people.
    For counts across the whole CRM, `sql` over root_sql.deals and root_sql.deal_stage_history.
 3. **Check each deal for the five gaps.**
    - **Missing next step**: no next step on the deal in the CRM and none on the latest call card

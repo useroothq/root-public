@@ -15,7 +15,7 @@ test('an unknown tool is assumed to write', () => {
 });
 
 test('reads say so, and writes never claim to be reads', () => {
-  assert.equal(toolHints('context').readOnlyHint, true);
+  assert.equal(toolHints('brief').readOnlyHint, true);
   for (const [name, rules] of Object.entries(TOOL_RULES)) {
     if (rules.use && rules.use !== 'viewer' && TOOL_HINTS[name]) assert.equal(TOOL_HINTS[name].readOnlyHint, false, name);
   }
@@ -43,7 +43,7 @@ test('every tool createServer registers has a rule, from the real list', async (
   process.env.ROOT_API_KEY ??= 'k';
   const { createServer } = await import('../src/server.js');
   const registered = Object.keys(createServer({ toolset: 'all' })._registeredTools);
-  assert.ok(registered.length > 20, 'read the real list');
+  assert.ok(registered.length > 15, 'read the real list');
   for (const name of registered) assert.ok(TOOL_RULES[name], `${name} has no rule, so it would vanish for everyone`);
   // Rules kept with no MCP tool of their own (NO_MCP_TOOL above). The names folded or renamed in
   // GET-1712 keep their rows: old callers land on their new tool, and set_icp.use and rules.write
@@ -103,7 +103,7 @@ test('a member is offered no operator tools, an admin all of them, and one table
   }
   // my_desk took the assignment log in (GET-1498). Everyone still gets the tool, because everyone has a
   // desk to read; /v2/changes refuses the log and the rollback to anyone who is not an operator.
-  assert.ok(member.includes('my_desk') && member.includes('context') && toolsFor(principal('viewer')).includes('my_desk'));
+  assert.ok(member.includes('my_desk') && member.includes('brief') && toolsFor(principal('viewer')).includes('my_desk'));
 });
 
 test('skills become slash commands, one name each, and never take start', () => {
@@ -115,7 +115,8 @@ test('skills become slash commands, one name each, and never take start', () => 
 
 test('an old tool name reaches the renamed tool (GET-1131)', () => {
   const call = (name, args) => ({ method: 'tools/call', params: { name, arguments: args } });
-  assert.equal(withCurrentToolNames(call('get_context', { focus: 'a' })).params.name, 'context');
+  assert.equal(withCurrentToolNames(call('context', { focus: 'a' })).params.name, 'brief');
+  assert.equal(withCurrentToolNames(call('get_context', { focus: 'a' })).params.name, 'brief');
   assert.equal(withCurrentToolNames(call('query', {})).params.name, 'activity');
   // attention and priorities fold into inbox as an action, so an old call keeps its own read (GET-1498).
   assert.deepEqual(withCurrentToolNames([call('attention', {})])[0].params, { name: 'inbox', arguments: { action: 'attention' } });
@@ -125,11 +126,11 @@ test('an old tool name reaches the renamed tool (GET-1131)', () => {
 });
 
 // GET-1299: the Insights board retired into Pulse tags; an old insights call still answers.
-test('an old insights call reaches the Pulse in search, its kind as a tag', () => {
+test('an old insights call reaches topics in search, its kind as a tag', () => {
   const call = (name, args) => ({ method: 'tools/call', params: { name, arguments: args } });
   assert.deepEqual(withCurrentToolNames(call('insights', { lane: 'sales', subtype: 'objection', focus: 'acme.com' })).params,
-    { name: 'search', arguments: { tag: 'objection', focus: 'acme.com', pulse: true } });
-  assert.deepEqual(withCurrentToolNames(call('get_insights', { subtype: 'feature' })).params, { name: 'search', arguments: { tag: 'feature_ask', pulse: true } });
+    { name: 'search', arguments: { tag: 'objection', focus: 'acme.com', topics: true } });
+  assert.deepEqual(withCurrentToolNames(call('get_insights', { subtype: 'feature' })).params, { name: 'search', arguments: { tag: 'feature_ask', topics: true } });
 });
 
 // GET-1712: the listing was cut to the everyday set. Every old name either works through a rename, with
@@ -137,10 +138,10 @@ test('an old insights call reaches the Pulse in search, its kind as a tag', () =
 test('the folded names move their arguments to the tool they folded into (GET-1712)', () => {
   const call = (name, args) => ({ method: 'tools/call', params: { name, arguments: args } });
   const moved = (name, args) => withCurrentToolNames(call(name, args)).params;
-  assert.deepEqual(moved('get_account', { id: 'a@x.example', intent: 'call_prep' }), { name: 'context', arguments: { focus: 'a@x.example', intent: 'full_record' } });
+  assert.deepEqual(moved('get_account', { id: 'a@x.example', intent: 'call_prep' }), { name: 'brief', arguments: { focus: 'a@x.example', intent: 'full_record' } });
   assert.deepEqual(moved('deals', { account: 'x.example', within_days: 60 }), { name: 'find', arguments: { kind: 'outlook', within_days: 60, filters: { account: 'x.example' } } });
   assert.deepEqual(moved('deals', { limit: 5 }), { name: 'find', arguments: { kind: 'outlook', limit: 5 } });
-  assert.deepEqual(moved('pulse', { topic: 'Pricing' }), { name: 'search', arguments: { topic: 'Pricing', pulse: true } });
+  assert.deepEqual(moved('pulse', { topic: 'Pricing' }), { name: 'search', arguments: { topic: 'Pricing', topics: true } });
   // GET-1791: the ICP is the Brain's file, the audit's answers go to metrics, and rules is its own tool again.
   assert.deepEqual(moved('set_icp', { body_md: '# ICP' }), { name: 'brain', arguments: { action: 'write', path: 'brain/icp/core.md', text: '# ICP' } });
   assert.deepEqual(moved('brain', { action: 'set_icp', body_md: '# ICP' }), { name: 'brain', arguments: { action: 'write', path: 'brain/icp/core.md', text: '# ICP' } });

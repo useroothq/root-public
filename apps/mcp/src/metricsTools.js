@@ -1,11 +1,7 @@
-// The metrics, audit and Code Mode tools on the MCP plugin surface. server.js registers them with the
-// rest; open source since GET-1722 (they were the Cloud module, src/cloud/index.js). The brain's tools
-// left on 2026-11-01 (GET-1117) and read_intelligence on 2026-11-02 (GET-1131).
-//
-// Code Mode (GET-1636): `api_search` + `execute`. For questions across many accounts the agent writes
-// one script over the typed read API; it runs in the API's sandbox and only its answer comes back.
-// One account (`context`) and every write (`record`) stay plain tools. Off the default list since
-// GET-1712 (sql answers the cross-account questions); ?toolset=all still serves them.
+// The metrics and audit tool on the MCP plugin surface. server.js registers it with the
+// rest; open source since GET-1722 (it was the Cloud module, src/cloud/index.js). The brain's tools
+// left on 2026-11-01 (GET-1117), read_intelligence on 2026-11-02 (GET-1131), and Code Mode
+// (api_search, execute) was retired in favour of sql and metrics.
 
 //
 // Metrics (GET-1665, `reports` until GET-1712): the numbers behind the revenue report, CRM coverage,
@@ -14,8 +10,8 @@
 // report. The old name still answers (toolHints OLD_TOOL_NAMES).
 
 // audit_answers folded into metrics { kind: "audit", answers } (GET-1791); the old name still answers.
-export const toolNames = ["metrics", "api_search", "execute"];
-// Listed by default, next to the core tools. api_search and execute only with toolset=all (GET-1712).
+export const toolNames = ["metrics"];
+// Listed by default, next to the core tools.
 export const coreToolNames = ["metrics"];
 // Only reads, so it stays on a read-only toolset.
 export const readOnlyToolNames = ["metrics"];
@@ -112,36 +108,6 @@ export function register({ tool, z, get, post, readOnly = false }) {
         ? await get("/v2/metrics/definitions")
         : await get(`/v2/report/${kind}`, Object.keys(params).length ? params : undefined);
       return { content: [{ type: "text", text: JSON.stringify(r) }], ...(r?.ok === false && r?.error && r.error !== "no_pipeline_history" ? { isError: true } : {}) };
-    },
-  );
-
-  tool(
-    "api_search",
-    "The typed read API that `execute` scripts call, as TypeScript. Call it before writing a script, with a few " +
-    "words about what you need (e.g. 'deals closing', 'objections pricing', 'calls transcript'); leave q empty for all of it.",
-    { q: z.string().optional().describe("Words about what the script needs to read.") },
-    async ({ q }) => {
-      const r = await get("/v2/code/api", q ? { q } : undefined);
-      return { content: [{ type: "text", text: r.declarations }] };
-    },
-  );
-
-  tool(
-    "execute",
-    "Run a short JavaScript script over the read API, server side, and get back only what it returns. Use it when " +
-    "the answer spans MANY accounts, deals, calls or tasks: fan out, filter, join and count in code instead of making " +
-    "dozens of tool calls. For one account use context; to write anything use record.\n" +
-    "The code is the body of an async function: `await api.<name>(args)` (see api_search), `Promise.all` to fan out, " +
-    "`return` the answer, `console.log` to debug. No fetch, no imports, read only. Limits: 20 s, 100 api calls (8 at a time), 60 KB back.\n" +
-    "A failed api call throws an Error with e.status and e.code; catch it to keep the other results.\n" +
-    "Return the small answer, not the rows: names, ids, counts, and each claim's confidence and freshness when you cite one.\n" +
-    "Example: const { deals } = await api.deals({ status: 'open', closing_within_days: 30, limit: 200 });\n" +
-    "  const quiet = deals.filter(d => !d.last_activity_at || Date.now() - Date.parse(d.last_activity_at) > 14*864e5);\n" +
-    "  return quiet.map(d => ({ id: d.id, name: d.name, amount: d.amount }));",
-    { code: z.string().describe("The script: the body of an async function. `return` the answer.") },
-    async ({ code }) => {
-      const r = await post("/v2/code/execute", { code });
-      return { content: [{ type: "text", text: fmtResult(r) }], ...(r.ok ? {} : { isError: true }) };
     },
   );
 }

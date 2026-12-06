@@ -33,11 +33,11 @@ after(async () => { await client?.close(); api.close(); });
 
 test('a tool call sends X-Root-Tool and the MCP client name as X-Root-Agent', async () => {
   seen.length = 0;
-  await client.callTool({ name: 'context', arguments: { focus: 'sarah@acme.com', intent: 'draft_email' } });
+  await client.callTool({ name: 'brief', arguments: { focus: 'sarah@acme.com', intent: 'draft_email' } });
   assert.ok(seen.length >= 1, 'the tool reached the API');
   for (const s of seen) {
     assert.equal(s.headers['x-root-client'], 'mcp');
-    assert.equal(s.headers['x-root-tool'], 'context');
+    assert.equal(s.headers['x-root-tool'], 'brief');
     assert.equal(s.headers['x-root-agent'], 'claude-code/2.1.4');
   }
 });

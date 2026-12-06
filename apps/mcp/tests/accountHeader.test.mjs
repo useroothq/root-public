@@ -21,8 +21,8 @@ test('go deeper gives exact calls, says what was left out, and scopes everything
   assert.match(text, /28 more facts are on record than shown here: search \{ q: "<what you need>", account: "e-1" \}/);
   assert.match(text, /conversations \{ person: "e-1" \}/);
   assert.match(text, /conversations \{ ref: "<source ref>", find: "<word>" \}/);
-  assert.match(text, /search \{ pulse: true, topic: "Pricing" \}/);
-  assert.match(text, /search \{ pulse: true, focus: "e-1" \}/);
+  assert.match(text, /search \{ topic: "Pricing" \}/);
+  assert.match(text, /search \{ focus: "e-1" \}/);
   const co = goDeeperBlock({ type: 'company', entity_id: 'c-1', facts_total: 3, documents: [{}] }, { factsShown: 3 }).join('\n');
   assert.match(co, /conversations \{ account: "c-1" \}/);
   assert.doesNotMatch(co, /more facts/);

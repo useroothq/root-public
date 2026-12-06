@@ -19,7 +19,7 @@ what is at risk and what to work this week. Every claim names the deal and the e
 - Calls and emails on those deals: the last conversation is the evidence behind moved, slipped and at risk.
 - The GTM Brain's HOW-WE-SELL.md, for the team's stages and what each one needs.
 
-**Root tools:** `whoami`, `metrics`, `find`, `sql`, `context`, `conversations`, `search`, `brain`.
+**Root tools:** `whoami`, `metrics`, `find`, `sql`, `brief`, `conversations`, `search`, `brain`.
 
 **Check before you run.** Call `whoami` first. It says whether Root has a CRM, an email account and a
 note-taker connected.
@@ -83,7 +83,7 @@ Nothing is saved into Root.
    Amounts exactly as the CRM gives them.
 4. What moved and slipped: `sql` over `root_sql.deal_stage_history` and `root_sql.deals`, for example stage changes in the
    last 7 days and close dates now earlier than today on open deals.
-5. For the deals that moved, slipped or look at risk: `context { focus: "<deal id>", intent: "account_review" }`,
+5. For the deals that moved, slipped or look at risk: `brief { focus: "<deal id>", intent: "account_review" }`,
    then `conversations { account: "<account id>" }` for the last conversation. Open one with `ref` and
    `find` for the buyer's words. `search` finds a competitor or an objection across the pipeline.
 6. Read your previous review, when you have one, for the comparison.

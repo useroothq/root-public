@@ -22,7 +22,7 @@ perfect account plan nobody opens.
 - Earlier calls and emails with the account: what was said, what is still open, what they pushed back on.
 - The GTM Brain: personas, objections, competitors, proof points and voice.
 
-**Root tools:** `whoami`, `context`, `conversations`, `search`, `find`, `brain`.
+**Root tools:** `whoami`, `brief`, `conversations`, `search`, `find`, `brain`.
 
 **Check before you run.** Call `whoami` first. It says whether Root has a CRM, an email account and a
 note-taker connected. Then check you have a calendar connector of your own.
@@ -76,7 +76,7 @@ is saved into Root.
 
 ### One brief now
 
-1. `context { focus: "<account domain or attendee email>", intent: "meeting_prep" }` for the account, its
+1. `brief { focus: "<account domain or attendee email>", intent: "meeting_prep" }` for the account, its
    people and deal.
 2. `conversations { account: "<account id>", since: "<90 days ago>" }`, then the last one or two calls with
    `conversations { ref: "<source ref>" }`.
@@ -99,7 +99,7 @@ is saved into Root.
 
 ## What this skill does not do
 
-- A full account plan: read the account with `context { focus: "<account>", intent: "account_review" }`
+- A full account plan: read the account with `brief { focus: "<account>", intent: "account_review" }`
   and write the plan directly.
 - A summary or follow-up after the call: read the call with `conversations { ref: "<source ref>" }` and
   write it directly.

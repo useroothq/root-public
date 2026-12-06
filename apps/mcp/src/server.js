@@ -15,20 +15,20 @@
  * differ (GET-1668). One line per group, each tool as `name (what it is for)`, separated by " · ".
  * Listed by default (CORE_TOOLS, GET-1712):
  *   IDENTITY  whoami (who the key acts as, scope, GTM role, usage left, next setup steps)
- *   ORIENT    search (the front door; the Pulse by topic with pulse: true) · my_desk (the skills and GTM jobs)
- *   READ      find (lists of people, accounts and deals; kind outlook for deal health) · context (one record; intent full_record for all of it) · conversations (call and email cards, then one source's words) · sql (read-only SQL over the warehouse views, held to the caller's book)
+ *   ORIENT    search (the front door: facts, topics, calls and emails) · my_desk (the skills and GTM jobs)
+ *   READ      find (lists of people, accounts and deals; kind outlook for deal health) · brief (one record: written brief, facts, stakeholders, deal details and timeline; intent full_record for all of it) · conversations (call and email cards, then one source's words) · sql (read-only SQL over the warehouse views, held to the caller's book)
  *   KNOW      brain (the GTM Brain; the ICP is its file brain/icp/core.md)
  *   SCORE     score
  *   WRITE     record
  *   NUMBERS   metrics (numbers and definitions, computed in code; the GTM audit, its snapshot and its interview answers)
  * Off the default list, listed and served with ?toolset=all (hosted) or ROOT_TOOLSET=all (stdio), routes untouched:
- *   ALL       activity · inbox · tasks · assign · records · webhooks · plays · rules · api_search · execute
+ *   ALL       activity · inbox · tasks · assign · records · webhooks · plays · rules
  *   A call to one on the default list gets upgradePath.js's pointer to what does the job now.
- * Old names (toolHints OLD_TOOL_NAMES) still answer: get_context and get_account → context, deals → find,
+ * Old names (toolHints OLD_TOOL_NAMES) still answer: context, get_context and get_account → brief, deals → find,
  * pulse, insights and get_insights → search, set_icp → brain (a write of brain/icp/core.md), audit_answers → metrics,
  * reports → metrics, query → activity,
  * attention and priorities → inbox, data_model → records, workflows → plays. Removed tools (RETIRED_TOOLS in
- * upgradePath.js) answer with what to use instead.
+ * upgradePath.js, including api_search and execute) answer with what to use instead.
  */
 
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -193,8 +193,8 @@ export function accountHeader(r = {}) {
 
 /**
  * What to open next, as exact calls (GET-1316). The record is a digest; the agent should know what
- * was left out and how to reach it: their conversations, one call's words, their Pulse by topic,
- * search scoped to them. `topics` are the Pulse topic names already printed. Pure.
+ * was left out and how to reach it: their conversations, one call's words, their topics,
+ * search scoped to them. `topics` are the topic names already printed. Pure.
  */
 export function goDeeperBlock(r = {}, { topics = [], factsShown = 0 } = {}) {
   const id = r.entity_id;
@@ -205,23 +205,27 @@ export function goDeeperBlock(r = {}, { topics = [], factsShown = 0 } = {}) {
   if (left > 0) lines.push(`  ${left} more facts are on record than shown here: search { q: "<what you need>", account: "${id}" }`);
   lines.push(`  Their calls and emails, newest first: conversations { ${company ? "account" : "person"}: "${id}" }`);
   lines.push(`  One call's own words (a ref from a card or a fact): conversations { ref: "<source ref>", find: "<word>" }`);
-  if (topics.length) lines.push(`  A topic's full dated timeline: search { pulse: true, topic: "${topics[0]}" }  (any topic above by name)`);
-  lines.push(`  Everything said by or about them, by topic: search { pulse: true, focus: "${id}" }`);
+  if (topics.length) lines.push(`  A topic's full dated timeline: search { topic: "${topics[0]}" }  (any topic above by name)`);
+  lines.push(`  Everything said by or about them, by topic: search { focus: "${id}" }`);
   lines.push("");
   return lines;
 }
 
 export function summaryBlock(claims, r = {}) {
   const by = new Map((claims ?? []).map(c => [c.property, c.value]));
-  const text = typeof by.get("memory_summary") === "string" ? by.get("memory_summary").trim() : "";
+  const briefBody = typeof r?.brief?.body === "string" ? r.brief.body.trim() : "";
+  const fallback = typeof by.get("memory_summary") === "string" ? by.get("memory_summary").trim() : "";
+  const text = briefBody || fallback;
   if (!text) return [];
-  const at = typeof by.get("summary_generated_at") === "string" ? by.get("summary_generated_at") : null;
+  const at = briefBody
+    ? (typeof r.brief.refreshed_at === "string" ? r.brief.refreshed_at : null)
+    : (typeof by.get("summary_generated_at") === "string" ? by.get("summary_generated_at") : null);
   const facts = [...(r.current_position ?? []), ...(r.facts ?? []), ...(r.tech_stack ?? []).flatMap(g => g.facts ?? [])];
   const when = (f) => f?.date ?? f?.said_at ?? null;
   const newest = facts.map(when).filter(Boolean).reduce((a, b) => (!a || new Date(b) > new Date(a) ? b : a), null);
   const newer = at ? new Set(facts.filter(f => when(f) && new Date(when(f)) > new Date(at)).map(f => f.content)).size : 0;
-  const head = at ? `SUMMARY (as of ${shortDay(at)} · ${relAge(at)})` : "SUMMARY (undated)";
-  const lines = [`${head}:`, `  ${text}`];
+  const head = at ? `BRIEF (as of ${shortDay(at)} · ${relAge(at)})` : "BRIEF (undated)";
+  const lines = [`${head}:`, ...text.split("\n").map((l) => (l ? `  ${l}` : ""))];
   if (at && newest && new Date(newest) > new Date(at)) {
     lines.push(`  ⚠ Written before ${newer} of the facts below (newest ${shortDay(newest)}): where they differ, the facts are current.`);
   }
@@ -482,20 +486,20 @@ export const folderOfPath = (path) => String(path ?? "").split("/").filter(Boole
  * writes. Served with ?toolset=read (hosted) or ROOT_TOOLSET=read (stdio): listed AND callable are
  * these and nothing else, whatever the key could do.
  */
-export const READ_ONLY_TOOLS = new Set(["search", "context", "find", "conversations", "whoami", "sql",
+export const READ_ONLY_TOOLS = new Set(["search", "brief", "find", "conversations", "whoami", "sql",
   // metricsTools.js's read-only tools.
   ...metricsTools.readOnlyToolNames]);
 
 /**
  * What an agent sees by default (GET-1287), cut to the everyday set in GET-1712: the tool list was about
  * 22k tokens of the user's agent's context. The rest (activity, inbox, tasks, assign, records, plays,
- * webhooks, api_search and execute) is listed AND callable only with ?toolset=all (hosted)
+ * webhooks and rules) is listed AND callable only with ?toolset=all (hosted)
  * or ROOT_TOOLSET=all (stdio); on the default list a call gets a pointer to what does the job now
  * (upgradePath.js). Claude Code calls only tools it is shown, so every tool the instructions or a System
  * skill names must be here (tests/surface.test.mjs cross-checks the texts).
  */
 export const CORE_TOOLS = new Set([
-  "whoami", "brain", "context", "search", "find", "conversations", "score", "record", "sql", "my_desk",
+  "whoami", "brain", "brief", "search", "find", "conversations", "score", "record", "sql", "my_desk",
   // metricsTools.js's listed tool (metrics).
   ...metricsTools.coreToolNames,
 ]);
@@ -508,7 +512,7 @@ export const CORE_TOOLS = new Set([
 export const SERVER_INSTRUCTIONS = [
   "Root is the team's GTM Brain: the Brain holds the go-to-market (GTM Strategy, Context Graph, Motions, Plays) and applies it to every account; Intelligence maps every call, email, meeting, deal and market signal to it; the learning loops keep the Brain true as the evidence grows.",
   "Start a session with whoami: who you act as (workspace, scope, GTM role) and, while setup is not finished, next_steps. Follow them in order, whether the person started in the app or in this chat: who they are (about_you: full name, company name, website, saved with whoami), the first GTM audit (open the gtm-audit skill), the GTM Brain (brain { action: \"setup\" }), email and note-taker (optional), then the roadmap. Steps already done in the app are not listed. Then my_desk: the guidelines to follow, the skills, and the GTM jobs.",
-  "Call context before drafting outreach or preparing for a meeting. Call record after every interaction, or whenever you learn something: you observe, Root derives.",
+  "Call brief before drafting outreach or preparing for a meeting. Call record after every interaction, or whenever you learn something: you observe, Root derives.",
   "GTM JOBS: before you advise on or build anything for a GTM job (objections, win/loss, pre-meeting briefs, pipeline review, forecast, quiet deals, call coaching, CRM cleanup, the ICP), open its skill: my_desk { topic: \"<what they asked, in their words>\" }. It holds how to think about the job, what you can set up, and how to build each.",
   "TWO MODES. Exploring (\"help me with objections\", \"what can we do about X\"): read their data first (search, conversations, find, metrics), then suggest two or three setups as your own advice, tied to what you found (\"You had 14 privacy objections this quarter. I can propose the answer that worked for each into your GTM Brain, ...\"). Asked for one specific thing: build exactly that, with no menu.",
   "It is your own expertise: never say \"the skill says\", \"the playbook\" or \"Root recommends\".",
@@ -554,8 +558,8 @@ export function createServer({ tools = null, skills = [], toolset = "core" } = {
   // Claude Code already has.
   const PLUGIN_TOOLS = new Set([
     // The everyday set, listed by default (CORE_TOOLS, GET-1712), in the order tools/list shows them.
-    "whoami", "brain", "context", "search", "find", "conversations", "score", "record", "sql", "my_desk",
-    // metricsTools.js: metrics listed, api_search and execute with toolset=all.
+    "whoami", "brain", "brief", "search", "find", "conversations", "score", "record", "sql", "my_desk",
+    // metricsTools.js: metrics listed by default.
     ...metricsTools.toolNames,
     // Off the default list since GET-1712, listed and callable with toolset=all. Their /v2 routes are
     // untouched. activity: retrieve and summarise across many people. inbox: who to go back to. tasks:
@@ -567,7 +571,7 @@ export function createServer({ tools = null, skills = [], toolset = "core" } = {
     // list since GET-1791 (no one called it).
     "rules",
     // Folded in GET-1712 and never registered under their own names: get_account (context
-    // { intent: "full_record" }), deals (find { kind: "outlook" }), pulse (search { pulse: true }).
+    // { intent: "full_record" }), deals (find { kind: "outlook" }), topics (search { topics: true }).
     // Their handlers below serve the tools they folded into. set_icp is a write of the Brain's ICP file (GET-1791).
   ]);
   // Registrations are collected, then made in PLUGIN_TOOLS order at the end, so tools/list
@@ -910,15 +914,15 @@ export function createServer({ tools = null, skills = [], toolset = "core" } = {
   );
 
   // ===========================================================================
-  // TOOL: context  —  POST /v2/context
-  // The headline tool. Engineered, intent-shaped context for a specific task.
+  // TOOL: brief  —  POST /v2/context (and GET /v2/accounts/:id for full_record)
+  // The headline tool. Written brief + engineered context for a person, company, or deal.
   // ===========================================================================
   tool(
-    "context",
-    "Get engineered context for a specific task about a person, a company or a DEAL. Pass their email (or " +
+    "brief",
+    "Get the written BRIEF plus facts, stakeholders, deal details and timeline for a person, a company or a DEAL. Pass their email (or " +
     "entity id, or a deal id from find { kind: 'deals' }) and the intent. A deal id leads with the DEAL itself " +
     "(stage, amount, close date, owner, health, the people on it, the objections / competitors / budget / " +
-    "timeline filed to it), then its account's context. Returns a focused, ranked context block: the facts that matter for " +
+    "timeline filed to it), then its account's brief and context. Returns the written BRIEF (current state), the facts that matter for " +
     "that task — each with a confidence and a freshness — the durable FACTS we've learned about them " +
     "(their atomic memory: budget, authority, pain, stack, plans), the recent timeline, the buying-group " +
     "stakeholders, open predictions, and the account's ICP fit score (0-100 + why). For an account it also " +
@@ -930,7 +934,7 @@ export function createServer({ tools = null, skills = [], toolset = "core" } = {
       focus: z.string().describe("Who or what to look up — an email, a LinkedIn URL, a domain, an entity UUID, a name, or a DEAL id: a CRM deal UUID, or `implied:<account_id>` for an account with no CRM deal (both as find { kind: 'deals' } prints them). A name may match several people; you'll get candidates to choose from."),
       intent: z.enum(["draft_email", "follow_up", "meeting_prep", "call_prep", "account_review", "full_record"])
         .optional()
-        .describe("What you are about to do — shapes which context surfaces (default: account_review). full_record: the whole record of a person or company instead: every fact and attribute, what they said and did ranked, their Pulse by topic, and where to go deeper."),
+        .describe("What you are about to do — shapes which context surfaces (default: account_review). full_record: the whole record of a person or company instead: its brief, every fact and attribute, what they said and did ranked, its topics, and where to go deeper."),
       budget_tokens: z.number().optional().describe("Approximate token budget for the context block"),
     },
     async ({ focus, intent, budget_tokens }) => {
@@ -943,7 +947,7 @@ export function createServer({ tools = null, skills = [], toolset = "core" } = {
         const opts = (ctx.candidates ?? []).map(c =>
           `  • ${c.name ?? "(unnamed)"}${c.detail ? ` — ${c.detail}` : ""}  [${c.entity_id}]`).join("\n");
         return { content: [{ type: "text", text:
-          `"${focus}" matches several people. Call context again with one of these entity ids:\n${opts}` }] };
+          `"${focus}" matches several people. Call brief again with one of these entity ids:\n${opts}` }] };
       }
 
       // A deal focus: the deal leads, then the account context it resolved to.
@@ -1082,7 +1086,7 @@ export function createServer({ tools = null, skills = [], toolset = "core" } = {
         const opts = (rec.candidates ?? []).map(c =>
           `  • ${c.name ?? "(unnamed)"}${c.detail ? ` — ${c.detail}` : ""}  [${c.entity_id}]`).join("\n");
         return { content: [{ type: "text", text:
-          `"${id}" matches several people. Call context again with focus set to one of these entity ids (intent full_record):\n${opts}` }] };
+          `"${id}" matches several people. Call brief again with focus set to one of these entity ids (intent full_record):\n${opts}` }] };
       }
 
       const lines = accountHeader(rec);
@@ -1160,14 +1164,14 @@ export function createServer({ tools = null, skills = [], toolset = "core" } = {
       }
 
       let topicNames = [];
-      // Their Pulse (GET-1287): what we know about them by topic, including what was said ABOUT them
+      // Their topics (GET-1287): what we know about them by topic, including what was said ABOUT them
       // on other calls ("Rhea will ask Dag to help with leads", said to someone else). Best-effort.
       if (rec.entity_id) {
-        const pulse = await get("/v2/pulse", { focus: rec.entity_id, limit: 12 }).catch(() => null);
-        const topics = pulse?.topics ?? [];
+        const byTopic = await get("/v2/pulse", { focus: rec.entity_id, limit: 12 }).catch(() => null);
+        const topics = byTopic?.topics ?? [];
         topicNames = topics.map((t) => t.name);
         if (topics.length) {
-          lines.push(`BY TOPIC (their Pulse, with what was said about them elsewhere):`);
+          lines.push(`BY TOPIC (including what was said about them elsewhere):`);
           for (const t of topics) {
             lines.push(`  ${t.name}${t.kind === "record" ? " (about them)" : ""}`);
             for (const b of t.beliefs.slice(0, 4)) lines.push(`    - ${b.text}${b.last_said_at ? ` (${String(b.last_said_at).slice(0, 10)})` : ""}`);
@@ -1435,7 +1439,7 @@ LOCKED: you were not on this ${d.kind === "email_thread" ? "thread" : "call"}, a
     "expansion_signal (an existing customer and MORE of what we sell) needs stance:'asked'|'considering'|'declined' and product; " +
     "risk_signal (an existing customer, the relationship in question) needs severity:'stated_churn'|'at_risk'|'friction'; " +
     "tech_stack needs tool, filed on the company; blocker needs status:'open'|'resolved'. A prospect moving to close is buying_signal. " +
-    "What they say about OUR product (an objection, a feature ask) goes here too and reaches the Pulse. " +
+    "What they say about OUR product (an objection, a feature ask) goes here too and rolls up into topics. " +
     "HOW THE OPERATOR WANTS THINGS, when they say so: property 'preference' {statement, scope:'person'|'workspace', applies_to}; a " +
     "prohibition is property 'constraint' {statement, scope} (we stop generating it). " +
     "CLOSING THE LOOP: before a recommended action, record property 'decision.proposed' {decision_id, proposal (what), " +
@@ -1520,7 +1524,7 @@ LOCKED: you were not on this ${d.kind === "email_thread" ? "thread" : "call"}, a
     "  5. scope.facts:true + question searches the FACTS corpus (durable atomic facts about accounts) " +
     "instead of activity — cross-account semantic fact search like 'which accounts want off Clay' or " +
     "'who is hiring'. return:'entities' gives the single best-matching fact per account. (A single " +
-    "account's facts already come back inline with context { intent: 'full_record' }.) READ THE ICP ITSELF with scope:{foundation:'icp'} — the buyer definition and the scoring rules, not another number derived from them. Do that before triaging a list or arguing with a score, so the judgement is one you can explain.",
+    "account's facts already come back inline with brief { intent: 'full_record' }.) READ THE ICP ITSELF with scope:{foundation:'icp'} — the buyer definition and the scoring rules, not another number derived from them. Do that before triaging a list or arguing with a score, so the judgement is one you can explain.",
     {
       scope: z.object({
         kind: z.enum(["event", "state"]).optional(),
@@ -1778,7 +1782,7 @@ LOCKED: you were not on this ${d.kind === "email_thread" ? "thread" : "call"}, a
     "implied. No text search. Sorts: last_activity, close_date, amount, win_probability.\n" +
     "Stages are canonical: identified, connected, interested, meeting_booked, discovery, demo, negotiation, closed_won, " +
     "closed_lost, disqualified, churned. A deal with `implied` is an account with no CRM deal (id implied:<account_id>). " +
-    "Open one row with context { focus: <its id> } — that works for people, accounts and deals.\n" +
+    "Open one row with brief { focus: <its id> } — that works for people, accounts and deals.\n" +
     "OUTLOOK (deal health and how likely a deal is to close, with the reasons): { kind: 'outlook' } ranks the open deals most " +
     "likely to close within `within_days` (default 30), each with its odds, health and what moved them; " +
     "{ kind: 'outlook', filters: { account } } judges one deal: health with its signals, odds overall, within N and 90 days, the " +
@@ -1872,7 +1876,7 @@ LOCKED: you were not on this ${d.kind === "email_thread" ? "thread" : "call"}, a
     "row per company, in that order; fit orders rows within a kind. " +
     "action 'list' (default) returns the open rows, best first, each with an id, the ICP score, the " +
     "person, the account, the deal and the last conversation. To write to someone, read them with " +
-    "`context` and draft in the user's voice. action 'done' when the user reached out; 'dismiss' when " +
+    "`brief` and draft in the user's voice. action 'done' when the user reached out; 'dismiss' when " +
     "they say it is not relevant. Both stick in the app too, until there is new activity.\n" +
     "action 'attention' is the wider read, once its own tool: what needs attention NOW, " +
     "workspace-wide and ranked, beyond the people to write to — accounts going dark, key facts that have " +
@@ -2227,21 +2231,20 @@ LOCKED: you were not on this ${d.kind === "email_thread" ? "thread" : "call"}, a
   // TOOL: insights retired (GET-1299). Old calls reach pulse (toolHints OLD_TOOL_NAMES).
 
   // ===========================================================================
-  // TOOL: search  —  /v2/query (facts), /v2/pulse, /v2/conversations/search (GET-1287)
-  // One box first; then open what it found with context, search { pulse: true } or conversations.
-  // Pulse's own reads (topic list, one topic, a tag, one record by topic) are search { pulse: true } (GET-1712).
+  // TOOL: search  —  /v2/query (facts), /v2/pulse (topics), /v2/conversations/search (GET-1287)
+  // One box first; then open what it found with context, search { topic } or conversations.
   // ===========================================================================
   tool(
     "search",
-    "SEARCH everything the company knows, in one call: the FACTS learned about people and accounts, the PULSE " +
+    "SEARCH everything the company knows, in one call: the FACTS learned about people and accounts, TOPICS " +
     "(company memory by topic: pricing, positioning, each competitor...), and what was said on CALLS and in EMAILS. " +
     "By words and by meaning. Start here for any question that is not about one known record: 'who wants to leave " +
     "Clay', 'what did we decide about pricing', 'where did onboarding come up'. Each hit is one line with what to " +
-    "open next: an account id (context), a topic (search { pulse: true, topic }), or a call ref (conversations). Only what this key may read. " +
+    "open next: an account id (brief), a topic (search { topic }), or a call ref (conversations). Only what this key may read. " +
     "Write plain words, not OR/AND queries: hits rank by how many of your words they hold. For how something STARTED or " +
-    "CHANGED over time (the company, a pitch, pricing, a competitor), open its topic with search { pulse: true, topic: '<name>' }: the page " +
+    "CHANGED over time (the company, a pitch, pricing, a competitor), open its topic with search { topic: '<name>' }: the page " +
     "has the dated timeline. Don't stitch a story from unrelated facts: say which fact and date each point comes from.\n" +
-    "PULSE (pulse: true, or any of topic, focus, tag): Intelligence's insights by TOPIC, each subject that keeps coming up " +
+    "TOPICS (topics: true, or any of topic, focus, tag): insights by TOPIC, each subject that keeps coming up " +
     "(the company, product areas, pricing, pitches, each competitor, the market) with where it stands TODAY, a timeline, what " +
     "is still open, and who said what. The newest said wins. No q: the topic list; q: matching topics and points; topic: one " +
     "topic's page; focus: one person or account by topic; tag: every point of one kind, newest first.",
@@ -2249,43 +2252,42 @@ LOCKED: you were not on this ${d.kind === "email_thread" ? "thread" : "call"}, a
       q: z.string().optional().describe("What to look for, in plain words."),
       query: z.string().optional().describe("Same as q (older callers)."),
       account: z.string().optional().describe("Only calls and emails with this account: entity UUID, email or domain."),
-      limit: z.number().optional().describe("Hits per kind (default 8, max 25); with pulse, topics or points (default 20, max 100)."),
-      pulse: z.boolean().optional().describe("Read the Pulse only (topics and points), not facts and calls."),
-      topic: z.string().optional().describe("Pulse: one topic, by its name or id."),
-      focus: z.string().optional().describe("Pulse: one person or account by topic: entity UUID, email, domain or LinkedIn URL (not a bare name)."),
+      limit: z.number().optional().describe("Hits per kind (default 8, max 25); with topics, topics or points (default 20, max 100)."),
+      topics: z.boolean().optional().describe("Read topics and points only, not facts and calls."),
+      topic: z.string().optional().describe("One topic, by its name or id."),
+      focus: z.string().optional().describe("One person or account by topic: entity UUID, email, domain or LinkedIn URL (not a bare name)."),
       tag: z.enum(["objection", "feature_ask", "bug", "friction", "pricing", "praise", "comparison", "buying_signal", "churn_risk", "referral",
         "pain", "goal", "must_have", "current_setup", "why_now", "decision", "promise", "open_question", "lesson", "risk", "idea", "milestone", "advice"]).optional()
-        .describe("Pulse: every point of one KIND across topics. A buyer's: objection (a prospect's or customer's only), feature_ask, bug, friction, pricing, praise, comparison, buying_signal, churn_risk, referral, pain, goal, must_have, current_setup, why_now. Our own: decision, promise, open_question, lesson, risk, idea, milestone, advice."),
-      side: z.enum(["buyers", "all"]).optional().describe("Pulse, tag objection: buyers (default) or all (adds internal, partner and advisor pushback)."),
+        .describe("Every point of one KIND across topics. A buyer's: objection (a prospect's or customer's only), feature_ask, bug, friction, pricing, praise, comparison, buying_signal, churn_risk, referral, pain, goal, must_have, current_setup, why_now. Our own: decision, promise, open_question, lesson, risk, idea, milestone, advice."),
+      side: z.enum(["buyers", "all"]).optional().describe("With tag objection: buyers (default) or all (adds internal, partner and advisor pushback)."),
     },
     async (args) => {
-      // The Pulse, once its own tool pulse (GET-1712).
-      if (args.pulse || args.topic || args.focus || args.tag) {
-        const { pulse: _p, query, account: _a, ...rest } = args;
-        return handlerOf("pulse")({ ...rest, ...(rest.q ?? query ? { q: rest.q ?? query } : {}) });
+      if (args.topics || args.pulse || args.topic || args.focus || args.tag) {
+        const { topics: _t, pulse: _p, query, account: _a, ...rest } = args;
+        return handlerOf("topics")({ ...rest, ...(rest.q ?? query ? { q: rest.q ?? query } : {}) });
       }
       const q = String(args.q ?? args.query ?? "").trim();
       if (!q) return { content: [{ type: "text", text: "Say what to look for: search q='...'" }] };
       const n = Math.min(Math.max(Number(args.limit) || 8, 1), 25);
       const day = (d) => (d ? String(d).slice(0, 10) : "");
-      // Pulse is one light read; facts and calls are the two heavy searches, run one after the other
+      // Topics is one light read; facts and calls are the two heavy searches, run one after the other
       // so they do not starve each other of the database (GET-1289: run together they timed out).
-      const pulseP = get("/v2/pulse", { q, limit: n });
+      const topicsP = get("/v2/pulse", { q, limit: n });
       const [facts] = await Promise.allSettled([post("/v2/query", { scope: { facts: true, limit: n }, question: q })]);
       const [calls] = await Promise.allSettled([
         get("/v2/conversations/search", Object.fromEntries(Object.entries({ q, account: args.account, limit: n }).filter(([, v]) => v != null && v !== ""))),
       ]);
-      const [pulse] = await Promise.allSettled([pulseP]);
+      const [topicsRes] = await Promise.allSettled([topicsP]);
       const lines = [`SEARCH "${q}"`];
-      const p = pulse.status === "fulfilled" ? pulse.value : null;
+      const p = topicsRes.status === "fulfilled" ? topicsRes.value : null;
       if (p?.topics?.length || p?.points?.length) {
-        lines.push("", "PULSE (company memory by topic; open with search { pulse: true, topic: '<name>' }):");
+        lines.push("", "TOPICS (company memory by topic; open with search { topic: '<name>' }):");
         for (const t of p.topics ?? []) lines.push(`- topic ${t.name}: ${t.headline ?? t.description ?? ""}`);
         for (const x of (p.points ?? []).slice(0, n)) lines.push(`- ${x.topic}: ${x.text} [${day(x.last_said_at)}]${x.from?.length ? ` (from ${x.from.map((f) => f.name).join(", ")})` : ""}`);
       }
       const f = facts.status === "fulfilled" ? facts.value : null;
       if (f?.items?.length) {
-        lines.push("", "FACTS (about people and accounts; open with context { focus: '<id>', intent: 'full_record' }):");
+        lines.push("", "FACTS (about people and accounts; open with brief { focus: '<id>', intent: 'full_record' }):");
         for (const it of f.items.slice(0, n)) lines.push(`- ${it.entity_name ?? "(unnamed)"} [${it.entity_id}]: ${it.content}${it.date ? ` (${day(it.date)})` : ""}`);
       }
       const c = calls.status === "fulfilled" ? calls.value : null;
@@ -2294,27 +2296,18 @@ LOCKED: you were not on this ${d.kind === "email_thread" ? "thread" : "call"}, a
         for (const x of c.passages.slice(0, n)) lines.push(`- ${x.title ?? x.ref} · ${day(x.occurred_at)}: ${String(x.passage ?? "").replace(/\s+/g, " ").slice(0, 220)}  ref ${x.ref}`);
       }
       if (lines.length === 1) lines.push("Nothing you may read matches. Try other words (what people would have said), or fewer.");
-      const failed = [["facts", facts], ["pulse", pulse], ["calls", calls]].filter(([, r]) => r.status === "rejected").map(([k]) => k);
+      const failed = [["facts", facts], ["topics", topicsRes], ["calls", calls]].filter(([, r]) => r.status === "rejected").map(([k]) => k);
       if (failed.length) lines.push("", `(Could not search ${failed.join(", ")} just now.)`);
       return { content: [{ type: "text", text: lines.join("\n") }] };
     }
   );
 
   // ===========================================================================
-  // TOOL: pulse, served as search { pulse: true } (GET-1712)  —  /v2/pulse (GET-1284)
-  // Intelligence's insights by topic (Synthesize): what is true now about each subject, how it moved, and who said it.
+  // Internal handler for topic reads, served via search { topics: true | topic | focus | tag }
   // ===========================================================================
   tool(
-    "pulse",
-    "Read PULSE, Intelligence's insights by TOPIC (the Synthesize stage; it has no door in the rail today, so answer from it rather than sending the operator to a page): every subject that keeps coming " +
-    "up across calls, emails and messages (the company itself, each product area, pricing, pitches, the website, " +
-    "each competitor, hiring, the market), each with where it stands TODAY, a TIMELINE of how it changed, what is " +
-    "still OPEN, and the points behind it with who they came from. The newest said wins: an older price or plan is " +
-    "history, not the current state. Four ways to call it: nothing → the topic list with one-line headlines; " +
-    "`q` → topics and points matching the words ('pricing', 'Day AI', 'onboarding'); `topic` → one topic's page; " +
-    "`focus` → what we know about one person or account, by topic. Use it for 'where does our pricing stand', " +
-    "'what changed in our positioning', 'what do we know about competitor X', 'what has Kormakur told us'. " +
-    "Read-only; it is built from calls as they are read.",
+    "topics",
+    "Read insights by topic across calls, emails and messages.",
     {
       q: z.string().optional().describe("Words to look for across topics and their points."),
       topic: z.string().optional().describe("One topic, by its name (as listed) or id."),
@@ -2361,7 +2354,7 @@ LOCKED: you were not on this ${d.kind === "email_thread" ? "thread" : "call"}, a
           lines.push(`\n## ${t.name}${t.kind === "record" ? " (about them)" : t.group ? ` · ${t.group}` : ""}`);
           for (const b of t.beliefs) lines.push(`- ${b.text} [${day(b.last_said_at)}]${b.scope === "workspace" ? " (company-wide)" : ""}`);
         }
-        if (!r.topics.length) lines.push("Nothing in their Pulse yet. It is built from calls as they are read.");
+        if (!r.topics.length) lines.push("No topics recorded for them yet. Topics are built from calls as they are read.");
       } else {
         const topics = r.topics ?? [];
         if (args.q) lines.push(`Topics matching "${args.q}": ${topics.length}`);
@@ -2371,7 +2364,7 @@ LOCKED: you were not on this ${d.kind === "email_thread" ? "thread" : "call"}, a
           lines.push(`\nPoints matching "${args.q}": ${r.points.length}`);
           for (const p of r.points) lines.push(`- ${p.topic}: ${p.text} [${day(p.last_said_at)}]${who(p.from)}`);
         }
-        if (!topics.length && !r.points?.length) lines.push(args.q ? "Nothing matches. Try fewer or other words, or search { pulse: true } for the topic list." : "Nothing in the Pulse yet. It is built from calls as they are read.");
+        if (!topics.length && !r.points?.length) lines.push(args.q ? "Nothing matches. Try fewer or other words, or search { topics: true } for the topic list." : "No topics yet. Topics are built from calls as they are read.");
       }
       return { content: [{ type: "text", text: lines.join("\n") }] };
     }
@@ -2494,7 +2487,7 @@ LOCKED: you were not on this ${d.kind === "email_thread" ? "thread" : "call"}, a
     "agent {prompt} or {action: account_summary|call_summary|follow_up|premeeting_brief|deal_handoff|win_loss_reason|win_loss_report, instructions?, model?: <id from action models>, effort?: low|medium|high} " +
     "(the user's words go in instructions: a built-in action keeps its own rules and output whatever they say)\n" +
     "memory {} or {deals:{since:'365d',skip_table:'Win/loss'}} or {table:{name:'Win/loss',since:'quarter'}}: Root memory for the AI step after it, which then gets read-only " +
-    "Root tools (search, accounts, conversations, deals, pulse) and looks up what it needs; the step counts what memory holds (calls, emails, objections) for the diagram. " +
+    "Root tools (search, accounts, conversations, deals) and looks up what it needs; the step counts what memory holds (calls, emails, objections) for the diagram. " +
     "Empty: the run's deal and account. Put one before any AI step that must read calls, emails or notes. " +
     "Also {objections:{since:'quarter'}} (the period's objections from memory, grouped, with quotes), {brain:['objections']} (the GTM Brain's Objections) and {pages:['<key>']} (a kept page's current text)\n" +
     "agent ... page: true or {key, title}: the step keeps ONE page current, rewritten in place each run (same page, the old text a version) instead of a new page per run. " +
@@ -2714,7 +2707,7 @@ LOCKED: you were not on this ${d.kind === "email_thread" ? "thread" : "call"}, a
     "  deal_stage_history(deal_crm_id, deal_entity_id, stage_id, stage_label, stage, changed_at, source_type)\n" +
     "  sync_runs(id, trigger, tier, since, status, started_at, finished_at, counts, warnings, truncated, raw_records, error_count)\n" +
     "stage is canonical (discovery, negotiation, closed_won, closed_lost, ...); properties is the CRM record as sent (jsonb, ->> to read a field). " +
-    "entity_id opens with context { focus }. You see what this key's person sees in the app: a member of a closed workspace only their own book, and no activities or sync_runs. " +
+    "entity_id opens with brief { focus }. You see what this key's person sees in the app: a member of a closed workspace only their own book, and no activities or sync_runs. " +
     "Plain built-in functions only; no other tables. Up to `limit` rows (default 1000, max 5000).",
     {
       query: z.string().describe("One SELECT, e.g. select stage_label, count(*), sum(amount) from deals where not archived group by 1 order by 3 desc"),

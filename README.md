@@ -82,18 +82,17 @@ For a self-hosted install, add `--url https://api.yourdomain.com`. To configure 
 
 | Tool | What It Does |
 |---|---|
-| `my_desk` | Where an agent starts: your team's rules, skills and GTM jobs |
-| `brain` | Reads the GTM brain and proposes changes with evidence |
-| `context` | Everything an agent needs for one task, such as a meeting or an email |
-| `search`, `find` | Facts, conversations and records in one request, plus what needs attention |
-| `get_account` | One account or person, with what was said and what to ask next |
-| `conversations` | Calls and email threads and their contents |
-| `pulse` | What buyers are saying, by topic or by person |
-| `inbox`, `tasks` | Who to get back to and open follow-ups |
-| `deals` | Deal status and history |
-| `score`, `set_icp` | Scores accounts against your ICP |
-| `record` | Writes new observations back to the brain |
-| `whoami` | The identity and access scope of the current key |
+| `whoami` | The identity, access scope, usage, and next setup steps for the current key |
+| `brain` | Reads, searches, proposes, archives, and maintains GTM Brain files (`brain/icp/core.md` holds the ICP) |
+| `brief` | The written brief plus facts, stakeholders, deal details, and timeline for one person, account, or deal (`intent: "full_record"` for the full record) |
+| `search` | Searches facts, topics (`topics: true`, `topic`, `focus`, `tag`), and calls/emails in one call |
+| `find` | Filtered lists of people, accounts, and deals (`kind: "outlook"` for deal health and close odds) |
+| `conversations` | Call, email, and Slack cards, plus one source's exact words by ref |
+| `score` | Scores accounts against your ICP |
+| `record` | The single write verb: logs new observations and facts |
+| `sql` | Read-only SQL over the warehouse views, scoped to the caller's book |
+| `my_desk` | Your team's rules, skills, and GTM jobs |
+| `metrics` | Semantic-layer numbers and definitions computed in code, plus GTM audit snapshot and answers |
 
 Every response is scoped to what the person behind the key may see. The same context is available over the REST API at `/v2/context`.
 

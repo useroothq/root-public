@@ -15,10 +15,17 @@ const claims = (at) => [
   { property: 'first_name', value: 'Rowan' },
 ];
 
-test('a summary prints first with its date', () => {
+test('a brief prints first with its date, preferring r.brief over memory_summary', () => {
   const text = summaryBlock(claims(daysAgo(2)), { facts: [{ content: 'old', date: daysAgo(5) }] }).join('\n');
-  assert.match(text, /^SUMMARY \(as of \w{3} \d{1,2} · 2d ago\):\n  Rowan Hale runs/);
+  assert.match(text, /^BRIEF \(as of \w{3} \d{1,2} · 2d ago\):\n  Rowan Hale runs/);
   assert.doesNotMatch(text, /Written before/, 'no warning when no fact is newer');
+
+  const written = summaryBlock(claims(daysAgo(10)), {
+    brief: { title: 'Current state', body: 'Harborline is in security review.', refreshed_at: daysAgo(1) },
+    facts: [{ content: 'old', date: daysAgo(5) }],
+  }).join('\n');
+  assert.match(written, /^BRIEF \(as of \w{3} \d{1,2} · 1d ago\):\n  Harborline is in security review\./);
+  assert.doesNotMatch(written, /Rowan Hale/);
 });
 
 test('facts newer than the summary are counted once each and win where they differ', () => {
@@ -30,7 +37,7 @@ test('facts newer than the summary are counted once each and win where they diff
 
 test('no summary, no section; an undated one says so', () => {
   assert.deepEqual(summaryBlock([{ property: 'first_name', value: 'Rowan' }], {}), []);
-  assert.match(summaryBlock(claims(null), {}).join('\n'), /^SUMMARY \(undated\):/);
+  assert.match(summaryBlock(claims(null), {}).join('\n'), /^BRIEF \(undated\):/);
 });
 
 test('the summary fields are kept out of ATTRIBUTES', () => {

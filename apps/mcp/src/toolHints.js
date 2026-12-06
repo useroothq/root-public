@@ -8,7 +8,7 @@ const ADDS = { readOnlyHint: false, destructiveHint: false };
 const OVERWRITES = { readOnlyHint: false, destructiveHint: true };
 
 export const TOOL_HINTS = {
-  whoami: READ, find: READ, context: READ, activity: READ,
+  whoami: READ, find: READ, brief: READ, activity: READ,
   conversations: READ, search: READ, sql: READ,
   score: ADDS, record: ADDS,
   assign: OVERWRITES,
@@ -18,8 +18,6 @@ export const TOOL_HINTS = {
   // brain writes the ICP and the rules too since GET-1712.
   brain: OVERWRITES, webhooks: OVERWRITES,
   plays: OVERWRITES, records: OVERWRITES,
-  // Code Mode's read-only script tools (GET-1636).
-  api_search: READ, execute: READ,
   // The numbers computed in code (GET-1665), `reports` until GET-1712. It also takes the audit's snapshot and the
   // interview's answers (GET-1791), kept as stated facts: marked a read so every number is not a permission prompt.
   metrics: READ,
@@ -30,7 +28,7 @@ export const TOOL_HINTS = {
 // What a client shows for each tool (GET-1304): Grok made "Conversationsed" out of the bare name.
 export const TOOL_TITLES = {
   search: 'Search memory', conversations: 'Read conversation', inbox: 'Check Inbox', brain: 'GTM Brain', tasks: 'Tasks', record: 'Record',
-  whoami: 'Who am I', find: 'Find', context: 'Get context', activity: 'Activity', sql: 'Run SQL',
+  whoami: 'Who am I', find: 'Find', brief: 'Get brief', activity: 'Activity', sql: 'Run SQL',
   metrics: 'Get metrics',
 };
 
@@ -56,9 +54,9 @@ export async function allowedTools(whoami, { timeoutMs = 3000 } = {}) {
 // home with its arguments moved (movedArgs), on stdio and hosted alike. A name whose target is off the
 // default list (activity, inbox, records, plays) gets upgradePath.js's pointer unless toolset=all.
 export const OLD_TOOL_NAMES = {
-  data_model: 'records', get_context: 'context', query: 'activity', attention: 'inbox', priorities: 'inbox',
+  data_model: 'records', context: 'brief', get_context: 'brief', query: 'activity', attention: 'inbox', priorities: 'inbox',
   get_insights: 'search', insights: 'search', pulse: 'search',
-  get_account: 'context', deals: 'find', set_icp: 'brain', reports: 'metrics',
+  get_account: 'brief', deals: 'find', set_icp: 'brain', reports: 'metrics',
   workflows: 'plays',
   // GET-1791: the audit's answers are metrics { kind: 'audit', answers }. `rules` is its own tool again, off the
   // default list, so it is no longer an old name.
@@ -80,9 +78,9 @@ export function insightArgs(args = {}) {
 export function movedArgs(old, args) {
   const a = args ?? {};
   switch (old) {
-    case 'insights': case 'get_insights': return { ...insightArgs(a), pulse: true };
-    // Pulse's reads are search { pulse: true } (GET-1712).
-    case 'pulse': return { ...a, pulse: true };
+    case 'insights': case 'get_insights': return { ...insightArgs(a), topics: true };
+    // Topic reads are search { topics: true }.
+    case 'pulse': return { ...a, topics: true };
     // attention and priorities folded into inbox (GET-1498) as its own action, so the old call
     // still gets the wider read it asked for and not the Inbox's list of people.
     case 'attention': case 'priorities': return { ...a, action: 'attention' };

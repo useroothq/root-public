@@ -4,6 +4,7 @@ import { icpFit, fetchIcpLayers } from '../../lib/icpFit.mjs';
 import { accountMeetings } from '../../lib/calendar.mjs';
 import { resolveDealRef, loadPublicDeal, contextDealBlock } from '../../lib/publicApi.mjs';
 import { accountIntelligence } from '../../lib/accountIntelligence.mjs';
+import { briefForViewer } from '../../lib/recordBriefs.mjs';
 import { resolveFocusFor, entityVisibleToMember } from '../../lib/visibility.mjs';
 
 export const contextV2Router = Router();
@@ -80,12 +81,17 @@ contextV2Router.post('/', async (req, res) => {
     // GET-1042: what the workspace has learned (the Intelligence files), the sections that bear on
     // this account. Always present, null when there is no account or no Intelligence.
     const intelligence = await accountIntelligence(supabase, workspaceId, context.entity, { intent }).catch(() => null);
+    const brief = await briefForViewer(supabase, workspaceId, resolution.entity_id, {
+      object: context.entity?.type === 'person' ? 'person' : 'company',
+      readCtx: readContextFromReq(req),
+    }).catch(() => null);
     return res.json({
       // A deal focus leads with the deal it was asked about.
       ...(deal ? { deal } : {}),
       // First, like the in-app tool: the meeting is what a prep is FOR (GET-238).
       ...(meetings ? { meetings } : {}),
       ...context,
+      ...(brief ? { brief } : {}),
       ...(icp ? { icp } : {}),
       ...(layered ? { layered } : {}),
       ...(scorecard ? { scorecard } : {}),

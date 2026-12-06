@@ -178,6 +178,61 @@ export async function recordBriefsFor(supabase, workspaceId, entityId, { object,
   return out;
 }
 
+/**
+ * Strip inline web-app markers from a stored brief so agents and API callers read clean text:
+ * entity links ([[p:id]], [[c:id]], [[d:id]]) become the entity's name, and fact citations
+ * ([[f:id]]) are removed. Pure.
+ */
+export function plainBriefBody(body, entities = {}) {
+  if (typeof body !== 'string' || !body.trim()) return '';
+  return body
+    .replace(/\[\[(?:p|c|d):([^\]]+)\]\]/g, (_, id) => entities?.[id]?.name ?? '')
+    .replace(/\[\[f:[^\]]+\]\]/g, '')
+    .replace(/[ \t]+([.,;:!?])/g, '$1')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+/**
+ * The stored "Current state" brief for one record, for the /v2 Context API and MCP `context` tool.
+ * Enforces the same privacy rule as recordBriefsFor: a viewer who cannot read every fact behind the
+ * brief gets null instead of leaking restricted facts.
+ */
+export async function briefForViewer(supabase, workspaceId, entityId, { object = 'company', readCtx = null } = {}) {
+  const rows = await loadRecordBriefs(supabase, workspaceId, entityId);
+  const row = rows.find((r) => r.key === WHERE_IT_STANDS) ?? rows[0];
+  if (!row || row.status !== 'ok' || !row.body) return null;
+
+  const factIds = Array.isArray(row.fact_ids) ? row.fact_ids : [];
+  const restrictedViewer = !!readCtx && !readCtx.isAdmin && readCtx.scope !== 'workspace';
+  if (restrictedViewer && factIds.length) {
+    let visibleNotes = [];
+    if (object === 'person') {
+      visibleNotes = await listNotes(supabase, workspaceId, entityId, {}, readCtx).catch(() => []);
+    } else {
+      const { data: rels } = await supabase.from('relationships').select('from_entity_id')
+        .eq('workspace_id', workspaceId).eq('to_entity_id', entityId).eq('type', 'works_at').limit(500);
+      const contactIds = (rels ?? []).map((r) => r.from_entity_id);
+      const [notes, teamPositions] = await Promise.all([
+        listAccountNotes(supabase, workspaceId, entityId, contactIds, {}, readCtx).catch(() => []),
+        listTeamPositions(supabase, workspaceId, entityId, readCtx).catch(() => []),
+      ]);
+      visibleNotes = [...(notes ?? []), ...(teamPositions ?? [])];
+    }
+    const seen = new Set(visibleNotes.map((n) => n.id));
+    if (!factIds.every((id) => seen.has(id))) return null;
+  }
+
+  const body = plainBriefBody(row.body, row.entities ?? {});
+  if (!body) return null;
+  return {
+    title: row.title || 'Current state',
+    body,
+    refreshed_at: row.refreshed_at ?? null,
+  };
+}
+
 // ── On arrival (GET-1812) ─────────────────────────────────────────────────────
 
 /** A brief is rewritten this long after the last new fact on its record. */

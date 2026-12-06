@@ -22,7 +22,7 @@ work is reading them well and putting the answers where reps use them.
   synced CRM, or from your own CRM connector (HubSpot or Salesforce) when Root has none.
 - The GTM Brain's Objections (brain/objections/) and BRAIN.md, the one place answers are kept.
 
-**Root tools:** `whoami`, `search`, `conversations`, `find`, `context`, `brain`.
+**Root tools:** `whoami`, `search`, `conversations`, `find`, `brief`, `brain`.
 
 **Check before you run.** Call `whoami` first. It says whether Root has a note-taker, an email account
 and a CRM connected.
@@ -122,7 +122,7 @@ suggestions to the GTM Brain, which a person accepts.
    partner and network calls. Open the two or three that matter with
    `conversations { ref: "<source ref>", find: "<their words>" }` for exact quotes.
 3. For what happened next, `find { kind: "deals" }` with `filters: { account: "<domain>" }` and the next
-   conversation on the account, or `context { focus: "<deal id>", intent: "account_review" }`.
+   conversation on the account, or `brief { focus: "<deal id>", intent: "account_review" }`.
 4. Answer in a few lines: the top three objections with accounts per objection, one quote each with its
    source, and the one that is new or rising. Offer one of the setups above that fits.
 

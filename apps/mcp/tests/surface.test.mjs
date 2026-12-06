@@ -20,7 +20,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 // The everyday set (GET-1712), listed by default and in this order. The tool list was about 22k tokens
 // of the user's agent's context; this set is about half that. metrics and audit_answers come from
 // their own module (src/metricsTools.js), so they are not in this literal set.
-const DOCUMENTED = ['whoami', 'brain', 'context', 'search', 'find', 'conversations', 'score', 'record', 'sql', 'my_desk'];
+const DOCUMENTED = ['whoami', 'brain', 'brief', 'search', 'find', 'conversations', 'score', 'record', 'sql', 'my_desk'];
 // Off the default list since GET-1712, listed and served with toolset=all. Their routes are untouched.
 const UNLISTED = ['activity', 'inbox', 'tasks', 'assign', 'records', 'webhooks', 'plays', 'rules'];
 const EXPECTED = [...DOCUMENTED, ...UNLISTED];
@@ -77,7 +77,7 @@ test('a member is offered no operator tools, and an admin all of them (GET-1121)
     assert.ok(admin.includes(t), t);
     assert.ok(!member.includes(t), t);
   }
-  assert.ok(member.includes('my_desk') && member.includes('context'));
+  assert.ok(member.includes('my_desk') && member.includes('brief'));
 });
 
 test('a person\'s skills are listed as prompts, and nobody else gets them (GET-1131)', async () => {
@@ -100,8 +100,8 @@ test('the default toolset lists and serves the everyday set; all adds the rest',
     assert.ok(!listed.includes(t), `${t} is off the default list`);
     assert.ok(every.has(t), `${t} is served with toolset=all`);
   }
-  // Folded names are never registered under their own name, with any toolset.
-  for (const t of ['get_account', 'deals', 'pulse', 'set_icp', 'reports', 'workflows', 'audit_answers']) assert.ok(!every.has(t), t);
+  // Folded and retired names are never registered under their own name, with any toolset.
+  for (const t of ['context', 'get_account', 'deals', 'pulse', 'set_icp', 'reports', 'workflows', 'audit_answers', 'api_search', 'execute']) assert.ok(!every.has(t), t);
 });
 
 // GET-1744: an agent can suggest archiving Brain files (never delete them); the person accepts it in the app.

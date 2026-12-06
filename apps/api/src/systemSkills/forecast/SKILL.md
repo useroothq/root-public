@@ -20,7 +20,7 @@ the questions to ask each rep on the forecast call.
 - The rep's forecast category, when the CRM keeps one, and the rep's next step. Root reads them from
   HubSpot (`hs_manual_forecast_category`, `hs_next_step`, `hs_next_step_updated_at`) and serves them on every
   deal as `forecast_category`, `next_step` and `next_step_at` (when the CRM last changed the next step) in
-  `find`, `context` and `metrics { kind: "forecast" }`, and raw in `root_sql.deals.properties`. With a CRM
+  `find`, `brief` and `metrics { kind: "forecast" }`, and raw in `root_sql.deals.properties`. With a CRM
   synced to Root (`source: "crm_sync"`) or sent by your connector, a forecast row is one open CRM deal, with
   its own stage, the CRM's stage probability (`p_win_basis` says when a deal had none and took the decided
   win rate), its close date, category and next step.
@@ -28,7 +28,7 @@ the questions to ask each rep on the forecast call.
   process. This is what turns a stage into Commit.
 - The GTM Brain's HOW-WE-SELL.md, for the team's own Commit rule and forecast call, when it has them.
 
-**Root tools:** `whoami`, `metrics`, `find`, `context`, `conversations`, `search`, `brain`, `sql`.
+**Root tools:** `whoami`, `metrics`, `find`, `brief`, `conversations`, `search`, `brain`, `sql`.
 
 **Check before you run.** Call `whoami` first. It says whether Root has a CRM, an email account and a
 note-taker connected.
@@ -58,7 +58,7 @@ note-taker connected.
   the team's rule wins: use it and say so.
 - **Commit evidence, four pieces.** For every deal in Commit (the rep's or yours):
   1. **Signer named.** The person who signs is known by name, from a call, an email or the buying
-     committee in `context`.
+     committee in `brief`.
   2. **Dated next step.** A next step with a date both sides agreed, from the last conversation or the
      deal's `next_step`. "Follow up next week" with no date does not count. `next_step_at` is when the
      CRM last changed the field, not the step's date: a next step untouched for weeks is stale.
@@ -114,7 +114,7 @@ Nothing is saved into Root.
    Amounts exactly as the CRM gives them.
 3. `metrics { kind: "crm_coverage", since_days: 90 }`: `close_dates_slipped` says which of those deals
    moved their close date twice or more. Read `supports` first: false means unknown, not none.
-4. For each deal in Commit or Best case, `context { focus: "<deal id>", intent: "account_review" }` for
+4. For each deal in Commit or Best case, `brief { focus: "<deal id>", intent: "account_review" }` for
    the buying committee, the open questions and the last touch, then its recent conversations with
    `conversations { account: "<account id>" }`. Open one with `ref` and `find` for the buyer's exact
    words on the signer, the next step, timing and the paper process. `search` with words like

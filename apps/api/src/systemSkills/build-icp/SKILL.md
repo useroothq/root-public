@@ -23,7 +23,7 @@ proposes one clean version the team accepts.
   suggestions.
 - Calls and emails on won and lost deals, for the why behind a criterion.
 
-**Root tools:** `whoami`, `metrics`, `brain`, `sql`, `find`, `context`, `conversations`, `search`.
+**Root tools:** `whoami`, `metrics`, `brain`, `sql`, `find`, `brief`, `conversations`, `search`.
 
 **Check before you run.** Call `whoami` first. It says whether Root has a CRM, an email account and a
 note-taker connected.
@@ -97,7 +97,7 @@ the readout is yours to write in your own host (an artifact, a canvas or markdow
    so, rather than counting it yourself. When `icp_criteria` says `not_assessed` (no scoring model yet),
    say so: every criterion is a hypothesis until the ICP is set and deals close against it.
 4. **The why, only where a criterion changes.** For a criterion you add, drop or move to Exclude, read
-   two or three of the deals behind it: `context { focus: "<account id>", intent: "account_review" }` and
+   two or three of the deals behind it: `brief { focus: "<account id>", intent: "account_review" }` and
    `conversations { account: "<account id>" }`. `search` finds a pattern across calls ("too small",
    "no RevOps team").
 5. **Propose the ICP.** One proposal into brain/icp/core.md:

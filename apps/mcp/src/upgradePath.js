@@ -21,7 +21,7 @@ export const RETIRED_TOOLS = {
   save_note: 'record',
   search_notes: 'search',
   get_action_items: 'the Tasks list in the app; record logs a new commitment',
-  verify: 'context { focus, intent: "full_record" }',
+  verify: 'brief { focus, intent: "full_record" }',
   connect_integration: 'the Integrations page in the app',
   configure_crm_sync: 'the Integrations page in the app',
   sync_crm_now: 'the Integrations page in the app',
@@ -34,20 +34,20 @@ export const RETIRED_TOOLS = {
   // /v2 routes are untouched, and ?toolset=all (hosted) or ROOT_TOOLSET=all (stdio) still lists and
   // serves them for power users. A call on the default list gets the pointer below.
   activity: 'search for what was said, find for lists, or sql for counts across many accounts',
-  inbox: 'find { kind: "accounts", filters: { last_activity_before: "14d" } } for who went quiet, or context { focus } for one account',
+  inbox: 'find { kind: "accounts", filters: { last_activity_before: "14d" } } for who went quiet, or brief { focus } for one account',
   tasks: 'the Tasks list in the app; record logs a new commitment',
   assign: 'my_desk for the team\'s skills; assigning is done in the app',
-  records: 'find and context to read records, record to add what you learned',
+  records: 'find and brief to read records, record to add what you learned',
   plays: 'nothing for now: Plays are coming soon',
   webhooks: 'the Webhooks settings in the app',
-  execute: 'sql for questions across many accounts',
-  api_search: 'sql for questions across many accounts',
+  execute: 'sql or metrics for questions across many accounts',
+  api_search: 'sql or metrics for questions across many accounts',
   // Off the default list since GET-1791: no one called it. A team rule goes into the GTM Brain's BRAIN.md instead.
   rules: 'brain { action: "propose", path: "brain/BRAIN.md", text } for a rule the team follows',
 };
 
 /** Tools still served with toolset=all, off the default list since GET-1712. */
-export const UNLISTED_TOOLS = new Set(['activity', 'inbox', 'tasks', 'assign', 'records', 'plays', 'webhooks', 'execute', 'api_search', 'rules']);
+export const UNLISTED_TOOLS = new Set(['activity', 'inbox', 'tasks', 'assign', 'records', 'plays', 'webhooks', 'rules']);
 
 /** "Use X instead.", or for a job with no tool yet ("nothing for now: …") that sentence itself. Pure. */
 const pointer = (instead) => !instead ? '' : instead.startsWith('nothing') ? `${instead[0].toUpperCase()}${instead.slice(1)}. ` : `Use ${instead} instead. `;

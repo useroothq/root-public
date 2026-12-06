@@ -64,7 +64,7 @@ test('tools/list leads with the documented core, list_people is gone', async () 
   const cloud = (await import('../src/metricsTools.js')).toolNames;
   const names = tools.map((t) => t.name).filter((n) => !cloud.includes(n));
   // The everyday set (GET-1712), in order. Everything else is listed only with toolset=all.
-  const core = ['whoami', 'brain', 'context', 'search', 'find', 'conversations', 'score', 'record', 'sql', 'my_desk'];
+  const core = ['whoami', 'brain', 'brief', 'search', 'find', 'conversations', 'score', 'record', 'sql', 'my_desk'];
   assert.deepEqual(names, core);
   assert.ok(!names.includes('list_people'));
   // `dashboards` left with Artifacts (GET-1489) and its tool was removed (GET-1765).

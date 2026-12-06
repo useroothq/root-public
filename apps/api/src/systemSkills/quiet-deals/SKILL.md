@@ -20,7 +20,7 @@ answering, while there is still time to do something.
   is the core of the job.
 - Calendar, so a meeting already booked does not count as quiet.
 
-**Root tools:** `whoami`, `find`, `context`, `conversations`, `sql`.
+**Root tools:** `whoami`, `find`, `brief`, `conversations`, `sql`.
 
 **Check before you run.** Call `whoami` first. It says whether Root has a CRM, an email account and a
 note-taker connected.
@@ -60,12 +60,12 @@ markdown). Nothing is saved into Root.
    be the rep's.
 3. For each candidate, `conversations { account: "<account id>" }`: find the buyer's last reply or meeting,
    and any meeting already booked. Open the last one with `ref` and `find` for the buyer's last words.
-   `context { focus: "<deal id>", intent: "follow_up" }` gives the deal's state and what was promised.
+   `brief { focus: "<deal id>", intent: "follow_up" }` gives the deal's state and what was promised.
 4. Read your previous run's table, when you have one, and leave out the deals someone cleared.
 5. Write the table: Deal, Account, Owner, Stage, Amount, Days quiet, Last touch, Quote, Source, Next step.
    Only open deals; every row's quiet days come from a real last conversation, quoted. A deal paused on
    purpose gets its date, not a nudge.
-6. Nudges only when asked: draft each in the person's voice with `context { focus: "<deal id>", intent: "follow_up" }`,
+6. Nudges only when asked: draft each in the person's voice with `brief { focus: "<deal id>", intent: "follow_up" }`,
    and leave it for the owner to send.
 
 ## What this skill does not do

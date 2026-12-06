@@ -25,7 +25,7 @@ into the ICP (see "When the scores look wrong").
 - The accounts and people to score: from Root's synced CRM, a list the person pastes (domains, emails,
   LinkedIn URLs), or your own CRM connector (HubSpot or Salesforce) when Root has no CRM.
 
-**Root tools:** `whoami`, `brain`, `find`, `context`, `score`, `record`.
+**Root tools:** `whoami`, `brain`, `find`, `brief`, `score`, `record`.
 
 **Check before you run.** Call `whoami` first. It says whether Root has a CRM, an email account and a
 note-taker connected, and whether the workspace is scored by Root's model or by its own scorer.

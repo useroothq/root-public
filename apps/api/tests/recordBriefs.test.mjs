@@ -4,7 +4,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { recordBriefsFor, factLinksAmong } from '../src/lib/recordBriefs.mjs';
+import { recordBriefsFor, factLinksAmong, plainBriefBody, briefForViewer } from '../src/lib/recordBriefs.mjs';
 
 function fakeDb(tables) {
   const q = (rows) => {
@@ -132,4 +132,29 @@ test('a pass rewrites each settled record once and leaves the rest', async () =>
   rewritten.length = 0;
   await refreshSettledBriefs(db, { now: NOW, inputs: async () => ({}), rewrite: async (_d, _w, id) => { rewritten.push(id); return 1; } });
   assert.deepEqual(rewritten, []);
+});
+
+test('plainBriefBody resolves entity markers and strips fact markers for MCP/API callers', () => {
+  const clean = plainBriefBody(
+    '[[p:p1]] at [[c:c1]] owns [[d:d1]] [[f:f1]]. Next call is Tuesday [[f:f2]].',
+    { p1: { name: 'Mia' }, c1: { name: 'Harborline' }, d1: { name: 'Annual Plan' } },
+  );
+  assert.equal(clean, 'Mia at Harborline owns Annual Plan. Next call is Tuesday.');
+});
+
+test('briefForViewer returns clean brief for workspace scope', async () => {
+  const db = fakeDb({
+    record_briefs: [{
+      key: 'where_it_stands', title: 'Current state', status: 'ok',
+      body: '[[p:p1]] approved the pilot [[f:f1]].',
+      fact_ids: ['f1'], entities: { p1: { name: 'Mia' } },
+      refreshed_at: '2026-12-05T10:00:00Z',
+    }],
+  });
+  const brief = await briefForViewer(db, 'ws', 'c1', { object: 'company', readCtx: { scope: 'workspace' } });
+  assert.deepEqual(brief, {
+    title: 'Current state',
+    body: 'Mia approved the pilot.',
+    refreshed_at: '2026-12-05T10:00:00Z',
+  });
 });

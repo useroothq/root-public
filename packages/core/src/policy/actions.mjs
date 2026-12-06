@@ -6,7 +6,7 @@
 const RANK = { viewer: 1, member: 2, admin: 3 };
 
 export const TOOL_RULES = {
-  whoami: { use: 'viewer' }, find: { use: 'viewer' }, context: { use: 'viewer' }, activity: { use: 'viewer' },
+  whoami: { use: 'viewer' }, find: { use: 'viewer' }, brief: { use: 'viewer' }, activity: { use: 'viewer' },
   // my_desk absorbed the assignment log and its rollback (GET-1498), so it is no longer a pure read:
   // anyone reads their desk, an operator reads the log and puts a change back. /v2/changes guards
   // that itself (changesV2Router.use(operator)), so a member is refused there, not here.
@@ -43,7 +43,7 @@ export const TOOL_RULES = {
   // Read-only SQL over the warehouse views (GET-1616), held to the caller's book (GET-1645): anyone who may read.
   sql: { read: 'viewer' },
   // Read-only script tools a Cloud build may add (GET-1636): anyone who may read.
-  api_search: { use: 'viewer' }, execute: { use: 'viewer' },
+  // Code Mode (api_search, execute) retired in favour of sql and metrics.
   // Whole-workspace reports computed in code (GET-1665). Listed for anyone who may read; /v2/report is a
   // whole-workspace path, so on a closed workspace the API itself refuses a member (routeAccess.mjs).
   // Renamed metrics in GET-1712 (numbers and definitions only); the old name stays while callers move.

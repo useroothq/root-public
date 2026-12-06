@@ -13,7 +13,7 @@ top of them, never a new tool.
 
 - A list by filter (stage, ICP fit, owner, gone quiet, closing soon): `find { kind, filters, sort }`,
   with `kind` one of people, accounts or deals
-- Everything about one person, account or deal, ranked for a task: `context { focus, intent }`
+- Everything about one person, account or deal, ranked for a task: `brief { focus, intent }`
 - Counts, sums, cohorts and custom fields across the CRM (deals, stage history, activities):
   `sql { query }`, one read-only SELECT over `root_sql`
 - Root has no CRM synced: the person's own CRM connector in their agent (HubSpot or Salesforce)
