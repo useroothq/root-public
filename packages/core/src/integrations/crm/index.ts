@@ -915,16 +915,81 @@ export interface StageIndexEntry {
  * One definition, so stage adoption, the funnel and the per-pipeline stats all agree on which
  * one that is. Never a display name: reps rename those, and several of one live portal's pipelines
  * arrive with leading or trailing whitespace.
+ *
+ * GET-1828: every HubSpot portal has a `default` pipeline, also one whose team sells in another.
+ * When `dealCounts` (pipeline id → deals in it) says the marked primary holds no deals, the
+ * pipeline with the most deals is the primary instead; a tie goes to the first in display order.
+ * A count we could not read is unknown, never zero, so the marker holds.
  */
-export function pickPrimaryPipeline(provider: CrmProvider, pipelines: CrmPipeline[]): CrmPipeline | null {
+export function pickPrimaryPipeline(
+  provider: CrmProvider,
+  pipelines: CrmPipeline[],
+  dealCounts?: Map<string, number> | null,
+): CrmPipeline | null {
   if (!pipelines?.length) return null;
-  if (provider === 'hubspot') return pipelines.find(p => p.id === 'default') ?? pipelines[0];
-  return pipelines[0];
+  const marked = provider === 'hubspot' ? (pipelines.find(p => p.id === 'default') ?? pipelines[0]) : pipelines[0];
+  if (!dealCounts || dealCounts.get(marked.id) !== 0) return marked;
+  let best: CrmPipeline | null = null;
+  let most = 0;
+  for (const p of pipelines) {
+    const n = dealCounts.get(p.id) ?? 0;
+    if (n > most) { best = p; most = n; }
+  }
+  return best ?? marked;
 }
 
 /** The primary pipeline's id, or null when the provider returned none. */
-export function primaryPipelineRef(provider: CrmProvider, pipelines: CrmPipeline[]): string | null {
-  return pickPrimaryPipeline(provider, pipelines)?.id ?? null;
+export function primaryPipelineRef(
+  provider: CrmProvider,
+  pipelines: CrmPipeline[],
+  dealCounts?: Map<string, number> | null,
+): string | null {
+  return pickPrimaryPipeline(provider, pipelines, dealCounts)?.id ?? null;
+}
+
+/** How many deals sit in one HubSpot pipeline (a read-only search for its total), or null. */
+async function hubspotDealCount(token: string, pipelineId: string): Promise<number | null> {
+  const res = await hubspotFetch('https://api.hubapi.com/crm/v3/objects/deals/search', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      filterGroups: [{ filters: [{ propertyName: 'pipeline', operator: 'EQ', value: pipelineId }] }],
+      properties: ['pipeline'],
+      limit: 1,
+    }),
+  }, token);
+  if (!res.ok) return null;
+  const n = Number(((await res.json()) as any)?.total);
+  return Number.isFinite(n) ? n : null;
+}
+
+/**
+ * The primary pipeline, checked against where the deals are (GET-1828). HubSpot only: its
+ * `default` marker can point at a pipeline nobody uses. One count when the marked primary has
+ * deals; one per pipeline only when it is empty. Any failure keeps the marker, as before.
+ * The sync and stage adoption both call this, so the recorded ref and the adopted ladder agree.
+ */
+export async function resolvePrimaryPipeline(
+  provider: CrmProvider,
+  pipelines: CrmPipeline[],
+  token: string,
+  countDeals: (token: string, pipelineId: string) => Promise<number | null> = hubspotDealCount,
+): Promise<CrmPipeline | null> {
+  const marked = pickPrimaryPipeline(provider, pipelines);
+  if (provider !== 'hubspot' || !marked || pipelines.length < 2) return marked;
+  try {
+    const own = await countDeals(token, marked.id);
+    if (own == null || own > 0) return marked;
+    const counts = new Map<string, number>([[marked.id, own]]);
+    for (const p of pipelines) {
+      if (p.id === marked.id) continue;
+      const n = await countDeals(token, p.id);
+      if (n != null) counts.set(p.id, n);
+    }
+    return pickPrimaryPipeline(provider, pipelines, counts);
+  } catch {
+    return marked;
+  }
 }
 
 /** stage id → what it means. The lookup that turns HubSpot's `dealstage` id into a label + outcome. */
@@ -1640,7 +1705,7 @@ export async function adoptCrmStages(
   const pipelines = await fetchPipelineStages(provider, token);
   // The same definition of "primary" the sync records on crm_sync_configs, so the adopted
   // ladder and the funnel filter can never disagree about which pipeline the workspace is.
-  const primary = pickPrimaryPipeline(provider, pipelines);
+  const primary = await resolvePrimaryPipeline(provider, pipelines, token);
   if (!primary?.stages.length) return null;
 
   // EVERY pipeline gets its vocabulary, not just the primary one.
@@ -2961,7 +3026,7 @@ export async function syncCrmProvider(
       const pipelines = await fetchHubspotPipelineStages(token);
       hubspotPipelines = pipelines;
       stageIndex = buildStageIndex(pipelines);
-      result.primaryPipelineRef = primaryPipelineRef(provider, pipelines);
+      result.primaryPipelineRef = (await resolvePrimaryPipeline(provider, pipelines, token))?.id ?? null;
     }
     catch (e: any) { result.warnings.push(`pipelines: ${e?.message ?? e}`); }
     try { owners = await fetchHubspotOwners(token); }
