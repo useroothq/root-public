@@ -2,17 +2,20 @@
 // One row per account, with the colored Signal pill and summary in the first column. Clicking a row
 // opens a full-page Signal detail view (/inbox/:id) in the same centered reading column as Companies
 // and People: Signal on top, Company & People below, and the Email / conversation below that.
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { format, formatDistanceToNowStrict } from "date-fns";
-import { ArrowLeft, Building2, Check, ChevronDown, Clock, ListFilter, Radio, Target, User } from "lucide-react";
+import { ArrowLeft, Building2, Check, ChevronDown, Clock, ExternalLink, ListFilter, Radio, Sparkles, Target, User } from "lucide-react";
 import { PageToolbar } from "@/components/ui/page-top-bar";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { toolbarButtonCls } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { useAuth } from "@/contexts/AuthContext";
+import { ApprovalCard, type PendingAction } from "@/components/ApprovalCard";
 import { EntityAvatar } from "@/components/EntityAvatar";
 import { AccountLogo } from "@/components/pipeline/DealBits";
+import { RecentActivity, buildAccountFeed } from "@/components/account/AccountActivity";
 import { useApi } from "@/components/logdrawer/LogsDrawer";
 import { Grid, td } from "@/components/logdrawer/table";
 import { RecordShell, TabBody } from "@/components/record/RecordLayout";
@@ -20,7 +23,6 @@ import { RecordHeader } from "@/components/record/RecordHeader";
 import { useTopBarCrumbs } from "@/components/shell/topBar";
 import { SignalBadge, SignalCell } from "@/components/signals/SignalPill";
 import { inboxRowSignal, signalTag } from "@/lib/signalTags";
-import { DraftEmail } from "./InboxPanels";
 
 type Kind = "reply" | "followup" | "signal" | "stalled";
 export type InboxSignal = {
@@ -38,10 +40,9 @@ export type InboxSignal = {
   signal_title?: string | null;
 };
 type Tab = "all" | Kind;
-type ThreadMessage = { id: string; at: string; from: string | null; to: string | string[] | null; subject: string | null; body: string; html: string | null; outbound: boolean; sender_name?: string | null };
+const apiUrl = import.meta.env.VITE_API_URL ?? "";
 
 const btn = "h-7 rounded-md px-2 text-[12px]";
-const money = (v: number | null) => (v ? v.toLocaleString(undefined, { style: "currency", currency: "USD", maximumFractionDigits: 0 }) : null);
 
 /** What the drafted email is for: picks up from the last conversation, no pitch. Pure. */
 function draftReason(r: InboxSignal): string {
@@ -206,9 +207,144 @@ function InlineEntityChip({ to, children }: { to?: string | null; children: Reac
 }
 
 /**
+ * Email composer for a Signal detail page: tries to draft via AI (ApprovalCard with direct Send),
+ * and always provides a clean editable email form (To / Subject / Body) with direct Open in Gmail
+ * so you can write and send immediately even if AI drafting is unavailable.
+ */
+function SignalEmailComposer({ row: r, defaultSubject }: { row: InboxSignal; defaultSubject: string }) {
+  const { session } = useAuth();
+  const { call } = useApi();
+  const entityId = r.person?.id ?? null;
+  const [state, setState] = useState<"idle" | "drafting" | "ready" | "sent" | "discarded">("idle");
+  const [action, setAction] = useState<PendingAction | null>(null);
+  const [to, setTo] = useState(r.person?.email ?? "");
+  const [subject, setSubject] = useState(defaultSubject);
+  const [body, setBody] = useState("");
+  const [draftError, setDraftError] = useState<string | null>(null);
+
+  const runDraft = async () => {
+    if (!entityId) return;
+    setState("drafting");
+    setDraftError(null);
+    try {
+      const out = await call<{ action?: PendingAction; error?: string }>("/api/studio/draft", {
+        method: "POST",
+        body: JSON.stringify({ entityId, title: draftReason(r) }),
+      });
+      if (out.action) {
+        setAction(out.action);
+        if (out.action.recipient_email) setTo(out.action.recipient_email);
+        if (out.action.subject) setSubject(out.action.subject);
+        if (out.action.body) setBody(out.action.body);
+        setState("ready");
+      } else {
+        setDraftError(out.error === "no_email" ? "No email address on file for this person." : "AI draft unavailable right now. You can write below and open in Gmail.");
+        setState("idle");
+      }
+    } catch {
+      setDraftError("AI draft unavailable right now. You can write below and open in Gmail.");
+      setState("idle");
+    }
+  };
+
+  useEffect(() => {
+    if (entityId && r.person?.email) void runDraft();
+  }, [r.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const gmailUrl = `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(to.trim())}&su=${encodeURIComponent(subject.trim())}&body=${encodeURIComponent(body.trim())}`;
+
+  if (state === "sent") return <p className="text-[13px] text-muted-foreground">Email sent.</p>;
+  if (state === "discarded") return <p className="text-[13px] text-muted-foreground">Draft discarded.</p>;
+
+  if (state === "ready" && action) {
+    return (
+      <div className="space-y-2.5">
+        <ApprovalCard
+          action={action}
+          token={session?.access_token ?? ""}
+          apiUrl={apiUrl}
+          className="mt-0"
+          onDecided={(o) => setState(o === "sent" ? "sent" : "discarded")}
+        />
+        <div className="flex justify-end">
+          <a href={gmailUrl} target="_blank" rel="noopener noreferrer"
+            className="inline-flex items-center gap-1.5 text-[12px] text-muted-foreground no-underline transition-colors hover:text-foreground">
+            Open in Gmail <ExternalLink className="h-3 w-3" />
+          </a>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="overflow-hidden rounded-xl border border-hairline bg-card">
+      <div className="divide-y divide-hairline text-[13px]">
+        <div className="flex items-center gap-3 px-3.5 py-2">
+          <span className="w-14 shrink-0 text-[12px] text-muted-foreground/70">To</span>
+          <input
+            type="email"
+            value={to}
+            onChange={(e) => setTo(e.target.value)}
+            placeholder="name@company.com"
+            className="min-w-0 flex-1 bg-transparent text-[13px] text-foreground outline-none placeholder:text-muted-foreground/45"
+          />
+        </div>
+        <div className="flex items-center gap-3 px-3.5 py-2">
+          <span className="w-14 shrink-0 text-[12px] text-muted-foreground/70">Subject</span>
+          <input
+            type="text"
+            value={subject}
+            onChange={(e) => setSubject(e.target.value)}
+            placeholder="Subject"
+            className="min-w-0 flex-1 bg-transparent text-[13px] text-foreground outline-none placeholder:text-muted-foreground/45"
+          />
+        </div>
+        <div className="px-3.5 py-2.5">
+          <textarea
+            rows={5}
+            value={body}
+            onChange={(e) => setBody(e.target.value)}
+            placeholder={state === "drafting" ? "Drafting email…" : `Write to ${r.person?.name ?? "them"}…`}
+            className="w-full resize-y bg-transparent text-[13px] leading-relaxed text-foreground outline-none placeholder:text-muted-foreground/45"
+          />
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-hairline bg-muted/20 px-3.5 py-2">
+        <div className="min-w-0 text-[12px] text-muted-foreground">
+          {state === "drafting" ? "Drafting…" : draftError ?? null}
+        </div>
+        <div className="flex items-center gap-2">
+          {entityId && (
+            <button
+              type="button"
+              disabled={state === "drafting"}
+              onClick={runDraft}
+              className="inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-[12px] font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground disabled:opacity-50"
+            >
+              <Sparkles className="h-3.5 w-3.5" /> Draft with AI
+            </button>
+          )}
+          <a
+            href={gmailUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={cn(
+              "inline-flex h-7 items-center gap-1.5 rounded-md bg-foreground px-3 text-[12px] font-medium text-background no-underline transition-opacity hover:opacity-90",
+              !to.trim() && "pointer-events-none opacity-40",
+            )}
+          >
+            Open in Gmail <ExternalLink className="h-3 w-3" />
+          </a>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/**
  * Full-page Signal detail view (/inbox/:id), matching the exact minimalistic centered reading
  * column of Companies and People: RecordHeader on top, a short signal brief with inline chips,
- * minimal Company & People strip below, and Email (no icon) below that.
+ * minimal Company & People strip, Recent activity (same component as Companies), and Email below.
  */
 function SignalDetailPage({
   row: r,
@@ -225,6 +361,7 @@ function SignalDetailPage({
   onDone: () => void;
   onDismiss: () => void;
 }) {
+  const navigate = useNavigate();
   const { ws, call } = useApi();
   const sig = r ? inboxRowSignal(r) : null;
   const tag = sig ? signalTag(sig) : null;
@@ -236,12 +373,24 @@ function SignalDetailPage({
   }, [tag, r?.account?.name]);
   useTopBarCrumbs(crumbs);
 
-  const threadQ = useQuery({
-    queryKey: ["inbox-signal-thread", ws, r?.person?.id],
-    enabled: !!ws && !!r?.person?.id,
-    queryFn: () => call<{ messages: ThreadMessage[] }>(`/api/inbox/thread?entity=${r!.person!.id}&source=gmail`).catch(() => ({ messages: [] })),
+  const accountDetailQ = useQuery({
+    queryKey: ["inbox-signal-activity", ws, r?.account?.id],
+    enabled: !!ws && !!r?.account?.id,
+    queryFn: () =>
+      call<{ activity?: any[]; calls?: any[]; documents?: any[]; signals?: any[] }>(
+        `/api/companies/${r!.account!.id}/detail`,
+      ).catch(() => ({ activity: [], calls: [], documents: [], signals: [] })),
   });
-  const recentEmails = (threadQ.data?.messages ?? []).slice(-3).reverse();
+  const feed = useMemo(
+    () =>
+      buildAccountFeed({
+        acts: accountDetailQ.data?.activity ?? [],
+        calls: accountDetailQ.data?.calls,
+        documents: accountDetailQ.data?.documents,
+        signals: accountDetailQ.data?.signals,
+      }),
+    [accountDetailQ.data],
+  );
 
   if (loading && !r) {
     return (
@@ -312,6 +461,10 @@ function SignalDetailPage({
         ? "Send a brief check-in to surface the open question and agree on one small next step."
         : "Reach out while this signal is still fresh and address it directly.";
 
+  const defaultSubject = r.last?.title
+    ? (r.kind === "reply" && !/^re:/i.test(r.last.title) ? `Re: ${r.last.title}` : r.last.title)
+    : `Quick follow-up${r.account?.name ? ` · ${r.account.name}` : ""}`;
+
   return (
     <RecordShell narrow>
       <RecordHeader
@@ -334,7 +487,7 @@ function SignalDetailPage({
 
       <TabBody>
         <div className="min-w-0 space-y-8 px-3 text-[13.5px] leading-[1.65] text-foreground/90">
-          {/* 1. Short signal brief (matches Current state in RecordBrief) */}
+          {/* 1. Short signal brief */}
           <section className="min-w-0">
             <div className="mb-2 flex items-baseline justify-between gap-2">
               <h2 className="text-[13px] font-semibold text-foreground/75">{tag.label}</h2>
@@ -366,69 +519,29 @@ function SignalDetailPage({
             )}
           </section>
 
-          {/* 2. Minimal Company & People strip */}
+          {/* 2. Minimal Company & people chips (no domain/email clutter) */}
           {(companyChip || personChip || dealChip) && (
             <section className="min-w-0">
               <h2 className="mb-2 text-[13px] font-semibold text-foreground/75">Company & people</h2>
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[13px]">
-                {r.account?.name && (
-                  <span className="inline-flex min-w-0 items-center gap-2">
-                    {companyChip}
-                    {(r.account.domain || r.icp) && (
-                      <span className="truncate text-[12px] text-muted-foreground/70">
-                        {[r.account.domain, r.icp ? `Fit ${r.icp.score}` : null].filter(Boolean).join(" · ")}
-                      </span>
-                    )}
-                  </span>
-                )}
-                {r.person?.name && (
-                  <span className="inline-flex min-w-0 items-center gap-2">
-                    {personChip}
-                    {r.person.email && <span className="truncate text-[12px] text-muted-foreground/70">{r.person.email}</span>}
-                  </span>
-                )}
-                {r.deal && (
-                  <span className="inline-flex min-w-0 items-center gap-2">
-                    {dealChip}
-                    {money(r.deal.value) && <span className="truncate text-[12px] tabular-nums text-muted-foreground/70">{money(r.deal.value)}</span>}
-                  </span>
-                )}
+              <div className="flex flex-wrap items-center gap-2">
+                {companyChip}
+                {personChip}
+                {dealChip}
               </div>
             </section>
           )}
 
-          {/* 3. Recent email (only when present, no icon) */}
-          {recentEmails.length > 0 && (
+          {/* 3. Recent activity (same component as Companies page) */}
+          {r.account?.id && feed.length > 0 && (
             <section className="min-w-0">
-              <h2 className="mb-2 text-[13px] font-semibold text-foreground/75">Recent email</h2>
-              <div className="divide-y divide-hairline border-t border-hairline">
-                {recentEmails.map((m) => (
-                  <div key={m.id} className="py-3">
-                    <div className="flex items-baseline justify-between gap-2">
-                      <span className="truncate text-[13px] font-medium text-foreground">
-                        {m.subject || (m.outbound ? m.sender_name || "Our team" : r.person?.name || "Email")}
-                      </span>
-                      <span className="shrink-0 text-[11.5px] tabular-nums text-muted-foreground/60">
-                        {formatDistanceToNowStrict(new Date(m.at), { addSuffix: true })}
-                      </span>
-                    </div>
-                    <p className="mt-1 line-clamp-4 whitespace-pre-line text-[13px] leading-relaxed text-muted-foreground">
-                      {m.body}
-                    </p>
-                  </div>
-                ))}
-              </div>
+              <RecentActivity items={feed} limit={5} onAll={() => navigate(`/companies/${r.account!.id}`)} />
             </section>
           )}
 
-          {/* 4. Email (no icon, minimal presentation) */}
+          {/* 4. Email composer (direct Send via Root + Open in Gmail) */}
           <section className="min-w-0">
             <h2 className="mb-2 text-[13px] font-semibold text-foreground/75">Email</h2>
-            <div>
-              {r.person?.id
-                ? <DraftEmail key={r.id} entityId={r.person.id} auto why={draftReason(r)} />
-                : <p className="text-[13px] text-muted-foreground">No one at this account to write to yet.</p>}
-            </div>
+            <SignalEmailComposer key={r.id} row={r} defaultSubject={defaultSubject} />
           </section>
         </div>
       </TabBody>
