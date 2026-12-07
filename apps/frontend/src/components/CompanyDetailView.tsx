@@ -50,7 +50,6 @@ import { NextStepCard, type NextStep } from "@/components/account/NextStepCard";
 import type { DecisionMaker } from "@/components/account/AccountPane";
 import { CustomerStrip } from "@/components/account/CustomerStrip";
 import { ProductUsageCard, type ProductUsage } from "@/components/account/ProductUsageCard";
-import { AccountHealthCard, useAccountHealth } from "@/components/account/AccountHealthCard";
 import { useAccountHealthTrend } from "@/components/account/useAccountHealthTrend";
 import { AccountActivityTab, RecentActivity, buildAccountFeed } from "@/components/account/AccountActivity";
 import { FollowUpReady, useAccountFollowUps } from "@/components/account/AccountFollowUps";
@@ -232,8 +231,6 @@ export default function CompanyDetailView({
   // The account's deals, for when they became a customer. Each deal's own health is on its page.
   const dealsQ = useAccountDeals(co.id);
   const allDeals = dealsQ.data?.deals ?? [];
-  // A customer's list on the Customers page and why (GET-692), drawn as "Customer health".
-  const acctHealthQ = useAccountHealth(co.id ?? null, true);
   // When they became a customer: the first deal they signed, as the CRM dates it.
   const customerSince = allDeals
     .filter(d => d.status === "won" && !d.implied && d.close_date)
@@ -329,13 +326,12 @@ export default function CompanyDetailView({
           <RecordBrief object="company" recordId={co.id ?? null} briefs={cd.briefs} links={cd.fact_links} positions={cd.team_positions} facts={intel} nameOf={id => nameById.get(id) ?? null} companyId={co.id ?? null}
             ours={cd.relationship_notes?.ours} aboutUs={cd.relationship_notes?.about_us}
             empty={tr("recordPage.company.nothingLearned")}
-            health={network || !(accountHealth || acctHealthQ.data?.state || cd.product_usage) ? null : (
+            health={network || !(accountHealth || cd.product_usage) ? null : (
               <>
                 {/* The account's health, not a deal's (GET-800). Each deal's health is on its own page. */}
                 {accountHealth && <DealHealthCard title={tr("recordPage.company.accountHealth")}
                   pillTitle={tr("recordPage.company.healthPillTitle")}
                   health={accountHealth} notes={cd.notes ?? []} voicedByName={voicedByName} />}
-                <AccountHealthCard health={acctHealthQ.data} />
                 {/* Product usage from PostHog (GET-751), under the account's health. */}
                 <ProductUsageCard usage={cd.product_usage} />
               </>

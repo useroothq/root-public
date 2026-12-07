@@ -21,6 +21,8 @@ import { relTime, eventTime, tierFromScore, TIER_UI, type IcpTier } from "@/comp
 import { PeopleImportModal } from "@/components/contacts/PeopleImportModal";
 import { ContactInfo, stageColor, ActivityIcon, DocIcon, mapContact } from "@/components/mind/entities";
 import PersonDetailView from "@/components/PersonDetailView";
+import { RecordShell } from "@/components/record/RecordLayout";
+import { RecordHeader } from "@/components/record/RecordHeader";
 import { AccountPicker } from "@/components/table/AccountPicker";
 import { EntityAvatar } from "@/components/EntityAvatar";
 import { useInApiShell } from "@/components/shell/ApiTopBar";
@@ -269,17 +271,18 @@ function PeopleDetail({ contact, token, onBack }: { contact: ContactInfo; token:
 
   const tabItems = tab==="activity" ? acts : tab==="emails" ? emails : tab==="linkedin" ? linkedin : tab==="slack" ? slack : tab==="calls" ? calls : [];
 
-  if (loading && !data) return (
-    <div className="flex h-full bg-background">
-      <div className="w-[320px] flex-shrink-0 border-r border-border/60 px-6 py-6">
-        <div className="h-12 w-12 rounded-full bg-muted flex items-center justify-center text-[16px] font-semibold text-muted-foreground/70 mb-2.5">
-          {(contact.name || "?").split(/\s+/).map(w => w[0]).filter(Boolean).slice(0, 2).join("").toUpperCase()}
-        </div>
-        <h1 className="text-[19px] font-semibold tracking-tight text-foreground">{contact.name || tr("records.people.contact")}</h1>
-      </div>
-      <div className="flex-1 flex items-center justify-center text-[13px] text-muted-foreground/50">{tr("records.people.loading")}</div>
-    </div>
-  );
+  if (loading && !data) {
+    const instantName = contact.name || tr("records.people.contact");
+    return (
+      <RecordShell narrow>
+        <RecordHeader
+          avatar={<EntityAvatar kind="person" name={instantName} email={contact.email} photoUrl={contact.photoUrl ?? null} className="h-10 w-10 rounded-full" textClassName="text-[14px] font-semibold" />}
+          name={instantName}
+        />
+        <div className="flex items-center justify-center py-24 text-[13px] text-muted-foreground/50">{tr("records.people.loading")}</div>
+      </RecordShell>
+    );
+  }
   return <PersonDetailView data={data} onOpenCompany={(cid) => navigate(`/companies/${cid}`)} />;
 }
 

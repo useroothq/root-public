@@ -14,7 +14,9 @@ import { useTabs } from "@/contexts/TabsContext";
 import { useQueryClient, useInfiniteQuery } from "@tanstack/react-query";
 import { useApiTopBar } from "@/components/shell/apiTopBarContext";
 import { preloadable } from "@/lib/preloadable";
-import { faviconUrl } from "@/lib/externalImages";
+import { RecordShell } from "@/components/record/RecordLayout";
+import { RecordHeader } from "@/components/record/RecordHeader";
+import { AccountLogo } from "@/components/pipeline/DealBits";
 import { appLocale } from "@/i18n/languages";
 import { useT } from "@/i18n";
 
@@ -405,47 +407,43 @@ export default function Companies({ embedded = false, leadingTab = null }: { emb
     URL.revokeObjectURL(url);
   };
 
-  // Detail mode is keyed off the route id — show the record or a brief loader,
-  // never the list, so the table doesn't flash before the detail appears.
+  // Detail mode is keyed off the route id — show the record or a centered loader
+  // in the same narrow reading column so nothing jumps when data arrives.
   if (id) {
-    if (!cd) {
-      const instantName = (location.state as any)?.accountName ?? detail?.name ?? tr("records.company.account");
-      const instantDomain = detail?.domain ?? null;
-      return (
-        <div className="flex h-full flex-col bg-background lg:flex-row">
-          <div className="flex-shrink-0 border-b border-hairline px-5 py-5 lg:w-[320px] lg:border-b-0 lg:border-r">
-            <div className="flex items-center gap-3">
-              {faviconUrl(instantDomain)
-                ? <img src={faviconUrl(instantDomain)!} alt="" className="h-9 w-9 rounded-md object-contain bg-white border border-border" />
-                : <div className="h-9 w-9 rounded-md bg-muted flex items-center justify-center text-[15px] font-semibold text-muted-foreground">{instantName.charAt(0).toUpperCase()}</div>}
-              <h1 className="text-[18px] font-semibold tracking-[-0.015em] text-foreground truncate">{instantName}</h1>
-            </div>
-          </div>
-          <div className="flex-1 flex flex-col items-center justify-center gap-3 px-6 text-center">
-            {cdError ? (
-              <>
-                <p className="text-[13px] text-foreground/80">{cdError}</p>
-                <p className="text-[12px] text-muted-foreground/70">{tr("records.company.stillHere")}</p>
-                <div className="flex items-center gap-2">
-                  <button onClick={refreshDetail}
-                    className="h-9 px-3.5 rounded-lg border border-border bg-background text-[13px] font-semibold text-foreground/80 hover:bg-muted/50 transition-colors">
-                    {tr("records.company.tryAgain")}
-                  </button>
-                  <button onClick={() => navigate('/companies')}
-                    className="h-9 px-3.5 rounded-lg text-[13px] font-semibold text-muted-foreground/80 hover:text-foreground transition-colors">
-                    {tr("records.company.backToAccounts")}
-                  </button>
-                </div>
-              </>
-            ) : (
-              <span className="text-[13px] text-muted-foreground/50">{tr("records.company.loading")}</span>
-            )}
-          </div>
+    const instantName = (location.state as any)?.accountName ?? detail?.name ?? tr("records.company.account");
+    const instantDomain = detail?.domain ?? null;
+    const detailLoader = (
+      <RecordShell narrow>
+        <RecordHeader
+          avatar={<AccountLogo name={instantName} domain={instantDomain} size={40} />}
+          name={instantName}
+          sub={instantDomain && <span className="truncate">{instantDomain}</span>}
+        />
+        <div className="flex flex-col items-center justify-center gap-3 px-6 py-24 text-center">
+          {cdError ? (
+            <>
+              <p className="text-[13px] text-foreground/80">{cdError}</p>
+              <p className="text-[12px] text-muted-foreground/70">{tr("records.company.stillHere")}</p>
+              <div className="flex items-center gap-2">
+                <button onClick={refreshDetail}
+                  className="h-9 px-3.5 rounded-lg border border-border bg-background text-[13px] font-semibold text-foreground/80 hover:bg-muted/50 transition-colors">
+                  {tr("records.company.tryAgain")}
+                </button>
+                <button onClick={() => navigate('/companies')}
+                  className="h-9 px-3.5 rounded-lg text-[13px] font-semibold text-muted-foreground/80 hover:text-foreground transition-colors">
+                  {tr("records.company.backToAccounts")}
+                </button>
+              </div>
+            </>
+          ) : (
+            <span className="text-[13px] text-muted-foreground/50">{tr("records.company.loading")}</span>
+          )}
         </div>
-      );
-    }
+      </RecordShell>
+    );
+    if (!cd) return detailLoader;
     return (
-      <Suspense fallback={null}>
+      <Suspense fallback={detailLoader}>
       <CompanyDetailView
         cd={cd as any}
         onOpenPerson={(pid) => navigate(`/people/${pid}`)}
