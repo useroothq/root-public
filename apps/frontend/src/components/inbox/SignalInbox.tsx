@@ -6,7 +6,7 @@ import { useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { format, formatDistanceToNowStrict } from "date-fns";
-import { ArrowLeft, Building2, Check, ChevronDown, Clock, DollarSign, ListFilter, Mail, Radio, Target, User } from "lucide-react";
+import { ArrowLeft, Building2, Check, ChevronDown, Clock, ListFilter, Radio, Target, User } from "lucide-react";
 import { PageToolbar } from "@/components/ui/page-top-bar";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { toolbarButtonCls } from "@/components/ui/button";
@@ -16,6 +16,7 @@ import { AccountLogo } from "@/components/pipeline/DealBits";
 import { useApi } from "@/components/logdrawer/LogsDrawer";
 import { Grid, td } from "@/components/logdrawer/table";
 import { RecordShell, TabBody } from "@/components/record/RecordLayout";
+import { RecordHeader } from "@/components/record/RecordHeader";
 import { useTopBarCrumbs } from "@/components/shell/topBar";
 import { SignalBadge, SignalCell } from "@/components/signals/SignalPill";
 import { inboxRowSignal, signalTag } from "@/lib/signalTags";
@@ -198,9 +199,16 @@ export default function SignalInbox() {
   );
 }
 
+/** Inline record chip matching BriefBody.tsx so Company, Person, and Deal feel native to the Brief. */
+function InlineEntityChip({ to, children }: { to?: string | null; children: React.ReactNode }) {
+  const cls = "mx-px inline-flex max-w-full items-center gap-1.5 rounded-md border border-hairline bg-card px-1.5 py-px align-middle text-[12.5px] font-medium leading-[18px] text-foreground no-underline transition-colors hover:bg-hover";
+  return to ? <Link to={to} className={cls}>{children}</Link> : <span className={cls}>{children}</span>;
+}
+
 /**
- * Full-page Signal detail view (/inbox/:id), matching the centered single-column reading layout
- * of Companies and People: Signal on top, Company & People below, Email / thread below that.
+ * Full-page Signal detail view (/inbox/:id), matching the exact minimalistic centered reading
+ * column of Companies and People: RecordHeader on top, a short signal brief with inline chips,
+ * minimal Company & People strip below, and Email (no icon) below that.
  */
 function SignalDetailPage({
   row: r,
@@ -260,128 +268,151 @@ function SignalDetailPage({
   const headline = tag.text || r.signal;
   const quote = sig.quote?.trim() || null;
   const showQuote = !!quote && quote.toLowerCase() !== headline.toLowerCase();
+  const headerName = r.account?.name || r.person?.name || tag.label;
+  const headerAvatar = r.account?.name
+    ? <AccountLogo name={r.account.name} domain={r.account.domain} size={40} />
+    : <EntityAvatar kind="person" name={r.person?.name || tag.label} email={r.person?.email} photoUrl={r.person?.photo_url}
+        className="h-10 w-10 flex-shrink-0 rounded-full" textClassName="text-[14px] font-semibold" />;
+  const sinceRel = r.last?.at ? formatDistanceToNowStrict(new Date(r.last.at), { addSuffix: true }) : r.since ? formatDistanceToNowStrict(new Date(r.since), { addSuffix: true }) : null;
+  const subBits = [
+    r.last?.at ? `${r.kind === "reply" ? "Last from them" : r.kind === "followup" ? "Due" : r.kind === "signal" ? "Seen" : "Last conversation"} ${sinceRel}` : null,
+    r.last?.title || null,
+    r.last?.talks ? `${r.last.talks} touches` : null,
+    r.since ? format(new Date(r.since), "d MMM yyyy") : null,
+  ].filter(Boolean);
+
+  const companyChip = r.account?.name ? (
+    <InlineEntityChip to={r.account.id ? `/companies/${r.account.id}` : null}>
+      <AccountLogo name={r.account.name} domain={r.account.domain} size={14} />
+      <span className="truncate">{r.account.name}</span>
+    </InlineEntityChip>
+  ) : null;
+
+  const personChip = r.person?.name ? (
+    <InlineEntityChip to={`/people/${r.person.id}`}>
+      <EntityAvatar kind="person" name={r.person.name} email={r.person.email} photoUrl={r.person.photo_url}
+        className="h-3.5 w-3.5 flex-shrink-0 rounded-full" textClassName="text-[7px] font-semibold" />
+      <span className="truncate">{r.person.name}</span>
+    </InlineEntityChip>
+  ) : null;
+
+  const dealChip = r.deal ? (
+    <InlineEntityChip to={`/deals/${r.deal.id}`}>
+      <span className="h-1.5 w-1.5 flex-shrink-0 rounded-full bg-primary/70" />
+      <span className="truncate">{r.deal.name || "Deal"}</span>
+      {r.deal.stage && <span className="truncate font-normal text-muted-foreground">{r.deal.stage}</span>}
+    </InlineEntityChip>
+  ) : null;
+
+  const nextStepLine = r.kind === "followup"
+    ? "Draft and send a short follow-up email to close the loop on this promise."
+    : r.kind === "reply"
+      ? "Draft and send a quick reply to pick up where the conversation left off."
+      : r.kind === "stalled"
+        ? "Send a brief check-in to surface the open question and agree on one small next step."
+        : "Reach out while this signal is still fresh and address it directly.";
 
   return (
     <RecordShell narrow>
-      {/* 1. Signal on top */}
-      <header className="px-6 pb-5 pt-7">
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <SignalBadge signal={sig} className="px-2 py-0.5 text-[11.5px]" />
-            {r.since && (
-              <span className="text-[12px] tabular-nums text-muted-foreground">
-                {format(new Date(r.since), "d MMM yyyy")}
-              </span>
-            )}
-          </div>
-          <div className="flex shrink-0 items-center gap-2">
-            <button type="button" disabled={busy} onClick={onDismiss}
-              className="h-8 rounded-lg px-3 text-[12.5px] font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground disabled:opacity-50">
-              Not relevant
-            </button>
-            <button type="button" disabled={busy} onClick={onDone}
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-card px-3 text-[12.5px] font-medium text-foreground transition-colors hover:bg-hover disabled:opacity-50">
-              <Check className="h-3.5 w-3.5" /> Done
-            </button>
-          </div>
-        </div>
-
-        <h1 className="mt-3 text-[20px] font-semibold leading-snug tracking-[-0.015em] text-foreground">
-          {headline}
-        </h1>
-
-        {showQuote && (
-          <blockquote className="mt-3 border-l-2 border-border pl-3.5 text-[13.5px] leading-relaxed text-foreground/85">
-            “{quote}”
-          </blockquote>
-        )}
-
-        {r.last?.at && (
-          <p className="mt-3 text-[12.5px] text-muted-foreground">
-            {r.kind === "reply" ? "Last from them" : r.kind === "followup" ? "Due" : r.kind === "signal" ? "Seen" : "Last conversation"}{" "}
-            {formatDistanceToNowStrict(new Date(r.last.at), { addSuffix: true })}
-            {r.last.title ? ` · ${r.last.title}` : ""}
-            {r.last.talks ? ` · ${r.last.talks} touches` : ""}
-          </p>
-        )}
-      </header>
-
-      <div className="border-t border-hairline" />
+      <RecordHeader
+        avatar={headerAvatar}
+        name={headerName}
+        tag={<SignalBadge signal={sig} />}
+        sub={subBits.length > 0 ? <span>{subBits.join(" · ")}</span> : undefined}
+        right={<>
+          <button type="button" disabled={busy} onClick={onDismiss}
+            className="h-8 rounded-md px-2.5 text-[12.5px] font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground disabled:opacity-50">
+            Not relevant
+          </button>
+          <button type="button" disabled={busy} onClick={onDone}
+            className="inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-[12.5px] font-medium text-foreground shadow-[inset_0_0_0_1px_hsl(var(--border)/0.8)] transition-colors hover:bg-hover disabled:opacity-50">
+            <Check className="h-3.5 w-3.5" /> Done
+          </button>
+        </>}
+      />
+      <div className="mx-4 border-b border-hairline sm:mx-7" />
 
       <TabBody>
-        <div className="space-y-8 px-3">
-          {/* 2. Company & People below */}
-          <section className="space-y-3">
-            <h2 className="text-[12px] font-semibold uppercase tracking-[0.04em] text-muted-foreground/70">Company & People</h2>
-            <div className="grid gap-2.5 sm:grid-cols-2">
-              {r.account?.name && (
-                r.account.id ? (
-                  <Link to={`/companies/${r.account.id}`}
-                    className="flex min-w-0 items-center gap-3 rounded-xl border border-hairline bg-card px-3.5 py-3 no-underline transition-colors hover:bg-hover">
-                    <AccountLogo name={r.account.name} domain={r.account.domain} size={34} />
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-[13.5px] font-semibold text-foreground">{r.account.name}</p>
-                      <p className="truncate text-[12px] text-muted-foreground">
-                        {[r.account.domain, r.icp ? `Fit ${r.icp.score}` : null].filter(Boolean).join(" · ") || "Company"}
-                      </p>
-                    </div>
-                  </Link>
-                ) : (
-                  <div className="flex min-w-0 items-center gap-3 rounded-xl border border-hairline bg-card px-3.5 py-3">
-                    <AccountLogo name={r.account.name} domain={r.account.domain} size={34} />
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-[13.5px] font-semibold text-foreground">{r.account.name}</p>
-                      {r.account.domain && <p className="truncate text-[12px] text-muted-foreground">{r.account.domain}</p>}
-                    </div>
-                  </div>
-                )
-              )}
-
-              {r.person?.name && (
-                <Link to={`/people/${r.person.id}`}
-                  className="flex min-w-0 items-center gap-3 rounded-xl border border-hairline bg-card px-3.5 py-3 no-underline transition-colors hover:bg-hover">
-                  <EntityAvatar kind="person" name={r.person.name} email={r.person.email} photoUrl={r.person.photo_url}
-                    className="h-[34px] w-[34px] flex-shrink-0 rounded-full" textClassName="text-[12px] font-semibold" />
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-[13.5px] font-semibold text-foreground">{r.person.name}</p>
-                    <p className="truncate text-[12px] text-muted-foreground">{r.person.email || "Person"}</p>
-                  </div>
-                </Link>
-              )}
-
-              {r.deal && (
-                <Link to={`/deals/${r.deal.id}`}
-                  className="flex min-w-0 items-center gap-3 rounded-xl border border-hairline bg-card px-3.5 py-3 no-underline transition-colors hover:bg-hover sm:col-span-2">
-                  <span className="flex h-[34px] w-[34px] flex-shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
-                    <DollarSign className="h-4 w-4" />
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-[13.5px] font-semibold text-foreground">{r.deal.name || "Deal"}</p>
-                    <p className="truncate text-[12px] text-muted-foreground">
-                      {[money(r.deal.value), r.deal.stage].filter(Boolean).join(" · ")}
-                    </p>
-                  </div>
-                </Link>
-              )}
+        <div className="min-w-0 space-y-8 px-3 text-[13.5px] leading-[1.65] text-foreground/90">
+          {/* 1. Short signal brief (matches Current state in RecordBrief) */}
+          <section className="min-w-0">
+            <div className="mb-2 flex items-baseline justify-between gap-2">
+              <h2 className="text-[13px] font-semibold text-foreground/75">{tag.label}</h2>
+              {sinceRel && <span className="text-[11.5px] text-muted-foreground/60">{sinceRel}</span>}
             </div>
+            <p>
+              {r.kind === "followup" ? (
+                <>
+                  {personChip ?? "This contact"}{companyChip ? <> at {companyChip}</> : null} is owed a follow-up: {headline}. {nextStepLine}
+                </>
+              ) : r.kind === "reply" ? (
+                <>
+                  {personChip ?? "This contact"}{companyChip ? <> at {companyChip}</> : null} is waiting on a reply ({headline}). {nextStepLine}
+                </>
+              ) : r.kind === "stalled" ? (
+                <>
+                  {dealChip ?? "This deal"}{companyChip ? <> with {companyChip}</> : null} has gone quiet ({headline}){personChip ? <> since last talking to {personChip}</> : null}. {nextStepLine}
+                </>
+              ) : (
+                <>
+                  {companyChip ?? "This account"}{personChip ? <> ({personChip})</> : null} triggered a {tag.label.toLowerCase()} signal: {headline}. {nextStepLine}
+                </>
+              )}
+            </p>
+            {showQuote && (
+              <p className="mt-3 border-l-2 border-hairline pl-3 text-[13px] italic text-muted-foreground">
+                “{quote}”
+              </p>
+            )}
           </section>
 
-          {/* 3. Recent email / conversation context (when present) */}
+          {/* 2. Minimal Company & People strip */}
+          {(companyChip || personChip || dealChip) && (
+            <section className="min-w-0">
+              <h2 className="mb-2 text-[13px] font-semibold text-foreground/75">Company & people</h2>
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[13px]">
+                {r.account?.name && (
+                  <span className="inline-flex min-w-0 items-center gap-2">
+                    {companyChip}
+                    {(r.account.domain || r.icp) && (
+                      <span className="truncate text-[12px] text-muted-foreground/70">
+                        {[r.account.domain, r.icp ? `Fit ${r.icp.score}` : null].filter(Boolean).join(" · ")}
+                      </span>
+                    )}
+                  </span>
+                )}
+                {r.person?.name && (
+                  <span className="inline-flex min-w-0 items-center gap-2">
+                    {personChip}
+                    {r.person.email && <span className="truncate text-[12px] text-muted-foreground/70">{r.person.email}</span>}
+                  </span>
+                )}
+                {r.deal && (
+                  <span className="inline-flex min-w-0 items-center gap-2">
+                    {dealChip}
+                    {money(r.deal.value) && <span className="truncate text-[12px] tabular-nums text-muted-foreground/70">{money(r.deal.value)}</span>}
+                  </span>
+                )}
+              </div>
+            </section>
+          )}
+
+          {/* 3. Recent email (only when present, no icon) */}
           {recentEmails.length > 0 && (
-            <section className="space-y-3">
-              <h2 className="text-[12px] font-semibold uppercase tracking-[0.04em] text-muted-foreground/70">Recent email</h2>
-              <div className="divide-y divide-hairline overflow-hidden rounded-xl border border-hairline bg-card">
+            <section className="min-w-0">
+              <h2 className="mb-2 text-[13px] font-semibold text-foreground/75">Recent email</h2>
+              <div className="divide-y divide-hairline border-t border-hairline">
                 {recentEmails.map((m) => (
-                  <div key={m.id} className="px-4 py-3">
-                    <div className="flex items-center justify-between gap-2">
+                  <div key={m.id} className="py-3">
+                    <div className="flex items-baseline justify-between gap-2">
                       <span className="truncate text-[13px] font-medium text-foreground">
                         {m.subject || (m.outbound ? m.sender_name || "Our team" : r.person?.name || "Email")}
                       </span>
-                      <span className="shrink-0 text-[11.5px] tabular-nums text-muted-foreground">
+                      <span className="shrink-0 text-[11.5px] tabular-nums text-muted-foreground/60">
                         {formatDistanceToNowStrict(new Date(m.at), { addSuffix: true })}
                       </span>
                     </div>
-                    <p className="mt-1.5 line-clamp-4 whitespace-pre-line text-[13px] leading-relaxed text-foreground/80">
+                    <p className="mt-1 line-clamp-4 whitespace-pre-line text-[13px] leading-relaxed text-muted-foreground">
                       {m.body}
                     </p>
                   </div>
@@ -390,12 +421,10 @@ function SignalDetailPage({
             </section>
           )}
 
-          {/* 4. Drafted email / next step */}
-          <section className="space-y-3">
-            <h2 className="flex items-center gap-1.5 text-[12px] font-semibold uppercase tracking-[0.04em] text-muted-foreground/70">
-              <Mail className="h-3.5 w-3.5" /> Email
-            </h2>
-            <div className="rounded-xl border border-hairline bg-card p-4">
+          {/* 4. Email (no icon, minimal presentation) */}
+          <section className="min-w-0">
+            <h2 className="mb-2 text-[13px] font-semibold text-foreground/75">Email</h2>
+            <div>
               {r.person?.id
                 ? <DraftEmail key={r.id} entityId={r.person.id} auto why={draftReason(r)} />
                 : <p className="text-[13px] text-muted-foreground">No one at this account to write to yet.</p>}
