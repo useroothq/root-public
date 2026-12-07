@@ -345,9 +345,14 @@ export async function syncInbox(supabase, ws, req, { kind = null, limit = 100 } 
       await supabase.from('ri_recommendations').update({ status: 'expired', updated_at: new Date().toISOString() }).in('id', stale.slice(i, i + 100));
     }
   }
+  const nowMs = Date.now();
   const order = new Map(rows.map((r, i) => [`${r.key}|${r.target_id}`, i]));
   const items = (open ?? [])
     .filter((r) => live.has(`${r.rec_key}|${r.target_id}`))
+    .filter((r) => {
+      const until = Date.parse(r.evidence?.snoozed_until ?? '');
+      return !Number.isFinite(until) || until <= nowMs;
+    })
     .map((r) => {
       // The wording and the account details move with the data; status is the team's.
       const f = live.get(`${r.rec_key}|${r.target_id}`);
@@ -384,17 +389,30 @@ export async function getInboxItem(supabase, ws, id, req = {}) {
   return data && await rowOpens(supabase, ws, req, data) ? shapeItem(data) : null;
 }
 
-/** done | dismiss | reopen. Returns false when there is no such row, or the caller may not see it. */
+/** done | dismiss | reopen | snooze. Returns false when there is no such row, or the caller may not see it. */
 export async function actOnInbox(supabase, ws, id, action, req = {}) {
-  const status = { done: 'acted', dismiss: 'dismissed', reopen: 'open' }[action];
+  const status = { done: 'acted', dismiss: 'dismissed', reopen: 'open', snooze: 'open' }[action];
   if (!status) throw Object.assign(new Error('invalid_action'), { status: 400 });
   const { data: row, error: readError } = await supabase.from('ri_recommendations').select('id, target_id, evidence')
     .eq('workspace_id', ws).eq('category', CATEGORY).eq('id', id).maybeSingle();
   if (readError) throw readError;
   if (!row || !await rowOpens(supabase, ws, req, row)) return false;
   const now = new Date().toISOString();
+  const patch = { status, decided_at: status === 'open' ? null : now, updated_at: now };
+  if (action === 'snooze') {
+    const rawUntil = req.body?.until ? Date.parse(String(req.body.until)) : NaN;
+    const days = Math.min(90, Math.max(1, Number(req.body?.days) || 1));
+    const until = Number.isFinite(rawUntil) && rawUntil > Date.now()
+      ? new Date(rawUntil).toISOString()
+      : new Date(Date.now() + days * DAY).toISOString();
+    patch.evidence = { ...(row.evidence ?? {}), snoozed_until: until };
+  } else if (action === 'reopen' && row.evidence?.snoozed_until) {
+    const nextEv = { ...(row.evidence ?? {}) };
+    delete nextEv.snoozed_until;
+    patch.evidence = nextEv;
+  }
   const { data, error } = await supabase.from('ri_recommendations')
-    .update({ status, decided_at: status === 'open' ? null : now, updated_at: now })
+    .update(patch)
     .eq('workspace_id', ws).eq('category', CATEGORY).eq('id', id).select('id');
   if (error) throw error;
   return (data ?? []).length > 0;

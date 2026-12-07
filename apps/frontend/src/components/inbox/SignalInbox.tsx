@@ -6,7 +6,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { format, formatDistanceToNowStrict } from "date-fns";
-import { ArrowLeft, Building2, Check, ChevronDown, Clock, ExternalLink, ListFilter, Radio, Sparkles, Target, User } from "lucide-react";
+import { ArrowLeft, Building2, Check, ChevronDown, ChevronLeft, ChevronRight, Clock, ExternalLink, ListFilter, Radio, Sparkles, Target, User } from "lucide-react";
 import { PageToolbar } from "@/components/ui/page-top-bar";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { toolbarButtonCls } from "@/components/ui/button";
@@ -20,7 +20,8 @@ import { useApi } from "@/components/logdrawer/LogsDrawer";
 import { Grid, td } from "@/components/logdrawer/table";
 import { RecordShell, TabBody } from "@/components/record/RecordLayout";
 import { RecordHeader } from "@/components/record/RecordHeader";
-import { useTopBarCrumbs } from "@/components/shell/topBar";
+import { useTopBarCrumbs, useTopBarSlot } from "@/components/shell/topBar";
+import { createPortal } from "react-dom";
 import { SignalBadge, SignalCell } from "@/components/signals/SignalPill";
 import { inboxRowSignal, signalTag } from "@/lib/signalTags";
 
@@ -103,28 +104,47 @@ export default function SignalInbox() {
   const q = useQuery({ queryKey: ["inbox-signals", ws], enabled: !!ws, queryFn: () => call<{ items: InboxSignal[] }>("/api/inbox/signals") });
   const all = q.data?.items ?? [];
   const rows = tab === "all" ? all : all.filter((r) => r.kind === tab);
-  const open = id ? all.find((r) => r.id === id) ?? null : null;
+  const openIdx = id ? rows.findIndex((r) => r.id === id) : -1;
+  const open = openIdx >= 0 ? rows[openIdx] : (id ? all.find((r) => r.id === id) ?? null : null);
   const count = (k: Kind) => (q.data ? all.filter((r) => r.kind === k).length : undefined);
 
-  const act = async (r: InboxSignal, action: "done" | "dismiss") => {
+  const act = async (r: InboxSignal, action: "done" | "dismiss" | "snooze", body?: { days?: number }) => {
     setBusy(r.id); setError("");
-    try { await call(`/api/inbox/signals/${r.id}/${action}`, { method: "POST" }); }
-    catch { setError("Couldn't save."); }
+    const currentList = rows;
+    const pos = currentList.findIndex((x) => x.id === r.id);
+    const nextItem = pos >= 0 ? (currentList[pos + 1] ?? currentList[pos - 1] ?? null) : null;
+    try {
+      await call(`/api/inbox/signals/${r.id}/${action}`, {
+        method: "POST",
+        ...(body ? { body: JSON.stringify(body) } : {}),
+      });
+    } catch { setError("Couldn't save."); }
     setBusy("");
     cache.setQueryData<{ items: InboxSignal[] }>(["inbox-signals", ws], (d) => d && { items: d.items.filter((x) => x.id !== r.id) });
-    if (id === r.id) navigate("/inbox");
+    if (id === r.id) {
+      if (nextItem) navigate(`/inbox/${nextItem.id}`, { replace: true });
+      else navigate("/inbox");
+    }
   };
   const stop = (e: React.MouseEvent) => e.stopPropagation();
 
   if (id) {
+    const navList = openIdx >= 0 ? rows : all;
+    const navIdx = navList.findIndex((r) => r.id === id);
+    const prevRow = navIdx > 0 ? navList[navIdx - 1] : null;
+    const nextRow = navIdx >= 0 && navIdx < navList.length - 1 ? navList[navIdx + 1] : null;
     return (
       <SignalDetailPage
         row={open}
         loading={q.isLoading}
         busy={busy === id}
+        position={navIdx >= 0 ? { index: navIdx + 1, total: navList.length } : null}
+        onPrev={prevRow ? () => navigate(`/inbox/${prevRow.id}`) : null}
+        onNext={nextRow ? () => navigate(`/inbox/${nextRow.id}`) : null}
         onBack={() => navigate("/inbox")}
         onDone={() => open && act(open, "done")}
         onDismiss={() => open && act(open, "dismiss")}
+        onSnooze={(days) => open && act(open, "snooze", { days })}
       />
     );
   }
@@ -350,28 +370,55 @@ function SignalDetailPage({
   row: r,
   loading,
   busy,
+  position,
+  onPrev,
+  onNext,
   onBack,
   onDone,
   onDismiss,
+  onSnooze,
 }: {
   row: InboxSignal | null;
   loading: boolean;
   busy: boolean;
+  position: { index: number; total: number } | null;
+  onPrev: (() => void) | null;
+  onNext: (() => void) | null;
   onBack: () => void;
   onDone: () => void;
   onDismiss: () => void;
+  onSnooze: (days: number) => void;
 }) {
   const navigate = useNavigate();
   const { ws, call } = useApi();
+  const topBarSlot = useTopBarSlot();
   const sig = r ? inboxRowSignal(r) : null;
   const tag = sig ? signalTag(sig) : null;
 
   const crumbs = useMemo(() => {
-    if (!tag) return [{ label: "Inbox", to: "/inbox" }];
+    if (!tag) return [{ label: "Inbox", href: "/inbox" }];
     const suffix = r?.account?.name ? `${tag.label} · ${r.account.name}` : tag.label;
-    return [{ label: "Inbox", to: "/inbox" }, { label: suffix }];
+    return [{ label: "Inbox", href: "/inbox" }, { label: suffix }];
   }, [tag, r?.account?.name]);
   useTopBarCrumbs(crumbs);
+
+  // Keyboard triage: J/↓ next, K/↑ previous, E done, X not relevant, S snooze 1 day, Esc back to Inbox.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const el = document.activeElement as HTMLElement | null;
+      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable)) return;
+      const k = e.key.toLowerCase();
+      if ((k === "j" || e.key === "ArrowDown") && onNext) { e.preventDefault(); onNext(); }
+      else if ((k === "k" || e.key === "ArrowUp") && onPrev) { e.preventDefault(); onPrev(); }
+      else if (k === "e" && !busy && r) { e.preventDefault(); onDone(); }
+      else if (k === "x" && !busy && r) { e.preventDefault(); onDismiss(); }
+      else if (k === "s" && !busy && r) { e.preventDefault(); onSnooze(1); }
+      else if (e.key === "Escape") { e.preventDefault(); onBack(); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onNext, onPrev, onDone, onDismiss, onSnooze, onBack, busy, r]);
 
   const accountDetailQ = useQuery({
     queryKey: ["inbox-signal-activity", ws, r?.account?.id],
@@ -467,17 +514,44 @@ function SignalDetailPage({
 
   return (
     <RecordShell narrow>
+      {topBarSlot && position && position.total > 1 && createPortal(
+        <div className="ml-2 flex items-center gap-1 text-[12px] tabular-nums text-muted-foreground">
+          <button type="button" disabled={!onPrev} onClick={onPrev ?? undefined} title="Previous (K)" aria-label="Previous signal"
+            className="inline-flex h-6 w-6 items-center justify-center rounded-md transition-colors hover:bg-hover hover:text-foreground disabled:opacity-30">
+            <ChevronLeft className="h-3.5 w-3.5" />
+          </button>
+          <span>{position.index} of {position.total}</span>
+          <button type="button" disabled={!onNext} onClick={onNext ?? undefined} title="Next (J)" aria-label="Next signal"
+            className="inline-flex h-6 w-6 items-center justify-center rounded-md transition-colors hover:bg-hover hover:text-foreground disabled:opacity-30">
+            <ChevronRight className="h-3.5 w-3.5" />
+          </button>
+        </div>,
+        topBarSlot,
+      )}
       <RecordHeader
         avatar={headerAvatar}
         name={headerName}
         tag={<SignalBadge signal={sig} />}
         sub={subBits.length > 0 ? <span>{subBits.join(" · ")}</span> : undefined}
         right={<>
-          <button type="button" disabled={busy} onClick={onDismiss}
+          <button type="button" disabled={busy} onClick={onDismiss} title="Not relevant (X)"
             className="h-8 rounded-md px-2.5 text-[12.5px] font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground disabled:opacity-50">
             Not relevant
           </button>
-          <button type="button" disabled={busy} onClick={onDone}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button type="button" disabled={busy} title="Snooze (S)"
+                className="inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-[12.5px] font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground disabled:opacity-50">
+                <Clock className="h-3.5 w-3.5" /> Snooze
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-40 p-1">
+              <DropdownMenuItem onSelect={() => onSnooze(1)} className="text-[12.5px]">Tomorrow</DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => onSnooze(3)} className="text-[12.5px]">In 3 days</DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => onSnooze(7)} className="text-[12.5px]">Next week</DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <button type="button" disabled={busy} onClick={onDone} title="Done (E)"
             className="inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-[12.5px] font-medium text-foreground shadow-[inset_0_0_0_1px_hsl(var(--border)/0.8)] transition-colors hover:bg-hover disabled:opacity-50">
             <Check className="h-3.5 w-3.5" /> Done
           </button>
