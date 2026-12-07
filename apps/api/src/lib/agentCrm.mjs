@@ -19,6 +19,7 @@ import { resolvePeriod, simulateForecast, FORECAST_MODEL_VERSION } from '@useroo
 import { repCause } from './winLoss.mjs';
 import { commitSplitFor } from './forecastReading.mjs';
 import { snapshotDealChangesSince } from './forecastChanges.mjs';
+import { pickBuyerTiming, timingIsLater, slipWithoutProgress, dayOf } from './dealTiming.mjs';
 
 const DAY = 86_400_000;
 export const SNAPSHOT_SOURCE = 'agent_connector';
@@ -181,6 +182,20 @@ export function forecastFromSnapshot(snapshot, { period = {}, now = Date.now(), 
   const caveat = (amount, close) => [amount == null ? 'no amount on this deal' : null, !Number.isFinite(close) ? 'no close date on this deal' : null].filter(Boolean).join('; ') || null;
   const money = currencyOf(open);
 
+  // The evidence on each deal's timing (GET-342, GET-343), when the snapshot carries it: the close-date history
+  // and stage history (a synced CRM, or an agent snapshot that sent them) and the dated timings buyers stated
+  // (a synced CRM with calls and email). Absent means unknown, never steady.
+  const byDeal = (xs) => {
+    const m = new Map();
+    for (const x of xs ?? []) { if (!m.has(x.deal_id)) m.set(x.deal_id, []); m.get(x.deal_id).push(x); }
+    return m;
+  };
+  const hasCloseHistory = Array.isArray(snapshot.close_date_history) && snapshot.close_date_history.length > 0;
+  const hasTiming = Array.isArray(snapshot.buyer_timing);
+  const closeHist = byDeal(snapshot.close_date_history), stageHist = byDeal(snapshot.stage_history);
+  const timingOf = hasTiming ? pickBuyerTiming(snapshot.buyer_timing, new Map(open.map(d => [d.id, d.opened_at ?? null]))) : new Map();
+  const periodEndDay = new Date(end).toISOString().slice(0, 10);
+
   const rows = open.map(d => {
     const crmP = prob(d.stage_probability);
     const pWin = crmP ?? prior.share ?? null;
@@ -189,12 +204,21 @@ export function forecastFromSnapshot(snapshot, { period = {}, now = Date.now(), 
     const pClose = Number.isFinite(close) && !pastDue ? (close <= end ? 1 : 0) : 0;
     const amount = d.amount == null ? null : Number(d.amount);
     const contribution = amount != null && pWin != null ? amount * pWin * pClose : 0;
+    const slip = hasCloseHistory ? slipWithoutProgress(closeHist.get(d.id) ?? [], stageHist.get(d.id) ?? []) : { moves: null, slipping_without_progress: null };
+    // A deal with no history in a snapshot that has some never moved its close date.
+    if (hasCloseHistory && slip.moves == null) { slip.moves = 0; slip.slipping_without_progress = false; }
+    const said = timingOf.get(d.id);
+    const buyerTiming = said ? {
+      starts_on: dayOf(said.starts_on), said_at: said.said_at ?? null, claim_id: said.claim_id ?? null,
+      later_than_close: timingIsLater(d.close_date, said.starts_on), after_period: dayOf(said.starts_on) > periodEndDay,
+    } : null;
     return {
       id: d.id, name: d.name, stage: d.stage_label ?? d.stage, amount, close_date: d.close_date, owner_id: d.owner_id ?? null,
       p_win: pWin, p_win_basis: crmP != null ? 'crm_stage_probability' : (prior.share != null ? (synced ? 'crm_win_rate' : 'snapshot_win_rate') : 'none'),
       p_close: pClose, contribution: Math.round(contribution), past_due: pastDue, currency: d.currency ?? null,
       // The rep's own call and next step, as the CRM holds them (GET-1749).
       forecast_category: d.forecast_category ?? null, next_step: d.next_step ?? null, next_step_at: d.next_step_at ?? null,
+      close_date_moves: slip.moves, slipping_without_progress: slip.slipping_without_progress, buyer_timing: buyerTiming,
       ...(caveat(amount, close) ? { caveat: caveat(amount, close) } : {}),
     };
   });
@@ -202,6 +226,20 @@ export function forecastFromSnapshot(snapshot, { period = {}, now = Date.now(), 
     .map(r => ({ amount: r.amount, probability: r.p_win * r.p_close })));
   const expected = Math.round(sum(rows.map(r => r.amount != null && r.p_win != null ? r.amount * r.p_win * r.p_close : NaN)));
   const withCrmP = rows.filter(r => r.p_win_basis === 'crm_stage_probability').length;
+  // The same sum with what the buyer said: a deal whose buyer's own timing starts after the period cannot close
+  // inside it, so it leaves. Nothing else changes: a slipping close date is flagged, never discounted by a
+  // factor Root cannot justify.
+  const counted = rows.filter(r => !r.past_due);
+  const brief = (r) => ({ id: r.id, name: r.name, amount: r.amount, close_date: r.close_date, forecast_category: r.forecast_category });
+  const afterPeriod = counted.filter(r => r.buyer_timing?.after_period && r.p_close > 0);
+  const evidence = {
+    expected: Math.round(sum(rows.map(r => r.amount != null && r.p_win != null ? r.amount * r.p_win * (r.buyer_timing?.after_period ? 0 : r.p_close) : NaN))),
+    timing_after_period: afterPeriod.map(r => ({ ...brief(r), buyer_says: r.buyer_timing.starts_on, said_at: r.buyer_timing.said_at, claim_id: r.buyer_timing.claim_id })),
+    timing_later_than_close: counted.filter(r => r.buyer_timing?.later_than_close).map(r => ({ ...brief(r), buyer_says: r.buyer_timing.starts_on, said_at: r.buyer_timing.said_at, claim_id: r.buyer_timing.claim_id })),
+    slipping_without_progress: counted.filter(r => r.slipping_without_progress).map(r => ({ ...brief(r), close_date_moves: r.close_date_moves })),
+    supports: { buyer_timing: hasTiming, close_date_history: hasCloseHistory },
+    definition: 'evidence.expected is expected with one change: a deal whose buyer\'s own stated timing starts after the period ends counts 0, because the buyer said it will not close inside it. timing_later_than_close lists every deal whose buyer\'s timing starts after the day after its CRM close date. slipping_without_progress lists deals whose close date moved twice or more while the stage never changed after the first move; they are flagged, not discounted. Every row is evidence for a person to weigh, never a correction to the CRM. supports false means Root could not read that evidence: unknown, not none.',
+  };
 
   return {
     period: { start: p.start.toISOString(), end: p.end.toISOString(), label: p.label, days_remaining: Math.max(0, Math.round((end - now) / DAY)), calendar: 'calendar' },
@@ -213,6 +251,7 @@ export function forecastFromSnapshot(snapshot, { period = {}, now = Date.now(), 
     })) } : {}),
     expected,
     band: { p10: band.p10, p50: band.p50, p90: band.p90, concentration: band.concentration },
+    evidence,
     open_pipeline: Math.round(sum(rows.map(r => r.amount ?? NaN))),
     deal_count: rows.length,
     missing_amount_count: rows.filter(r => r.amount == null).length,
@@ -247,7 +286,8 @@ export function forecastFromSnapshot(snapshot, { period = {}, now = Date.now(), 
           ? 'The close date is the CRM\'s, taken as written.'
           : 'The close date is the CRM\'s, taken as written: there are no calls or emails in a snapshot to judge timing against.',
         ...currencyCaveats(money),
-        ...(synced ? [] : ['Read by the connector that sent it, so it holds the deals that connector could see.']),
+        ...(synced ? (snapshot.caveats ?? []) : ['Read by the connector that sent it, so it holds the deals that connector could see.']),
+        ...(evidence.timing_after_period.length ? [`${evidence.timing_after_period.length} deal(s) have a buyer who said their timing starts after this period: evidence.expected leaves them out, expected does not. Show both, and ask the owner which is right.`] : []),
       ],
     },
   };

@@ -1,5 +1,6 @@
 import { winRateDecided, customerRetention, monthsBefore, closeDateMoves, CLOSE_DATE_SLIPPED_MIN_MOVES, metricSettings, daysQuiet, isQuietDeal, QUIET_DEAL_DEFINITION } from '@useroothq/core';
 import { NOT_COUNTABLE, FROM_ROOT } from './countPlan.mjs';
+import { pickBuyerTiming, timingIsLater } from '../dealTiming.mjs';
 // The GTM audit's check register (GET-1670). Open source since GET-1722 (it was kept
 // private as the RevOps method, principle 6, until every feature was opened).
 //
@@ -133,19 +134,11 @@ function contextFor(snapshot, now) {
     closeHistory.get(h.deal_id).push(h);
   }
   // The latest dated timing a buyer stated, by deal (PIPE-09). Undefined when the snapshot cannot carry it.
-  const buyerTiming = Array.isArray(snapshot.buyer_timing) ? new Map() : null;
-  // Only timing said since the deal was opened is about this deal; one filed on the deal beats one read from its
-  // company, then the latest said wins.
-  const openedOf = new Map(open.map(d => [d.id, d.opened_at]));
-  const rank = (b) => [b.filed ? 1 : 0, t(b.said_at) || 0];
-  for (const b of buyerTiming ? snapshot.buyer_timing : []) {
-    if (!dayOf(b.starts_on) || !openedOf.has(b.deal_id)) continue;
-    const opened = openedOf.get(b.deal_id);
-    if (known(opened) && known(b.said_at) && t(b.said_at) < t(opened)) continue;
-    const prev = buyerTiming.get(b.deal_id);
-    const [f, s] = rank(b), [pf, ps] = prev ? rank(prev) : [-1, -1];
-    if (f > pf || (f === pf && s > ps)) buyerTiming.set(b.deal_id, b);
-  }
+  // One rule with the forecast (lib/dealTiming.mjs, GET-342): timing said since the deal opened, filed on the deal
+  // before read from its company, then the latest said.
+  const buyerTiming = Array.isArray(snapshot.buyer_timing)
+    ? pickBuyerTiming(snapshot.buyer_timing, new Map(open.map(d => [d.id, d.opened_at])))
+    : null;
   // Subscriptions on companies (the HubSpot commerce sync), when the snapshot carries them: [{ account_id, status }].
   const subscriptions = (snapshot.subscriptions ?? []).filter(x => x?.account_id);
   return { now, settings, source: snapshot.source ?? null, deals, open, periods, medianByStage, currentEntry, stallDays, touchCoverage, stale, accounts, accountById, icp, subscriptions, closeHistory, buyerTiming };
@@ -473,11 +466,8 @@ export const RULES = [
       if (!ctx.buyerTiming.size || !eligible.length) {
         return { status: 'not_assessed', reason: 'No buyer has stated a dated timing on a call or in email for an open deal with a close date yet.' };
       }
-      // Later means the buyer's timing starts after the close date: "Q1" against a close date in February is not later.
-      // A day of slack: a CRM stores a close date as an instant, so in a portal east or west of UTC its calendar day
-      // can read one off. Only a timing that starts after the day after the close date is later.
-      const dayAfter = (v) => new Date(Date.parse(`${dayOf(v)}T00:00:00Z`) + DAY).toISOString().slice(0, 10);
-      const later = eligible.filter(d => dayOf(ctx.buyerTiming.get(d.id).starts_on) > dayAfter(d.close_date));
+      // Later, with a day of slack for time zones: the forecast's own rule (lib/dealTiming.mjs timingIsLater).
+      const later = eligible.filter(d => timingIsLater(d.close_date, ctx.buyerTiming.get(d.id).starts_on));
       return {
         eligible, affected: later,
         extra: { later: later.slice(0, SAMPLE_CAP).map(d => { const b = ctx.buyerTiming.get(d.id); return { deal_id: d.id, close_date: dayOf(d.close_date), buyer_says: dayOf(b.starts_on), claim_id: b.claim_id ?? null }; }) },

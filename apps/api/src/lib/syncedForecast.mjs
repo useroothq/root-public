@@ -11,10 +11,11 @@
 // and the stage probability come from the raw HubSpot properties the view carries.
 
 import { runReadonlySql, SQL_MAX_LIMIT } from '@useroothq/core';
-import { rowsToObjects } from './gtmAudit/snapshot.mjs';
+import { rowsToObjects, loadDealEvidence, buyerTimingRows, HISTORY_SQL } from './gtmAudit/snapshot.mjs';
+import { pageAll } from './pageAll.mjs';
 import { SYNCED_SOURCE } from './agentCrm.mjs';
 
-const DEALS_SQL = `select entity_id, crm_id, name, amount, currency, stage, stage_label, close_date, opened_at, owner_id, archived,
+const DEALS_SQL = `select entity_id, crm_id, name, amount, currency, stage, stage_label, close_date, opened_at, owner_id, account_entity_id, archived,
   properties->>'hs_deal_stage_probability' as stage_probability,
   properties->>'hs_manual_forecast_category' as forecast_category,
   properties->>'hs_next_step' as next_step,
@@ -38,17 +39,58 @@ export function syncedDealsSnapshot(rows, { now = Date.now() } = {}) {
   return { source: SYNCED_SOURCE, as_of: new Date(now).toISOString(), deals };
 }
 
+const CLOSED = new Set(['closed_won', 'closed_lost', 'disqualified', 'churned']);
+const val = (v) => (v && typeof v === 'object' && 'value' in v ? v.value : v);
+
+/**
+ * The evidence on each open deal's timing (GET-342, GET-343), read the way the audit reads it for PIPE-08 and
+ * PIPE-09 (gtmAudit/snapshot.mjs loadDealEvidence): the close-date history, the stage history and the dated
+ * timings buyers stated. Returned in the snapshot's own shape. A read that fails leaves that part out, with a
+ * caveat, so the forecast says unknown rather than none.
+ */
+export async function loadTimingEvidence(supabase, workspaceId, rows, { sql }) {
+  const caveats = [];
+  const dealRows = rows.filter((r) => r.entity_id && r.archived !== true);
+  const worksAt = await pageAll(() => supabase.from('relationships').select('from_entity_id, to_entity_id')
+    .eq('workspace_id', workspaceId).eq('type', 'works_at').is('valid_to', null).order('id', { ascending: true }))
+    .catch(() => []);
+  const [history, evidence] = await Promise.all([
+    sql(HISTORY_SQL).catch(() => null),
+    loadDealEvidence(supabase, workspaceId, { dealRows, worksAt, caveats }),
+  ]);
+  const openDeals = dealRows.filter((r) => !CLOSED.has(r.stage));
+  const out = { caveats };
+  out.close_date_history = evidence.closeDateRows.filter((r) => r.entity_id && r.observed_at)
+    .map((r) => ({ deal_id: r.entity_id, close_date: val(r.value) ?? null, changed_at: r.observed_at }));
+  if (history?.ok) {
+    out.stage_history = rowsToObjects(history).filter((h) => h.deal_entity_id)
+      .map((h) => ({ deal_id: h.deal_entity_id, stage: h.stage ?? null, changed_at: h.changed_at }));
+  } else {
+    // Without the stage history a slip cannot be told from a slip with progress: leave the close dates out too.
+    out.close_date_history = [];
+    caveats.push('The stage history could not be read, so close dates slipping without progress is not assessed.');
+  }
+  if (evidence.timingClaims != null) {
+    out.buyer_timing = buyerTimingRows({ claims: evidence.timingClaims, openDeals, worksAt, observationDeals: evidence.observationDeals });
+  }
+  return out;
+}
+
 /**
  * The synced deals, or null when the warehouse holds none (no CRM synced, the warehouse not set up, or a read
  * that failed): the caller then keeps the account forecast.
  */
 export async function loadSyncedDeals(supabase, workspaceId, { now = Date.now(), scope = {} } = {}) {
   try {
-    const run = await runReadonlySql(supabase, { workspaceId, query: DEALS_SQL, limit: SQL_MAX_LIMIT, scope });
+    const sql = (query) => runReadonlySql(supabase, { workspaceId, query, limit: SQL_MAX_LIMIT, scope });
+    const run = await sql(DEALS_SQL);
     if (!run?.ok) return null;
-    const snap = syncedDealsSnapshot(rowsToObjects(run), { now });
+    const rows = rowsToObjects(run);
+    const snap = syncedDealsSnapshot(rows, { now });
     if (!snap.deals.length) return null;
-    return run.truncated ? { ...snap, truncated: SQL_MAX_LIMIT } : snap;
+    const evidence = await loadTimingEvidence(supabase, workspaceId, rows, { sql }).catch(() => null);
+    const withEvidence = evidence ? { ...snap, ...evidence } : { ...snap, caveats: ['The evidence on deal timing could not be read: buyer timing and close-date slips are not assessed.'] };
+    return run.truncated ? { ...withEvidence, truncated: SQL_MAX_LIMIT } : withEvidence;
   } catch {
     return null;
   }

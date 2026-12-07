@@ -268,12 +268,19 @@ function closeDateSlipped(rows: Row[], now: number): DerivedSignal | null {
 
   const moves = seq.length - 1;
   const latest = seq[seq.length - 1];
+  // GET-343: twice or more while the stage never changed after the first move. Needs a stage history to judge:
+  // with none the stage is unknown, never "stalled". It replaces the plain slip, so one fact is one signal.
+  const stages = rows.filter(r => r.property === 'pipeline_stage');
+  const firstMoveAt = Date.parse(seq[1].observed_at);
+  const stalled = moves >= 2 && stages.length > 0 && !stages.some(r => Date.parse(r.observed_at) > firstMoveAt);
   return {
-    key: 'close_date_slipped',
+    key: stalled ? 'slipping_without_progress' : 'close_date_slipped',
     side: 'contradicts',
-    headline: moves === 1 ? 'Close date has moved once' : `Close date has moved ${moves} times`,
+    headline: stalled
+      ? `Close date has moved ${moves} times while the stage never changed`
+      : moves === 1 ? 'Close date has moved once' : `Close date has moved ${moves} times`,
     detail: `${seq.map(s => valueText(s.value)).join(' → ')} · last changed ${ago(days(latest.observed_at, now))}`,
-    weight: Math.min(0.35 + 0.2 * moves, 0.9),
+    weight: Math.min(0.35 + 0.2 * moves + (stalled ? 0.15 : 0), 0.95),
     when: latest.observed_at,
     source: systemLabel(latest.source),
     ref: latest.source_ref ?? null,

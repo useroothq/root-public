@@ -42,6 +42,38 @@ test('a close date pushed out repeatedly is counter-evidence, and counts the mov
   assert.match(s.detail, /Sep 15, 2026 → Oct 15, 2026 → Nov 1, 2026/);
 });
 
+// GET-343: the AND is the signal. A close date moving while the deal advances is a normal deal; moving again and
+// again while the stage sits still is a forecast being managed. One fact, so it REPLACES the plain slip.
+test('a close date moved twice while the stage never changed is its own, heavier signal, not a second one', () => {
+  const sigs = detectSignals(rows(
+    obs('pipeline_stage', 'evaluating', 60),
+    obs('close_date', '2026-09-15', 40),
+    obs('close_date', '2026-10-15', 20),
+    obs('close_date', '2026-11-01', 3),
+  ), NOW);
+  const s = find(sigs, 'slipping_without_progress');
+  assert.ok(s, 'expected the joined signal');
+  assert.equal(s.side, 'contradicts');
+  assert.match(s.headline, /moved 2 times while the stage never changed/);
+  assert.equal(find(sigs, 'close_date_slipped'), null, 'never both for one underlying fact');
+  const plain = detectSignals(rows(obs('close_date', '2026-09-15', 40), obs('close_date', '2026-10-15', 20), obs('close_date', '2026-11-01', 3)), NOW);
+  assert.ok(s.weight > find(plain, 'close_date_slipped').weight);
+});
+
+test('a slip with a stage change after the first move stays a plain slip; no stage history is unknown, not stalled', () => {
+  const advanced = detectSignals(rows(
+    obs('pipeline_stage', 'evaluating', 60),
+    obs('close_date', '2026-09-15', 40),
+    obs('close_date', '2026-10-15', 20),
+    obs('pipeline_stage', 'negotiation', 10),
+    obs('close_date', '2026-11-01', 3),
+  ), NOW);
+  assert.ok(find(advanced, 'close_date_slipped'));
+  assert.equal(find(advanced, 'slipping_without_progress'), null);
+  const once = detectSignals(rows(obs('pipeline_stage', 'evaluating', 60), obs('close_date', '2026-09-15', 40), obs('close_date', '2026-10-15', 20)), NOW);
+  assert.equal(find(once, 'slipping_without_progress'), null, 'one move is a normal deal');
+});
+
 test('a close date PULLED FORWARD is not a slip', () => {
   // The bug this guards: counting any change as a slip turns an accelerating deal into a
   // stalling one, in the column a reader trusts most.

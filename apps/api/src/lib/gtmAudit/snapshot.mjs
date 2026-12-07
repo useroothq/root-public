@@ -22,7 +22,7 @@ const TOUCH_LOOKBACK_DAYS = 400;
 
 const DEALS_SQL = `select entity_id, crm_id, name, amount, currency, pipeline_id, stage, stage_label, close_date, opened_at,
   owner_id, account_entity_id, lost_reason, archived from deals where archived is not true`;
-const HISTORY_SQL = `select deal_entity_id, stage, stage_label, changed_at from deal_stage_history order by changed_at desc`;
+export const HISTORY_SQL = `select deal_entity_id, stage, stage_label, changed_at from deal_stage_history order by changed_at desc`;
 const ACCOUNTS_SQL = `select entity_id, name, domain, owner_id, archived from accounts where archived is not true`;
 
 /** Rows from run_readonly_sql as objects. */
@@ -217,9 +217,10 @@ const batches = (xs) => Array.from({ length: Math.ceil(xs.length / BATCH) }, (_,
 /**
  * For the open deals: their stored close-date history, the timeline facts on them, their companies and the
  * people there, and the deals those facts' conversations were filed on (GET-1747). Read by id in batches,
- * never a workspace scan. A read that fails leaves its check not assessed, with a caveat.
+ * never a workspace scan. A read that fails leaves its check not assessed, with a caveat. The forecast reads the
+ * same evidence (syncedForecast.mjs, GET-342).
  */
-async function loadDealEvidence(supabase, workspaceId, { dealRows, worksAt, caveats }) {
+export async function loadDealEvidence(supabase, workspaceId, { dealRows, worksAt, caveats }) {
   const open = dealRows.filter(r => r.entity_id && !['closed_won', 'closed_lost', 'disqualified', 'churned'].includes(r.stage));
   const dealIds = open.map(r => r.entity_id);
   const accountIds = [...new Set(open.map(r => r.account_entity_id).filter(Boolean))];

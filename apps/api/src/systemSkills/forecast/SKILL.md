@@ -59,10 +59,12 @@ note-taker connected.
   2. **Dated next step.** A next step with a date both sides agreed, from the last conversation or the
      deal's `next_step`. "Follow up next week" with no date does not count. `next_step_at` is when the
      CRM last changed the field, not the step's date: a next step untouched for weeks is stale.
-  3. **Close date holds.** The close date has not moved twice or more (`close_dates_slipped` in
-     `metrics { kind: "crm_coverage", since_days: 90 }`), and the buyer's own timing is not later than it.
-     When that read's `supports.close_dates_slipped` is false, Root has no close-date history: say this
-     piece is unknown for every deal, and mark it unknown rather than met.
+  3. **Close date holds.** The close date has not moved twice or more, and the buyer's own timing is not
+     later than it. Each forecast row says both: `close_date_moves`, `slipping_without_progress` (moved
+     twice or more while the stage never changed) and `buyer_timing` (`later_than_close`, `after_period`,
+     with the date the buyer gave and when they said it). When `evidence.supports.close_date_history` or
+     `evidence.supports.buyer_timing` is false, or a row's field is null, Root could not read it: say this
+     piece is unknown for that deal, and mark it unknown rather than met.
   4. **Paper process started.** Legal, security review, procurement or an order form is under way, in
      the buyer's words.
 - **Evidenced or worth questioning.** A Commit deal with all four is evidenced; one with any missing is
@@ -105,12 +107,18 @@ You do the work yourself and write the forecast in your own host (an artifact, a
 Nothing is saved into Root.
 
 1. `metrics { kind: "forecast", period: "quarter" }`: the expected number, the band, the basis, the
-   deals that carry it and `since_last_snapshot`.
+   deals that carry it and `since_last_snapshot`. `evidence` holds the same number with what buyers said
+   (`evidence.expected`: a deal whose buyer's own timing starts after the period counts 0), the deals whose
+   buyer gave a later date (`timing_later_than_close`, `timing_after_period`) and the deals slipping without
+   progress. When the two numbers differ, show both and name the deals behind the gap: the buyer may have
+   been speculating, so it is a question for the owner, never a correction.
 2. `find { kind: "deals" }` with `filters: { status: "open", closing_within_days: <days left in the quarter> }`
    and `sort: "close_date"` for the full list with owners, the rep's `forecast_category` and `next_step`.
    Amounts exactly as the CRM gives them.
-3. `metrics { kind: "crm_coverage", since_days: 90 }`: `close_dates_slipped` says which of those deals
-   moved their close date twice or more. Read `supports` first: false means unknown, not none.
+3. The forecast rows from step 1 carry each deal's close-date moves and the buyer's stated timing. Do not
+   compare dates yourself: a deal's `buyer_timing.later_than_close` is the comparison. A buyer's words
+   without a date ("I'll know more after the new year") carry no `buyer_timing`; read them in step 4 and
+   quote them as a question.
 4. For each deal in Commit or Best case, `brief { focus: "<deal id>", intent: "account_review" }` for
    the buying committee, the open questions and the last touch, then its recent conversations with
    `conversations { account: "<account id>" }`. Open one with `ref` and `find` for the buyer's exact
