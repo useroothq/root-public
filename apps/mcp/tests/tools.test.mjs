@@ -114,6 +114,16 @@ test("find deals and context: the rep's forecast category and next step from the
   assert.doesNotMatch(bare.text, /rep forecast/);
 });
 
+test('find deals: new business or renewal, from the CRM deal type (GET-1829)', async () => {
+  const deal = { id: UUID, name: 'Harborline 2027', account: { entity_id: ACC, name: 'Harborline', domain: 'harborline.example' },
+    stage: 'Contract Sent', canonical_stage: 'negotiation', status: 'open', amount: 9000, currency: 'USD', close_date: '2026-12-20',
+    deal_type: 'existingbusiness', owner: null, pipeline: null, health: null, win_probability: null, close_within_30d: null, last_activity_at: null, implied: false };
+  const { text } = await callTool('find', { kind: 'deals' }, { 'GET /v2/deals': () => [200, { deals: [deal, { ...deal, deal_type: 'newbusiness' }, { ...deal, deal_type: 'Upsell' }], offset: 0, has_more: false }] });
+  assert.match(text, /closes 2026-12-20 · renewal/);
+  assert.match(text, /closes 2026-12-20 · new business/);
+  assert.match(text, /closes 2026-12-20 · Upsell/, "a portal's own value is shown as is");
+});
+
 test('deals: on default weights the odds are a rank with what helps and hurts, never a percentage (GET-832)', async () => {
   const one = await callTool('deals', { account: 'acme.com' }, {
     'GET /v2/accounts/acme.com/outlook': () => [200, {

@@ -300,7 +300,9 @@ const stageText = (stage, canonical) =>
 
 // The rep's own call and next step, as the CRM holds them (GET-1749). The date is when the CRM last
 // changed the next step, so "set", never "due".
+const DEAL_TYPE_WORDS = { newbusiness: "new business", existingbusiness: "renewal" };
 const repCallBits = (d) => [
+  d.deal_type && (DEAL_TYPE_WORDS[String(d.deal_type).toLowerCase()] ?? String(d.deal_type)),
   d.forecast_category && `rep forecast ${d.forecast_category}`,
   d.next_step && `next step "${String(d.next_step).replace(/\s+/g, " ").trim().slice(0, 120)}"${d.next_step_at ? ` (set ${day(d.next_step_at)})` : ""}`,
 ];

@@ -242,6 +242,8 @@ export function shapeListDeal(d) {
     forecast_category: d.forecast_category ?? null,
     next_step: d.next_step ?? null,
     next_step_at: d.next_step_at ?? null,
+    // New business or renewal, as the CRM holds it (HubSpot `dealtype`, GET-1829).
+    deal_type: d.deal_type ?? null,
     owner: d.owner_name || d.owner_email ? { name: d.owner_name ?? null, email: d.owner_email ?? null } : null,
     pipeline: d.pipeline_id || d.pipeline ? { id: d.pipeline_id ?? null, name: d.pipeline ? String(d.pipeline).trim() : null } : null,
     health: d.health ?? null,
@@ -430,7 +432,7 @@ export function attachOdds(deals, odds) {
 }
 
 // The rep's call on a deal, as the CRM sync records it (dealStateFacts, GET-1749).
-const DEAL_CALL_PROPS = ['forecast_category', 'next_step', 'next_step_at'];
+const DEAL_CALL_PROPS = ['forecast_category', 'next_step', 'next_step_at', 'deal_type'];
 
 /** Current claims for some deals: deal id → { property: value }. */
 async function dealClaimFields(supabase, workspaceId, dealIds, props) {

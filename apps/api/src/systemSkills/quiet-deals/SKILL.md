@@ -44,6 +44,11 @@ note-taker connected.
   last word. That is a note on the row, not a second threshold.
 - **What good looks like.** Per deal: days quiet, what last happened and when, the buyer's last words with
   the source, and one concrete next step that fits that last conversation.
+- **A CRM next step is not a plan.** A plan is a meeting on the calendar or a dated step the buyer agreed
+  in a conversation. The `next_step` a rep typed in the CRM does not take a quiet deal off the list,
+  least of all one set before the deal went quiet (`next_step_at` older than the last activity, or no
+  date). Keep those deals in the one list and quote the stale step on the row; never put them in a
+  second, softer group.
 - **Common mistakes.** Counting internal notes as activity. Flagging deals that are paused on purpose (the
   last call said "talk in March"): those get the date, not a nudge. Suggesting "check in" as a next step.
 

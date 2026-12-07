@@ -111,6 +111,9 @@ export interface CrmDeal {
    *  BEST_CASE, COMMIT, CLOSED, OMIT) and the next step the rep typed, with when the CRM last
    *  changed it (`hs_next_step_updated_at`). Records only, never written back (GET-1749). */
   forecast_category?: string | null;
+  /** New business or renewal, as the CRM holds it (HubSpot `dealtype`: newbusiness, existingbusiness,
+   *  or the portal's own values). Without it an agent can only guess renewals from deal names (GET-1829). */
+  deal_type?: string | null;
   next_step?: string | null;
   next_step_at?: string | null;
   /** The raw properties of the extra ones the read asked for (FetchOpts.extraProperties). */
@@ -260,6 +263,8 @@ const HUBSPOT_PROPS = {
               // The category is `hs_manual_forecast_category` (label "Forecast category"): confirmed on a live
               // portal 2026-12-04, where `hs_forecast_category` does not exist (404).
               'hs_manual_forecast_category', 'hs_next_step', 'hs_next_step_updated_at',
+              // NEW BUSINESS OR RENEWAL (GET-1829): HubSpot's standard `dealtype`. Read only, never written.
+              'dealtype',
               // The deal's probability from its pipeline stage (0..1, a long decimal string such as
               // "0.8000000000000000444"), confirmed on a live portal 2026-12-05. Kept in the raw record only:
               // the synced forecast weighs each deal by it, as the snapshot forecast does (GET-1787).
@@ -399,6 +404,7 @@ export const hubspot = {
       lost_reason_note: p.closed_lost_reason ?? null,
       won_reason_stated: p.closed_won_reason ?? null,
       forecast_category: p.hs_manual_forecast_category || null,
+      deal_type: p.dealtype || null,
       // One line, as typed. Empty while the CRM dates a change means the rep cleared it: '' so the
       // sync writes the clearing instead of keeping the old step (a portal that never had one writes nothing).
       next_step: oneLine(p.hs_next_step) ?? (p.hs_next_step_updated_at ? '' : null),
@@ -2339,6 +2345,8 @@ export function dealStateFacts(d: CrmDeal): Array<{ property: string; value: unk
     ['churn_reason_stated', d.churn_reason_stated],
     // The rep's forecast category and next step, and when the CRM last changed the next step (GET-1749).
     ['forecast_category', d.forecast_category],
+    // New business or renewal (GET-1829).
+    ['deal_type',          d.deal_type],
     ['next_step',          d.next_step],
     ['next_step_at',       d.next_step_at],
     // When the CRM last changed this deal: the freshness the record shows ("CRM updated N days ago")

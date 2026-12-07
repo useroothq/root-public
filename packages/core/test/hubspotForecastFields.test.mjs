@@ -75,3 +75,28 @@ test('a next step cleared in the CRM clears it in Root, and a typed one keeps to
     globalThis.fetch = realFetch;
   }
 });
+
+// GET-1829: new business or renewal, so an agent need not guess renewals from deal names.
+test('the deal read names the deal type, maps it, and files it as a fact', async () => {
+  const realFetch = globalThis.fetch;
+  let body = null;
+  globalThis.fetch = async (_url, init) => {
+    body = JSON.parse(init.body);
+    return new Response(JSON.stringify({ results: [
+      { id: '303', properties: { dealname: 'Harborline 2027', dealtype: 'existingbusiness' } },
+      { id: '304', properties: { dealname: 'Lumen pilot' } },
+    ] }), { status: 200 });
+  };
+  try {
+    const { records } = await hubspot.fetchDeals('tok', {});
+    assert.ok(body.properties.includes('dealtype'), 'asks for dealtype');
+    assert.equal(records[0].deal_type, 'existingbusiness');
+    assert.equal(records[1].deal_type, null);
+    const by = Object.fromEntries(dealStateFacts(records[0]).map(f => [f.property, f]));
+    assert.equal(by.deal_type.value, 'existingbusiness');
+    assert.equal(by.deal_type.method, 'crm_sync');
+    assert.ok(!dealStateFacts(records[1]).some(f => f.property === 'deal_type'), 'no type, no fact');
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});

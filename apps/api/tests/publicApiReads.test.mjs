@@ -238,7 +238,7 @@ beforeEach(() => {
     ],
     claims: [
       ...dealClaims(D_OPEN, { name: 'Acme expansion', stage: 'Contract Sent', status: 'open', value: 50000, close_date: day(20), owner_email: 'chris@us.com', owner_name: 'Chris Black', currency: 'USD',
-        forecast_category: 'COMMIT', next_step: 'Security review with procurement', next_step_at: '2026-11-28T09:00:00Z' }),
+        forecast_category: 'COMMIT', next_step: 'Security review with procurement', next_step_at: '2026-11-28T09:00:00Z', deal_type: 'existingbusiness' }),
       ...dealClaims(D_WON, { name: 'Acme pilot', stage: 'Closed Won', status: 'won', value: 20000, close_date: day(-100), owner_email: 'chris@us.com' }),
       ...dealClaims(D_OTHER, { name: 'Initech renewal', stage: 'Upsell Talk', status: 'open', value: 9000, close_date: day(90) }),
       noteClaim('n-obj', SARAH, 'objection', 'Worried about the migration effort', ['obs-call']),
@@ -460,6 +460,8 @@ test('accounts/:id: keeps the record and adds people and deals in the list shape
   assert.equal(open.implied, false);
   assert.equal(open.forecast_category, 'COMMIT', "the account's Deals tab carries the rep's call (GET-1749)");
   assert.equal(open.next_step, 'Security review with procurement');
+  assert.equal(open.deal_type, 'existingbusiness', 'new business or renewal, from the CRM (GET-1829)');
+  assert.equal(r.body.deals[1].deal_type, null);
   assert.deepEqual(open.account, { entity_id: ACME, name: 'Acme', domain: 'acme.com' });
   assert.equal(open.pipeline, null, 'listAccountDeals reads the pipeline off observations, none seeded here');
   assert.equal(open.last_activity_at, tables.entity_list_rows.find((x) => x.entity_id === D_OPEN).last_activity_at);
@@ -504,6 +506,7 @@ test('deals list: CRM deals and implied deals, in one shape', async () => {
     close_date: day(20), owner: { name: 'Chris Black', email: 'chris@us.com' },
     // The rep's own call and next step as the CRM holds them (GET-1749).
     forecast_category: 'COMMIT', next_step: 'Security review with procurement', next_step_at: '2026-11-28T09:00:00Z',
+    deal_type: 'existingbusiness',
     pipeline: { id: 'default', name: 'Sales Pipeline' }, health: 74, win_probability: 0.62, close_within_30d: 0.31,
     // No fitted win model in the mock, so the odds are a rank (GET-832): Acme leads 3 open deals.
     win_rank: 1, win_rank_of: 3, odds_basis: 'rank',
