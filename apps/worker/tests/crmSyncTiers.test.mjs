@@ -3,7 +3,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fakeDb } from './fakeDb.mjs';
-import { _syncOneConfig } from '../src/workers/crmSync.mjs';
+import { _syncOneConfig, syncWindow } from '../src/workers/crmSync.mjs';
+import { crmPropertySetKey } from '@useroothq/core';
 
 const WS = 'ws-tiers';
 
@@ -79,4 +80,34 @@ test('a config already syncing is not run twice at once', async () => {
     _syncOneConfig(db, cfg, { tier: 'deals' }),
   ]));
   assert.equal(hs.log.filter(l => l.path === '/crm/v3/pipelines/deals').length, 1, 'one run read HubSpot');
+});
+
+// GET-1816: a field the code starts asking for reaches records nobody touched in the CRM.
+const KEY = crmPropertySetKey('hubspot');
+const usedCursor = (hs, iso) => hs.log.filter(l => l.path === '/crm/v3/objects/deals/search')
+  .some(s => s.body.filterGroups.some(g => g.filters.some(f => f.propertyName === 'hs_lastmodifieddate' && f.value === Date.parse(iso))));
+
+test('the synced fields changed: the twice-daily run pulls everything once, then records the fields', async () => {
+  const db = seed({ ...base, last_synced_at: '2026-11-17T02:00:00.000Z', synced_properties_key: 'hubspot:old' });
+  const hs = await withHubspot(() => _syncOneConfig(db, db.tables.crm_sync_configs[0], { tier: 'full' }));
+  assert.ok(hs.log.some(l => l.path === '/crm/v3/objects/deals/search'), 'deals read');
+  assert.equal(usedCursor(hs, '2026-11-17T02:00:00.000Z'), false, 'not from the old cursor');
+  assert.ok(db.writes.some(w => w.table === 'crm_sync_configs' && w.op === 'update' && w.set.synced_properties_key === KEY), 'the fields recorded');
+});
+
+test('the same fields: the twice-daily run stays incremental', async () => {
+  const db = seed({ ...base, last_synced_at: '2026-11-17T02:00:00.000Z', synced_properties_key: KEY });
+  const hs = await withHubspot(() => _syncOneConfig(db, db.tables.crm_sync_configs[0], { tier: 'full' }));
+  assert.equal(usedCursor(hs, '2026-11-17T02:00:00.000Z'), true);
+  assert.ok(!db.writes.some(w => w.set?.synced_properties_key), 'nothing to record');
+});
+
+test('the sync window: never recorded pulls once, the hourly run and a database without the column never do', () => {
+  const at = '2026-11-17T02:00:00.000Z';
+  assert.equal(syncWindow({ last_synced_at: at, synced_properties_key: null }, { provider: 'hubspot' }).since, null, 'never recorded');
+  assert.equal(syncWindow({ last_synced_at: at, synced_properties_key: KEY }, { provider: 'hubspot' }).since, at);
+  assert.equal(syncWindow({ last_synced_at: at }, { provider: 'hubspot' }).since, at, 'no column: not forced');
+  assert.equal(syncWindow({ last_synced_at: at, deals_synced_at: '2026-11-17T10:30:00.000Z', synced_properties_key: 'x' }, { provider: 'hubspot', dealsTier: true }).since, '2026-11-17T10:30:00.000Z', 'hourly: its own cursor');
+  assert.equal(syncWindow({ last_synced_at: at, synced_properties_key: null }, { provider: 'pipedrive' }).since, at, 'not tracked for other CRMs');
+  assert.match(KEY, /^hubspot:[0-9a-f]{8}$/);
 });

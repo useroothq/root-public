@@ -9,3 +9,4 @@
 2026_12_05_mention_speaker_user.sql
 2026_12_05_note_source_ref_like.sql
 2026_12_05_record_briefs.sql
+2026_12_07_crm_synced_properties.sql

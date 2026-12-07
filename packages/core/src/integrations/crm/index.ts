@@ -2712,6 +2712,23 @@ export const HUBSPOT_CONTACTS_WITH_DEALS: HubspotFilter[][] = [[{ propertyName: 
 export const CRM_CURSOR_OVERLAP_MS = 10 * 60_000;
 
 /**
+ * The fields the sync asks a CRM for, as one short key (GET-1816). An incremental run only fetches
+ * records changed since the last one, so a field the code starts asking for (hs_deal_stage_probability,
+ * GET-1787) never reached a record nobody touched in the CRM. The scheduled sync keeps the key it last
+ * pulled with; when the code's key differs it pulls everything once. Null for a provider whose field list
+ * is not ours to track. Pure.
+ */
+export function crmPropertySetKey(provider: string): string | null {
+  if (provider !== 'hubspot') return null;
+  const objects = ['contacts', 'companies', 'deals'] as const;
+  const text = objects.map((o) => `${o}:${[...new Set(HUBSPOT_PROPS[o])].sort().join(',')}`).join('|');
+  // A small stable hash (FNV-1a, 32 bit): enough to notice a change, no crypto import in core's CRM module.
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) { h ^= text.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+  return `hubspot:${h.toString(16).padStart(8, '0')}`;
+}
+
+/**
  * Where the next incremental run starts, or null to hold the cursor (retry the same window).
  *   errors          → hold (nothing is skipped; the next run repeats this window)
  *   truncated       → the newest record actually seen, or hold when the provider cannot say

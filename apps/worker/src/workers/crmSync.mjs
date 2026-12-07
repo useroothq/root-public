@@ -17,7 +17,7 @@
 // process is skipped, so the hourly run never overlaps a long twice-daily one.
 
 import { withoutLapsedTrials } from '../lib/trialGate.mjs';
-import { getSupabaseClient, syncCrmProvider, logWorkerRun, writePrimaryPipelineRef, ensureHubspotPortal, salesforceAccess, crmCursorAfterRun } from '@useroothq/core';
+import { getSupabaseClient, syncCrmProvider, logWorkerRun, writePrimaryPipelineRef, ensureHubspotPortal, salesforceAccess, crmCursorAfterRun, crmPropertySetKey } from '@useroothq/core';
 import { decrypt } from '../utils/encryption.mjs';
 
 const PROVIDERS = ['hubspot', 'pipedrive', 'attio', 'salesforce'];
@@ -29,6 +29,20 @@ function tokenForProvider(provider, creds) {
   if (provider === 'pipedrive') return creds.api_token   || creds.api_key || firstNonEmpty || null;
   if (provider === 'attio')     return creds.api_key     || creds.access_token || firstNonEmpty || null;
   return firstNonEmpty || null;
+}
+
+/**
+ * Where a scheduled run starts (GET-1816). The hourly deal run keeps its own cursor; until it has one it
+ * starts from the twice-daily one. The twice-daily run pulls everything once when the fields the sync asks
+ * for changed since its last pull (or it never recorded them), so a field added to the code reaches the
+ * records nobody touched in the CRM. A database without the column (migration by hand) is never forced.
+ * -> { since, fieldsKey, fieldsChanged }. Pure.
+ */
+export function syncWindow(cfg, { provider, dealsTier = false, fieldsKey = crmPropertySetKey(provider) } = {}) {
+  const tracked = !dealsTier && !!fieldsKey && Object.prototype.hasOwnProperty.call(cfg ?? {}, 'synced_properties_key');
+  const fieldsChanged = tracked && cfg.synced_properties_key !== fieldsKey;
+  const since = fieldsChanged ? null : dealsTier ? (cfg.deals_synced_at || cfg.last_synced_at) : cfg.last_synced_at;
+  return { since, fieldsKey, fieldsChanged };
 }
 
 function decryptAll(encryptedCreds) {
@@ -107,8 +121,7 @@ async function syncConfigNow(supabase, cfg, { tier }) {
   if (provider === 'hubspot') await ensureHubspotPortal(supabase, cfg.id, token).catch(() => null);
 
   const startedAt = new Date().toISOString();
-  // The hourly run keeps its own cursor; until it has one it starts from the twice-daily one.
-  const since = dealsTier ? (cfg.deals_synced_at || cfg.last_synced_at) : cfg.last_synced_at;
+  const { since, fieldsKey, fieldsChanged } = syncWindow(cfg, { provider, dealsTier });
   let result;
   try {
     result = await syncCrmProvider(
@@ -165,13 +178,19 @@ async function syncConfigNow(supabase, cfg, { tier }) {
   // does not know. Losing the ref costs one unscoped funnel; losing the cursor stalls the sync.
   await writePrimaryPipelineRef(supabase, cfg.workspace_id, provider, result.primaryPipelineRef);
 
+  // The fields this pull asked for, once it ran without errors: the next run is incremental again.
+  // Its own write too, so a database without the column never loses the cursor over it.
+  if (fieldsChanged && !result.errors.length) {
+    await supabase.from('crm_sync_configs').update({ synced_properties_key: fieldsKey }).eq('id', cfg.id).then(() => {}, () => {});
+  }
+
   // Deals that resolved to no account are reported explicitly. An unlinked deal still
   // syncs, but its amount is unreachable from the account, so it contributes nothing to the
   // forecast — a silent zero is exactly the failure worth surfacing here. A run where every
   // deal is unlinked means the provider's association lookup is not working.
   const unlinked = result.deals?.unlinked ?? 0;
   const summary =
-    `${provider} ${dealsTier ? 'hourly deal ' : ''}sync — fetched ${totalFetched} (c:${result.contacts.fetched} co:${result.companies.fetched} d:${result.deals.fetched}), ` +
+    `${provider} ${dealsTier ? 'hourly deal ' : ''}${fieldsChanged ? 'full (the synced fields changed) ' : ''}sync — fetched ${totalFetched} (c:${result.contacts.fetched} co:${result.companies.fetched} d:${result.deals.fetched}), ` +
     `${totalNew} new, ${totalUp} updated` +
     ((result.deals?.history || result.contacts?.history)
       ? ` · history: ${result.deals.history} deal + ${result.contacts.history} contact change(s)` : '') +
