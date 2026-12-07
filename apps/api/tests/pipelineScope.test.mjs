@@ -9,7 +9,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { scopeToPipeline, latestPipelineIdByDeal, MIN_SAMPLE } from '../src/lib/pipelineScope.mjs';
+import { scopeToPipeline, latestPipelineIdByDeal, effectivePipelineRef, MIN_SAMPLE } from '../src/lib/pipelineScope.mjs';
 import { dealFunnel } from '../src/lib/revenueReport.mjs';
 
 const obs = (entity_id, value, day = 0) => ({
@@ -115,4 +115,33 @@ test('the small-sample threshold is the same number the pipeline stage stats use
   // because an API test that reaches into the worker tree cannot load in the API container,
   // which copies only apps/api and packages/core.
   assert.equal(MIN_SAMPLE, 8);
+});
+
+// GET-1822: HubSpot's built-in `default` pipeline is the recorded primary, but the team sells
+// through a pipeline of its own and the default holds no deal. Narrowing to it dropped every deal.
+test('a recorded primary with no deal in it gives way to the pipeline the deals are in', () => {
+  const byDeal = new Map([['d1', '2809'], ['d2', '2809'], ['d3', '77'], ['d4', ' 2809 ']]);
+  assert.deepEqual(effectivePipelineRef(byDeal, 'default'), { ref: '2809', replaced: true });
+  // The recorded primary holds a deal: it stays, however few.
+  assert.deepEqual(effectivePipelineRef(new Map([['d1', 'default'], ['d2', '2809'], ['d3', '2809']]), 'default'), { ref: 'default', replaced: false });
+  // No primary recorded, or no deal with a known pipeline: nothing to decide.
+  assert.deepEqual(effectivePipelineRef(byDeal, null), { ref: null, replaced: false });
+  assert.deepEqual(effectivePipelineRef(new Map(), 'default'), { ref: 'default', replaced: false });
+  // A tie goes to the lower id, whatever the order.
+  assert.equal(effectivePipelineRef(new Map([['a', '9'], ['b', '5']]), 'default').ref, '5');
+  assert.equal(effectivePipelineRef(new Map([['b', '5'], ['a', '9']]), 'default').ref, '5');
+});
+
+test('scoped to the pipeline the deals are in, the funnel is the deals\' ladder and never empty', () => {
+  const obs = [];
+  const walk = (id, stages) => stages.forEach((st, i) => obs.push({ entity_id: id, value: st, observed_at: `2026-0${i + 1}-01T00:00:00Z` }));
+  walk('d1', ['Discovery', 'Demo', 'Closed Won']);
+  walk('d2', ['Discovery', 'Demo', 'Proposal', 'Closed Lost']);
+  walk('d3', ['Discovery', 'Closed Lost']);
+  const byDeal = new Map([['d1', '2809'], ['d2', '2809'], ['d3', '2809']]);
+  assert.equal(scopeToPipeline(obs, byDeal, 'default').length, 0, 'the old rule dropped every deal');
+  const { ref } = effectivePipelineRef(byDeal, 'default');
+  const f = dealFunnel(scopeToPipeline(obs, byDeal, ref));
+  assert.deepEqual(f.rows.map(r => [r.stage, r.entered]), [['Discovery', 3], ['Demo', 2], ['Proposal', 1]]);
+  assert.ok(!f.rows.some(r => /closed/i.test(r.stage)), 'won and lost are outcomes, not funnel rows');
 });

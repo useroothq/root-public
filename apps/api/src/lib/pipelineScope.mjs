@@ -57,6 +57,34 @@ export function latestPipelineIdByDeal(pipelineObs) {
 }
 
 /**
+ * The pipeline the funnel should describe (GET-1822).
+ *
+ * The recorded primary is the CRM's own marker, and on HubSpot that is the built-in `default`
+ * pipeline. A team that built its own pipeline and never used the default has every deal
+ * somewhere else, and narrowing to an empty pipeline dropped every deal: the report fell back
+ * to the people's stage claims and printed a funnel of contacts. So when no deal sits in the
+ * recorded primary but deals do sit in known pipelines, the pipeline with the most deals is the
+ * one the team runs (a tie goes to the lower id, so the answer never depends on row order).
+ * No recorded primary, or no deal with a known pipeline, leaves the recorded value as it is.
+ *
+ * @param {Map<string, string>} pipelineIdByDeal deal entity id to the CRM's pipeline id
+ * @param {string|null} primaryRef the recorded primary
+ * @returns {{ ref: string|null, replaced: boolean }}
+ */
+export function effectivePipelineRef(pipelineIdByDeal, primaryRef) {
+  const ref = typeof primaryRef === 'string' ? primaryRef.trim() : '';
+  if (!ref) return { ref: primaryRef ?? null, replaced: false };
+  const counts = new Map();
+  for (const pid of (pipelineIdByDeal ?? new Map()).values()) {
+    const k = String(pid).trim();
+    if (k) counts.set(k, (counts.get(k) ?? 0) + 1);
+  }
+  if (!counts.size || counts.has(ref)) return { ref, replaced: false };
+  const [best] = [...counts.entries()].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
+  return { ref: best[0], replaced: true };
+}
+
+/**
  * The stage observations that belong to the primary pipeline.
  *
  * `primaryRef` null (or blank) means the workspace has no recorded primary pipeline, and the

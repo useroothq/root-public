@@ -38,7 +38,7 @@
 
 import { pageAll } from './pageAll.mjs';
 import { buildOutcomeLedger } from './outcomeLedger.mjs';
-import { scopeToPipeline, latestPipelineIdByDeal, MIN_SAMPLE } from './pipelineScope.mjs';
+import { scopeToPipeline, latestPipelineIdByDeal, effectivePipelineRef, MIN_SAMPLE } from './pipelineScope.mjs';
 import { readPrimaryPipelineRef, winRate, createdToWon, loadMetricSettings } from '@useroothq/core';
 import { isMeeting, isEmail, isCall, isTouch, oneEach } from './activityKinds.mjs';
 import { listWorkspaceDeals } from './workspaceDeals.mjs';
@@ -287,7 +287,7 @@ export async function buildRevenueReportPayload(supabase, workspaceId, { months 
   // The market the workspace works (GET-318) — the same setting the lists follow, so a report and
   // the list it came from cannot disagree about which deals count.
   const focusCountry = await workspaceFocusCountry(supabase, workspaceId);
-  const [outcomes, { data: stages }, primaryRef] = await Promise.all([
+  const [outcomes, { data: stages }, recordedPrimaryRef] = await Promise.all([
     pageAll(() => applyFocusCountry(supabase.from('deal_outcomes')
       .select('entity_id, outcome, opened_at, closed_at, value_usd, features_at, country')
       .eq('workspace_id', workspaceId)
@@ -320,7 +320,7 @@ export async function buildRevenueReportPayload(supabase, workspaceId, { months 
   // Which pipeline each deal sits in, by the CRM's own id, newest write per deal. Read only
   // when there is a primary pipeline to narrow to: with no ref there is no filter, and the
   // query would be a round-trip spent on nothing.
-  const pipelineObs = primaryRef && dealEnts.length
+  const pipelineObs = recordedPrimaryRef && dealEnts.length
     ? await pageAll(() => supabase.from('observations')
         .select('entity_id, value, observed_at, created_at')
         .eq('workspace_id', workspaceId).eq('property', 'pipeline_id')
@@ -328,9 +328,13 @@ export async function buildRevenueReportPayload(supabase, workspaceId, { months 
     : [];
   // The primary pipeline's deals only. See the header above: a deal with no known pipeline
   // counts as primary, and no ref means nothing is filtered.
+  // A recorded primary that holds no deal (HubSpot's untouched `default`) gives way to the
+  // pipeline the deals are actually in (GET-1822).
+  const pipelineByDeal = latestPipelineIdByDeal(pipelineObs.filter((o) => dealIdSet.has(o.entity_id)));
+  const { ref: primaryRef, replaced: primaryReplaced } = effectivePipelineRef(pipelineByDeal, recordedPrimaryRef);
   const scopedStageObs = scopeToPipeline(
     dealStageObs.filter((o) => dealIdSet.has(o.entity_id)),
-    latestPipelineIdByDeal(pipelineObs),
+    pipelineByDeal,
     primaryRef,
   );
   const crmFunnel = scopedStageObs.length ? dealFunnel(scopedStageObs) : null;
@@ -341,8 +345,13 @@ export async function buildRevenueReportPayload(supabase, workspaceId, { months 
     .eq('property', 'pipeline_stage')
     .order('valid_from', { ascending: true }).order('id', { ascending: true }));
 
+  // The fallback is a funnel of ACCOUNTS. `pipeline_stage` also sits on people (every contact at
+  // a won account reads closed_won), and counting them printed a funnel of contacts as though it
+  // were deals (GET-1822). Companies only.
+  const companyIds = new Set((await pageAll(() => supabase.from('entities')
+    .select('id').eq('workspace_id', workspaceId).eq('type', 'company').order('id', { ascending: true }))).map((e) => e.id));
   const byEntity = new Map();
-  for (const c of stageClaims ?? []) {
+  for (const c of (stageClaims ?? []).filter((x) => companyIds.has(x.entity_id))) {
     if (!byEntity.has(c.entity_id)) byEntity.set(c.entity_id, []);
     byEntity.get(c.entity_id).push(c);
   }
@@ -817,6 +826,9 @@ export async function buildRevenueReportPayload(supabase, workspaceId, { months 
         ...(funnelSource === 'crm_deals' ? ['The funnel is the stage ladder your own deals move through, in your CRM\'s stage names, ordered by where each stage typically appears.'] : []),
         ...(funnelScoped
           ? [`The funnel covers deals in the primary pipeline (${primaryRef}) only; deals in any other pipeline are left out of it. A deal whose pipeline is not recorded is counted as primary.`]
+          : []),
+        ...(funnelScoped && primaryReplaced
+          ? [`The pipeline your CRM marks as primary (${recordedPrimaryRef}) has none of your deals, so the funnel follows ${primaryRef}, the pipeline most of your deals are in.`]
           : []),
         // Rule 3, applied to the funnel: a rate from a handful of deals ships beside its count
         // and is named directional, never withheld and never dressed up as a pattern.
