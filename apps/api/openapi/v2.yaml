@@ -1160,6 +1160,8 @@ components:
         odds_basis: {}
         last_activity_at: { type: [string, 'null'], description: "The deal's own last activity, or its account's when nothing is filed on the deal (see last_activity_basis)." }
         last_activity_basis: { type: [string, 'null'], enum: [deal, account, null], description: 'Whose activity last_activity_at is: deal or account.' }
+        days_quiet: { type: [integer, 'null'], description: 'Open deals: whole days since the last activity, or since the deal opened when it has none.' }
+        quiet: { type: [boolean, 'null'], description: "Open deals: quiet by the workspace's quiet_after_days (metrics quiet_deals)." }
         implied: { type: boolean }
       additionalProperties: true
 

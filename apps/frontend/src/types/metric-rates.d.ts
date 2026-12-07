@@ -1,7 +1,7 @@
 // Types for packages/core/src/metrics/rates.mjs (GET-1660), the semantic layer's rate maths the app
 // imports through the `@metric-rates` alias (vite.config.ts). The api reads the same file from @useroothq/core.
 declare module '@metric-rates' {
-  export interface MetricSettings { no_decision_counts_as_loss: boolean }
+  export interface MetricSettings { no_decision_counts_as_loss: boolean; quiet_after_days: number }
   export const METRIC_SETTINGS_DEFAULTS: Readonly<MetricSettings>;
   export function metricSettings(raw: unknown): MetricSettings;
   export function pct1(num: number, den: number): number | null;

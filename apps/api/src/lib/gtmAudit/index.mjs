@@ -7,6 +7,7 @@
 
 import { RULES, RUBRIC_VERSION, runChecks, runCounts, scorecard, isOpen } from './rules.mjs';
 import { countPlan, validateCounts, COUNT_CRMS } from './countPlan.mjs';
+import { loadMetricSettings } from '@useroothq/core';
 import { loadWarehouseSnapshot } from './snapshot.mjs';
 import { readingFromAudit, compareReadings, lastReadingBefore, listReadings, saveReading, readingOn, saveRoadmap, lastRoadmapBefore } from './readings.mjs';
 import { buildRoadmap, roadmapForReading, compareRoadmaps, buildReadout } from './roadmap.mjs';
@@ -88,6 +89,8 @@ export async function runGtmAudit(supabase, workspaceId, { scope = {}, now = Dat
   // The warehouse, or with nothing synced the snapshot the user's agent sent last (records before counts).
   load ??= auditSnapshotLoader({ warehouse: store.loadWarehouse ?? loadWarehouseSnapshot, kept: store.latestKeptSnapshot ?? latestKeptSnapshot });
   const snapshot = await load(supabase, workspaceId, { scope, now });
+  // The workspace's Metrics settings (quiet_after_days, GET-1826). Never fails: no file is the defaults.
+  snapshot.metric_settings ??= await (store.loadMetricSettings ?? loadMetricSettings)(supabase, workspaceId);
   // Each ICP criterion judged by the closed deals (GET-1680), beside the ICP checks. Never fails the audit.
   const withCriteria = async (audit) => {
     if (!criteria || (area && area !== 'icp')) return audit;
@@ -163,6 +166,8 @@ export async function answerGtmAudit(supabase, workspaceId, input, {
   if (!answers?.length) return { status: 400, body: { error: 'answers_required' } };
   if (answers.length > 20) return { status: 400, body: { error: 'too_many_answers', max: 20 } };
   const snapshot = await load(supabase, workspaceId, { scope, now });
+  // The workspace's Metrics settings (quiet_after_days, GET-1826). Never fails: no file is the defaults.
+  snapshot.metric_settings ??= await (store.loadMetricSettings ?? loadMetricSettings)(supabase, workspaceId);
   const before = await (store.loadAnswers ?? (async () => []))(supabase, workspaceId, { now }).catch(() => []);
   const { interview, questionFor } = interviewAudit(snapshot, before, { now });
   if (interview.next_round == null) return { status: 409, body: { error: 'interview_finished', detail: `All ${interview.rounds.max} rounds are done. What is still open is in unknowns.` } };
@@ -267,8 +272,8 @@ export async function runGtmRoadmap(supabase, workspaceId, { setup = {}, scope =
 }
 
 /** The count-mode plan for this CRM (GET-1677): the queries per check, never the thresholds. */
-export function auditCountPlan({ crm = 'hubspot', now = Date.now() } = {}) {
+export function auditCountPlan({ crm = 'hubspot', now = Date.now(), settings = null } = {}) {
   const c = String(crm).toLowerCase();
   if (!COUNT_CRMS.includes(c)) return { status: 400, body: { error: 'unknown_crm', valid: [...COUNT_CRMS] } };
-  return { status: 200, body: countPlan(RULES, { crm: c, now }) };
+  return { status: 200, body: countPlan(RULES, { crm: c, now, settings }) };
 }

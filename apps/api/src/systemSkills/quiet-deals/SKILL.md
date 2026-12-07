@@ -2,7 +2,7 @@
 name: Deals going quiet
 order: 13
 match: [going quiet, gone quiet, went quiet, go quiet, quiet deals, stalled deals, stale deals, deals stalling, no reply, ghosted, ghosting, not responding]
-description: Find the open deals where the buyer has gone quiet (no reply or meeting in 14 days by default), each with the last real conversation, the buyer's last words and one suggested next step, in a Quiet deals table you write in your own host. One list now, or every morning on a schedule in your own agent. Nothing is sent unless asked. Use for "which deals went quiet", "who ghosted us", "stalled deals", "deals with no reply", "set up a quiet deals check". Do NOT use for the whole pipeline (use Pipeline review), for the quarter's number (use Forecast), or to write the nudge itself without the list (draft it directly).
+description: Find the open deals that have gone quiet (nothing on the deal for longer than the team's quiet threshold, 21 days unless the team set another), each with the last real conversation, the buyer's last words and one suggested next step, in a Quiet deals table you write in your own host. One list now, or every morning on a schedule in your own agent. Nothing is sent unless asked. Use for "which deals went quiet", "who ghosted us", "stalled deals", "deals with no reply", "set up a quiet deals check". Do NOT use for the whole pipeline (use Pipeline review), for the quarter's number (use Forecast), or to write the nudge itself without the list (draft it directly).
 ---
 
 # Deals going quiet
@@ -34,8 +34,14 @@ note-taker connected.
 
 ## How to think about it
 
-- **Quiet means the buyer, not the rep.** No reply or meeting from the buyer's side in 14 days (or the
-  number the team uses). A rep's three unanswered emails make it quieter, not active.
+- **One number for quiet.** An open deal is quiet when nothing has happened on it for longer than the
+  team's `quiet_after_days` (21 by default, set in `brain/METRICS.md`). A deal never touched counts from
+  the day it opened. `find` marks every open deal with `quiet` and `days_quiet` on that rule, and
+  `metrics` serves the definition. Never use another number of days: the audit, the reports and this
+  list must agree.
+- **Then read the buyer's side.** A rep's three unanswered emails keep a deal off the quiet list, but the
+  buyer is still silent. Name those deals too, as "rep chasing, no reply", with the date of the buyer's
+  last word. That is a note on the row, not a second threshold.
 - **What good looks like.** Per deal: days quiet, what last happened and when, the buyer's last words with
   the source, and one concrete next step that fits that last conversation.
 - **Common mistakes.** Counting internal notes as activity. Flagging deals that are paused on purpose (the
@@ -54,16 +60,19 @@ note-taker connected.
 You do the work yourself and write the Quiet deals table in your own host (an artifact, a canvas or
 markdown). Nothing is saved into Root.
 
-1. The open deals: `find { kind: "deals" }` with `filters: { status: "open" }` (or your own CRM connector).
-2. The accounts with no recent activity: `find { kind: "accounts" }` with
-   `filters: { last_activity_before: "14d", has_open_deal: true }`. This is a first cut; the activity may
-   be the rep's.
+1. The open deals: `find { kind: "deals" }` with `filters: { status: "open" }`. Each carries `quiet`,
+   `days_quiet` and `last_activity_at` (with `last_activity_basis`: the deal's own activity or its
+   account's). The ones with `quiet: true` are the list. With your own CRM connector instead, use its
+   last activity date against the same `quiet_after_days`.
+2. The deals not quiet whose recent activity may be only ours: the ones with the fewest days quiet are
+   not the concern; look at those close to the threshold, and check their last conversation in step 3.
 3. For each candidate, `conversations { account: "<account id>" }`: find the buyer's last reply or meeting,
    and any meeting already booked. Open the last one with `ref` and `find` for the buyer's last words.
    `brief { focus: "<deal id>", intent: "follow_up" }` gives the deal's state and what was promised.
 4. Read your previous run's table, when you have one, and leave out the deals someone cleared.
 5. Write the table: Deal, Account, Owner, Stage, Amount, Days quiet, Last touch, Quote, Source, Next step.
-   Only open deals; every row's quiet days come from a real last conversation, quoted. A deal paused on
+   Only open deals. Days quiet is the `days_quiet` Root gave; the quote is the buyer's last words. A deal
+   never touched says so instead of a quote. A deal paused on
    purpose gets its date, not a nudge.
 6. Nudges only when asked: draft each in the person's voice with `brief { focus: "<deal id>", intent: "follow_up" }`,
    and leave it for the owner to send.

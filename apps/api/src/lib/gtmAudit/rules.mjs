@@ -1,5 +1,5 @@
-import { winRateDecided, customerRetention, monthsBefore, closeDateMoves, CLOSE_DATE_SLIPPED_MIN_MOVES } from '@useroothq/core';
-import { NOT_COUNTABLE, FROM_ROOT, QUIET_DAYS_DEFAULT } from './countPlan.mjs';
+import { winRateDecided, customerRetention, monthsBefore, closeDateMoves, CLOSE_DATE_SLIPPED_MIN_MOVES, metricSettings, daysQuiet, isQuietDeal, QUIET_DEAL_DEFINITION } from '@useroothq/core';
+import { NOT_COUNTABLE, FROM_ROOT } from './countPlan.mjs';
 // The GTM audit's check register (GET-1670). Open source since GET-1722 (it was kept
 // private as the RevOps method, principle 6, until every feature was opened).
 //
@@ -26,10 +26,11 @@ import { NOT_COUNTABLE, FROM_ROOT, QUIET_DAYS_DEFAULT } from './countPlan.mjs';
 //   - zero eligible is not_applicable: never 100%, never a finding.
 //   - data a rule needs but the snapshot does not carry is not_assessed, with the reason. Never a guess.
 //   - rates are never added across rules; the scorecard takes the worst colour, not a sum.
-//   - time thresholds come from this workspace's own deals, not a universal number of days.
+//   - time thresholds come from this workspace: its own deals, or its Metrics settings (quiet_after_days),
+//     never a number of days hidden in a rule.
 //   - a duplicate is a candidate until a person says otherwise.
 
-export const RUBRIC_VERSION = '2026.12.6';
+export const RUBRIC_VERSION = '2026.12.7';
 
 const DAY = 86_400_000;
 const TERMINAL = new Set(['closed_won', 'closed_lost', 'disqualified', 'churned']);
@@ -64,21 +65,11 @@ export function normDomain(d) {
 
 // ── what the workspace's own deals say ──────────────────────────────────────
 
-/** Days since the last touch, for open deals that have one. */
-function idleDays(deals, now) {
-  return deals.filter(d => known(d.last_touch_at)).map(d => (now - t(d.last_touch_at)) / DAY);
-}
-
-/**
- * When an open deal counts as gone quiet here: twice the typical gap on this workspace's open deals,
- * kept between 30 and 90 days. A team that touches deals weekly is not judged by a 60-day rule, and a
- * slow enterprise motion is not flagged for being slow.
- */
-export function stallThresholdDays(openDeals, now) {
-  const m = median(idleDays(openDeals, now));
-  if (m == null) return null;
-  return Math.min(90, Math.max(30, Math.round(2 * m)));
-}
+// When an open deal counts as gone quiet: the metrics registry's quiet_deals, with the workspace's
+// quiet_after_days from brain/METRICS.md (GET-1826). This used to be twice the median gap on the open
+// deals, kept between 30 and 90 days, which disagreed with every other report and skill; a deal never
+// touched was left out. One number now, the same one the reports, the deals list and the skills use.
+const asQuietDeal = (d) => ({ last_activity_at: d.last_touch_at ?? null, opened_at: d.opened_at ?? null });
 
 /** A date as its calendar day (YYYY-MM-DD, UTC), from ISO or epoch milliseconds (HubSpot). Null when unreadable. */
 function dayOf(v) {
@@ -113,6 +104,7 @@ function stagePeriods(history) {
 // ── context computed once per run ───────────────────────────────────────────
 
 function contextFor(snapshot, now) {
+  const settings = metricSettings(snapshot.metric_settings);
   const deals = (snapshot.deals ?? []).filter(d => !d.archived);
   const open = deals.filter(isOpen);
   const periods = stagePeriods(snapshot.stage_history);
@@ -126,9 +118,9 @@ function contextFor(snapshot, now) {
   for (const [label, xs] of finished) if (xs.length >= 5) medianByStage.set(label, median(xs));
   const currentEntry = new Map();
   for (const p of periods) if (p.left == null) currentEntry.set(p.deal_id, p);
-  const stallDays = stallThresholdDays(open, now);
+  const stallDays = settings.quiet_after_days;
   const touchCoverage = open.length ? open.filter(d => known(d.last_touch_at)).length / open.length : 0;
-  const stale = stallDays == null ? [] : open.filter(d => known(d.last_touch_at) && (now - t(d.last_touch_at)) / DAY > stallDays);
+  const stale = open.filter(d => isQuietDeal(asQuietDeal(d), settings, now));
   const accounts = (snapshot.accounts ?? []).filter(a => !a.archived);
   const accountById = new Map(accounts.map(a => [a.id, a]));
   // scored: false when the companies came without Root's ICP scores (a snapshot the user's agent sent,
@@ -156,7 +148,7 @@ function contextFor(snapshot, now) {
   }
   // Subscriptions on companies (the HubSpot commerce sync), when the snapshot carries them: [{ account_id, status }].
   const subscriptions = (snapshot.subscriptions ?? []).filter(x => x?.account_id);
-  return { now, source: snapshot.source ?? null, deals, open, periods, medianByStage, currentEntry, stallDays, touchCoverage, stale, accounts, accountById, icp, subscriptions, closeHistory, buyerTiming };
+  return { now, settings, source: snapshot.source ?? null, deals, open, periods, medianByStage, currentEntry, stallDays, touchCoverage, stale, accounts, accountById, icp, subscriptions, closeHistory, buyerTiming };
 }
 
 // ── the register ────────────────────────────────────────────────────────────
@@ -351,20 +343,24 @@ export const RULES = [
     },
   },
   {
-    id: 'PIPE-01', version: 1, area: 'pipeline', severity: 'high', thresholds: { yellow: 0.1, red: 0.25 },
-    title: 'Open deals with no touch for longer than this team usually goes',
+    id: 'PIPE-01', version: 2, area: 'pipeline', severity: 'high', thresholds: { yellow: 0.1, red: 0.25 },
+    title: 'Open deals with nothing on them for longer than the team counts as quiet',
     finding: 'open deals have gone quiet',
     measure(ctx) {
       if (!ctx.open.length) return { eligible: [], affected: [] };
       if (ctx.touchCoverage < 0.5) {
         return { status: 'not_assessed', reason: 'Fewer than half the open deals have any activity linked to them, so quiet cannot be told from unrecorded. Connect email, calendar or a note-taker, or log activity on the deals.' };
       }
-      const eligible = ctx.open.filter(d => known(d.last_touch_at));
+      // Every open deal whose days quiet are known, the never-touched ones too (from the day they opened).
+      const eligible = ctx.open.filter(d => daysQuiet(asQuietDeal(d), ctx.now) != null);
       const value = (xs) => xs.reduce((a, d) => a + (Number(d.amount) || 0), 0);
       const ev = value(eligible);
       return {
         eligible, affected: ctx.stale,
-        extra: { threshold_days: ctx.stallDays, affected_value_share: ev > 0 ? value(ctx.stale) / ev : null },
+        extra: {
+          threshold_days: ctx.stallDays, never_touched: ctx.stale.filter(d => !known(d.last_touch_at)).length,
+          affected_value_share: ev > 0 ? value(ctx.stale) / ev : null, definition: QUIET_DEAL_DEFINITION(ctx.settings),
+        },
       };
     },
   },
@@ -426,7 +422,7 @@ export const RULES = [
     title: 'One owner holds most of the quiet deals, well beyond their share of the pipeline',
     finding: 'quiet deals sit with one owner',
     measure: (ctx) => {
-      if (ctx.stallDays == null || ctx.touchCoverage < 0.5) return { status: 'not_assessed', reason: 'Depends on PIPE-01, which could not be assessed.' };
+      if (ctx.touchCoverage < 0.5) return { status: 'not_assessed', reason: 'Depends on PIPE-01, which could not be assessed.' };
       // No open deal has an owner: there is no one the quiet deals could sit with (DQ-01 says it). GET-1778.
       if (!ctx.open.some(d => d.owner_id)) return { eligible: [], affected: [] };
       if (ctx.stale.length < 3) return { eligible: ctx.stale.length ? ctx.stale : [], affected: [] };
@@ -566,16 +562,22 @@ export function runCounts(snapshot, { rules = RULES, now = Date.now() } = {}) {
       const why = NOT_COUNTABLE[rule.id];
       return { ...head, status: 'not_assessed', reason: why ? `Count mode cannot check this: it ${why}` : 'Not counted in this run.', eligible: null, affected: null, rate: null, rag: null, samples: [] };
     }
-    // Quiet deals in count mode (GET-1778): the CRM's last-contacted date against a default threshold, since a
-    // count cannot carry this team's own typical gap. As in records mode, fewer than half the open deals with a
-    // date means quiet cannot be told from unrecorded, and none with a date is the worst case of it.
+    // Quiet deals in count mode (GET-1778, GET-1826): the CRM's last-contacted date, or its created date for a
+    // deal never contacted, against the workspace's quiet_after_days, as in records mode. As there, fewer than
+    // half the open deals with a last-contacted date means quiet cannot be told from unrecorded; ACT-01's
+    // counts say how many were never contacted.
     let extra;
     if (rule.id === 'PIPE-01') {
-      const open = ['PIPE-02', 'ACT-01', 'PIPE-03', 'DQ-01'].map(k => snapshot.checks?.[k]?.eligible).find(Number.isFinite);
-      if (open > 0 && (c.eligible ?? 0) / open < 0.5) {
-        return { ...head, status: 'not_assessed', reason: `Only ${c.eligible} of ${open} open deals have a last contacted date in the CRM, so quiet cannot be told from unrecorded. Connect email, calendar or a note-taker, or log activity on the deals.`, eligible: null, affected: null, rate: null, rag: null, samples: [] };
+      const act = snapshot.checks?.['ACT-01'];
+      const open = Number.isFinite(act?.eligible) ? act.eligible : ['PIPE-02', 'PIPE-03', 'DQ-01'].map(k => snapshot.checks?.[k]?.eligible).find(Number.isFinite);
+      const contacted = Number.isFinite(act?.eligible) && Number.isFinite(act?.affected) ? act.eligible - act.affected : null;
+      // A plan from before GET-1826 counted only contacted deals as eligible: zero of them is the same case.
+      const known = contacted ?? (open > 0 && (c.eligible ?? 0) === 0 ? 0 : null);
+      if (open > 0 && known != null && known / open < 0.5) {
+        return { ...head, status: 'not_assessed', reason: `Only ${known} of ${open} open deals have a last contacted date in the CRM, so quiet cannot be told from unrecorded. Connect email, calendar or a note-taker, or log activity on the deals.`, eligible: null, affected: null, rate: null, rag: null, samples: [] };
       }
-      extra = { threshold_days: QUIET_DAYS_DEFAULT, threshold_basis: `a default of ${QUIET_DAYS_DEFAULT} days: count mode cannot read this team's own typical gap, which records mode uses` };
+      const s = metricSettings(snapshot.metric_settings);
+      extra = { threshold_days: s.quiet_after_days, threshold_basis: 'the workspace\'s quiet_after_days (brain/METRICS.md), read against the CRM\'s last contacted date, or its created date for a deal never contacted', definition: QUIET_DEAL_DEFINITION(s) };
     }
     if (!c.eligible) return { ...head, status: 'not_applicable', eligible: 0, affected: 0, rate: null, rag: null, samples: [] };
     const rate = c.affected / c.eligible;

@@ -8,7 +8,14 @@ export const METRIC_SETTINGS_DEFAULTS = Object.freeze({
   // A deal that closed with no decision is a deal we did not win. Turning this off leaves those
   // deals out of the win rate, which reads higher and answers "when they decide, do they pick us".
   no_decision_counts_as_loss: true,
+  // An open deal with nothing on it for more than this many days is quiet (GET-1826). One number for
+  // the audit, the reports, the deals list and the skills. 21 is also how long a closed deal had to
+  // be silent before it closed to count as having gone quiet (dealCloseRecord, win/loss).
+  quiet_after_days: 21,
 });
+
+// The range a quiet threshold may take; outside it the default applies.
+const QUIET_MIN_DAYS = 1, QUIET_MAX_DAYS = 365;
 
 /** A workspace's settings, cleaned: unknown keys dropped, wrong types and gaps take the default. */
 export function metricSettings(raw) {
@@ -17,6 +24,8 @@ export function metricSettings(raw) {
   for (const [k, def] of Object.entries(METRIC_SETTINGS_DEFAULTS)) {
     if (typeof raw[k] === typeof def) out[k] = raw[k];
   }
+  const q = Number(out.quiet_after_days);
+  out.quiet_after_days = Number.isInteger(q) && q >= QUIET_MIN_DAYS && q <= QUIET_MAX_DAYS ? q : METRIC_SETTINGS_DEFAULTS.quiet_after_days;
   return out;
 }
 
@@ -103,4 +112,39 @@ export function monthsBefore(now, months) {
   const y = d.getUTCFullYear(), m = d.getUTCMonth() - Math.trunc(Number(months) || 0);
   const lastDay = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
   return Date.UTC(y, m, Math.min(d.getUTCDate(), lastDay), d.getUTCHours(), d.getUTCMinutes(), d.getUTCSeconds(), d.getUTCMilliseconds());
+}
+
+
+// ── Quiet deals (GET-1826) ──────────────────────────────────────────────────
+
+export const QUIET_DEAL_DEFINITION = (s) =>
+  `An open deal is quiet when nothing has happened on it for more than ${s.quiet_after_days} days: no call, meeting or email in either direction, on the deal or, when nothing is filed on the deal, its account. A deal with no activity at all counts from the day it opened. ${s.quiet_after_days} days is this workspace's Metrics setting (quiet_after_days).`;
+
+const DAY_MS = 86_400_000;
+const ms = (v) => { if (v == null || v === '') return NaN; const n = typeof v === 'number' ? v : Date.parse(String(v)); return Number.isFinite(n) ? n : NaN; };
+
+/**
+ * Days since anything happened on a deal: from its last activity, or from the day it opened when it
+ * has none. Null when neither date is known. Whole days are not rounded here; callers round to show.
+ */
+export function daysQuiet({ last_activity_at, opened_at } = {}, now = Date.now()) {
+  const from = Number.isFinite(ms(last_activity_at)) ? ms(last_activity_at) : ms(opened_at);
+  return Number.isFinite(from) ? Math.max(0, (now - from) / DAY_MS) : null;
+}
+
+/** Whether an open deal is quiet under the workspace's setting. A deal whose days quiet cannot be known is not. */
+export function isQuietDeal(deal, settings, now = Date.now()) {
+  const d = daysQuiet(deal, now);
+  return d != null && d > metricSettings(settings).quiet_after_days;
+}
+
+/**
+ * The quiet deals among some open deals: `{ count, of, threshold_days, definition, deals }`. `of` is
+ * the deals whose days quiet are known (a last activity or an opened date).
+ */
+export function quietDeals(openDeals = [], settings, now = Date.now()) {
+  const s = metricSettings(settings);
+  const known = openDeals.filter((d) => daysQuiet(d, now) != null);
+  const quiet = known.filter((d) => isQuietDeal(d, s, now));
+  return { count: quiet.length, of: known.length, threshold_days: s.quiet_after_days, definition: QUIET_DEAL_DEFINITION(s), deals: quiet };
 }

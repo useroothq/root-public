@@ -40,7 +40,7 @@ const RECORDS = { as_of: new Date(NOW).toISOString(), source: 'agent_connector',
 const TERMINAL = new Set(['closed_won', 'closed_lost']);
 const hsDeal = (d) => ({ hs_object_id: d.id, hs_is_closed: String(TERMINAL.has(d.stage)), hs_is_closed_won: String(d.stage === 'closed_won'),
   closedate: d.close_date ? String(Date.parse(d.close_date)) : null, amount: d.amount == null ? null : String(d.amount),
-  closed_lost_reason: d.lost_reason, hubspot_owner_id: d.owner_id, notes_last_contacted: d.last_touch_at ? String(Date.parse(d.last_touch_at)) : null,
+  closed_lost_reason: d.lost_reason, hubspot_owner_id: d.owner_id, notes_last_contacted: d.last_touch_at ? String(Date.parse(d.last_touch_at)) : null, createdate: d.opened_at ? String(Date.parse(d.opened_at)) : null,
   // HubSpot's own field: whole days from create to close, on closed deals.
   days_to_close: TERMINAL.has(d.stage) && d.opened_at && d.close_date ? String(Math.floor((Date.parse(d.close_date) - Date.parse(d.opened_at)) / DAY)) : null });
 const hsCompany = (a) => ({ hs_object_id: a.id, name: a.name, domain: a.domain, hubspot_owner_id: a.owner_id });

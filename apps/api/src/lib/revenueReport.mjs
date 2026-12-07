@@ -720,9 +720,10 @@ export async function buildRevenueReportPayload(supabase, workspaceId, { months 
   // Each pattern is a named, observable failure mode with a threshold drawn from the won
   // cohort where one exists, so the rule is the team's own behaviour rather than a
   // best-practice number from a blog post.
-  const quietThreshold = cohorts.won.median_idle_gap_days != null
-    ? Math.max(14, Math.ceil(cohorts.won.median_idle_gap_days * 2))
-    : 14;
+  // Gone quiet is the registry's quiet_deals, at the workspace's quiet_after_days (GET-1826), the same
+  // number the audit, the deals list and the skills use. A deal never touched is the no_activity pattern.
+  const settings = await loadMetricSettings(supabase, workspaceId);
+  const quietThreshold = settings.quiet_after_days;
   const PATTERNS = [
     { key: 'gone_quiet',       label: `No recorded activity for over ${quietThreshold} days`, test: (a) => a.days_quiet != null && a.days_quiet > quietThreshold },
     { key: 'single_threaded',  label: 'Single-threaded — fewer than 3 stakeholders',           test: (a) => a.stakeholders < 3 },
@@ -746,7 +747,6 @@ export async function buildRevenueReportPayload(supabase, workspaceId, { months 
   coverage.opportunities_open = open.length || null;
 
   // ── §08 Win/loss, teased only ─────────────────────────────────────────────
-  const settings = await loadMetricSettings(supabase, workspaceId);
   const winloss = {
     wins: deals.filter((d) => d.outcome === 'won').length,
     losses: deals.filter((d) => d.outcome === 'lost').length,

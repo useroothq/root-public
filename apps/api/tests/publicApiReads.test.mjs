@@ -507,8 +507,13 @@ test('deals list: CRM deals and implied deals, in one shape', async () => {
     pipeline: { id: 'default', name: 'Sales Pipeline' }, health: 74, win_probability: 0.62, close_within_30d: 0.31,
     // No fitted win model in the mock, so the odds are a rank (GET-832): Acme leads 3 open deals.
     win_rank: 1, win_rank_of: 3, odds_basis: 'rank',
-    last_activity_at: open.last_activity_at, last_activity_basis: 'deal', implied: false,
+    last_activity_at: open.last_activity_at, last_activity_basis: 'deal',
+    // Two days since its last activity: not quiet at the default 21 (GET-1826).
+    days_quiet: open.days_quiet, quiet: false, implied: false,
   });
+  assert.ok(open.days_quiet >= 1 && open.days_quiet <= 2, String(open.days_quiet));
+  assert.equal(r.body.deals.find((d) => d.id === D_OTHER).quiet, true, 'forty days since anything happened');
+  assert.equal(r.body.deals.find((d) => d.id === D_WON).quiet, null, 'a closed deal is never quiet or not');
   const implied = r.body.deals.find((d) => d.implied);
   assert.equal(implied.name, 'Globex deal');
   assert.equal(implied.amount, 12000, 'the value typed on the deal page');

@@ -47,7 +47,7 @@ note-taker connected.
   is built, whether there is a weekly review, and whether the forecast categories are defined. Ask the ones
   with `answered: null` once, and send the answers with `metrics { kind: "audit", answers }`.
 - **What good looks like.** The hygiene score, totals and how they moved against last week, then Moved forward, Slipped (close
-  date pushed, stage back, no reply in 14 days), At risk (an objection, a competitor, the champion quiet),
+  date pushed, stage back, `quiet: true` on the deal), At risk (an objection, a competitor, the champion quiet),
   and Work these this week (five deals, one next step each).
 - **Evidence over stage.** A stage someone set is a claim; the last conversation is the evidence. A deal
   "in negotiation" with no reply in three weeks has slipped.

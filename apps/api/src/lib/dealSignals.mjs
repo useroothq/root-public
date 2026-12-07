@@ -26,6 +26,7 @@
 // client's whole history (it comes from person↔company edges, not from captured activity):
 // most of one customer's won deals had three or more contacts against about half of lost. It is a
 // weaker reason than the others and ranks last, but it is the one a rep can still fix.
+import { metricSettings } from '@useroothq/core';
 
 /** Whole days between two instants, floored. */
 const daysBetween = (a, b) => Math.floor((a - b) / 86_400_000);
@@ -55,7 +56,9 @@ const shortDate = (t) => new Date(t).toISOString().slice(0, 10);
  * @param deal  { status, close_date, last_activity_at, pipeline_value, contact_count }
  * @param opts  { now, quietDays }
  */
-export function dealSignals(deal, { now = Date.now(), quietDays = 45 } = {}) {
+// quietDays is the workspace's quiet_after_days (metrics registry, GET-1826); callers pass it from
+// loadMetricSettings, and the registry's default applies when they do not.
+export function dealSignals(deal, { now = Date.now(), quietDays = metricSettings(null).quiet_after_days } = {}) {
   if (!deal || String(deal.status ?? '').toLowerCase() !== 'open') return [];
   const out = [];
 
@@ -102,7 +105,7 @@ export function dealSignals(deal, { now = Date.now(), quietDays = 45 } = {}) {
     });
   } else {
     const quiet = daysBetween(now, last);
-    if (quiet >= quietDays) {
+    if (quiet > quietDays) {
       out.push({
         kind: 'quiet',
         rank: 3,

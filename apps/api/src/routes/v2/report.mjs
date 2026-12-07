@@ -196,7 +196,7 @@ export async function readReport(kind, query = {}, { supabase, workspaceId, view
     case 'audit': {
       // Count mode's plan (GET-1677): the CRM queries the agent runs itself. No audit runs here.
       if (query.mode === 'counts') {
-        const { status, body } = auditCountPlan({ crm: query.crm ?? 'hubspot', now });
+        const { status, body } = auditCountPlan({ crm: query.crm ?? 'hubspot', now, settings: await loadMetricSettings(supabase, workspaceId) });
         return { status, body: status === 200 ? envelope({ mode: 'counts', crm: body.crm }, body) : body };
       }
       // The GTM audit's check register over this workspace's warehouse (GET-1670). Read-only.

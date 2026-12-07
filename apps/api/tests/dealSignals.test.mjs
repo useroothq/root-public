@@ -60,8 +60,9 @@ test('a deal nobody has ever touched says so', () => {
 test('silence only counts past the threshold', () => {
   const quiet = (days) => dealSignals({ status: 'open', last_activity_at: daysAgo(days) }, at)
     .map(s => s.kind);
-  assert.deepEqual(quiet(44), [], 'a deal touched six weeks ago is a live deal');
-  assert.deepEqual(quiet(45), ['quiet']);
+  // The registry's quiet_after_days, 21 by default (GET-1826): more than 21 days is quiet.
+  assert.deepEqual(quiet(21), [], 'exactly the threshold is not over it');
+  assert.deepEqual(quiet(22), ['quiet']);
   assert.deepEqual(quiet(200), ['quiet']);
   // The threshold is a starting point, not a truth, so it is tunable per workspace.
   assert.deepEqual(

@@ -3,7 +3,7 @@ import { nameFromDomain } from '../../lib/accountName.mjs';
 import { PRODUCT_USAGE_PROPERTIES, productUsageFromClaims } from '../../lib/productUsage.mjs';
 import { activeUsersTrendFor } from '../../lib/csHealth.mjs';
 import { buildAccountHealth } from '../../lib/csReport.mjs';
-import { featureRequestsFor, listAccountSignals, filterByCitedClaimsForViewer, assertClaims, upsertIdentifier, normalizeStage, planAccountStage, accountStage, readTitle, roleFromAuthorityClaims, COMMITTEE_ROLE_RANK, listDocuments, teamReadContext } from '@useroothq/core';
+import { featureRequestsFor, listAccountSignals, filterByCitedClaimsForViewer, assertClaims, upsertIdentifier, normalizeStage, planAccountStage, accountStage, readTitle, roleFromAuthorityClaims, COMMITTEE_ROLE_RANK, listDocuments, teamReadContext, loadMetricSettings } from '@useroothq/core';
 import { viewerReadContext, requestMessageViewer } from '../../lib/messagePrivacy.mjs';
 import { Router } from 'express';
 import {
@@ -339,7 +339,9 @@ companiesApiRouter.get('/deals', verifySupabaseAuth, async (req, res) => {
           return [];
         })
         : [];
-      const withSignals = [...rows, ...implied].filter(notPersonal).map(r => withHealth({ ...r, verdict: r.implied ? null : dealVerdict(r) }));
+      // Quiet at the workspace's quiet_after_days (GET-1826), the same number as every other report.
+      const signalOpts = { quietDays: (await loadMetricSettings(supabase, workspaceId)).quiet_after_days };
+      const withSignals = [...rows, ...implied].filter(notPersonal).map(r => withHealth({ ...r, verdict: r.implied ? null : dealVerdict(r, signalOpts) }));
       // How many customers there are, so the Customer success tab can show its count without
       // being opened. That tab's own payload walks every won deal's line items and every
       // account's reasons; it stays lazy. This is one head-count against an indexed column —
@@ -354,7 +356,7 @@ companiesApiRouter.get('/deals', verifySupabaseAuth, async (req, res) => {
         .eq('workspace_id', workspaceId).eq('kind', 'account').gt('won_deals', 0);
       return res.json({
         deals: withSignals,
-        stale: stalePipeline(rows.filter(notPersonal)),
+        stale: stalePipeline(rows.filter(notPersonal), signalOpts),
         counts: { customers: customers ?? null },
         primary_pipeline_ref, country, focus_country: wsRow?.focus_country ?? null,
         ...(scope ? { scope, scope_unmapped: false } : {}),

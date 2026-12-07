@@ -19,13 +19,12 @@
 // every search returned a total, and every countable check matched records mode on the same portal.
 // Salesforce is not yet verified against a live org.
 
-import { monthsBefore } from '@useroothq/core';
+import { monthsBefore, metricSettings } from '@useroothq/core';
 
 const DAY = 86_400_000;
 export const SAMPLE_MAX = 5;
-// When an open deal counts as gone quiet in count mode (PIPE-01, GET-1778). Records mode reads this team's
-// own typical gap (twice the median, kept between 30 and 90 days); a count cannot, so it takes the middle.
-export const QUIET_DAYS_DEFAULT = 60;
+// When an open deal counts as gone quiet (PIPE-01): the workspace's quiet_after_days, the same number
+// records mode, the reports and the skills use (metrics registry, GET-1826).
 export const COUNT_CRMS = Object.freeze(['hubspot', 'salesforce']);
 
 const hsOpen = [{ propertyName: 'hs_is_closed', operator: 'EQ', value: 'false' }];
@@ -44,21 +43,25 @@ const hs = (object, ...groups) => ({ object, body: { filterGroups: groups.map(fi
  * The countable checks. Each: the object, and per CRM the eligible and affected queries. A function
  * of `now`, so date filters are concrete numbers the agent passes as they are.
  */
-export function countableChecks(now = Date.now()) {
+export function countableChecks(now = Date.now(), settings = null) {
+  const quietDays = metricSettings(settings).quiet_after_days;
   const today = new Date(now).toISOString().slice(0, 10);
   // The last 12 calendar months, the window the rules and win/loss read (metrics registry).
   const yearAgo = monthsBefore(now, 12);
   const yearAgoDate = new Date(yearAgo).toISOString().slice(0, 10);
-  const quietSince = now - QUIET_DAYS_DEFAULT * DAY;
+  const quietSince = now - quietDays * DAY;
   return {
     'PIPE-01': {
       hubspot: {
-        eligible: hs('deals', [...hsOpen, { propertyName: 'notes_last_contacted', operator: 'HAS_PROPERTY' }]),
-        affected: hs('deals', [...hsOpen, { propertyName: 'notes_last_contacted', operator: 'LT', value: String(quietSince) }]),
+        // Every open deal; quiet when last contacted before the cut, or never contacted and created before it.
+        eligible: hs('deals', hsOpen),
+        affected: hs('deals',
+          [...hsOpen, { propertyName: 'notes_last_contacted', operator: 'LT', value: String(quietSince) }],
+          [...hsOpen, { propertyName: 'notes_last_contacted', operator: 'NOT_HAS_PROPERTY' }, { propertyName: 'createdate', operator: 'LT', value: String(quietSince) }]),
       },
       salesforce: {
-        eligible: 'SELECT COUNT() FROM Opportunity WHERE IsClosed = false AND LastActivityDate != null',
-        affected: `SELECT COUNT() FROM Opportunity WHERE IsClosed = false AND LastActivityDate < LAST_N_DAYS:${QUIET_DAYS_DEFAULT}`,
+        eligible: 'SELECT COUNT() FROM Opportunity WHERE IsClosed = false',
+        affected: `SELECT COUNT() FROM Opportunity WHERE IsClosed = false AND ((LastActivityDate != null AND LastActivityDate < LAST_N_DAYS:${quietDays}) OR (LastActivityDate = null AND CreatedDate < LAST_N_DAYS:${quietDays}))`,
       },
     },
     'PIPE-02': {
@@ -133,8 +136,8 @@ export const FROM_ROOT = Object.freeze(new Set(['ICP-01']));
  * The plan the agent runs: per countable check, the two queries for its CRM. Titles and queries
  * only: no thresholds, no colours. Pure.
  */
-export function countPlan(rules, { crm = 'hubspot', now = Date.now() } = {}) {
-  const all = countableChecks(now);
+export function countPlan(rules, { crm = 'hubspot', now = Date.now(), settings = null } = {}) {
+  const all = countableChecks(now, settings);
   const checks = [];
   const notCountable = [];
   for (const r of rules) {

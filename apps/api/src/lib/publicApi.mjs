@@ -16,7 +16,7 @@
 
 import {
   getEntity, crmDealState, accountStage, mapToCanonical, getWorkspaceStages, runDealOutlook,
-  STAGE_LABEL, TERMINAL_STAGES, roleFromAuthorityClaims, getPersonalEntityIds,
+  STAGE_LABEL, TERMINAL_STAGES, roleFromAuthorityClaims, getPersonalEntityIds, loadMetricSettings, daysQuiet, isQuietDeal,
 } from '@useroothq/core';
 import { hasListRows, listRows, listDealRows, personStagesForAccounts, dealValueByCompany } from './listRows.mjs';
 import { listWorkspaceDeals } from './workspaceDeals.mjs';
@@ -254,6 +254,10 @@ export function shapeListDeal(d) {
     // Whose activity that is: the deal's own (calls and emails filed on it) or, when nothing is
     // filed on the deal, its account's (GET-1824).
     last_activity_basis: d.last_activity_at ? (d.last_activity_basis ?? 'deal') : null,
+    // Quiet by the metrics registry's quiet_deals at the workspace's quiet_after_days (GET-1826): open
+    // deals only; a deal never touched counts from the day it opened.
+    days_quiet: d.days_quiet ?? null,
+    quiet: d.quiet ?? null,
     implied: !!d.implied,
   };
 }
@@ -277,6 +281,25 @@ export async function fillDealActivity(supabase, workspaceId, deals) {
     if (d.last_activity_at || !byAccount.has(d.company_id)) continue;
     d.last_activity_at = byAccount.get(d.company_id);
     d.last_activity_basis = 'account';
+  }
+  return deals;
+}
+
+/**
+ * Days quiet and whether each open deal is quiet, by the registry's quiet_deals at the workspace's
+ * quiet_after_days (GET-1826). Run after fillDealActivity. A CRM deal with no activity at all is
+ * counted from its opened date, read from the CRM's record; closed deals carry neither.
+ */
+export async function markQuietDeals(supabase, workspaceId, deals, { settings = null, now = Date.now() } = {}) {
+  const s = settings ?? await loadMetricSettings(supabase, workspaceId);
+  const untouched = deals.filter((d) => d.status === 'open' && !d.last_activity_at && !d.implied).map((d) => d.id);
+  const opened = untouched.length ? await dealClaimFields(supabase, workspaceId, untouched, ['opened_date']) : new Map();
+  for (const d of deals) {
+    if (d.status !== 'open') { d.days_quiet = null; d.quiet = null; continue; }
+    const row = { last_activity_at: d.last_activity_at ?? null, opened_at: opened.get(d.id)?.opened_date ?? null };
+    const days = daysQuiet(row, now);
+    d.days_quiet = days == null ? null : Math.floor(days);
+    d.quiet = days == null ? null : isQuietDeal(row, s, now);
   }
   return deals;
 }
@@ -369,6 +392,7 @@ export async function listPublicDeals(supabase, req, workspaceId, f = {}) {
   const implied = wantImplied ? await collectImpliedDeals(supabase, workspaceId, companiesWithDeals, { accountId: f.accountId }) : [];
 
   await fillDealActivity(supabase, workspaceId, [...crm, ...implied]);
+  await markQuietDeals(supabase, workspaceId, [...crm, ...implied]);
   const resolver = await stageResolver(supabase, workspaceId, primaryRef, crm.map((d) => d.pipeline_id));
   for (const d of crm) d.canonical_stage = resolver.canonical(d.stage, d.pipeline_id, d.status);
   for (const d of implied) d.stage = resolver.labelFor(d.canonical_stage);
@@ -708,5 +732,6 @@ export async function shapeAccountDeals(supabase, workspaceId, company, out) {
     });
   });
   await fillDealActivity(supabase, workspaceId, rows);
+  await markQuietDeals(supabase, workspaceId, rows);
   return rows.map(shapeListDeal);
 }

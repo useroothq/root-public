@@ -16,7 +16,7 @@
 //   questions_unanswered   a buyer asked something on a call and nothing went back to them
 //   risks_in_conversation  an objection, a competitor, a customer saying they may leave —
 //                          said on a call, invisible to any CRM field
-//   going_dark             accounts with an open deal and no inbound in GOING_DARK_DAYS
+//   going_dark             accounts with an open deal and no inbound for more than quiet_after_days
 //   close_dates_slipped    deals whose close date the CRM moved twice or more in the window (close_date_moves)
 //   expansion_unpitched    customers who asked for a product and have no open deal for it
 //
@@ -26,11 +26,14 @@
 // ranges on `property`, never `LIKE`; by entity id in batches, never a workspace scan).
 
 import { pageAll } from './pageAll.mjs';
-import { filterDerivedForViewer, TEAM_VIEWER, closeDateMoves, CLOSE_DATE_SLIPPED_MIN_MOVES, METRICS } from '@useroothq/core';
+import { filterDerivedForViewer, TEAM_VIEWER, closeDateMoves, CLOSE_DATE_SLIPPED_MIN_MOVES, METRICS, loadMetricSettings, metricSettings } from '@useroothq/core';
 import { isTouch } from './activityKinds.mjs';
 
 const DAY = 86_400_000;
-export const GOING_DARK_DAYS = 30;
+// Going dark uses the workspace's quiet_after_days (brain/METRICS.md, GET-1826): the same number as quiet
+// deals everywhere else. Here it is read on the buyer's side, the last inbound touch, since an account
+// going dark is about whether they answer.
+export const GOING_DARK_DAYS = metricSettings(null).quiet_after_days;
 // By prefix with LIKE, served by claims_ws_property_pattern under any collation (GET-1798). The old
 // half-open range [prefix., prefix/) only held under C collation and matched nothing on en_US.utf8.
 const range = (q, prefix) => q.like('property', `${prefix}.%`);
@@ -42,7 +45,8 @@ const CRM_SOURCES = new Set(['hubspot', 'pipedrive', 'salesforce', 'attio', 'goh
 
 const PROVIDER_LABEL = { hubspot: 'HubSpot', pipedrive: 'Pipedrive', salesforce: 'Salesforce', attio: 'Attio', gohighlevel: 'GoHighLevel' };
 
-export async function buildCrmCoverage(supabase, workspaceId, { sinceDays = 30, viewer = TEAM_VIEWER, now = Date.now() } = {}) {
+export async function buildCrmCoverage(supabase, workspaceId, { sinceDays = 30, viewer = TEAM_VIEWER, now = Date.now(), settings = null } = {}) {
+  const darkDays = (settings ? metricSettings(settings) : await loadMetricSettings(supabase, workspaceId)).quiet_after_days;
   const since = new Date(now - sinceDays * DAY).toISOString();
   const caveats = [];
 
@@ -187,7 +191,7 @@ export async function buildCrmCoverage(supabase, workspaceId, { sinceDays = 30, 
     const last = r.last_inbound_at ? Date.parse(r.last_inbound_at) : (r.last_activity_at ? Date.parse(r.last_activity_at) : NaN);
     if (!Number.isFinite(last)) continue;
     const days = Math.round((now - last) / DAY);
-    if (days >= GOING_DARK_DAYS) dark.push({ account_id: r.entity_id, account: r.name, open_deals: Number(r.open_deals), days_quiet: days, owner: r.owner_name ?? null });
+    if (days > darkDays) dark.push({ account_id: r.entity_id, account: r.name, open_deals: Number(r.open_deals), days_quiet: days, owner: r.owner_name ?? null });
   }
   const going_dark = { n: dark.length, rows: dark.sort((a, b) => b.days_quiet - a.days_quiet).slice(0, 30) };
 
@@ -253,7 +257,7 @@ export async function buildCrmCoverage(supabase, workspaceId, { sinceDays = 30, 
       caveats,
       definitions: {
         in_crm: `a conversation logged in ${crm ?? 'the CRM'}; everything else reached the record from the inbox, the notetaker or LinkedIn`,
-        going_dark: `an account with an open deal and no inbound touch for ${GOING_DARK_DAYS}+ days`,
+        going_dark: `an account with an open deal and no inbound touch for more than ${darkDays} days (quiet_after_days)`,
         unanswered: 'a question.asked event on a call with no real touch on the account in the day after',
       },
     },

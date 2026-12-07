@@ -70,24 +70,31 @@ test('every rule a cause question can be asked about offers real causes, not onl
 });
 
 // ── 5. PIPE-01 in count mode ──
-test('count mode counts quiet deals from the CRM\'s last-contacted date, with a default threshold', () => {
+test('count mode counts quiet deals from the CRM\'s last-contacted date (or created date when never contacted), at quiet_after_days (GET-1826)', () => {
   const plan = countPlan(RULES, { crm: 'hubspot', now: NOW });
   const c = plan.checks.find(x => x.rule_id === 'PIPE-01');
   assert.ok(c, 'PIPE-01 is countable');
   assert.ok(!plan.not_countable.some(x => x.rule_id === 'PIPE-01'));
   const f = c.affected.body.filterGroups[0].filters.find(x => x.propertyName === 'notes_last_contacted');
   assert.equal(f.operator, 'LT');
-  assert.equal(Number(f.value), NOW - 60 * DAY);
-  assert.ok(c.eligible.body.filterGroups[0].filters.some(x => x.propertyName === 'notes_last_contacted' && x.operator === 'HAS_PROPERTY'));
+  assert.equal(Number(f.value), NOW - 21 * DAY, 'the registry default, quiet_after_days 21');
+  const never = c.affected.body.filterGroups[1].filters;
+  assert.ok(never.some(x => x.propertyName === 'notes_last_contacted' && x.operator === 'NOT_HAS_PROPERTY'));
+  assert.equal(Number(never.find(x => x.propertyName === 'createdate').value), NOW - 21 * DAY, 'a deal never contacted counts from when it was created');
   const sf = countPlan(RULES, { crm: 'salesforce', now: NOW }).checks.find(x => x.rule_id === 'PIPE-01');
-  assert.match(sf.affected, /LastActivityDate < LAST_N_DAYS:60/);
+  assert.match(sf.affected, /LastActivityDate < LAST_N_DAYS:21/);
+  assert.match(sf.affected, /CreatedDate < LAST_N_DAYS:21/);
+  // The workspace's own setting reaches the queries.
+  const slow = countPlan(RULES, { crm: 'hubspot', now: NOW, settings: { quiet_after_days: 45 } }).checks.find(x => x.rule_id === 'PIPE-01');
+  assert.equal(Number(slow.affected.body.filterGroups[0].filters.find(x => x.propertyName === 'notes_last_contacted').value), NOW - 45 * DAY);
 
-  const scored = byId(runCounts({ mode: 'counts', icp: { written: true }, checks: { 'PIPE-02': { eligible: 20, affected: 1 }, 'PIPE-01': { eligible: 18, affected: 6, sample_ids: [] } } }, { now: NOW }))['PIPE-01'];
+  const scored = byId(runCounts({ mode: 'counts', icp: { written: true }, checks: { 'ACT-01': { eligible: 20, affected: 2 }, 'PIPE-01': { eligible: 20, affected: 6, sample_ids: [] } } }, { now: NOW }))['PIPE-01'];
   assert.equal(scored.status, 'ok');
   assert.equal(scored.affected, 6);
-  assert.equal(scored.extra.threshold_days, 60);
-  // Fewer than half the open deals carry a last-contacted date: quiet cannot be told from unrecorded.
-  const thin = byId(runCounts({ mode: 'counts', icp: { written: true }, checks: { 'PIPE-02': { eligible: 20, affected: 1 }, 'PIPE-01': { eligible: 6, affected: 2 } } }, { now: NOW }))['PIPE-01'];
+  assert.equal(scored.extra.threshold_days, 21);
+  assert.equal(byId(runCounts({ mode: 'counts', metric_settings: { quiet_after_days: 45 }, icp: { written: true }, checks: { 'PIPE-01': { eligible: 20, affected: 6 } } }, { now: NOW }))['PIPE-01'].extra.threshold_days, 45);
+  // Fewer than half the open deals carry a last-contacted date (ACT-01: 14 of 20 never contacted): quiet cannot be told from unrecorded.
+  const thin = byId(runCounts({ mode: 'counts', icp: { written: true }, checks: { 'ACT-01': { eligible: 20, affected: 14 }, 'PIPE-01': { eligible: 20, affected: 16 } } }, { now: NOW }))['PIPE-01'];
   assert.equal(thin.status, 'not_assessed');
 });
 
@@ -209,6 +216,9 @@ test('count mode: no open deal with a last-contacted date is not assessed, never
   assert.equal(none.status, 'not_assessed');
   const noOpen = byId(runCounts({ mode: 'counts', icp: { written: true }, checks: { 'PIPE-02': { eligible: 0, affected: 0 }, 'PIPE-01': { eligible: 0, affected: 0 } } }, { now: NOW }))['PIPE-01'];
   assert.equal(noOpen.status, 'not_applicable', 'no open deals at all is still not applicable');
+  // The plan since GET-1826: every open deal is eligible, and ACT-01 says none was ever contacted.
+  const never = byId(runCounts({ mode: 'counts', icp: { written: true }, checks: { 'ACT-01': { eligible: 20, affected: 20 }, 'PIPE-01': { eligible: 20, affected: 20 } } }, { now: NOW }))['PIPE-01'];
+  assert.equal(never.status, 'not_assessed');
 });
 
 test('an empty warehouse reading earlier the same day does not stop a count run from being kept', async () => {

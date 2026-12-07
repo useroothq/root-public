@@ -33,10 +33,10 @@
 //  - `field`: a per-account value a portfolio or account record carries (health, days quiet). The
 //    definition is the contract; the value is computed where the record is built.
 
-import { METRIC_SETTINGS_DEFAULTS, metricSettings, pct1, WIN_RATE_DEFINITION, WIN_RATE_DECIDED_DEFINITION, CREATED_TO_WON_DEFINITION, WON_REVENUE_SHARE_DEFINITION, CUSTOMER_RETENTION_DEFINITION } from './rates.mjs';
+import { METRIC_SETTINGS_DEFAULTS, metricSettings, pct1, quietDeals, QUIET_DEAL_DEFINITION, WIN_RATE_DEFINITION, WIN_RATE_DECIDED_DEFINITION, CREATED_TO_WON_DEFINITION, WON_REVENUE_SHARE_DEFINITION, CUSTOMER_RETENTION_DEFINITION } from './rates.mjs';
 
 // The rate maths and the settings live in ./rates.mjs (no imports, so the app can load it too).
-export { METRIC_SETTINGS_DEFAULTS, metricSettings, pct1, winRate, winRateDecided, outcomeCounts, winRateOf, createdToWon, wonRevenueShare, customerRetention, monthsBefore, MONTHS_WINDOW_DEFINITION } from './rates.mjs';
+export { METRIC_SETTINGS_DEFAULTS, metricSettings, pct1, daysQuiet, isQuietDeal, quietDeals, QUIET_DEAL_DEFINITION, winRate, winRateDecided, outcomeCounts, winRateOf, createdToWon, wonRevenueShare, customerRetention, monthsBefore, MONTHS_WINDOW_DEFINITION } from './rates.mjs';
 
 // The stage vocabulary the `stage` field's definition names. Handed in by core's index (pipeline.ts)
 // when core loads, not imported: this file is plain JS that tests load from src/, where a .ts module
@@ -90,6 +90,10 @@ export const METRICS = Object.freeze({
   pipeline_value: {
     kind: 'measure', label: 'Open pipeline value', unit: 'usd', compute: 'pipelineValue',
     definition: () => 'The summed value of the deals still open right now. Won, lost and no-decision deals are outcomes, not pipeline. Deals with no amount are counted in `deals` but add nothing to the value. A snapshot, so it has no window.',
+  },
+  quiet_deals: {
+    kind: 'measure', label: 'Quiet deals', unit: 'count', compute: 'quietDeals',
+    definition: QUIET_DEAL_DEFINITION,
   },
   days_to_close: {
     kind: 'measure', label: 'Days to close', unit: 'days', compute: 'daysToClose',
@@ -164,7 +168,7 @@ export const METRICS = Object.freeze({
       ? `furthest pipeline stage across the account contacts (${STAGES.ladder.join(' > ')}); a terminal (${STAGES.terminal.join(', ')}) only shows when no contact is still on the ladder`
       : 'furthest pipeline stage across the account contacts; a terminal stage only shows when no contact is still on the ladder' },
   days_quiet: { kind: 'field', label: 'Days quiet', unit: 'days', served_by: PORTFOLIO,
-    definition: () => 'days since last activity (high = going cold)' },
+    definition: () => 'days since last activity (high = going cold); for a deal with no activity at all, days since it opened' },
   flags: { kind: 'field', label: 'Flags', unit: 'list', served_by: PORTFOLIO,
     definition: () => 'open re-engagement flags: fit_cold, buying_signal, went_dark, objection_resolved' },
   open_objections: { kind: 'field', label: 'Open objections', unit: 'count', served_by: PORTFOLIO,
@@ -329,6 +333,7 @@ export function metricsBrainTemplate() {
     '---',
     'title: Metrics',
     `no_decision_counts_as_loss: ${METRIC_SETTINGS_DEFAULTS.no_decision_counts_as_loss}`,
+    `quiet_after_days: ${METRIC_SETTINGS_DEFAULTS.quiet_after_days}`,
     '---',
     '',
     '# Metrics',
@@ -338,6 +343,10 @@ export function metricsBrainTemplate() {
     '## no_decision_counts_as_loss',
     '',
     '`true`: a deal that closed with no decision counts as one we did not win, so win rate is won ÷ (won + lost + no decision). `false`: those deals are left out, so win rate is won ÷ (won + lost).',
+    '',
+    '## quiet_after_days',
+    '',
+    `An open deal with nothing on it (no call, meeting or email, either direction) for more than this many days is quiet. A deal never touched counts from the day it opened. The default is ${METRIC_SETTINGS_DEFAULTS.quiet_after_days}; a team on long enterprise cycles may raise it. The audit, the reports, the deals list and the quiet-deals skill all use this one number.`,
     '',
   ].join('\n');
 }
