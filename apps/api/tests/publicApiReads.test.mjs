@@ -505,7 +505,7 @@ test('deals list: CRM deals and implied deals, in one shape', async () => {
     pipeline: { id: 'default', name: 'Sales Pipeline' }, health: 74, win_probability: 0.62, close_within_30d: 0.31,
     // No fitted win model in the mock, so the odds are a rank (GET-832): Acme leads 3 open deals.
     win_rank: 1, win_rank_of: 3, odds_basis: 'rank',
-    last_activity_at: open.last_activity_at, implied: false,
+    last_activity_at: open.last_activity_at, last_activity_basis: 'deal', implied: false,
   });
   const implied = r.body.deals.find((d) => d.implied);
   assert.equal(implied.name, 'Globex deal');
@@ -519,6 +519,23 @@ test('deals list: CRM deals and implied deals, in one shape', async () => {
   assert.equal(r.body.deals.find((d) => d.id === D_WON).win_probability, null, 'a closed deal carries no odds');
   assert.equal(r.body.deals.find((d) => d.id === D_OTHER).canonical_stage, 'interested', "the expansion pipeline's own ladder");
   assert.equal(outlookCalls, 1, 'one outlook run per request');
+});
+
+test('deals list: a deal with nothing filed on it carries its account\'s last activity, and says so (GET-1824)', async () => {
+  // Synced calls are often not attributed to a deal: the deal's own row has no activity.
+  tables.entity_list_rows.find((x) => x.entity_id === D_OTHER).last_activity_at = null;
+  const r = await call('GET', '/v2/deals');
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const other = r.body.deals.find((d) => d.id === D_OTHER);
+  assert.equal(other.last_activity_at, tables.entity_list_rows.find((x) => x.entity_id === INITECH && x.kind === 'account').last_activity_at);
+  assert.equal(other.last_activity_basis, 'account');
+  const own = r.body.deals.find((d) => d.id === D_OPEN);
+  assert.equal(own.last_activity_basis, 'deal', 'a deal with its own activity keeps it');
+  assert.equal(r.body.deals.find((d) => d.implied).last_activity_basis, 'account', 'an implied deal is its account');
+  // The account page's Deals tab reads the same.
+  const acc = await call('GET', `/v2/accounts/${INITECH}`);
+  const tab = (acc.body.deals ?? []).find((d) => d.id === D_OTHER);
+  if (tab) assert.equal(tab.last_activity_basis, 'account');
 });
 
 test('deals list: filters and sorts', async () => {

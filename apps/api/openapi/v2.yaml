@@ -1158,7 +1158,8 @@ components:
         win_rank: { type: [integer, 'null'] }
         win_rank_of: { type: [integer, 'null'] }
         odds_basis: {}
-        last_activity_at: { type: [string, 'null'] }
+        last_activity_at: { type: [string, 'null'], description: "The deal's own last activity, or its account's when nothing is filed on the deal (see last_activity_basis)." }
+        last_activity_basis: { type: [string, 'null'], enum: [deal, account, null], description: 'Whose activity last_activity_at is: deal or account.' }
         implied: { type: boolean }
       additionalProperties: true
 

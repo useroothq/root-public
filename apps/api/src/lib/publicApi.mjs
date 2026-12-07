@@ -251,8 +251,34 @@ export function shapeListDeal(d) {
     win_rank_of: d.win_rank_of ?? null,
     odds_basis: d.odds_basis ?? null,
     last_activity_at: d.last_activity_at ?? null,
+    // Whose activity that is: the deal's own (calls and emails filed on it) or, when nothing is
+    // filed on the deal, its account's (GET-1824).
+    last_activity_basis: d.last_activity_at ? (d.last_activity_basis ?? 'deal') : null,
     implied: !!d.implied,
   };
+}
+
+/**
+ * A deal's last activity: its own when anything is filed on it (observation_deals), else its
+ * account's, the same activity the deal outlook counts quiet days from (GET-1824). Synced calls
+ * and emails are often not attributed to a deal, and a null on every deal left the quiet-deals
+ * skill nothing to sort on. Sets `last_activity_at` and `last_activity_basis` in place.
+ */
+export async function fillDealActivity(supabase, workspaceId, deals) {
+  for (const d of deals) d.last_activity_basis = d.last_activity_at ? (d.implied ? 'account' : 'deal') : null;
+  const need = [...new Set(deals.filter((d) => !d.last_activity_at && d.company_id).map((d) => d.company_id))];
+  const byAccount = new Map();
+  for (let i = 0; i < need.length; i += 100) {
+    const { data } = await supabase.from('entity_list_rows').select('entity_id, last_activity_at')
+      .eq('workspace_id', workspaceId).eq('kind', 'account').in('entity_id', need.slice(i, i + 100));
+    for (const r of data ?? []) if (r.last_activity_at) byAccount.set(r.entity_id, r.last_activity_at);
+  }
+  for (const d of deals) {
+    if (d.last_activity_at || !byAccount.has(d.company_id)) continue;
+    d.last_activity_at = byAccount.get(d.company_id);
+    d.last_activity_basis = 'account';
+  }
+  return deals;
 }
 
 /** Every CRM deal in the workspace, from the flattened rows when they exist (the app's board path). */
@@ -342,6 +368,7 @@ export async function listPublicDeals(supabase, req, workspaceId, f = {}) {
   const wantImplied = f.implied !== false && !f.pipeline && !f.closingWithinDays;
   const implied = wantImplied ? await collectImpliedDeals(supabase, workspaceId, companiesWithDeals, { accountId: f.accountId }) : [];
 
+  await fillDealActivity(supabase, workspaceId, [...crm, ...implied]);
   const resolver = await stageResolver(supabase, workspaceId, primaryRef, crm.map((d) => d.pipeline_id));
   for (const d of crm) d.canonical_stage = resolver.canonical(d.stage, d.pipeline_id, d.status);
   for (const d of implied) d.stage = resolver.labelFor(d.canonical_stage);
@@ -666,9 +693,9 @@ export async function shapeAccountDeals(supabase, workspaceId, company, out) {
   }
   // The rep's forecast category and next step on each CRM deal (GET-1749).
   const calls = crmIds.length ? await dealCallFields(supabase, workspaceId, crmIds) : new Map();
-  return (out.deals ?? []).map((d) => {
+  const rows = (out.deals ?? []).map((d) => {
     const canonical = d.implied ? d.stage : resolver.canonical(d.stage, d.pipeline_id, d.status);
-    return shapeListDeal({
+    return ({
       ...(d.implied ? {} : calls.get(d.id) ?? {}),
       id: d.id, implied: !!d.implied, name: d.name, company_id: company.id, company_name: company.name ?? null,
       company_domain: company.domain ?? null,
@@ -680,4 +707,6 @@ export async function shapeAccountDeals(supabase, workspaceId, company, out) {
       last_activity_at: d.implied ? null : (activityById.get(d.id) ?? null),
     });
   });
+  await fillDealActivity(supabase, workspaceId, rows);
+  return rows.map(shapeListDeal);
 }
