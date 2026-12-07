@@ -431,6 +431,7 @@ paths:
                     type: object
                     properties:
                       no_decision_counts_as_loss: { type: boolean }
+                      quiet_after_days: { type: integer }
                   settings_file:
                     type: object
                     required: [path, exists]

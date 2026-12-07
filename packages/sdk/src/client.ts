@@ -399,6 +399,10 @@ export class Root {
   /** Read one GTM Brain file by path or id. */
   brainFile(params: BrainFileParams) { return this.get<'brainFile'>('/v2/gtm-brain/file', params); }
 
+  // ── Metrics ───────────────────────────────────────────────────────────────────────────────
+  /** Every number Root reports, with its definition and the workspace's settings behind it. */
+  metricDefinitions() { return this.get<'metricDefinitions'>('/v2/metrics/definitions'); }
+
   // ── Record ────────────────────────────────────────────────────────────────────────────────
   /** Record what happened or what you learned. The one write; Root derives the facts. */
   record(body: RecordRequest, opts?: CallOptions) {
@@ -448,6 +452,7 @@ export const OPERATIONS = {
   brain: 'GET /v2/gtm-brain',
   brainSearch: 'GET /v2/gtm-brain/search',
   brainFile: 'GET /v2/gtm-brain/file',
+  metricDefinitions: 'GET /v2/metrics/definitions',
   record: 'POST /v2/observations',
   sql: 'POST /v2/sql',
 } as const satisfies Record<Op, string>;
