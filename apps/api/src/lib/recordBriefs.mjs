@@ -90,7 +90,7 @@ export async function briefEntities(supabase, workspaceId, { companyId = null, p
         : [];
     for (const p of people) {
       const name = personName(p);
-      if (name) out.push({ id: p.id, kind: 'person', name, detail: p.job_title ?? null, photo_url: p.photo_url ?? null });
+      if (name) out.push({ id: p.id, kind: 'person', name, detail: p.job_title ?? null, photo_url: p.photo_url ?? null, email: p.email ?? null });
     }
     if (cid) {
       const deals = await loadDealCandidates(supabase, workspaceId, cid).catch(() => []);
@@ -175,7 +175,62 @@ export async function recordBriefsFor(supabase, workspaceId, entityId, { object,
       entities: whole ? (r.entities ?? {}) : {},
     });
   }
+  await hydrateBriefEntities(supabase, workspaceId, out);
   return out;
+}
+
+/**
+ * Overlay live person photos/emails and company domains onto stored brief entity snapshots.
+ * Brief snapshots freeze whatever was on the row when the brief was written; hydrating on read
+ * lets enriched avatars and logos appear on existing chips immediately without rewriting briefs.
+ */
+async function hydrateBriefEntities(supabase, workspaceId, briefs) {
+  const personIds = new Set();
+  const companyIds = new Set();
+  for (const b of briefs) {
+    if (!b?.entities || typeof b.entities !== 'object') continue;
+    for (const [id, e] of Object.entries(b.entities)) {
+      if (!e || typeof e !== 'object') continue;
+      if (e.kind === 'person') personIds.add(id);
+      else if (e.kind === 'company') companyIds.add(id);
+    }
+  }
+  if (!personIds.size && !companyIds.size) return;
+  try {
+    const people = new Map();
+    const companies = new Map();
+    await Promise.all([
+      ...[...chunk([...personIds])].map(async (part) => {
+        const { data } = await supabase.from('contacts').select('id, email, photo_url')
+          .eq('workspace_id', workspaceId).in('id', part);
+        for (const row of data ?? []) people.set(row.id, row);
+      }),
+      ...[...chunk([...companyIds])].map(async (part) => {
+        const { data } = await supabase.from('companies').select('id, domain')
+          .eq('workspace_id', workspaceId).in('id', part);
+        for (const row of data ?? []) companies.set(row.id, row);
+      }),
+    ]);
+    for (const b of briefs) {
+      if (!b?.entities || typeof b.entities !== 'object') continue;
+      const next = {};
+      for (const [id, e] of Object.entries(b.entities)) {
+        if (!e || typeof e !== 'object') { next[id] = e; continue; }
+        if (e.kind === 'person' && people.has(id)) {
+          const live = people.get(id);
+          next[id] = { ...e, photo_url: live.photo_url ?? e.photo_url ?? null, email: live.email ?? e.email ?? null };
+        } else if (e.kind === 'company' && companies.has(id)) {
+          const live = companies.get(id);
+          next[id] = { ...e, domain: live.domain ?? e.domain ?? null };
+        } else {
+          next[id] = e;
+        }
+      }
+      b.entities = next;
+    }
+  } catch (err) {
+    console.warn('[RECORD_BRIEF] entity hydration failed:', err.message);
+  }
 }
 
 /**

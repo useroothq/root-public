@@ -10,7 +10,7 @@ import { CiteMark, type Cite } from "@/components/record/Profile";
 import { EntityAvatar } from "@/components/EntityAvatar";
 import { AccountLogo } from "@/components/pipeline/DealBits";
 
-export interface BriefEntity { kind: "person" | "company" | "deal"; name: string; detail?: string | null; photo_url?: string | null; domain?: string | null }
+export interface BriefEntity { kind: "person" | "company" | "deal"; name: string; detail?: string | null; photo_url?: string | null; email?: string | null; domain?: string | null }
 
 type Inline = { t: "text"; s: string } | { t: "fact"; ids: string[] } | { t: "ent"; kind: "p" | "c" | "d"; id: string };
 
@@ -47,7 +47,7 @@ function Chip({ id, kind, e }: { id: string; kind: "p" | "c" | "d"; e: BriefEnti
   return (
     <Link to={href} title={e.detail ?? undefined}
       className="mx-px inline-flex max-w-full items-center gap-1 rounded-md border border-hairline bg-card px-1.5 align-middle text-[12.5px] font-medium leading-[18px] text-foreground no-underline transition-colors hover:bg-hover">
-      {kind === "p" ? <EntityAvatar kind="person" name={e.name} photoUrl={e.photo_url ?? null} className="h-3.5 w-3.5 flex-shrink-0 rounded-full" textClassName="text-[7px] font-semibold" />
+      {kind === "p" ? <EntityAvatar kind="person" name={e.name} email={e.email ?? null} photoUrl={e.photo_url ?? null} className="h-3.5 w-3.5 flex-shrink-0 rounded-full" textClassName="text-[7px] font-semibold" />
         : kind === "c" ? <AccountLogo name={e.name} domain={e.domain ?? null} size={14} />
         : <span className="h-1.5 w-1.5 flex-shrink-0 rounded-full bg-primary/70" />}
       <span className="truncate">{e.name}</span>

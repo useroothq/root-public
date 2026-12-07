@@ -43,8 +43,9 @@ export interface BriefEntity {
   name: string;
   /** Title for a person, domain for a company, stage for a deal. */
   detail?: string | null;
-  /** What the page draws the chip with: a person's photo, a company's domain. */
+  /** What the page draws the chip with: a person's photo (or Gravatar email), a company's domain. */
   photo_url?: string | null;
+  email?: string | null;
   domain?: string | null;
 }
 

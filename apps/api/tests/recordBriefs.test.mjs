@@ -159,6 +159,34 @@ test('briefForViewer returns clean brief for workspace scope', async () => {
   });
 });
 
+test('recordBriefsFor hydrates live person photo_url/email and company domain onto stored entity snapshots', async () => {
+  const db = fakeDb({
+    record_briefs: [{
+      key: 'where_it_stands', title: 'Current state', question: 'q',
+      body: '[[p:p1]] at [[c:c1]] owns [[d:d1]] [[f:f1]].',
+      fact_ids: ['f1'], status: 'ok',
+      entities: {
+        p1: { kind: 'person', name: 'Mia', detail: 'VP CS', photo_url: null },
+        c1: { kind: 'company', name: 'Harborline', detail: null, domain: null },
+        d1: { kind: 'deal', name: 'Annual Plan', detail: 'Proposal' },
+      },
+      refreshed_at: '2026-12-05T10:00:00Z',
+    }],
+    contacts: [{ id: 'p1', email: 'mia@harborline.example', photo_url: 'https://cdn.example/mia.jpg' }],
+    companies: [{ id: 'c1', domain: 'harborline.example' }],
+  });
+  const out = await recordBriefsFor(db, 'ws', 'p1', {
+    object: 'person', name: 'Mia',
+    visibleNotes: [note('f1', 'Owns onboarding')],
+    loadNotes: async () => [], loadEntities: async () => [], schedule: () => {},
+  });
+  assert.deepEqual(out[0].entities, {
+    p1: { kind: 'person', name: 'Mia', detail: 'VP CS', photo_url: 'https://cdn.example/mia.jpg', email: 'mia@harborline.example' },
+    c1: { kind: 'company', name: 'Harborline', detail: null, domain: 'harborline.example' },
+    d1: { kind: 'deal', name: 'Annual Plan', detail: 'Proposal' },
+  });
+});
+
 test('settledRecords also marks open deals belonging to an account with new settled facts', () => {
   const facts = [{ workspace_id: 'ws', entity_id: 'harborline', computed_at: ago(15) }];
   const due = settledRecords({
