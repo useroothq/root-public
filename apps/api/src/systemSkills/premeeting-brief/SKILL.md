@@ -81,7 +81,7 @@ is saved into Root.
 2. `conversations { account: "<account id>", since: "<90 days ago>" }`, then the last one or two calls with
    `conversations { ref: "<source ref>" }`.
 3. `search { q: "<account name>", account: "<account domain>" }` for what memory knows by topic, and
-   `conversations { account: "<account id>", tags: ["section:objections"] }` for what they pushed back on.
+   `conversations { account: "<account id>", tags: ["signal:objection"] }` for what they pushed back on.
 4. `brain { action: "read" }` and the linked objection, persona and competitor files
    (`brain { action: "file", path: "<path>" }`) for the answer to each objection, the persona each
    attendee matches and how we win against a competitor they named.

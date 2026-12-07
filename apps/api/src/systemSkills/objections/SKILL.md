@@ -104,7 +104,7 @@ Start with the GTM Brain's Objections when nothing exists yet: the view and the 
 answers exist.
 
 When the person is exploring, read their objections first (`search { q: "objection" }` and
-`conversations { tags: ["section:objections"] }`), then suggest two or three of these, each tied to
+`conversations { tags: ["signal:objection"] }`), then suggest two or three of these, each tied to
 what you found: "You had 14 privacy objections this quarter, up from 5. I can propose the answer that
 worked for each into your GTM Brain, and add likely objections to your pre-meeting briefs."
 
@@ -117,7 +117,7 @@ suggestions to the GTM Brain, which a person accepts.
 
 1. `search { q: "<topic or objection>" }`: the facts and passages where buyers pushed back, by topic,
    with who it came from. Plain words ("security", "too expensive").
-2. `conversations { tags: ["section:objections"], relationship: "prospect", since: "<date>" }` (and again
+2. `conversations { tags: ["signal:objection"], relationship: "prospect", since: "<date>" }` (and again
    with `relationship: "customer"`): the calls and emails where buyers pushed back. Leave out internal,
    partner and network calls. Open the two or three that matter with
    `conversations { ref: "<source ref>", find: "<their words>" }` for exact quotes.
@@ -153,7 +153,7 @@ suggestions to the GTM Brain, which a person accepts.
 - The Pre-meeting brief skill ends each brief with a short "Likely objections" section when memory has
   objections for the meeting's account or similar accounts, each with the GTM Brain's answer when it
   has one. No objections: no section.
-- For one account now: `conversations { account: "<account id>", tags: ["section:objections"] }`, then the
+- For one account now: `conversations { account: "<account id>", tags: ["signal:objection"] }`, then the
   matching files in brain/objections/.
 
 ## What this skill does not do

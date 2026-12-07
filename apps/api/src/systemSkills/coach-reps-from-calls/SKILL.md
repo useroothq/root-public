@@ -96,7 +96,7 @@ opinion, and reps rightly ignore opinions. If the calls don't show it, it doesn'
    before the demo. One change, because a rep handed five changes makes none of them. For each, take
    one short quote (one or two sentences, the rep's or the buyer's exact words) and the call it came
    from.
-5. **List the objections.** `conversations { account, tags: ['section:objections'], since }` finds the
+5. **List the objections.** `conversations { account, tags: ['signal:objection'], since }` finds the
    calls where buyers pushed back; read around each with `ref` and `find`. For each objection: what the
    buyer said, how the rep answered, and whether it worked. "Worked" comes from what happened next, not
    from how the answer sounded: the buyer agreed to a next step on the call, the objection never came

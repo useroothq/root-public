@@ -61,6 +61,10 @@ const SECTION_CATEGORY = {
   situation: 'status_quo', goals: 'goal', pains: 'pain', buying: 'general', people: 'relationship', competition: 'competitor',
   risks: 'objection', product: 'requirement', personal: 'preference', notes: 'general',
 };
+// The tags a conversation card carries come from these (conversationCard facetsOf): `section:<key>` and
+// `signal:<key>` with underscores as dashes. Skills and tool descriptions may only name these (GET-1821).
+export const CARD_SECTIONS = Object.keys(SECTION_CATEGORY);
+export const CARD_SIGNALS = Object.keys(SIGNAL_CATEGORY);
 // Off a sale (a friend, a peer, a teammate, a partner planning with us), nothing is a buying signal,
 // a budget, an objection or a churn risk: the fact keeps its section and a plain category, so the
 // account's signals (account_signals, fired by category) stay a sale's.

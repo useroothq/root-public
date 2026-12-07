@@ -404,7 +404,7 @@ export * from './memory/index.js';
 // Conversation engine v2 (GET-1171, GET-1174): the four passes and the filing, shared by the CLI
 // backfill and the worker's live reads; the network's pure parts, shared by the API and the worker.
 export { readConversation, sortPass as engineV2SortPass, peopleFor, accountKeyOf, newAccountState, GROUP_LINE, ENGINE_V2_MODELS, ENGINE_V2_FRAMEWORK } from './engineV2/run.mjs';
-export { fileConversation, linkCertainMentions, SALE_FRAMES as ENGINE_V2_SALE_FRAMES, uuidOf as engineV2UuidOf } from './engineV2/file.mjs';
+export { fileConversation, linkCertainMentions, CARD_SECTIONS, CARD_SIGNALS, SALE_FRAMES as ENGINE_V2_SALE_FRAMES, uuidOf as engineV2UuidOf } from './engineV2/file.mjs';
 export { parseAnswer as engineV2ParseAnswer } from './engineV2/check.mjs';
 export { isNameLike } from './engineV2/names.mjs';
 export { RELATIONSHIP_TYPES, relType, relLabel, nameIndex, namesIn, buildNetwork, around, relationshipCue, cueNear, suggestRelationships } from './network/graph.mjs';

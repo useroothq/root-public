@@ -1334,7 +1334,7 @@ export function createServer({ tools = null, skills = [], toolset = "core" } = {
     "conversations",
     "Calls and email threads. Without `ref`: list conversation cards, newest first: date, who was on it, the " +
     "account, the call type, OUR short summary and next step, tags. Filter by account, person, tags (topics like " +
-    "`pricing`, or facets like `section:objections`, `signal:pain`, `competitor:<name>`), call_type, relationship, since/until. " +
+    "`pricing`, or facets like `signal:objection`, `signal:pain`, `section:risks`, `competitor:<name>`), call_type, relationship, since/until. " +
     "With `ref` (the `source://…` every fact and card cites): read that conversation's exact words, the transcript " +
     "or the email messages, paged, or only the passages around `find` (cheaper). Use it when the exact wording " +
     "matters; the cards and facts are enough otherwise. A conversation you may not read comes back locked: say so. " +

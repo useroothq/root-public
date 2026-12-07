@@ -4,7 +4,7 @@
 // Memory already holds them two ways:
 //   - facts: every call and email read files what a buyer pushed back on as a fact with category
 //     `objection` (claims `note.*`), with the buyer's words (metadata.quote) and where it was said
-//     (metadata.source_ref, source_title). The conversation card carries `section:objections`.
+//     (metadata.source_ref, source_title). The conversation card carries `signal:objection`.
 //   - Pulse: the points tagged `objection` (memory_beliefs, tags) group those facts by topic
 //     ("Security", "Pricing"). A topic is what this file calls an objection: one thing buyers raise,
 //     said by many accounts in many words.
