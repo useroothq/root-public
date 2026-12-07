@@ -10,8 +10,8 @@
 // never an unfiltered answer.
 
 import { Router } from 'express';
-import { getSupabaseClient, listConversations, readConversationSource, searchConversationPassages, derivedViewerForContext, readContextFromReq } from '@useroothq/core';
-import { requestBook } from '../../lib/visibility.mjs';
+import { getSupabaseClient, getEntity, listConversations, readConversationSource, searchConversationPassages, derivedViewerForContext, readContextFromReq } from '@useroothq/core';
+import { requestBook, resolveFocusFor } from '../../lib/visibility.mjs';
 import { logView } from '../../lib/viewLog.mjs';
 
 export const conversationsV2Router = Router();
@@ -27,16 +27,41 @@ async function access(supabase, req) {
   return { viewer, inBook: (id) => !book || !id || book.has(id) };
 }
 
+// `account` and `person` take what an agent has (GET-1825): an entity id, a domain or an email, or a
+// name, resolved the way every other route resolves a focus. Several matches are a 400 with the
+// candidates; nothing, the wrong kind of record, or one outside the caller's book is a 404.
+const WANT = { account: 'company', person: 'person' };
+async function resolveRefs(supabase, req, q) {
+  const out = {};
+  for (const k of ['account', 'person']) {
+    const raw = str(q[k]);
+    if (!raw) { out[k] = null; continue; }
+    if (UUID.test(raw)) { out[k] = raw; continue; }
+    const r = await resolveFocusFor(req, supabase, req.workspaceId, raw);
+    if (r?.status === 'ambiguous') {
+      return { status: 400, body: { error: `ambiguous_${k}`, detail: 'that name matches several records; pass an entity id, a domain or an email', candidates: r.candidates } };
+    }
+    const ent = r?.status === 'resolved' ? await getEntity(supabase, req.workspaceId, r.entity_id) : null;
+    const book = ent ? await requestBook(supabase, req.workspaceId, req) : null;
+    if (!ent || ent.type !== WANT[k] || (book && !book.has(ent.id))) {
+      return { status: 404, body: { error: `${k}_not_found`, detail: `no ${k} matches ${raw}` } };
+    }
+    out[k] = ent.id;
+  }
+  return { refs: out };
+}
+
 conversationsV2Router.get('/', async (req, res) => {
   try {
     const q = req.query;
-    for (const k of ['account', 'person']) if (q[k] && !UUID.test(String(q[k]))) return res.status(400).json({ error: `invalid_${k}`, detail: `${k} is an entity id` });
     const since = ISO(q.since), until = ISO(q.until);
     if (since === undefined || until === undefined) return res.status(400).json({ error: 'invalid_date', detail: 'since and until are ISO dates, e.g. 2026-11-01' });
     const tags = [].concat(q.tags ?? []).flatMap((t) => String(t).split(',')).map((t) => t.trim()).filter(Boolean);
     const supabase = getSupabaseClient();
+    const resolved = await resolveRefs(supabase, req, q);
+    if (!resolved.refs) return res.status(resolved.status).json(resolved.body);
     const out = await listConversations(supabase, req.workspaceId, {
-      account: str(q.account), person: str(q.person), tags, kind: str(q.kind), call_type: str(q.call_type),
+      account: resolved.refs.account, person: resolved.refs.person, tags, kind: str(q.kind), call_type: str(q.call_type),
       relationship: str(q.relationship), tool: str(q.tool), since, until, limit: q.limit, offset: q.offset,
     }, await access(supabase, req));
     return res.json(out);
@@ -51,13 +76,14 @@ conversationsV2Router.get('/search', async (req, res) => {
     const q = req.query;
     const text = str(q.q);
     if (!text) return res.status(400).json({ error: 'q_required', detail: 'q is the words or meaning to look for' });
-    for (const k of ['account', 'person']) if (q[k] && !UUID.test(String(q[k]))) return res.status(400).json({ error: `invalid_${k}` });
     const since = ISO(q.since), until = ISO(q.until);
     if (since === undefined || until === undefined) return res.status(400).json({ error: 'invalid_date' });
     const tags = [].concat(q.tags ?? []).flatMap((t) => String(t).split(',')).map((t) => t.trim()).filter(Boolean);
     const supabase = getSupabaseClient();
+    const resolved = await resolveRefs(supabase, req, q);
+    if (!resolved.refs) return res.status(resolved.status).json(resolved.body);
     const out = await searchConversationPassages(supabase, req.workspaceId, text, {
-      account: str(q.account), person: str(q.person), tags, call_type: str(q.call_type), relationship: str(q.relationship),
+      account: resolved.refs.account, person: resolved.refs.person, tags, call_type: str(q.call_type), relationship: str(q.relationship),
       tool: str(q.tool), since, until, limit: q.limit, recency: q.recency !== 'false',
     }, await access(supabase, req));
     return res.json(out);

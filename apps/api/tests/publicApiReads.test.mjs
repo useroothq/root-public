@@ -19,6 +19,7 @@ const { peopleV2Router } = await import('../src/routes/v2/people.mjs');
 const { accountsV2Router } = await import('../src/routes/v2/accounts.mjs');
 const { dealsV2Router } = await import('../src/routes/v2/deals.mjs');
 const { contextV2Router } = await import('../src/routes/v2/context.mjs');
+const { conversationsV2Router } = await import('../src/routes/v2/conversations.mjs');
 const { __setOutlookRunnerForTests, parsePaging, unknownParams, stageResolver, openCrmDealsByAccount } = await import('../src/lib/publicApi.mjs');
 const { getSupabaseClient } = await import('@useroothq/core');
 const { crmDealChangesSince } = await import('../src/lib/forecastChanges.mjs');
@@ -166,6 +167,7 @@ app.use('/v2/people', peopleV2Router);
 app.use('/v2/accounts', accountsV2Router);
 app.use('/v2/deals', dealsV2Router);
 app.use('/v2/context', contextV2Router);
+app.use('/v2/conversations', conversationsV2Router);
 const server = await new Promise((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
 const base = `http://127.0.0.1:${server.address().port}`;
 after(() => { __setOutlookRunnerForTests(null); server.closeAllConnections?.(); server.close(); });
@@ -536,6 +538,23 @@ test('deals list: a deal with nothing filed on it carries its account\'s last ac
   const acc = await call('GET', `/v2/accounts/${INITECH}`);
   const tab = (acc.body.deals ?? []).find((d) => d.id === D_OTHER);
   if (tab) assert.equal(tab.last_activity_basis, 'account');
+});
+
+test('conversations: account and person take a domain, an email or an id, like every other route (GET-1825)', async () => {
+  for (const path of ['/v2/conversations', '/v2/conversations/search?q=pricing']) {
+    const sep = path.includes('?') ? '&' : '?';
+    for (const qs of ['account=acme.com', `account=${ACME}`, 'person=sarah@acme.com', `person=${SARAH}`]) {
+      const r = await call('GET', `${path}${sep}${qs}`);
+      assert.equal(r.status, 200, `${path} ${qs}: ${JSON.stringify(r.body)}`);
+    }
+    const none = await call('GET', `${path}${sep}account=nobody.example`);
+    assert.equal(none.status, 404, path);
+    assert.equal(none.body.error, 'account_not_found');
+    const wrongKind = await call('GET', `${path}${sep}account=sarah@acme.com`);
+    assert.equal(wrongKind.body.error, 'account_not_found', 'a person is not an account');
+    const hidden = await call('GET', `${path}${sep}account=initech.com`, null, { 'x-test-scope': 'member' });
+    assert.equal(hidden.body.error, 'account_not_found', 'an account outside the book is not found');
+  }
 });
 
 test('deals list: filters and sorts', async () => {
