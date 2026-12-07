@@ -3,7 +3,7 @@
 // hands the cohort here: contrastive lift (or, on a small cohort, winner signals) proposes signals,
 // the open accounts are re-scored under the new model, and the closed-deal accounts are staked and
 // resolved to their known outcome. See docs/icp-from-closed-deals.md, Step 5.
-import { listSignals, icpSignals, upsertSignal, pipelineFeatures, scoreAndStake, rescoreOpenPredictions } from '@useroothq/core';
+import { listSignals, icpSignals, upsertSignal, logScorecardRun, pipelineFeatures, scoreAndStake, rescoreOpenPredictions } from '@useroothq/core';
 import { scoreLead, discoverSignals, isNonFeatureProp } from '@useroothq/core/features';
 
 // Small-cohort fallback. Contrastive lift (discoverSignals) needs a real cohort
@@ -81,9 +81,19 @@ export async function learnFromClosedDeals(supabase, workspaceId, { episodes, co
     let proposals = discoverSignals(episodes, existing);
     let mode = 'lift';
     if (proposals.length === 0) { proposals = discoverWinnerSignals(episodes, existing); mode = 'winners'; }
+    // The run the signals came from (GET-1819): a learned signal carries it (added_in), so saving the
+    // written ICP again, which replaces the seed signals, keeps what the closed deals taught.
+    const runId = proposals.length
+      ? await logScorecardRun(supabase, workspaceId, {
+        steps: proposals.length,
+        signal_count: null,
+        note: `closed deals (${mode}): ${proposals.map(p => p.signal.label).join('; ')}`.slice(0, 1000),
+      }).catch(() => null)
+      : null;
     for (const p of proposals) {
       await upsertSignal(supabase, workspaceId, {
         key: p.signal.key, label: p.signal.label, weight: p.signal.weight, rule: p.signal.rule,
+        ...(runId ? { added_in: runId } : {}),
       }).catch(() => {});
     }
 

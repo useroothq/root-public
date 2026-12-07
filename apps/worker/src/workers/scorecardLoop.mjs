@@ -25,6 +25,7 @@ import {
   setSignalActive,
   setSignalCoverage,
   logScorecardRun,
+  markSignalsLearned,
   logWorkerRun,
   rescoreOpenPredictions,
   externalScorerWorkspaces,
@@ -192,6 +193,7 @@ async function runForWorkspace(supabase, workspaceId, episodes) {
   // remaining steps. Both flow through the same two gates below.
   const discoveryQueue = discoverSignals(episodes, signals);
 
+  const shipped = [];   // keys this run added or recalibrated
   for (let i = 0; i < MAX_STEPS; i++) {
     const proposal = discoveryQueue.shift() || await propose(supabase, workspaceId, signals, train);
     if (!proposal) break;
@@ -213,6 +215,7 @@ async function runForWorkspace(supabase, workspaceId, episodes) {
       const s = signals.find(x => x.key === proposal.signal.key);
       if (s?.id) await setSignalActive(supabase, workspaceId, s.id, false);
     } else {
+      shipped.push(proposal.signal.key);
       await upsertSignal(supabase, workspaceId, {
         key: proposal.signal.key,
         label: proposal.signal.label || proposal.signal.key,
@@ -239,13 +242,15 @@ async function runForWorkspace(supabase, workspaceId, episodes) {
     }
   }
 
-  await logScorecardRun(supabase, workspaceId, {
+  const runId = await logScorecardRun(supabase, workspaceId, {
     steps,
     gap_before: baseline,
     gap_after: current,
     signal_count: signals.filter(s => s.active).length,
     note: kept ? `kept ${kept}: ${notes.join('; ')}` : 'no change cleared both gates',
   });
+  // What this run added is learned, not seed (GET-1819): the next ICP save keeps it.
+  await markSignalsLearned(supabase, workspaceId, runId, shipped).catch(() => {});
   if (kept) {
     console.log(`[SCORECARD_LOOP] ${workspaceId}: ${kept} change(s), gap ${baseline?.toFixed(3) ?? '—'} → ${current?.toFixed(3) ?? '—'}`);
   }

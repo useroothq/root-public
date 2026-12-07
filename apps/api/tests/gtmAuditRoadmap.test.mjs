@@ -130,7 +130,25 @@ test('the Brain\'s gap calls for the ICP fix even when no check measured it', ()
   const r = buildRoadmap(audit([]), { brain: { has_icp: false } });
   assert.deepEqual(r.fixes.map(f => f.id), ['FIX-ICP']);
   assert.match(r.fixes[0].why_first, /no ICP yet/);
-  assert.deepEqual(r.fixes[0].do, { tool: 'my_desk', args: { skill: 'system:build-icp' } });
+  assert.deepEqual(r.fixes[0].do, { tool: 'skills', args: { skill: 'system:build-icp' } });
+});
+
+// GET-1819: a written ICP that nothing is scored against needs its scoring rules, not writing again.
+test('with the ICP written, unscored companies call for its scoring rules, not for writing the ICP', () => {
+  const unscored = finding('ICP-05', { area: 'icp', observation: '17 of 17 companies with an open deal have no ICP score' });
+  const written = buildRoadmap(audit([unscored]), { brain: { has_icp: true } });
+  assert.deepEqual(written.fixes.map(f => f.id), ['FIX-ICP']);
+  const fix = written.fixes[0];
+  assert.equal(fix.title, 'Turn the written ICP into scoring rules');
+  assert.doesNotMatch(fix.what_changes.join(' '), /Write the ICP into/);
+  assert.deepEqual(fix.do, { tool: 'brain', args: { action: 'set_icp' } });
+  assert.deepEqual(fix.done_when[0], 'Every company with an open deal has an ICP score.');
+  assert.deepEqual(fix.closes.map(c => c.rule_id), ['ICP-05']);
+  // No ICP written: the same finding still asks for the ICP itself.
+  const none = buildRoadmap(audit([unscored]), { brain: { has_icp: false } });
+  assert.equal(none.fixes[0].title, 'Write the ICP into the Brain, with a bad-fit tier');
+  // The readout leads with the same title.
+  assert.equal(buildReadout(written, { scorecard: [] })?.fix_in_full?.title ?? fix.title, fix.title);
 });
 
 test('explained findings and green checks call for nothing; what could not run is listed', () => {

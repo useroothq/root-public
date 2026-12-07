@@ -147,7 +147,9 @@ export async function upsertSignal(
         weight: Math.round(signal.weight),
         rule: signal.rule ?? {},
         coverage: signal.coverage ?? 0,
-        added_in: signal.added_in ?? null,
+        // Only when given (GET-1819): a learner recalibrating a signal must never turn it back into a
+        // seed one (added_in null), which the next ICP save deletes. A new row without it is a seed.
+        ...(signal.added_in ? { added_in: signal.added_in } : {}),
         active: true,
         layer: signal.layer ?? layerForFeature(signal.rule?.feature),
       },
@@ -197,6 +199,25 @@ export interface ScorecardRunInput {
   gap_after?: number | null;
   signal_count?: number | null;
   note?: string | null;
+}
+
+// Mark signals a learning run shipped as learned (GET-1819), so re-seeding from the written ICP keeps
+// them. Only rows still marked seed change: a signal another run taught keeps that run.
+export async function markSignalsLearned(
+  supabase: SupabaseClient,
+  workspaceId: string,
+  runId: string | null,
+  keys: string[],
+): Promise<void> {
+  if (!runId || !keys.length) return;
+  const { error } = await supabase
+    .from('scorecard_signals')
+    .update({ added_in: runId })
+    .eq('workspace_id', workspaceId)
+    .in('key', keys)
+    .is('added_in', null)
+    .eq('manual', false);
+  if (error) throw error;
 }
 
 export async function logScorecardRun(

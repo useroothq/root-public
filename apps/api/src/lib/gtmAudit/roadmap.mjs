@@ -46,8 +46,20 @@ export const FIXES = [
       'Write the ICP into the GTM Brain: the buyer, the personas, the firmographics, the signals and a bad-fit tier (the companies you will not sell to).',
       'Root scores every company against it, so every open deal gets a fit score.',
     ],
-    do: { tool: 'my_desk', args: { skill: 'system:build-icp' } },
+    do: { tool: 'skills', args: { skill: 'system:build-icp' } },
     done_when: 'The ICP is in the Brain with a bad-fit tier, and every company with an open deal has an ICP score.',
+    // The ICP is written but nothing is scored against it (GET-1819): what is missing is its scoring
+    // rules, not the text. Telling that team to write the ICP sends them to redo work they did.
+    when_written: {
+      title: 'Turn the written ICP into scoring rules',
+      what: [
+        'The ICP is written in the GTM Brain, but no company is scored against it: its criteria never became scoring rules.',
+        'Save the ICP again with brain { action: "set_icp" }, which turns its criteria into the rules Root scores with. If that reports translation_failed, the workspace\'s AI was not reachable: fix that first, then save it again.',
+        'Root then scores every company against it, so every open deal gets a fit score.',
+      ],
+      do: { tool: 'brain', args: { action: 'set_icp' } },
+      done_when: 'Every company with an open deal has an ICP score.',
+    },
   },
   {
     id: 'FIX-QUALIFY', title: 'Qualify against the ICP at the first stage',
@@ -236,6 +248,13 @@ function whyFirst(fix, fs, { brainGap }) {
   return parts.join(' ');
 }
 
+/** A fix as it reads for this Brain: FIX-ICP once the ICP is written asks for its scoring rules. Pure. */
+export function variantOf(fix, brain = {}) {
+  if (!fix.when_written || brain?.has_icp !== true) return fix;
+  const { when_written, ...rest } = fix;
+  return { ...rest, ...when_written };
+}
+
 /**
  * The roadmap for one audit. Pure.
  * @param audit   runGtmAudit's answer (results, interview.findings, interview.unknowns, since_last_reading)
@@ -251,7 +270,8 @@ export function buildRoadmap(audit, { brain = {} } = {}) {
   const askFor = (id) => asks.get(id) ?? null;
 
   const candidates = [];
-  for (const fix of FIXES) {
+  for (const entry of FIXES) {
+    const fix = variantOf(entry, brain);
     const fs = findings.filter(f => fix.closes.includes(ruleOf(f)));
     const brainGap = Boolean(fix.brain_gap?.(brain));
     if (!fs.length && !brainGap) continue;

@@ -107,7 +107,7 @@ export function setupSteps(setup = {}, { tools = null, appUrl = 'https://app.use
       what: 'Write down your ICP',
       why: 'Every account is scored against it, and the audit checks your pipeline against it.',
       // The ICP is the Brain's file brain/icp/core.md (GET-1791): the build-icp skill drafts it with the user.
-      do: { tool: 'my_desk', args: { skill: 'system:build-icp' } },
+      do: { tool: 'skills', args: { skill: 'system:build-icp' } },
     });
   }
 

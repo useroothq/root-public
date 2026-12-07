@@ -46,6 +46,11 @@ export const NON_FEATURE_PROPS = new Set([
   'company', 'linkedin_url', 'what_they_do', 'website', 'avatar_url',
   'enrichment_status', 'enrichment_source', 'icp_score',
   'pipeline_stage', 'deal_stage', 'deal_value', 'total_income', 'lead_source',
+  // Written BY the outcome (GET-1819): HubSpot moves a contact's lifecycle stage to customer when the
+  // deal is won; summary_stage is the stage the account summary was written at; the closed-deals import
+  // records the won or lost amount on the company. A learner that sees them learns the answer.
+  'lifecycle_stage', 'lifecyclestage', 'hs_lead_status', 'lead_status', 'summary_stage', 'memory_summary',
+  'won_deal_value', 'lost_deal_value', 'disposition', 'outcome',
   // Descriptive text matched by contains_any exclusions — never an exact-match signal.
   'keywords', 'description',
 ]);
@@ -61,6 +66,11 @@ export function isNonFeatureProp(prop: string): boolean {
   if (/_at$/.test(prop)) return true;                                   // any *_at timestamp
   if (/^(apollo|clearbit|hubspot|attio|salesforce|pipedrive|crm)[._]/i.test(prop)) return true; // vendor fields
   if (/(^|[._])(enrich|enriched|avatar|photo|image|uuid|external)/i.test(prop)) return true;
+  // Outcome-leaky shapes (GET-1819): any lifecycle, pipeline, deal or summary stage, any deal_* field,
+  // anything named won/lost. funding_stage and pipe.* (how the deal was worked) stay features.
+  if (/(^|[._])(lifecycle|pipeline|deal|summary)[._]?stage$/i.test(prop)) return true;
+  if (/^deal[._]/i.test(prop)) return true;
+  if (/(^|[._])(won|lost|closed_won|closed_lost|is_customer|customer_since)([._]|$)/i.test(prop)) return true;
   return false;
 }
 
