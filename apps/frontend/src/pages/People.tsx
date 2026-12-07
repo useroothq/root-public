@@ -26,7 +26,8 @@ import { RecordHeader } from "@/components/record/RecordHeader";
 import { AccountPicker } from "@/components/table/AccountPicker";
 import { EntityAvatar } from "@/components/EntityAvatar";
 import { useInApiShell } from "@/components/shell/ApiTopBar";
-import { signalTag, type LatestSignal } from "@/lib/signalTags";
+import { type LatestSignal } from "@/lib/signalTags";
+import { SignalCell } from "@/components/signals/SignalPill";
 import { IcpScore, TierBars } from "@/components/account/TierBits";
 import type { TierTab } from "@/components/account/apiAccountModel";
 import { ViewTabs } from "@/components/ui/view-tabs";
@@ -287,17 +288,6 @@ function PeopleDetail({ contact, token, onBack }: { contact: ContactInfo; token:
 }
 
 // ─── People — standalone page ────────────────────────────────────────────────
-
-function SignalCell({ signal }: { signal?: LatestSignal | null }) {
-  if (!signal) return <span className="text-muted-foreground">—</span>;
-  const tag = signalTag(signal);
-  return (
-    <span className="flex min-w-0 items-center gap-1.5 text-[12px]" title={tag.tooltip}>
-      <span className={`shrink-0 whitespace-nowrap rounded-full px-1.5 py-px text-[11px] font-medium ${tag.className}`}>{tag.label}</span>
-      {tag.text && <span className="min-w-0 truncate text-ink-2">{tag.text}</span>}
-    </span>
-  );
-}
 
 const PERSON_ICON: Record<string, typeof Mail> = {
   name: UserIcon, email: Mail, title: Briefcase, company: Building2, signal: Radio, icp: Gauge, tier: Gauge, activity: Calendar, linkedin: Linkedin,
@@ -900,9 +890,9 @@ export default function People({ embedded = false, personal = false, company = f
       ),
     },
     // No ICP score or tier column (GET-1258).
-    ...(personal ? [{ key: "signal", label: tr("records.people.signal"), header: <HeaderLabel icon={Radio}>{tr("records.people.signal")}</HeaderLabel>, width: "38%", className: "max-w-0",
+    ...(personal ? [{ key: "signal", label: tr("records.accounts.latestSignal"), header: <HeaderLabel icon={Radio}>{tr("records.accounts.latestSignal")}</HeaderLabel>, width: "38%", className: "max-w-0",
           value: (c: ContactInfo) => (c.companyId ? signals.data?.get(c.companyId)?.kind ?? null : null),
-          cell: (c: ContactInfo) => <SignalCell signal={c.companyId ? signals.data?.get(c.companyId) : null} /> }] : []),
+          cell: (c: ContactInfo) => <SignalCell signal={c.companyId ? signals.data?.get(c.companyId) : null} who={c.companyName || c.name} /> }] : []),
     {
       key: "activity", label: tr("records.people.lastActivity"), header: sortHeader("lastActivity", tr("records.people.lastActivity"), "asc", Calendar),
       value: (c) => c.lastActivityAt,

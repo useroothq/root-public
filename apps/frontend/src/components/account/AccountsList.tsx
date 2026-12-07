@@ -34,6 +34,7 @@ import { inPrimaryPipeline } from "@/components/deals/AccountDeals";
 import { buildStageChips, sameStageLabel, type WsStage as StripStage } from "@/lib/stageStrip";
 import { faviconUrl } from "@/lib/externalImages";
 import { signalTag, type LatestSignal } from "@/lib/signalTags";
+import { SignalCell } from "@/components/signals/SignalPill";
 import { useFields, useFieldValues } from "@/hooks/useFields";
 import { AddFieldDialog, ColumnPicker, useCustomFieldColumns, useHiddenColumns } from "@/components/table/RecordColumns";
 import { EditableCell } from "@/components/table/EditableCell";
@@ -1093,15 +1094,11 @@ export default function AccountsList({ onOpen, only, defaultView = "accounts", p
     if (total === undefined) return accountOverview.error ? tr("records.accounts.unavailable") : accountOverview.isLoading ? '…' : dash;
     return total ? <span className="tabular-nums text-muted-foreground">{total}</span> : dash;
   } };
-  // The latest signal (GET-894): a tinted pill for the kind, then what was said; the full line on hover.
-  const signalColumn: Column<AccountRow> = { key: 'signal', header: tr("records.accounts.latestSignal"), cell: c => {
+  // The latest signal (GET-894): a tinted pill for the kind, then what was said; Brief-style quote popover on hover.
+  const signalColumn: Column<AccountRow> = { key: 'signal', header: tr("records.accounts.latestSignal"), width: '340px', cell: c => {
     const signal = overviewById.get(c.id)?.latest_signal;
     if (!signal) return accountOverview.error ? <span className="text-[11px] text-risk">{tr("records.accounts.unavailable")}</span> : accountOverview.isLoading ? '…' : dash;
-    const tag = signalTag(signal);
-    return <span className="flex max-w-[340px] items-center gap-1.5 text-[12px]" title={tag.tooltip}>
-      <span className={`shrink-0 whitespace-nowrap rounded-full px-1.5 py-px text-[11px] font-medium ${tag.className}`}>{tag.label}</span>
-      {tag.text && <span className="min-w-0 truncate text-ink-2">{tag.text}</span>}
-    </span>;
+    return <SignalCell signal={signal} who={c.name} />;
   } };
   // The website as a chip that opens the site (GET-1113).
   const websiteColumn: Column<AccountRow> = { key: 'website', header: tr("records.accounts.website"), width: '170px', className: 'max-w-[170px]', cell: c => c.domain ? (

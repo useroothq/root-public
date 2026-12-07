@@ -19,17 +19,88 @@ export const SIGNAL_TONE_CLASS: Record<SignalTone, string> = {
   indigo: 'bg-indigo-500/10 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300',
 };
 
-export type LatestSignal = { kind: string; title?: string | null; at?: string | null; label?: string | null; tone?: string | null; text?: string | null };
+export type LatestSignal = {
+  kind: string;
+  title?: string | null;
+  at?: string | null;
+  label?: string | null;
+  tone?: string | null;
+  text?: string | null;
+  content?: string | null;
+  quote?: string | null;
+};
 
 const sentence = (kind: string) => {
   const w = kind.replace(/^custom_/, '').replace(/[_.]+/g, ' ').trim() || 'signal';
   return w[0].toUpperCase() + w.slice(1);
 };
 
+/** Fallback tone map for signal kinds / legacy inbox prefixes when the server didn't attach a tone. */
+const KIND_TONE_FALLBACK: Record<string, SignalTone> = {
+  churn_risk: 'red', expansion_declined: 'red', stakeholder_left: 'red', next_step_missed: 'red',
+  usage_dropped: 'red', account_inactive: 'red',
+  buying_signal: 'green', expansion_signal: 'green', objection_resolved: 'green', feature_adopted: 'green',
+  product_qualified: 'green', seats_growing: 'green', account_activated: 'green', market_mention: 'green',
+  stakeholder_identified: 'blue', stakeholder_joined: 'blue',
+  competitor_mentioned: 'amber', competitor_evaluating: 'amber',
+  objection_raised: 'orange', next_step_slipped: 'orange', seat_dropped: 'orange',
+  budget_discussed: 'purple',
+  reply: 'amber', followup: 'blue', stalled: 'orange',
+};
+
+const PREFIX_KIND: [RegExp, { kind: string; label: string; tone: SignalTone }][] = [
+  [/^churn risk:\s*/i, { kind: 'churn_risk', label: 'Churn risk', tone: 'red' }],
+  [/^buying signal:\s*/i, { kind: 'buying_signal', label: 'Buying signal', tone: 'green' }],
+  [/^expansion(?: signal)?:\s*/i, { kind: 'expansion_signal', label: 'Expansion signal', tone: 'green' }],
+  [/^objection raised:\s*/i, { kind: 'objection_raised', label: 'Objection raised', tone: 'orange' }],
+  [/^competitor mentioned:\s*/i, { kind: 'competitor_mentioned', label: 'Competitor mentioned', tone: 'amber' }],
+  [/^evaluating a competitor:\s*/i, { kind: 'competitor_evaluating', label: 'Competitor evaluating', tone: 'amber' }],
+  [/^budget discussed:\s*/i, { kind: 'budget_discussed', label: 'Budget discussed', tone: 'purple' }],
+  [/^stakeholder (?:left|departed):\s*/i, { kind: 'stakeholder_left', label: 'Stakeholder left', tone: 'red' }],
+  [/^stakeholder (?:identified|joined):\s*/i, { kind: 'stakeholder_identified', label: 'Stakeholder identified', tone: 'blue' }],
+];
+
 /** What the cell shows: the pill's label and class, the line, and the full text for the tooltip. */
 export function signalTag(s: LatestSignal) {
   const label = s.label?.trim() || sentence(String(s.kind ?? ''));
-  const tone = (s.tone && s.tone in SIGNAL_TONE_CLASS ? s.tone : 'slate') as SignalTone;
-  const text = s.text?.trim() || (s.label ? '' : s.title?.trim() ?? '') || null;
+  const tone = (s.tone && s.tone in SIGNAL_TONE_CLASS ? s.tone : KIND_TONE_FALLBACK[s.kind] ?? 'slate') as SignalTone;
+  const text = s.text?.trim() || s.content?.trim() || (s.label ? '' : s.title?.trim() ?? '') || null;
   return { label, tone, className: SIGNAL_TONE_CLASS[tone], text, tooltip: text ? `${label} · ${text}` : label };
+}
+
+/**
+ * Turn an Inbox item (reply, followup, signal, stalled) into a LatestSignal so the Inbox table
+ * and Signal detail page render the exact same colored pills and hover cards as Companies & People.
+ */
+export function inboxRowSignal(r: {
+  kind: string;
+  label?: string | null;
+  signal: string;
+  since?: string | null;
+  signal_kind?: string | null;
+  signal_label?: string | null;
+  signal_tone?: string | null;
+  signal_text?: string | null;
+  signal_quote?: string | null;
+}): LatestSignal {
+  if (r.signal_kind) {
+    return {
+      kind: r.signal_kind,
+      label: r.signal_label ?? null,
+      tone: r.signal_tone ?? KIND_TONE_FALLBACK[r.signal_kind] ?? null,
+      text: r.signal_text ?? r.signal,
+      quote: r.signal_quote ?? null,
+      at: r.since ?? null,
+    };
+  }
+  const raw = (r.signal ?? '').trim();
+  for (const [re, meta] of PREFIX_KIND) {
+    if (re.test(raw)) {
+      const rest = raw.replace(re, '').trim();
+      return { kind: meta.kind, label: meta.label, tone: meta.tone, text: rest || raw, quote: r.signal_quote ?? null, at: r.since ?? null };
+    }
+  }
+  const fallbackLabel = r.label?.trim() || sentence(r.kind);
+  const fallbackTone = KIND_TONE_FALLBACK[r.kind] ?? 'slate';
+  return { kind: r.kind, label: fallbackLabel, tone: fallbackTone, text: raw, quote: r.signal_quote ?? null, at: r.since ?? null };
 }

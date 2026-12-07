@@ -228,6 +228,7 @@ export function AppRoutes() {
             {/* The research setup (GET-1400 PR 2): from an empty brain and the welcome flow. */}
             <Route path="/brain/setup" element={<Suspense fallback={<MinimalLoader />}><BrainSetup /></Suspense>} />
             <Route path="/inbox" element={<InboxRoute />} />
+            <Route path="/inbox/:id" element={<InboxRoute />} />
             {/* The Build group: the Data model (GET-1617), every table the workspace has and its records. Every
                 plan, self-host too. Its schema is configured in Settings › Data model. */}
             <Route path="/data" element={<Suspense fallback={<MinimalLoader />}><DataModelPage /></Suspense>} />

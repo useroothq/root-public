@@ -20,7 +20,7 @@
 // An account not scored yet ranks in the middle.
 //
 // The app (/api/inbox/signals), the API (/v2/inbox) and the MCP `inbox` tool read this one module.
-import { inBook, loadExtractionGroups, mergeGroups, getInternalEntityIds, loadSetRelationships, filterDerivedForViewer } from '@useroothq/core';
+import { inBook, loadExtractionGroups, mergeGroups, getInternalEntityIds, loadSetRelationships, filterDerivedForViewer, signalKindLabel, signalTone, signalText } from '@useroothq/core';
 import { reconnectList } from '../routes/api/inbox.mjs';
 import { verdictVisible } from '../routes/api/logs.mjs';
 import { listDealRows, photosForPeople } from './listRows.mjs';
@@ -82,6 +82,7 @@ export function inboxRows({ people = [], deals = [], lastAt = new Map(), icp = n
     deal: null,
     last: { title: p.last_title ?? null, at: p.last_at ?? null, talks: p.talks ?? 0 },
     icp: fit,
+    ...(p.signal_meta ? { signal_meta: p.signal_meta } : {}),
   });
   for (const kind of PERSON_KINDS) {
     for (const p of people) {
@@ -123,9 +124,18 @@ export function inboxRows({ people = [], deals = [], lastAt = new Map(), icp = n
 /** The row as callers see it. Pure. */
 export function shapeItem(r) {
   const e = r.evidence ?? {};
+  const m = e.signal_meta ?? null;
   return {
     id: r.id, kind: e.kind, label: KIND_LABEL[e.kind] ?? e.kind, signal: r.text, days: e.days ?? null, since: e.since ?? null,
     person: e.person ?? null, account: e.account ?? null, deal: e.deal ?? null, last: e.last ?? null, icp: e.icp ?? null,
+    ...(m?.kind ? {
+      signal_kind: m.kind,
+      signal_label: signalKindLabel(m.kind, m.title),
+      signal_tone: signalTone(m.kind),
+      signal_text: signalText(m),
+      signal_quote: m.quote ?? null,
+      signal_title: m.title ?? null,
+    } : {}),
     status: r.status === 'acted' ? 'done' : r.status, created_at: r.created_at,
   };
 }
@@ -314,7 +324,10 @@ export async function syncInbox(supabase, ws, req, { kind = null, limit = 100 } 
   const records = rows.map((r) => ({
     workspace_id: ws, category: CATEGORY, rec_key: r.key, target_type: 'entity', target_id: r.target_id,
     text: r.signal, status: 'open',
-    evidence: { kind: r.kind, days: r.days, since: r.since, person: r.person, account: r.account, deal: r.deal, last: r.last, icp: r.icp },
+    evidence: {
+      kind: r.kind, days: r.days, since: r.since, person: r.person, account: r.account, deal: r.deal, last: r.last, icp: r.icp,
+      ...(r.signal_meta ? { signal_meta: r.signal_meta } : {}),
+    },
   }));
   for (let i = 0; i < records.length; i += 200) {
     const { error } = await supabase.from('ri_recommendations')

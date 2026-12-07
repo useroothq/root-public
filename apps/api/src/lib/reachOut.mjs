@@ -321,7 +321,15 @@ export function reachOutPeople({
     const t = touches.get(id) ?? null;
     const vet = vetPerson(id, t, ctx);
     if (!vet) continue;
-    rows.push({ ...base(id, vet, t ?? empty), kind: 'signal', key: `signal:${s.id}`, quiet_days: Math.floor((now - ms(s.occurred_at)) / DAY), last_at: iso(ms(s.occurred_at)), signal: accountSignalLine(s) });
+    rows.push({
+      ...base(id, vet, t ?? empty),
+      kind: 'signal',
+      key: `signal:${s.id}`,
+      quiet_days: Math.floor((now - ms(s.occurred_at)) / DAY),
+      last_at: iso(ms(s.occurred_at)),
+      signal: accountSignalLine(s),
+      signal_meta: { kind: s.kind, title: s.title ?? null, content: s.content ?? null, quote: s.quote ?? null },
+    });
   }
   return rows.sort((a, b) => b.touches - a.touches || a.quiet_days - b.quiet_days);
 }
