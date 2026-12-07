@@ -10,13 +10,13 @@ test("the custom objects and the deal views are Company Brain", () => {
   for (const p of ["/objects/product", "/objects/product/1", "/deals/d1"]) assert.equal(spaceOf(p), "graph", p);
 });
 
-test("Accounts and Contacts are Home's, and Company Brain's with the param", () => {
-  for (const p of ["/companies", "/contacts"]) {
+test("Companies and People are Home's, and Company Brain's with the param", () => {
+  for (const p of ["/companies", "/people"]) {
     assert.equal(spaceOf(p), "home", p);
     assert.equal(spaceOf(p, "?space=company"), "graph", p);
   }
 });
 
 test("everything else is Home, and a path that only starts the same is not a match", () => {
-  for (const p of ["/", "/inbox", "/tasks", "/tasks/t1", "/meetings", "/contacts/c1", "/workflows", "/events", "/inboxes", "/graphs"]) assert.equal(spaceOf(p), "home", p);
+  for (const p of ["/", "/inbox", "/tasks", "/tasks/t1", "/meetings", "/people/c1", "/workflows", "/events", "/inboxes", "/graphs"]) assert.equal(spaceOf(p), "home", p);
 });

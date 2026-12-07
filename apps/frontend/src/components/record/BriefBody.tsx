@@ -43,7 +43,7 @@ function tokens(raw: string): Inline[] {
 
 function Chip({ id, kind, e }: { id: string; kind: "p" | "c" | "d"; e: BriefEntity | undefined }) {
   if (!e) return null;
-  const href = kind === "p" ? `/contacts/${id}` : kind === "c" ? `/companies/${id}` : `/deals/${id}`;
+  const href = kind === "p" ? `/people/${id}` : kind === "c" ? `/companies/${id}` : `/deals/${id}`;
   return (
     <Link to={href} title={e.detail ?? undefined}
       className="mx-px inline-flex max-w-full items-center gap-1 rounded-md border border-hairline bg-card px-1.5 align-middle text-[12.5px] font-medium leading-[18px] text-foreground no-underline transition-colors hover:bg-hover">

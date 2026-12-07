@@ -187,7 +187,7 @@ function OutputLink({ item, glyph, kind }: { item: OutputItem; glyph: DiagramNod
  *  the same 42px rows, the same avatars. A click goes to the person, where the draft is waiting. */
 function RecordRows({ records, draft }: { records: OutputRecord[]; draft: boolean }) {
   const navigate = useNavigate();
-  const href = (r: OutputRecord) => (r.person ? `/contacts/${r.person.id}` : r.company ? `/companies/${r.company.id}` : null);
+  const href = (r: OutputRecord) => (r.person ? `/people/${r.person.id}` : r.company ? `/companies/${r.company.id}` : null);
   const stopRow = (e: React.MouseEvent) => e.stopPropagation();
   return (
     <div className="overflow-x-auto rounded-[10px] border border-border bg-card">
@@ -295,7 +295,7 @@ function PageOutputLink({ item, draft }: { item: OutputItem; draft: boolean }) {
   }
   // A report about one account leads with it (GET-1510); the fields the model answered with follow.
   const table = reportTable(doc.body_md, {
-    account: subject ? { name: subject.name, href: subject.type === "person" ? `/contacts/${subject.id}` : subject.type === "company" ? `/companies/${subject.id}` : null } : null,
+    account: subject ? { name: subject.name, href: subject.type === "person" ? `/people/${subject.id}` : subject.type === "company" ? `/companies/${subject.id}` : null } : null,
   });
   // Raw JSON that is not rows is never shown (GET-1474).
   if (!table && isDataOnly(doc.body_md)) return null;

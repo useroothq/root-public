@@ -85,3 +85,15 @@ test('a stored row reads back with its label, and acted reads as done; an old Re
   assert.equal(item.status, 'done');
   assert.equal(item.person.id, 'mira');
 });
+
+test('each row carries its person\'s photo, or null without one; a row with no person is left alone (GET-1817)', async () => {
+  const { withPhotos } = await import('../src/lib/signalInbox.mjs');
+  const rows = withPhotos([
+    { id: 'r1', person: { id: 'p1', name: 'Dana Example', email: 'dana@harborline.example' } },
+    { id: 'r2', person: { id: 'p2', name: 'Lee Example', email: null } },
+    { id: 'r3', person: null },
+  ], new Map([['p1', 'https://img.example/p1.jpg']]));
+  assert.equal(rows[0].person.photo_url, 'https://img.example/p1.jpg');
+  assert.equal(rows[1].person.photo_url, null);
+  assert.equal(rows[2].person, null);
+});

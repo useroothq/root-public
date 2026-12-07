@@ -23,7 +23,7 @@
 import { inBook, loadExtractionGroups, mergeGroups, getInternalEntityIds, loadSetRelationships, filterDerivedForViewer } from '@useroothq/core';
 import { reconnectList } from '../routes/api/inbox.mjs';
 import { verdictVisible } from '../routes/api/logs.mjs';
-import { listDealRows } from './listRows.mjs';
+import { listDealRows, photosForPeople } from './listRows.mjs';
 import { requestBook } from './visibility.mjs';
 import { requestMessageViewer } from './messagePrivacy.mjs';
 import { CALL_TYPE_GROUP, FOLLOWUP_MAX_DAYS, SIGNAL_MAX_DAYS, domainOf, loadTouches, reachOutPeople } from './reachOut.mjs';
@@ -333,7 +333,7 @@ export async function syncInbox(supabase, ws, req, { kind = null, limit = 100 } 
     }
   }
   const order = new Map(rows.map((r, i) => [`${r.key}|${r.target_id}`, i]));
-  return (open ?? [])
+  const items = (open ?? [])
     .filter((r) => live.has(`${r.rec_key}|${r.target_id}`))
     .map((r) => {
       // The wording and the account details move with the data; status is the team's.
@@ -344,6 +344,15 @@ export async function syncInbox(supabase, ws, req, { kind = null, limit = 100 } 
     .sort((a, b) => order.get(`${a.rec_key}|${a.target_id}`) - order.get(`${b.rec_key}|${b.target_id}`))
     .slice(0, limit)
     .map(shapeItem);
+  // Each person's photo, read at serve time like the People page does: a stored row would keep a
+  // photo that has since changed, and before this every Inbox face was initials (GET-1817).
+  const photos = await photosForPeople(supabase, ws, [...new Set(items.map((it) => it.person?.id).filter(Boolean))]);
+  return withPhotos(items, photos);
+}
+
+/** Each row's person with their photo (`photos`: person id → url), or null when none is on file. Pure. */
+export function withPhotos(items, photos) {
+  return items.map((it) => (it.person ? { ...it, person: { ...it.person, photo_url: photos.get(it.person.id) ?? null } } : it));
 }
 
 /** A row names a person, an account and maybe a deal: on a closed workspace all must be in the

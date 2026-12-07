@@ -134,7 +134,7 @@ export function RelationshipsMap({ toolbarRight }: { toolbarRight?: React.ReactN
             <button type="button" onClick={() => { setSelected(null); setPair(null); }} aria-label="Close" className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-hover hover:text-foreground"><X className="size-4" /></button>
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">
-            <RecordHead node={sel} types={net.data?.types ?? []} onOpen={() => navigate(sel.kind === "company" ? `/companies/${sel.id}` : `/contacts/${sel.id}`)}
+            <RecordHead node={sel} types={net.data?.types ?? []} onOpen={() => navigate(sel.kind === "company" ? `/companies/${sel.id}` : `/people/${sel.id}`)}
               onPick={(id) => { if (byId.has(id)) { setSelected(id); setPair(null); } else find({ id }); }} />
             <Suggested id={sel.id} />
             {!neighbours.size && <p className="text-[12.5px] text-muted-foreground">No connections yet.</p>}

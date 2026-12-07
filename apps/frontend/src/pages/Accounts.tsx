@@ -1,6 +1,6 @@
 // Accounts — the list of everyone we're in touch with, and a way into any one record.
 //
-// Opening a person is a real navigation: clicking a row goes to /contacts/:id, exactly the
+// Opening a person is a real navigation: clicking a row goes to /people/:id, exactly the
 // way clicking a company goes to /companies/:id. That's what makes the workspace tab bar
 // behave — Back returns here, and every record you open is a real, persistent tab.
 //
@@ -14,7 +14,7 @@ export default function Accounts() {
   const navigate = useNavigate();
   const { search } = useLocation();
   // A Company Brain record keeps its space (GET-1147), so its page stays as it is.
-  const openPerson = (id: string) => { if (id) navigate(`/contacts/${id}${isPersonalList(search) ? "" : `?${COMPANY_PARAM}`}`); };
+  const openPerson = (id: string) => { if (id) navigate(`/people/${id}${isPersonalList(search) ? "" : `?${COMPANY_PARAM}`}`); };
 
   return (
     <div className="h-full flex flex-col bg-background overflow-hidden">

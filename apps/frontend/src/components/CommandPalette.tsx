@@ -185,7 +185,7 @@ export function CommandPalette() {
       sublabel: c.job_title ?? c.email ?? undefined,
       group: "contacts", badge: ([c.first_name, c.last_name].filter(Boolean).join(" ") || c.email || "?").charAt(0).toUpperCase(),
       photo: c.photo_url ?? null,
-      action: () => go(`/contacts/${c.id}`),
+      action: () => go(`/people/${c.id}`),
     }));
 
     const navItems: Item[] = NAV_ITEMS

@@ -220,7 +220,7 @@ function EmailList({ contactId, send, onChanged }: {
         <p className={cn("flex flex-wrap items-center gap-x-2 text-[12.5px] text-warning")}>
           {error.text}
           {error.other && <>
-            <button type="button" onClick={() => navigate(`/contacts/${error.other!.id}`)} className="text-foreground underline-offset-2 hover:underline">{t("recordPage.edit.open")}</button>
+            <button type="button" onClick={() => navigate(`/people/${error.other!.id}`)} className="text-foreground underline-offset-2 hover:underline">{t("recordPage.edit.open")}</button>
             <button type="button" disabled={busy} onClick={() => void merge(error.other!)} className="text-foreground underline-offset-2 hover:underline">{t("recordPage.edit.merge")}</button>
           </>}
         </p>

@@ -58,7 +58,7 @@ export function UnfiledList() {
   const refresh = () => cache.invalidateQueries({ queryKey: ["logs-unfiled", ws] });
   const finish = (g: Unfiled, title: string, open?: { id: string; kind: string }) => {
     setGone((s) => new Set(s).add(g.key));
-    toast(title, open ? { action: { label: t("logs.unfiled.open"), onClick: () => navigate(open.kind === "company" ? `/companies/${open.id}` : `/contacts/${open.id}`) } } : undefined);
+    toast(title, open ? { action: { label: t("logs.unfiled.open"), onClick: () => navigate(open.kind === "company" ? `/companies/${open.id}` : `/people/${open.id}`) } } : undefined);
     void refresh();
   };
   const run = async (g: Unfiled, fn: () => Promise<void>) => {
@@ -93,7 +93,7 @@ export function UnfiledList() {
     const done = new Set(doneIds).add(id);
     setDoneIds(done);
     if (g.mention_ids.every((m) => done.has(m))) { finish(g, title, open); return; }
-    toast(title, open ? { action: { label: t("logs.unfiled.open"), onClick: () => navigate(open.kind === "company" ? `/companies/${open.id}` : `/contacts/${open.id}`) } } : undefined);
+    toast(title, open ? { action: { label: t("logs.unfiled.open"), onClick: () => navigate(open.kind === "company" ? `/companies/${open.id}` : `/people/${open.id}`) } } : undefined);
   };
   const linkOne = (g: Unfiled, id: string, c: Candidate) => run(g, async () => {
     await call("/api/memory/unfiled/link", { method: "POST", body: JSON.stringify({ mention_ids: [id], entity_id: c.id }) });

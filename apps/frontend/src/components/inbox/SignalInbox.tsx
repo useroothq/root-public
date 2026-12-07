@@ -22,7 +22,7 @@ import { Field, PanelSection, RelationChip, SidePanel } from "./SidePanel";
 type Kind = "reply" | "followup" | "signal" | "stalled";
 export type InboxSignal = {
   id: string; kind: Kind; label: string; signal: string; days: number | null; since: string | null;
-  person: { id: string; name: string | null; email: string | null } | null;
+  person: { id: string; name: string | null; email: string | null; photo_url?: string | null } | null;
   account: { id: string | null; name: string | null; domain: string | null } | null;
   deal: { id: string; name: string | null; value: number | null; stage: string | null } | null;
   last: { title: string | null; at: string | null; talks?: number } | null;
@@ -139,7 +139,7 @@ export default function SignalInbox() {
                 <td className={td}>
                   {r.person?.name && (
                     <span className="flex min-w-0 items-center gap-2">
-                      <EntityAvatar kind="person" name={r.person.name} email={r.person.email}
+                      <EntityAvatar kind="person" name={r.person.name} email={r.person.email} photoUrl={r.person.photo_url}
                         className="h-5 w-5 flex-shrink-0 rounded-full" textClassName="text-[9px]" />
                       <span className="truncate">{r.person.name}</span>
                     </span>
@@ -190,7 +190,7 @@ function SignalPanel({ row: r, busy, onClose, onDone, onDismiss }: {
       </PanelSection>
       <PanelSection title="Who">
         {r.person && (
-          <Field icon={User} label="Person"><Link to={`/contacts/${r.person.id}`}><RelationChip>{r.person.name ?? "Unnamed"}</RelationChip></Link></Field>
+          <Field icon={User} label="Person"><Link to={`/people/${r.person.id}`}><RelationChip>{r.person.name ?? "Unnamed"}</RelationChip></Link></Field>
         )}
         {r.account?.id && (
           <Field icon={Building2} label="Company"><Link to={`/companies/${r.account.id}`}><RelationChip>{r.account.name ?? "Unnamed"}</RelationChip></Link></Field>

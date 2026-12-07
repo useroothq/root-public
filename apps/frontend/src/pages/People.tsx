@@ -465,7 +465,7 @@ export default function People({ embedded = false, personal = false, company = f
   }, [id, inList, token]);
   const detail = inList ?? fetchedDetail;
   // Name the workspace tab after the person, not a generic "Person" — openTab refreshes
-  // the title of the tab the router already opened for this /contacts/:id path, so an open
+  // the title of the tab the router already opened for this /people/:id path, so an open
   // record reads as "Tobin Marsh" up top. Only on the standalone route (not embedded in
   // the Accounts list, which owns its own tab).
   useEffect(() => {
@@ -474,7 +474,7 @@ export default function People({ embedded = false, personal = false, company = f
   // Back goes to wherever you came from (e.g. the lead list), not always Accounts.
   const setDetail = (c: ContactInfo | null) => {
     if (c && onOpen) { onOpen({ id: c.id, name: c.name || tr("records.people.account") }); return; }
-    navigate(c ? `/contacts/${c.id}` : ((location.state as { from?: string } | null)?.from || "/contacts"));
+    navigate(c ? `/people/${c.id}` : ((location.state as { from?: string } | null)?.from || "/people"));
   };
 
   const deleteContact = async (cid: string, e: React.MouseEvent) => {

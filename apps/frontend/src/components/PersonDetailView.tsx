@@ -113,7 +113,7 @@ export default function PersonDetailView({
   // The top bar names the person under their account, as the account page names itself under Accounts.
   const { search } = useLocation();
   useTopBarCrumbs(c.id ? [
-    isPersonalList(search) ? { label: tr("recordPage.person.people"), href: "/contacts" } : { label: tr("recordPage.person.contacts"), href: "/contacts?space=company" },
+    isPersonalList(search) ? { label: tr("recordPage.person.people"), href: "/people" } : { label: tr("recordPage.person.contacts"), href: "/people?space=company" },
     ...(company?.name && c.company_id ? [{ label: company.name as string, href: `/companies/${c.company_id}${isPersonalList(search) ? "" : "?space=company"}` }] : []),
     { label: name },
   ] : null);

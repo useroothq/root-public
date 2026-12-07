@@ -621,7 +621,7 @@ export const recordPage = {
     invalidStage: "That stage doesn't exist",
     emailTaken: "Another person already has that email",
     people: "People",
-    contacts: "Contacts",
+    contacts: "People",
     couldNotSaveChange: "Couldn't save that change",
     meeting: "Meeting",
     notInCrm: "Not in CRM",

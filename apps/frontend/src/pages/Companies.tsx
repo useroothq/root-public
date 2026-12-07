@@ -393,7 +393,7 @@ export default function Companies({ embedded = false, leadingTab = null }: { emb
   );
 
   const handleExport = () => {
-    const headers = ["Company","Domain","Industry","Location","Employees","Contacts","Stage","ICP"];
+    const headers = ["Company","Domain","Industry","Location","Employees","People","Stage","ICP"];
     const rows = companies.map(co => [
       co.name, co.domain??"", co.industry??"", co.location??"",
       co.employeeCount!=null?String(co.employeeCount):"", String(co.contactCount ?? 0),
@@ -448,7 +448,7 @@ export default function Companies({ embedded = false, leadingTab = null }: { emb
       <Suspense fallback={null}>
       <CompanyDetailView
         cd={cd as any}
-        onOpenPerson={(pid) => navigate(`/contacts/${pid}`)}
+        onOpenPerson={(pid) => navigate(`/people/${pid}`)}
         onPatch={patchCompany}
         onSetDealValue={setDealValue}
         getVal={getCoVal}
@@ -511,13 +511,13 @@ export default function Companies({ embedded = false, leadingTab = null }: { emb
           <div className="flex items-center px-4 py-2.5 bg-muted/50 border-b border-border sticky top-0 z-20">
             <SortHdr col="name"         label="Company" sticky />
             <SortHdr col="stage"        label="Stage"     firstDir="desc" />
-            <PlainHdr label="Top Contacts" widthKey="topContacts" />
+            <PlainHdr label="Top people" widthKey="topContacts" />
             <SortHdr col="icp"          label="ICP"       firstDir="desc" />
             <PlainHdr label="Intent" widthKey="intent" />
             <SortHdr col="industry"     label="Industry" />
             <SortHdr col="location"     label="Location" />
             <SortHdr col="lastActivity" label="Last Interaction" firstDir="desc" />
-            <SortHdr col="contacts"     label="Contacts"  firstDir="desc" />
+            <SortHdr col="contacts"     label="People"    firstDir="desc" />
             {/* Trailing filler — grows only on wide screens, shrinks to 0 (then the
                 grid scrolls) so it never steals width from a column being resized. */}
             <div className="flex-1 min-w-0" />
@@ -580,7 +580,7 @@ export default function Companies({ embedded = false, leadingTab = null }: { emb
               <div key={pn.id}
                    className="flex items-center px-4 py-2 border-b border-border/60 bg-muted/20 hover:bg-muted/50 transition-colors group/p">
                 <button
-                  onClick={() => navigate(`/contacts/${pn.id}`)}
+                  onClick={() => navigate(`/people/${pn.id}`)}
                   className="flex-shrink-0 text-left min-w-0 pr-3 pl-6 sticky left-0 z-10 bg-muted/20 group-hover/p:bg-muted/50"
                   style={{width:colW("name")}}
                 >

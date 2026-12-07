@@ -203,7 +203,7 @@ function TopicDetail({ t: x, kinds }: { t: Topic; kinds: Set<string> }) {
       </p>
       <div className="mt-5 space-y-5 border-t border-hairline pt-5">
         {newest && <Block title={t("recordPage.pulse.whereItStands")}><p className="text-[14px] leading-relaxed text-foreground/90">{newest.text}</p></Block>}
-        <KeyPeople people={people} open={(p) => navigate(p.kind === "company" ? `/companies/${p.id}` : `/contacts/${p.id}`)} />
+        <KeyPeople people={people} open={(p) => navigate(p.kind === "company" ? `/companies/${p.id}` : `/people/${p.id}`)} />
         {timeline.length > 1 && (
           <Block title={t("recordPage.pulse.timeline")}>
             <Lines items={timeline.map((e) => <span key={e.at + e.text}><span className="tabular-nums text-muted-foreground">{day(e.at)}</span> · {e.text}</span>)} />

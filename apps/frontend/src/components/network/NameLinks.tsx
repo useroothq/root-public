@@ -35,7 +35,7 @@ export function Linked({ text, names, selfId }: { text: string; names: NameEntry
       if (m.index > last) out.push(text.slice(last, m.index));
       out.push(
         <button key={`${m.index}:${n.id}`} type="button" title={`Open ${n.name}`}
-          onClick={(e) => { e.stopPropagation(); navigate(n.kind === "company" ? `/companies/${n.id}` : `/contacts/${n.id}`); }}
+          onClick={(e) => { e.stopPropagation(); navigate(n.kind === "company" ? `/companies/${n.id}` : `/people/${n.id}`); }}
           className="text-foreground underline decoration-foreground/25 decoration-dotted underline-offset-[3px] hover:decoration-foreground">
           {m[1]}
         </button>,

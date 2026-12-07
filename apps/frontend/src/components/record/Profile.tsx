@@ -438,7 +438,7 @@ function FactLinks({ claimId, linked }: { claimId: string; linked: FactLink[] })
       {linked.map((l) => (
         <span key={l.id} className="group/chip inline-flex h-[18px] items-center gap-0.5 rounded-[5px] bg-blue-500/10 pl-1 pr-0.5 text-[11px] text-blue-700 dark:text-blue-300">
           {l.kind === "company" ? <Building2 className="h-2.5 w-2.5" /> : <User className="h-2.5 w-2.5" />}
-          <button type="button" onClick={() => navigate(l.kind === "company" ? `/companies/${l.id}` : `/contacts/${l.id}`)} className="hover:underline">{l.name}</button>
+          <button type="button" onClick={() => navigate(l.kind === "company" ? `/companies/${l.id}` : `/people/${l.id}`)} className="hover:underline">{l.name}</button>
           <button type="button" onClick={() => unlink(l)} aria-label={tr("recordPage.profile.unlink", { name: l.name })} className="hidden rounded hover:bg-blue-500/20 group-hover/chip:inline-flex"><X className="h-2.5 w-2.5" /></button>
         </span>
       ))}

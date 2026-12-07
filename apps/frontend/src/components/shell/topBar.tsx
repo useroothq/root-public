@@ -62,7 +62,7 @@ export function useTopBarCrumbs(crumbs: Crumb[] | null) {
 // Most specific first. The icon is the section's; the label its rail name.
 const SECTIONS: { prefix: string; icon: typeof HomeIcon; label: string }[] = [
   { prefix: "/companies", icon: Building2, label: "Organizations" },
-  { prefix: "/contacts", icon: UserRound, label: "Contacts" },
+  { prefix: "/people", icon: UserRound, label: "People" },
   { prefix: "/brain", icon: Brain, label: "Brain" },
   { prefix: "/inbox", icon: Inbox, label: "Inbox" },
   { prefix: "/workflows", icon: Workflow, label: "Plays" },
@@ -86,7 +86,7 @@ export function AppTopBar() {
   // Home says Companies and People; Company Brain (?space=company) says Organizations and Contacts.
   const personal = params.get("space") !== "company";
   // Translated here (GET-1216); a page's own crumbs (an account's name) are its data and are not.
-  const label = shellLabel(personal && section?.prefix === "/companies" ? "Companies" : personal && section?.prefix === "/contacts" ? "People" : section?.label ?? "");
+  const label = shellLabel(personal && section?.prefix === "/companies" ? "Companies" : personal && section?.prefix === "/people" ? "People" : section?.label ?? "");
   const fallback: Crumb[] = section
     ? pathname === section.prefix
       ? [{ label }]

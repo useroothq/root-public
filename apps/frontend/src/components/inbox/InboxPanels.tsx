@@ -175,9 +175,9 @@ export function TaskPanel({ task: t, waiting, busy, onClose, onDone, onSnooze, o
             <option value="done">{waiting ? "Received" : "Done"}</option>
           </select>
         </Field>
-        <Field icon={User} label="Contact">
+        <Field icon={User} label="Person">
           {!contact ? <span className="text-muted-foreground/60">None</span>
-            : contact === t.for_name && t.for_entity_id ? <Link to={`/contacts/${t.for_entity_id}`}><RelationChip>{contact}</RelationChip></Link>
+            : contact === t.for_name && t.for_entity_id ? <Link to={`/people/${t.for_entity_id}`}><RelationChip>{contact}</RelationChip></Link>
             : contact}
         </Field>
         {!waiting && t.owner_name && <Field icon={Users} label="Owner">{t.assignee?.name ?? t.owner_label ?? t.owner_name}</Field>}

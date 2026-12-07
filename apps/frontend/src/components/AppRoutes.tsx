@@ -13,11 +13,11 @@ function KeysRoute() {
   return <Suspense fallback={<MinimalLoader />}><ApiKeys /></Suspense>;
 }
 
-/** /people/:id, the old address of a contact. */
-function PeopleToContact() {
+/** /contacts/:id, the old address of a person (GET-1818). */
+function ContactToPeople() {
   const { id = "" } = useParams();
   const { search } = useLocation();
-  return <Navigate to={`/contacts/${id}${search}`} replace />;
+  return <Navigate to={`/people/${id}${search}`} replace />;
 }
 
 function KeyDetailRoute() {
@@ -248,8 +248,8 @@ export function AppRoutes() {
             <Route path="/keys"       element={<KeysRoute />} />
             <Route path="/keys/:id"   element={<KeyDetailRoute />} />
 
-            {/* Companies = the companies list + one company; Contacts = the people. /accounts and /people
-                were the old names and forward (GET-1357). */}
+            {/* Companies = the companies list + one company; People = the people. /accounts and /contacts
+                were the old names and forward (GET-1357, GET-1818). */}
             <Route path="/companies"     element={<RequiresFeature feature="accounts"><Suspense fallback={<MinimalLoader />}><AccountsIndex /></Suspense></RequiresFeature>} />
             <Route path="/companies/:id" element={<RequiresFeature feature="accounts"><Suspense fallback={<MinimalLoader />}><Companies /></Suspense></RequiresFeature>} />
             {/* A custom object's records (GET-1115): Settings > Data model defines the object. */}
@@ -259,10 +259,10 @@ export function AppRoutes() {
                 under Deals; the old one inside the account forwards to it. */}
             <Route path="/deals/:dealId" element={<RequiresFeature feature="accounts"><Suspense fallback={<MinimalLoader />}><Deal /></Suspense></RequiresFeature>} />
             <Route path="/accounts/:id/deals/:dealId" element={<Suspense fallback={<MinimalLoader />}><DealRedirect /></Suspense>} />
-            <Route path="/contacts"      element={<Suspense fallback={<MinimalLoader />}><Accounts /></Suspense>} />
-            <Route path="/contacts/:id"  element={<Suspense fallback={<MinimalLoader />}><People /></Suspense>} />
-            <Route path="/people"        element={<Navigate to="/contacts" replace />} />
-            <Route path="/people/:id"    element={<PeopleToContact />} />
+            <Route path="/people"      element={<Suspense fallback={<MinimalLoader />}><Accounts /></Suspense>} />
+            <Route path="/people/:id"  element={<Suspense fallback={<MinimalLoader />}><People /></Suspense>} />
+            <Route path="/contacts"      element={<Navigate to="/people" replace />} />
+            <Route path="/contacts/:id"  element={<ContactToPeople />} />
             <Route path="/accounts"      element={<AccountsToCompanies />} />
             <Route path="/accounts/*"    element={<AccountsToCompanies />} />
 

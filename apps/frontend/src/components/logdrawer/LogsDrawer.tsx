@@ -381,7 +381,7 @@ function IdentityRecords() {
             <tr key={id(r)} className="hover:bg-hover">
               <td className={td}>
                 {r.entity_ids.map((e, i) => (
-                  <span key={e}>{i > 0 && <span className="text-muted-foreground/60"> · </span>}<Link to={`/contacts/${e}`} className="hover:underline">{r.names[i] ?? t("logs.identity.unnamed")}</Link></span>
+                  <span key={e}>{i > 0 && <span className="text-muted-foreground/60"> · </span>}<Link to={`/people/${e}`} className="hover:underline">{r.names[i] ?? t("logs.identity.unnamed")}</Link></span>
                 ))}
               </td>
               <td className={cn(td, "text-muted-foreground/80")} title={r.why ?? undefined}>{r.why ?? ""}</td>
@@ -445,7 +445,7 @@ function ReviewTab() {
                   <Icon className="h-3.5 w-3.5 flex-shrink-0 text-muted-foreground" />
                   {said && g.candidate && <span className="truncate text-muted-foreground">{said} →</span>}
                   {g.candidate
-                    ? <Link to={g.candidate.kind === "company" ? `/companies/${g.candidate.id}` : `/contacts/${g.candidate.id}`} className="truncate hover:underline">{g.candidate.name}?</Link>
+                    ? <Link to={g.candidate.kind === "company" ? `/companies/${g.candidate.id}` : `/people/${g.candidate.id}`} className="truncate hover:underline">{g.candidate.name}?</Link>
                     : <span className="truncate">{g.kind === "company" ? t("logs.review.newCompany") : t("logs.review.newPerson")}</span>}
                 </span>
               </td>

@@ -47,7 +47,7 @@ export type SidebarSettingsSlot = (ctx: { collapsed: boolean; withTip: (node: Re
 
 const NAV_KEYS: Record<string, TKey> = {
   "/companies": "shell.nav.companies",
-  "/contacts": "shell.nav.people",
+  "/people": "shell.nav.people",
   "/": "shell.nav.home",
   // No "/brain" key: that row is named after the workspace, not translated (GET-1495).
   "/workflows": "shell.nav.workflows",
@@ -96,7 +96,7 @@ export function AppSidebar({ settings }: { settings?: SidebarSettingsSlot } = {}
     // Companies and People live in the Brain group, right under the brain row: no separate
     // foldable Companies group any more (Bennet, 2026-11-25).
     { title: "Companies", url: "/companies", icon: Building2 },
-    { title: "People", url: "/contacts", icon: UserRound },
+    { title: "People", url: "/people", icon: UserRound },
   ];
   const { signOut } = useAuth();
   const { mode, setMode } = useTheme();
@@ -130,7 +130,7 @@ export function AppSidebar({ settings }: { settings?: SidebarSettingsSlot } = {}
   const isItemActive = (target: string, end?: boolean) => {
     const url = target.split("?")[0];
     // Personal and workspace records share routes, but keep separate navigation states.
-    if (["/companies", "/contacts"].includes(url)) {
+    if (["/companies", "/people"].includes(url)) {
       const companyTarget = new URLSearchParams(target.split("?")[1]).get("space") === "company";
       const companyCurrent = new URLSearchParams(location.search).get("space") === "company";
       if (companyTarget !== companyCurrent) return false;

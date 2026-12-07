@@ -187,7 +187,7 @@ export function AccountPane({
 
       {companyId && !network && <AccountDealsSection companyId={companyId} accountName={name} />}
 
-      <PaneSection title="Contacts" count={people.length}>
+      <PaneSection title="People" count={people.length}>
         {people.length === 0
           ? <ListEmpty className="text-[12.5px]">No one on this account yet</ListEmpty>
           : shownPeople.map(p => (

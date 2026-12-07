@@ -213,5 +213,5 @@ function Deals() {
 
 function PeopleTable() {
   const navigate = useNavigate();
-  return <Shell><People embedded company onOpen={(c) => { if (c.id) navigate(`/contacts/${c.id}?${COMPANY_PARAM}`); }} /></Shell>;
+  return <Shell><People embedded company onOpen={(c) => { if (c.id) navigate(`/people/${c.id}?${COMPANY_PARAM}`); }} /></Shell>;
 }

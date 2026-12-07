@@ -50,7 +50,7 @@ export function sidesOf(object: string, links: LinkDef[]): LinkSide[] {
 }
 
 export const hrefOf = (r: LinkedRef) =>
-  r.object === "company" ? `/companies/${r.id}` : r.object === "person" ? `/contacts/${r.id}` : r.object && r.object !== "deal" ? `/objects/${r.object}` : null;
+  r.object === "company" ? `/companies/${r.id}` : r.object === "person" ? `/people/${r.id}` : r.object && r.object !== "deal" ? `/objects/${r.object}` : null;
 
 /** A value that settles once it stops changing for `ms` (a search box, so each key isn't a request). */
 function useSettled<T>(value: T, ms = 250): T {

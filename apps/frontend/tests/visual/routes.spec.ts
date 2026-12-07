@@ -6,7 +6,7 @@ import { NOW } from "../../playwright.config";
 const ROUTES: [name: string, path: string][] = [
   ["home", "/"],
   ["accounts", "/accounts"],
-  ["contacts", "/contacts"],
+  ["people", "/people"],
   ["account", "/accounts/c1"],
   ["deal", "/accounts/c1/deals/dl-01"],
   ["automations", "/automations"],
@@ -141,7 +141,7 @@ test("automations-history", async ({ page }, info) => {
 // account and the deal.
 test("person-record", async ({ page }, info) => {
   test.skip(info.project.name !== "desktop-light", "one view is enough");
-  await page.goto("/contacts/p1", { waitUntil: "networkidle" });
+  await page.goto("/people/p1", { waitUntil: "networkidle" });
   await page.evaluate(() => document.fonts.ready);
   await page.waitForFunction(() => !/\bLoading\b/.test(document.body.innerText), null, { timeout: 10_000 });
   await page.waitForTimeout(600);

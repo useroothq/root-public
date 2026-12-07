@@ -619,7 +619,7 @@ export const recordPage: Strings<typeof En> = {
     invalidStage: "Diese Phase gibt es nicht",
     emailTaken: "Eine andere Person hat diese E-Mail bereits",
     people: "Personen",
-    contacts: "Kontakte",
+    contacts: "Personen",
     couldNotSaveChange: "Änderung konnte nicht gespeichert werden",
     meeting: "Meeting",
     notInCrm: "Nicht im CRM",

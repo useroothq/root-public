@@ -72,7 +72,7 @@ function DealOn({ id, dealId }: { id: string; dealId: string }) {
     <DealDetailView
       dd={data}
       onOpenAccount={() => navigate(`/companies/${data.account.id}`)}
-      onOpenPerson={(pid) => navigate(`/contacts/${pid}`)}
+      onOpenPerson={(pid) => navigate(`/people/${pid}`)}
     />
   );
 }
