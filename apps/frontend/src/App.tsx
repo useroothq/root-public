@@ -9,6 +9,7 @@ import { PREVIEW } from "@/lib/preview";
 import { ThemeProvider } from "@/contexts/ThemeContext";
 import { AppRoutes } from "@/components/AppRoutes";
 import { CommandPalette } from "@/components/CommandPalette";
+import { CompanyLogosLoader } from "@/components/CompanyLogosLoader";
 import { ProtectedRoute } from "@/components/ProtectedRoute";
 import { usePostHog } from "@/hooks/usePostHog";
 import { lazy, Suspense } from "react";
@@ -152,6 +153,7 @@ const App = () => (
                   <ProtectedRoute>
                     <AppRoutes />
                     <CommandPalette />
+                    <CompanyLogosLoader />
                   </ProtectedRoute>
                 }
               />

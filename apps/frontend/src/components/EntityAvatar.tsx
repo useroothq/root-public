@@ -1,13 +1,15 @@
 import { useEffect, useMemo, useState } from "react";
 import { externalImagesOn, faviconUrl } from "@/lib/externalImages";
 import { isCharacterValue } from "@/lib/characterAvatar";
+import { useCompanyLogo } from "@/lib/companyLogos";
 
 // A profile image with graceful fallback — no Unipile required.
 //
 //   person  → photo_url (real, from Slack, sync or enrichment when present)
 //           → Gravatar, also when the photo link fails (the email is SHA-256 hashed, never sent in clear)
 //           → initials
-//   company → photo_url
+//   company → photo_url (or a logo handed in)
+//           → its logo_url fact, by domain (lib/companyLogos, GET-1814)
 //           → domain logo (Google favicon — the same source the app already uses)
 //           → initials
 //
@@ -32,8 +34,11 @@ export function useResolvedAvatar({ kind, email, domain, photoUrl }: {
     }
     return () => { alive = false; };
   }, [kind, email, photoUrl]);
+  // A company's own logo on file (GET-1814), when no image was handed in.
+  const logo = useCompanyLogo(kind === "company" ? domain : null);
   // A teammate's picked character (GET-1206) is not an image; draw what comes next.
   if (photoUrl && !isCharacterValue(photoUrl)) return photoUrl;
+  if (logo) return logo;
   if (kind === "company" && domain) return faviconUrl(cleanDomain(domain), 128);
   return grav;
 }
@@ -73,14 +78,17 @@ export function EntityAvatar({
     return () => { alive = false; };
   }, [kind, email]);
 
+  // A company's own logo on file (GET-1814): after an image handed in, before the favicon.
+  const logo = useCompanyLogo(kind === "company" ? domain : null);
   const sources = useMemo(() => {
     const s: string[] = [];
     if (photoUrl && !isCharacterValue(photoUrl)) s.push(photoUrl);
+    if (logo && logo !== photoUrl) s.push(logo);
     const favicon = kind === "company" && domain ? faviconUrl(cleanDomain(domain), 128) : null;
     if (favicon) s.push(favicon);
     if (kind === "person" && grav) s.push(grav);
     return s;
-  }, [photoUrl, kind, domain, grav]);
+  }, [photoUrl, logo, kind, domain, grav]);
 
   const key = sources.join("|");
   const [step, setStep] = useState(0);

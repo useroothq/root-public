@@ -10,6 +10,7 @@ import { money } from "@/lib/format";
 import type { DealsPayload, PipelineDeal } from "@/components/pipeline/dealModel";
 import { fetchPipelineDeals, pipelineDealsKey } from "@/components/pipeline/usePipelineData";
 import { faviconUrl } from "@/lib/externalImages";
+import { useCompanyLogo } from "@/lib/companyLogos";
 import { useT, type TKey } from "@/i18n";
 
 const apiUrl = import.meta.env.VITE_API_URL ?? "";
@@ -52,6 +53,8 @@ const GROUP_KEYS: Record<string, TKey> = {
 // favicon logo, or — when none resolves — the initial letter.
 function ResultAvatar({ item }: { item: Item }) {
   const [broken, setBroken] = useState(false);
+  // A company's own logo on file (GET-1814) before its favicon.
+  const logo = useCompanyLogo(item.group === "contacts" ? null : item.domain);
   if (item.icon) {
     return (
       <span className="flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-md border border-border/60 bg-background text-muted-foreground/70">
@@ -61,7 +64,7 @@ function ResultAvatar({ item }: { item: Item }) {
   }
   const isPerson = item.group === "contacts";
   const src = !broken
-    ? (item.photo || faviconUrl(item.domain))
+    ? (item.photo || logo || faviconUrl(item.domain))
     : null;
   if (src) {
     return (

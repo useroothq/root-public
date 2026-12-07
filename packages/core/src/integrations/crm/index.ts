@@ -27,6 +27,7 @@ import { recordObservations } from '../../db/observations.js';
 import { keepRaw, rawOf, rawRecordRows, rawHistoryRows, rawObjectType, rawWriter, syncRunSummary } from './rawStore.js';
 import type { ObservationInput } from '../../db/observations.js';
 import { logActivity } from '../../db/activities.js';
+import { usablePhotoUrl } from '../../utils/photoUrl.js';
 import { connectedAccountOwnerByEmail } from '../../db/teamMembers.js';
 import { detectCrmProfile, saveDetectedProfile, confirmedCrmProfile, stageOutcomes, profileDealProperties, profileDealFacts } from '../../services/crmProfile.mjs';
 
@@ -67,6 +68,8 @@ export interface CrmCompany {
   owner_external_id?: string | null;
   owner_email?: string | null;
   lifecycle_stage?: string | null;
+  /** The company's logo as the CRM keeps it (HubSpot `hs_logo_url`), filed as `logo_url` (GET-1814). */
+  logo_url?: string | null;
   /** Canonical account-health facts, when the portal carries them. See accountHealth.ts. */
   health?: Record<string, unknown> | null;
   updated_at?: string | null;
@@ -235,7 +238,7 @@ const HUBSPOT_PROPS = {
   // A getter, so a map registered after import (registerAccountHealthMap) is what gets read.
   get companies() {
     return ['name', 'domain', 'industry', 'city', 'country', 'phone', 'lifecyclestage',
-            'hubspot_owner_id', 'hs_lastmodifieddate',
+            'hubspot_owner_id', 'hs_lastmodifieddate', 'hs_logo_url',
             ...accountHealthProperties('hubspot')];
   },
   deals:     ['dealname', 'amount', 'deal_currency_code', 'dealstage', 'closedate', 'pipeline',
@@ -376,6 +379,7 @@ export const hubspot = {
       country: p.country ?? null,
       lifecycle_stage: p.lifecyclestage ?? null,
       owner_external_id: p.hubspot_owner_id ?? null,
+      logo_url: p.hs_logo_url ?? null,
       health: readAccountHealth('hubspot', p),
       updated_at: p.hs_lastmodifieddate ?? null,
     };
@@ -1956,8 +1960,11 @@ const contactFacts = (c: CrmContact): Array<[string, unknown]> => [
   ['lead_status',     c.lead_status],
 ];
 
-const companyFacts = (co: CrmCompany): Array<[string, unknown]> => [
+/** The state facts a CRM company files on its Root company entity. Exported for its test. */
+export const companyFacts = (co: CrmCompany): Array<[string, unknown]> => [
   ['owner_name',      co.owner_name],
+  // The logo, when it is a link the app can draw (https, like a person's photo). GET-1814.
+  ['logo_url',        usablePhotoUrl(co.logo_url)],
   ['owner_email',     co.owner_email],
   ['lifecycle_stage', co.lifecycle_stage],
   // Account health, when the portal keeps any. A prospect yields an empty bag, so this adds

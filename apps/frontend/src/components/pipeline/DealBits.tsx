@@ -5,27 +5,29 @@ import { cn } from "@/lib/utils";
 import { EntityAvatar } from "@/components/EntityAvatar";
 import type { DealFlag } from "./dealModel";
 import { faviconUrl } from "@/lib/externalImages";
+import { useCompanyLogo } from "@/lib/companyLogos";
 import { MemberAvatar } from "@/components/ui/member-avatar";
 
 /** The account's logo in the palette's tile (24px, 6px radius, hairline inset), the way Home's rows
  *  and the ⌘K palette lead a row. `size` 18 or 20 for a table cell. */
-export function AccountTile({ name, domain, size = 24, className }: { name: string | null | undefined; domain: string | null | undefined; size?: 18 | 20 | 24; className?: string }) {
+export function AccountTile({ name, domain, logoUrl, size = 24, className }: { name: string | null | undefined; domain: string | null | undefined; logoUrl?: string | null; size?: 18 | 20 | 24; className?: string }) {
   const box = size === 24 ? "h-6 w-6 rounded-md" : size === 20 ? "h-5 w-5 rounded-[5px]" : "h-[18px] w-[18px] rounded-[5px]";
   return (
-    <EntityAvatar kind="company" name={name ?? "?"} domain={domain ?? null}
+    <EntityAvatar kind="company" name={name ?? "?"} domain={domain ?? null} photoUrl={logoUrl ?? null}
       className={cn(box, "flex-shrink-0 shadow-[inset_0_0_0_1px_hsl(var(--border)/0.6)]", className)}
       textClassName={size === 24 ? "text-[10px] font-medium" : "text-[8.5px] font-medium"} />
   );
 }
 
-/** The account's favicon, or its initial when it has no domain or the image fails. */
-export function AccountLogo({ name, domain, size = 16, className }: { name: string | null; domain: string | null; size?: number; className?: string }) {
-  const [broken, setBroken] = useState(false);
+/** The account's own logo, else its favicon, else its initial when neither loads (GET-1814). */
+export function AccountLogo({ name, domain, logoUrl, size = 16, className }: { name: string | null; domain: string | null; logoUrl?: string | null; size?: number; className?: string }) {
+  const [broken, setBroken] = useState(0);
+  const stored = useCompanyLogo(domain);
   const style = { width: size, height: size };
-  const favicon = faviconUrl(domain);
-  if (favicon && !broken) {
+  const src = [...new Set([logoUrl, stored, faviconUrl(domain)].filter((u): u is string => !!u))][broken];
+  if (src) {
     return (
-      <img src={favicon} alt="" onError={() => setBroken(true)}
+      <img src={src} alt="" referrerPolicy="no-referrer" onError={() => setBroken((b) => b + 1)}
         className={cn("flex-shrink-0 rounded-[4px] bg-white object-contain ring-1 ring-hairline", className)} style={style} />
     );
   }

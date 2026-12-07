@@ -73,7 +73,7 @@ export const READ_ROUTES = {
   'routes/api/backfillPreview.mjs': ['/api/backfill', 1],
   'routes/api/billing.mjs': ['none', 1],
   'routes/api/claims.mjs': ['/api/claims', 1],
-  'routes/api/companies.mjs': ['book', 15],
+  'routes/api/companies.mjs': ['book', 16],
   'routes/api/connect.mjs': ['none', 3],   // + /home-status (GET-1772): the signed-in user's own setup steps, no account data
   'routes/api/connectComposio.mjs': ['none', 1],
   'routes/api/contacts.mjs': ['book', 7],   // + GET /:id/emails (GET-1358), the person in the book (GET-1757)

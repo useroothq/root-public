@@ -973,7 +973,7 @@ export default function AccountsList({ onOpen, only, defaultView = "accounts", p
         return (
           <RecordPreview kind="account" companyId={c.id}>
           <span className="flex w-fit min-w-0 max-w-[360px] items-center gap-2.5">
-            <AccountTile name={c.name} domain={c.domain ?? null} />
+            <AccountTile name={c.name} domain={c.domain ?? null} logoUrl={c.logoUrl ?? null} />
             {/* The palette's row: the name at 13px regular, what it is in the quiet tone on the same line. */}
             <span className="flex min-w-0 items-baseline gap-2">
               <span className="truncate font-medium text-foreground">{c.name?.trim() || c.domain}</span>
@@ -1453,9 +1453,7 @@ export default function AccountsList({ onOpen, only, defaultView = "accounts", p
                 <div key={a.companyId} role="button" tabIndex={0} onClick={() => onOpen(a.companyId, a.name ?? undefined, uniquePaths(csRows.map((x) => accountPath(x.companyId))))}
                   className="group flex w-full cursor-pointer items-center border-b border-border/45 px-4 py-3 text-left transition-colors last:border-0 hover:bg-muted/40">
                   <div className="flex min-w-0 flex-1 items-center gap-2 pr-3">
-                    {faviconUrl(a.domain)
-                      ? <img src={faviconUrl(a.domain)!} alt="" className="h-5 w-5 flex-shrink-0 rounded object-contain bg-white border border-border/60" />
-                      : <span className="h-5 w-5 flex-shrink-0 rounded bg-muted flex items-center justify-center text-[10px] font-semibold text-muted-foreground/70">{(a.name ?? "?").charAt(0).toUpperCase()}</span>}
+                    <AccountTile name={a.name} domain={a.domain ?? null} size={20} />
                     <div className="min-w-0">
                       <RecordPreview kind="account" companyId={a.companyId}>
                         <div className="w-fit max-w-full truncate text-[13px] font-medium text-foreground">{a.name ?? "—"}</div>
@@ -1570,9 +1568,7 @@ export default function AccountsList({ onOpen, only, defaultView = "accounts", p
                     )}
                   </div>
                   <div className="flex-shrink-0 pr-3 flex items-center gap-2 min-w-0" style={{ width: 200 }}>
-                    {faviconUrl(r.companyDomain)
-                      ? <img src={faviconUrl(r.companyDomain)!} alt="" className="h-5 w-5 flex-shrink-0 rounded object-contain bg-white border border-border/60" />
-                      : <span className="h-5 w-5 flex-shrink-0 rounded bg-muted flex items-center justify-center text-[10px] font-semibold text-muted-foreground/70">{r.companyName.charAt(0).toUpperCase()}</span>}
+                    <AccountTile name={r.companyName} domain={r.companyDomain ?? null} size={20} />
                     <RecordPreview kind="account" companyId={r.companyId}>
                       <span className="truncate text-[13px] text-foreground/85">{r.companyName}</span>
                     </RecordPreview>

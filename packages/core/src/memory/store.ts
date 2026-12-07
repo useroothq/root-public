@@ -22,7 +22,7 @@ const PERSON_COLS = 'id, first_name, last_name, job_title, company, company_id, 
 const COMPANY_COLS = 'id, name, location, industry, domain';
 /** Claim properties that are identity, not a topic. */
 const NOT_TOPICS = ['first_name', 'last_name', 'name', 'company', 'job_title', 'email', 'domain', 'linkedin_url', 'city', 'country',
-  'location', 'phone', 'photo_url', 'seniority', 'department', 'industry', 'employee_count', 'revenue_range', 'tech_stack',
+  'location', 'phone', 'photo_url', 'logo_url', 'seniority', 'department', 'industry', 'employee_count', 'revenue_range', 'tech_stack',
   'relationship_owner', 'is_shared', 'is_personal', 'is_internal', 'pipeline_stage', 'enriched_at', 'enrichment_status',
   // Bookkeeping the pipeline writes about a record, never about the person: on a fresh backfill these
   // are the newest claims and crowded every real topic out of the profile line.

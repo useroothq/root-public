@@ -59,6 +59,8 @@ export interface Company {
   id: string;
   name: string;
   domain: string | null;
+  /** The company's own logo (its logo_url fact), drawn before the website's favicon. GET-1814. */
+  logoUrl?: string | null;
   industry: string | null;
   location: string | null;
   revenueRange: string | null;
@@ -436,6 +438,7 @@ export function buildCompanies(rawCompanies: any[], contacts: ContactInfo[]): Co
         id: co.id,
         name: co.name,
         domain: co.domain ?? null,
+        logoUrl: co.logo_url ?? null,
         industry: co.industry ?? null,
         location: co.location ?? null,
         revenueRange: co.revenue_range ?? null,
@@ -486,6 +489,7 @@ export function buildCompanies(rawCompanies: any[], contacts: ContactInfo[]): Co
       id: co.id,
       name: co.name,
       domain: co.domain ?? null,
+      logoUrl: co.logo_url ?? null,
       industry: co.industry ?? null,
       location: co.location ?? null,
       revenueRange: co.revenue_range ?? null,

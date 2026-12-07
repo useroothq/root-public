@@ -29,7 +29,7 @@ async function mayChangeAccount(supabase, workspaceId, req, id) {
   return await canWrite(supabase, workspaceId, req.internalUserId) && await requestOpens(supabase, workspaceId, req, id, 'company');
 }
 import { NEW_WORKSPACE_WINDOW_DAYS } from '../../lib/dealListWindow.mjs';
-import { hasListRows, listRows, crmLinkedPeople, facesForAccounts, listDealRows, accountCountries, dealValueByCompany } from '../../lib/listRows.mjs';
+import { hasListRows, listRows, crmLinkedPeople, facesForAccounts, listDealRows, accountCountries, dealValueByCompany, logosForAccounts, photosForPeople, workspaceLogosByDomain } from '../../lib/listRows.mjs';
 import { dealVerdict, stalePipeline } from '../../lib/dealSignals.mjs';
 import { listAccountDeals, getAccountDeal, withDealPipelines, readPrimaryPipelineRef, ACCOUNT_DEAL_ID } from '../../lib/accountDeals.mjs';
 import { listWorkspaceDeals } from '../../lib/workspaceDeals.mjs';
@@ -110,7 +110,7 @@ const later = (a, b) => (!a ? b ?? null : !b ? a : (Date.parse(a) >= Date.parse(
 
 /** /list's account rows (entity_list_rows) as the page reads them, with faces, deal value and CS status. */
 async function accountRowsOut(supabase, workspaceId, rows) {
-  const [faces, dealValues, csBags, shared, inCrm, owners, latest] = await Promise.all([
+  const [faces, dealValues, csBags, shared, inCrm, owners, latest, logos] = await Promise.all([
     facesForAccounts(supabase, workspaceId, rows.map(r => r.entity_id)),
     dealValueByCompany(supabase, rows.map(r => r.entity_id)),
     csBagsFor(supabase, workspaceId, rows.map(r => r.entity_id)),
@@ -118,11 +118,14 @@ async function accountRowsOut(supabase, workspaceId, rows) {
     crmLinkedPeople(supabase, workspaceId, rows.map(r => r.entity_id)),
     accountOwnersFor(supabase, workspaceId, rows.map(r => r.entity_id)).catch(() => new Map()),
     latestActivityFor(supabase, workspaceId, rows.map(r => r.entity_id)).catch(() => new Map()),
+    logosForAccounts(supabase, workspaceId, rows.map(r => r.entity_id)).catch(() => new Map()),
   ]);
   return rows.map(r => {
     const cs = csBags.get(r.entity_id) ?? null;
     return {
       id: r.entity_id, name: r.name, domain: r.domain, industry: r.industry ?? null,
+      // The company's own logo, drawn before its website's favicon (GET-1814).
+      logo_url: logos.get(r.entity_id) ?? null,
       icp_score: r.icp_score, deal_health_score: r.deal_health,
       people_count: r.people_count, people: faces.get(r.entity_id) ?? [],
       open_deals: r.open_deals, pipeline_value: r.pipeline_value, won_value: r.won_value,
@@ -376,6 +379,21 @@ companiesApiRouter.get('/deals', verifySupabaseAuth, async (req, res) => {
   }
 });
 
+// Company logos by domain (GET-1814): the app draws most company avatars from a domain alone,
+// so it reads this map once and every tile shows the company's own logo before its favicon.
+companiesApiRouter.get('/logos', verifySupabaseAuth, async (req, res) => {
+  try {
+    const { workspaceId } = req.query;
+    if (!workspaceId) return res.status(400).json({ error: 'workspaceId required' });
+    const supabase = getSupabaseClient();
+    const hidden = await requestHidden(supabase, workspaceId, req);
+    return res.json({ logos: await workspaceLogosByDomain(supabase, workspaceId, { hidden }) });
+  } catch (err) {
+    console.error('[GET /api/companies/logos]', err?.message || err);
+    return res.status(500).json({ error: 'internal_error' });
+  }
+});
+
 // GET /api/companies/list?q=&limit=&offset=
 //
 // A PAGE of accounts, with the workspace's real total beside it (GET-290). This used to read
@@ -575,14 +593,19 @@ companiesApiRouter.get('/list', verifySupabaseAuth, async (req, res) => {
     // Lifecycle override stage (the latest handoff event per company, computed above). Null
     // = the account is still pre-sale and its stage derives from the sales ladder client-side.
     const dealValues = await dealValueByCompany(supabase, pageIds);
-    const [owners, latest] = await Promise.all([
+    const faceIds = [...peopleByCompany.values()].flat().map(f => f.id);
+    const [owners, latest, logos, photos] = await Promise.all([
       accountOwnersFor(supabase, workspaceId, pageIds).catch(() => new Map()),
       latestActivityFor(supabase, workspaceId, pageIds).catch(() => new Map()),
+      logosForAccounts(supabase, workspaceId, pageIds).catch(() => new Map()),
+      photosForPeople(supabase, workspaceId, faceIds).catch(() => new Map()),
     ]);
+    for (const faces of peopleByCompany.values()) for (const f of faces) f.photo_url = photos.get(f.id) ?? null;
     const enriched = visibleCompanies.map((co) => ({
       ...co,
       // Only a domain yet: its readable name (brightwakeai.com → Brightwake AI) until a real one.
       name: co.name || nameFromDomain(co.domain) || null,
+      logo_url: logos.get(co.id) ?? null,
       activity_count: activityByCompany.get(co.id) ?? 0,
       meeting_count: meetingByCompany.get(co.id) ?? 0,
       lifecycle_stage: lifecycleOverrides.get(co.id) ?? null,

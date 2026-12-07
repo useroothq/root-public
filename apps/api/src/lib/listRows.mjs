@@ -200,6 +200,9 @@ export async function facesForAccounts(supabase, workspaceId, companyIds) {
       if (faces.length < 4) { faces.push({ id: p.entity_id, name: p.name, email: p.email ?? null, photo_url: null }); byCompany.set(p.company_id, faces); }
     }
   }
+  // Their photo on file, so a roster draws faces before it falls back to Gravatar (GET-1814).
+  const photos = await photosForPeople(supabase, workspaceId, [...byCompany.values()].flat().map(f => f.id)).catch(() => new Map());
+  for (const faces of byCompany.values()) for (const f of faces) f.photo_url = photos.get(f.id) ?? null;
   return byCompany;
 }
 
@@ -305,13 +308,60 @@ export async function domainsForAccounts(supabase, workspaceId, companyIds) {
  * Google contact photo). A person with none is absent, and the list falls back to Gravatar.
  */
 export async function photosForPeople(supabase, workspaceId, personIds) {
+  return imageClaims(supabase, workspaceId, personIds, 'photo_url');
+}
+
+/**
+ * The logo each company has on file, by entity id: the logo_url claim (HubSpot's hs_logo_url, or
+ * one written by hand). A company with none is absent, and the app falls back to its website's
+ * favicon, then its initial (GET-1814).
+ */
+export async function logosForAccounts(supabase, workspaceId, companyIds) {
+  return imageClaims(supabase, workspaceId, companyIds, 'logo_url');
+}
+
+/**
+ * Every company logo in the workspace, keyed by the company's domain, for the app's avatars
+ * (GET-1814): most surfaces draw a company from its domain alone, so one map serves them all.
+ * Capped at `limit` logos; a company past it still draws its favicon.
+ */
+export async function workspaceLogosByDomain(supabase, workspaceId, { limit = 5000, hidden = null } = {}) {
+  const out = {};
+  const { data: claims } = await supabase.from('claims')
+    .select('entity_id, value, confidence')
+    .eq('workspace_id', workspaceId).eq('property', 'logo_url').is('invalid_at', null)
+    .order('computed_at', { ascending: false })
+    .limit(limit);
+  const logoOf = new Map();
+  for (const c of (claims ?? []).sort((a, b) => (b.confidence ?? 0) - (a.confidence ?? 0))) {
+    if (hidden?.has(c.entity_id)) continue;
+    const url = typeof c.value === 'string' ? c.value : c.value?.value;
+    if (isUsablePhotoUrl(url) && !logoOf.has(c.entity_id)) logoOf.set(c.entity_id, url);
+  }
+  const ids = [...logoOf.keys()];
+  for (let i = 0; i < ids.length; i += ID_BATCH) {
+    const { data } = await supabase.from('entity_identifiers')
+      .select('entity_id, value')
+      .eq('workspace_id', workspaceId).eq('kind', 'domain').eq('status', 'active')
+      .in('entity_id', ids.slice(i, i + ID_BATCH));
+    for (const d of data ?? []) {
+      const domain = String(d.value ?? '').toLowerCase().replace(/^www\./, '');
+      if (domain && !(domain in out)) out[domain] = logoOf.get(d.entity_id);
+    }
+  }
+  return out;
+}
+
+/** The best live https image link per entity for one claim property. */
+async function imageClaims(supabase, workspaceId, entityIds, property) {
   const byId = new Map();
-  if (!personIds.length) return byId;
-  for (let i = 0; i < personIds.length; i += ID_BATCH) {
+  const ids = [...new Set((entityIds ?? []).filter(Boolean))];
+  if (!ids.length) return byId;
+  for (let i = 0; i < ids.length; i += ID_BATCH) {
     const { data } = await supabase.from('claims')
       .select('entity_id, value, confidence')
-      .eq('workspace_id', workspaceId).eq('property', 'photo_url').is('invalid_at', null)
-      .in('entity_id', personIds.slice(i, i + ID_BATCH));
+      .eq('workspace_id', workspaceId).eq('property', property).is('invalid_at', null)
+      .in('entity_id', ids.slice(i, i + ID_BATCH));
     for (const c of (data ?? []).sort((a, b) => (b.confidence ?? 0) - (a.confidence ?? 0))) {
       const url = typeof c.value === 'string' ? c.value : c.value?.value;
       // An expired LinkedIn link is no photo (GET-1010).
