@@ -38,14 +38,17 @@ function fakeSupabase({ metricsFile = null } = {}) {
   } };
 }
 
+// The ledger build reads deal_outcomes too; this stand-in serves its rows once, to the report.
+const noLedger = async () => {};
+
 test('the win/loss report agrees with the registry', async () => {
-  const p = await buildWinLossPayload(fakeSupabase(), 'w1', { months: 120 });
+  const p = await buildWinLossPayload(fakeSupabase(), 'w1', { months: 120, ledger: noLedger });
   assert.equal(p.headline.win_rate_pct, EXPECTED);
 });
 
 test('a workspace that leaves no-decision out gets that win rate in the report and on the page', async () => {
   const file = '---\nno_decision_counts_as_loss: false\n---\n# Metrics\n';
-  const p = await buildWinLossPayload(fakeSupabase({ metricsFile: file }), 'w1', { months: 120 });
+  const p = await buildWinLossPayload(fakeSupabase({ metricsFile: file }), 'w1', { months: 120, ledger: noLedger });
   const settings = { no_decision_counts_as_loss: false };
   assert.equal(p.headline.win_rate_pct, 50);
   assert.equal(metricsOf(DEALS, settings).win_rate, 50);

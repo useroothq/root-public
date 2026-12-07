@@ -46,9 +46,6 @@ note-taker connected.
   a note-taker and email in Root (Settings > Integrations) to get a real Commit.
 - No `forecast_category` on the deals (the CRM keeps none): you propose one per deal from the evidence
   and say the categories are yours, not the reps'.
-- No `metrics` tool in your tool list: this is a self-hosted Root, and `metrics` is part of Root Cloud.
-  Read the counts with `sql` over the warehouse views instead, say they come from your own queries and
-  not from Root's definitions, and never estimate a number you could not query.
 
 ## How to think about it
 

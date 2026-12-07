@@ -35,8 +35,9 @@
 // first — the same both-directions `works_at` walk the outcome ledger needed.
 
 import { isTouch } from './activityKinds.mjs';
-import { filterDerivedForViewer, TEAM_VIEWER, CLOSE_RECORD_PROPERTY, summarizeClosePaths, winRate, loadMetricSettings, monthsBefore } from '@useroothq/core';
+import { filterDerivedForViewer, TEAM_VIEWER, CLOSE_RECORD_PROPERTY, summarizeClosePaths, winRate, loadMetricSettings, monthsBefore, isBrandName, gtmBrain } from '@useroothq/core';
 import { pageAll } from './pageAll.mjs';
+import { ensureLedger } from './revenueReport.mjs';
 
 const DAY = 86400000;
 
@@ -93,6 +94,10 @@ const CAUSES = [
 ];
 
 const QUIET_DAYS = 21;
+// Deals are often opened in the CRM after the first calls, so what was said in the three months
+// before a deal opened counts toward it too (GET-1815): half the won deals on a test portal read
+// as having no conversation at all with the window starting the day the deal opened.
+const PRE_OPEN_DAYS = 90;
 
 // A rep's reason, mapped onto the cause keys above. `icp_misfit` has no evidence twin (no claim
 // says "wrong fit"), so it is reported but never compared. Anything unmatched stays `other`
@@ -108,6 +113,34 @@ const REP_LABEL = {
   icp_misfit: 'Not a fit for what we sell',
   other: 'Another reason, in the rep\'s words',
 };
+const clipText = (t, n) => { const x = String(t ?? '').replace(/\s+/g, ' ').trim(); return x.length > n ? `${x.slice(0, n - 1)}…` : x; };
+/** A markdown section's text by its heading ("What works"), or null. Pure. */
+const sectionText = (md, heading) => {
+  const m = String(md ?? '').match(new RegExp(`^##+\\s+${heading}\\s*$([\\s\\S]*?)(?=^##?\\s|(?![\\s\\S]))`, 'im'));
+  return m ? m[1].trim() || null : null;
+};
+
+/**
+ * The objections the team keeps in the GTM Brain (brain/objections/), each with the answer that works.
+ * `files`: gtmBrain.listFiles rows. Pure.
+ */
+export function objectionsFromBrain(files = []) {
+  return (files ?? []).filter((f) => f && f.status !== 'archived').map((f) => {
+    const fields = f.fields ?? {};
+    const answer = fields.response ?? sectionText(f.body, 'What works');
+    const sounds = sectionText(f.body, 'What it sounds like');
+    const phrasings = Array.isArray(fields.phrasings) && fields.phrasings.length ? fields.phrasings
+      : (sounds ?? '').split('\n').map((l) => l.replace(/^\s*[-*]\s*/, '').trim()).filter(Boolean);
+    return {
+      objection: String(f.title ?? f.name ?? '').replace(/^objection:\s*/i, '').trim(),
+      path: f.path ?? null,
+      answer: answer ? clipText(answer, 600) : null,
+      status: fields.status ?? null,
+      examples: phrasings.slice(0, 2),
+    };
+  }).filter((o) => o.objection);
+}
+
 export const repCause = (text) => {
   const t = String(text ?? '').trim();
   if (!t) return null;
@@ -121,7 +154,11 @@ export const repCause = (text) => {
  * verbatim lines that justify each grouping. `supports` says what the volume can carry — a
  * taxonomy over sixty losses is a finding, and over nine it is anecdote with a chart on it.
  */
-export async function buildWinLossPayload(supabase, workspaceId, { months = 6, viewer = TEAM_VIEWER } = {}) {
+export async function buildWinLossPayload(supabase, workspaceId, { months = 6, viewer = TEAM_VIEWER, ledger = ensureLedger, brainFiles = null } = {}) {
+  // The closed-deal list this reads is derived (outcomeLedger). Only the revenue report built it, so
+  // win/loss on a workspace nobody had run that report on read 0 closed deals (GET-1815). Build it
+  // here too when it is missing or a day old; never fatal.
+  await ledger(supabase, workspaceId);
   const to = Date.now();
   // Calendar months (the metrics registry's window, GET-1778), the same window as the snapshot's win/loss and the audit.
   const from = monthsBefore(to, months);
@@ -194,7 +231,7 @@ export async function buildWinLossPayload(supabase, workspaceId, { months = 6, v
   // first on a unique key. The workspace-wide oldest-first read hit pageAll's 200k ceiling on a
   // CRM-sized workspace and dropped the newest rows, which are the window itself.
   const earliestOpen = Math.min(from, ...closed.map((d) => new Date(d.opened_at ?? d.closed_at).getTime()).filter(Number.isFinite));
-  const lookbackIso = new Date(earliestOpen - 30 * DAY).toISOString();
+  const lookbackIso = new Date(earliestOpen - PRE_OPEN_DAYS * DAY).toISOString();
   const [notes, obs] = await Promise.all([
     pageAll(() => supabase.from('claims')
       .select('id, entity_id, property, value, valid_from, supporting_observation_ids')
@@ -233,13 +270,15 @@ export async function buildWinLossPayload(supabase, workspaceId, { months = 6, v
     if (!owners) continue;
     const cat = n.value?.category;
     if (!cat) continue;
+    // Feedback on our product from a call with an existing customer is no objection (GET-1815).
+    if (cat === 'objection' && !gtmBrain.isSalesObjection({ category: cat, frame_type: n.value?.metadata?.frame_type ?? null })) continue;
     const t = new Date(n.valid_from ?? 0).getTime();
     for (const dealId of owners) {
       const d = closed.find((x) => x.entity_id === dealId);
       if (!d) continue;
       const open = new Date(d.opened_at ?? d.closed_at).getTime();
       const close = new Date(d.closed_at).getTime();
-      if (!(t >= open - DAY && t <= close + DAY)) continue;
+      if (!(t >= open - PRE_OPEN_DAYS * DAY && t <= close + DAY)) continue;
       claimsByDeal.get(dealId).push({
         category: cat,
         content: String(n.value?.content ?? '').slice(0, 400),
@@ -247,7 +286,8 @@ export async function buildWinLossPayload(supabase, workspaceId, { months = 6, v
         hardness: n.value?.metadata?.hardness ?? null,
         // The extractor has a slot for the competitor it resolved to. It is usually null,
         // and null is the honest answer — see the grouping below.
-        entity: n.value?.metadata?.entity ?? null,
+        // "Unknown" or "Unnamed tools" is no vendor's name: read as unnamed (GET-1815).
+        entity: isBrandName(n.value?.metadata?.entity) ? n.value.metadata.entity : null,
         at: n.valid_from,
       });
     }
@@ -279,6 +319,9 @@ export async function buildWinLossPayload(supabase, workspaceId, { months = 6, v
     const quietDays = lastTouch == null ? null : (new Date(d.closed_at).getTime() - lastTouch) / DAY;
 
     const out = new Set();
+    // Nothing recorded at all (no conversation, no fact): no cause can be read, not even the absence
+    // of a decision-maker (GET-1815). Counted apart as no_evidence.
+    if (!cs.length && lastTouch == null) { noEvidence.add(d.entity_id); return out; }
     if (openObjection) out.add('objection_unresolved');
     if (has('competitor')) out.add('competitor');
     if (!has('authority')) out.add('no_decision_maker');
@@ -288,6 +331,7 @@ export async function buildWinLossPayload(supabase, workspaceId, { months = 6, v
     return out;
   };
 
+  const noEvidence = new Set();
   const flagged = new Map(didNotClose.map((d) => [d.entity_id, flagsFor(d)]));
 
   const causes = CAUSES.map((c) => {
@@ -322,6 +366,7 @@ export async function buildWinLossPayload(supabase, workspaceId, { months = 6, v
   }).filter((r) => r.deals > 0).sort((a, b) => b.deals - a.deals);
 
   const unexplained = didNotClose.filter((d) => {
+    if (noEvidence.has(d.entity_id)) return false;
     const f = flagged.get(d.entity_id) ?? new Set();
     // A missing decision-maker on its own explains nothing — it is the absence of a record,
     // not an observed cause, so a deal carrying only that flag stays unexplained.
@@ -401,6 +446,12 @@ export async function buildWinLossPayload(supabase, workspaceId, { months = 6, v
       value_usd: sum(unexplained.map((d) => Number(d.value_usd))) || null,
       share_pct: pct(unexplained.length, didNotClose.length),
     },
+    // Deals with no conversation and no fact on record: nothing to read a cause from.
+    no_evidence: {
+      deals: noEvidence.size,
+      value_usd: sum(didNotClose.filter((d) => noEvidence.has(d.entity_id)).map((d) => Number(d.value_usd))) || null,
+      share_pct: pct(noEvidence.size, didNotClose.length),
+    },
   };
 
   // ── The objections that decided it ────────────────────────────────────────
@@ -408,21 +459,10 @@ export async function buildWinLossPayload(supabase, workspaceId, { months = 6, v
   // `objection_handlers` is the one place that already holds what has WORKED against each
   // objection, which makes it the most usable section in the report: a rep can act on an
   // answer, where they can only nod at a taxonomy.
-  const { data: handlers } = await supabase.from('objection_handlers')
-    .select('title, objection_summary, answer_md, proof, account_count, evidence')
-    .eq('workspace_id', workspaceId)
-    .eq('status', 'open')
-    .order('account_count', { ascending: false })
-    .limit(12);
-
-  const objections = (handlers ?? []).map((h) => ({
-    objection: h.title ?? h.objection_summary,
-    summary: h.objection_summary ?? null,
-    answer: h.answer_md ?? null,
-    proof: h.proof ?? null,
-    accounts_affected: h.account_count ?? 0,
-    examples: Array.isArray(h.evidence?.examples) ? h.evidence.examples.slice(0, 2) : [],
-  }));
+  // They live in the GTM Brain's objections folder now; objection_handlers has had no writer since
+  // the Brain took over, so this section was always empty (GET-1815).
+  const objFiles = brainFiles ?? await gtmBrain.listFiles(supabase, workspaceId, {}, { folder: 'objections' }).catch(() => []);
+  const objections = objectionsFromBrain(objFiles);
 
   // ── Who we lose to ────────────────────────────────────────────────────────
   //
@@ -594,6 +634,9 @@ export async function buildWinLossPayload(supabase, workspaceId, { months = 6, v
           : []),
         ...(causes.some((c) => c.from_absence)
           ? ['"No decision-maker was ever identified" is the ABSENCE of a record, not an observed cause. Present it as a gap in what was captured.']
+          : []),
+        ...(taxonomy.no_evidence.deals > 0
+          ? [`${taxonomy.no_evidence.deals} of ${didNotClose.length} deals that did not close have no conversation or fact on record. No cause can be read for them: say so, and that calls and email on those accounts would show why.`]
           : []),
         ...(taxonomy.unclassified.deals > 0
           ? [`${taxonomy.unclassified.deals} of ${didNotClose.length} deals that did not close carry no recorded cause. Report that number rather than distributing them across the causes we can see.`]

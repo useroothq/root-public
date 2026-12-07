@@ -25,15 +25,16 @@ import { CLAIM_CATEGORY_KEYS } from '../dist/db/claimCategories.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const SERVER = join(here, '..', '..', '..', 'apps', 'mcp', 'src', 'server.js');
+const VOCAB = /status_quo\s*[|,][^).]*?general/s;
 
 test('the record tool description names every claim category', () => {
   const src = readFileSync(SERVER, 'utf8');
-  // The vocabulary is spelled out in the tool description as `a | b | c`. Find the run
-  // that starts at status_quo and ends at general, and read the keys out of it.
-  const m = src.match(/status_quo \| [^)]*?general/s);
+  // The vocabulary is spelled out in the tool description as `a, b, c` (`a | b | c` before
+  // GET-1792). Find the run that starts at status_quo and ends at general, and read the keys out of it.
+  const m = src.match(VOCAB);
   assert.ok(m, 'could not find the category vocabulary in the record tool description');
   const documented = new Set(
-    m[0].split('|').map(s => s.replace(/["+\s]/g, '')).filter(Boolean),
+    m[0].split(/[|,]/).map(s => s.replace(/["+\s]/g, '')).filter(Boolean),
   );
 
   const missing = CLAIM_CATEGORY_KEYS.filter(k => !documented.has(k));
@@ -46,9 +47,9 @@ test('the description does not invent categories the taxonomy lacks', () => {
   // The other direction: a documented key that normalizeClaimCategory would coerce is
   // just as bad, because the agent's chosen category silently becomes something else.
   const src = readFileSync(SERVER, 'utf8');
-  const m = src.match(/status_quo \| [^)]*?general/s);
+  const m = src.match(VOCAB);
   const documented = [...new Set(
-    m[0].split('|').map(s => s.replace(/["+\s]/g, '')).filter(Boolean),
+    m[0].split(/[|,]/).map(s => s.replace(/["+\s]/g, '')).filter(Boolean),
   )];
   const unknown = documented.filter(k => !CLAIM_CATEGORY_KEYS.includes(k));
   assert.deepEqual(unknown, [], `record documents categories that do not exist: ${unknown.join(', ')}`);

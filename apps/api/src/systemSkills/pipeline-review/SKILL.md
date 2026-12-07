@@ -34,9 +34,6 @@ note-taker connected.
 - No CRM in Root but your own CRM connector: the hygiene score needs the records sent to Root first (see
   the GTM audit skill: `metrics { kind: "audit" }` with a `snapshot`). Without that, leave the score out and
   say why.
-- No `metrics` tool in your tool list: this is a self-hosted Root, and `metrics` is part of Root Cloud.
-  Read the counts with `sql` over the warehouse views instead, say they come from your own queries and
-  not from Root's definitions, and never estimate a number you could not query.
 
 ## How to think about it
 

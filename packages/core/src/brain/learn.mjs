@@ -94,6 +94,13 @@ export function memoryFact(row) {
   };
 }
 
+/**
+ * An objection the brain may learn from: raised while selling. On a call with an existing customer
+ * (frame customer) the same words are feedback on our product ("the logo looks small on mobile"),
+ * not a reason a buyer holds back, so they stay on the account and stay out of objections (GET-1815). Pure.
+ */
+export const isSalesObjection = (f) => (f?.category === 'objection' || f?.category === 'objections') && f?.frame_type !== 'customer';
+
 /** The evidence quote of a fact: short, labelled, with its account. Pure. */
 const quoteOf = (f, account = null) => {
   const text = shortQuote(f.quote);
@@ -526,7 +533,7 @@ async function learnAsTeam(db, ws, { now, days, icpModel, deals: withDeals, lead
   // Objections: the same grouping the Objections dashboard uses, from these buyer facts only.
   const period = objectionPeriod('quarter', now);
   const points = await loadObjectionPoints(db, ws).catch(() => []);
-  const objFacts = buyer.filter(f => f.category === 'objection' || f.category === 'objections').map(f => ({ ...f, filed_as_objection: true }));
+  const objFacts = buyer.filter(isSalesObjection).map(f => ({ ...f, filed_as_objection: true }));
   const groups = groupObjections({ facts: objFacts, points, companyOf: (id) => company.get(id) ?? null, names, period, now });
   const themeOf = new Map();
   for (const p of points) for (const id of p.source_claim_ids ?? []) if (!themeOf.has(id)) themeOf.set(id, p.topic);

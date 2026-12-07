@@ -36,9 +36,6 @@ note-taker connected.
 - No calls or emails: say so before you start. Without them the numbers still work, but each
   criterion's why rests on the CRM only. Tell them to connect a note-taker and email in Root (Settings >
   Integrations) for the buyers' own words.
-- No `metrics` tool in your tool list: this is a self-hosted Root, and `metrics` is part of Root Cloud.
-  Read the counts with `sql` over the warehouse views instead, say they come from your own queries and
-  not from Root's definitions, and never estimate a number you could not query.
 
 ## How to think about it
 

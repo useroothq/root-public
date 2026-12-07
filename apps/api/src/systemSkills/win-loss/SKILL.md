@@ -36,9 +36,6 @@ note-taker connected.
   the numbers (`metrics { kind: "win_loss" }`: win rate, the closed cohort, cycle times) and the CRM's own
   reasons, but those reasons are a dropdown picked on the way out, so every reason stays a Hunch. Tell
   them to connect a note-taker and email in Root (Settings > Integrations) to find the real reasons.
-- No `metrics` tool in your tool list: this is a self-hosted Root, and `metrics` is part of Root Cloud.
-  Read the counts with `sql` over the warehouse views instead, say they come from your own queries and
-  not from Root's definitions, and never estimate a number you could not query.
 
 ## How to think about it
 
@@ -47,6 +44,9 @@ note-taker connected.
   why you win, why you lose, where the CRM is wrong, three things to change.
 - **Judge evidence strictly.** Proven: the buyer said it, or two sources show it. A rep's note or the CRM
   field alone is a Hunch. No evidence at all: "Not enough evidence", never a guessed reason.
+- **No record, no reason.** `taxonomy.no_evidence` counts the deals with no conversation or fact on
+  record: no cause can be read for them, not even a missing decision-maker. Say how many, and that calls
+  and email on those accounts would show why. Never spread them across the causes.
 - **Patterns need numbers.** Under five closed deals in a period, there is no pattern: say so and list them.
   `metrics { kind: "win_loss" }` says when it has under 20 closed deals and cannot carry a report: then
   give the deals one by one, not themes.

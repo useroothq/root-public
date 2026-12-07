@@ -169,6 +169,8 @@ export const COMPETITOR_FOLDER = 'Competitors';
 /** The comparable form of a name ("Day AI", "day.ai" → "dayai"). Pure. */
 export const nameKey = (s) => key(s);
 
+const PLACEHOLDER_VENDOR = /^(unknown|unnamed|unspecified|undisclosed|other|others|another|none|n\/a|various|several|some|competitors?|vendors?|tools?)$/i;
+
 /**
  * A company's name, not a description the reader wrote in its place ("Inbox management platform",
  * "Signal-based website", "Context graph for every GTM agent"): at most four words, and no plain
@@ -177,6 +179,8 @@ export const nameKey = (s) => key(s);
 export function isBrandName(name) {
   const words = String(name ?? '').trim().split(/\s+/).filter(Boolean);
   if (!words.length || words.length > 4) return false;
+  // A stand-in for a vendor nobody named ("Unknown", "Unnamed tools", "Other"): no company (GET-1815).
+  if (PLACEHOLDER_VENDOR.test(words[0])) return false;
   return !words.slice(1).some((w) => /^[a-z][a-z-]{2,}$/.test(w)) && !(words.length > 1 && /^[a-z]{3,}$/.test(words[0]));
 }
 
