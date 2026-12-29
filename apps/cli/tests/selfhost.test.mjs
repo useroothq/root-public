@@ -254,7 +254,7 @@ test("dry run, release mode: writes the stack and root.env, starts nothing", asy
   assert.equal(getEnv(env, "OPENROUTER_API_KEY"), "sk-or-x");
   assert.equal(getEnv(env, "ROOT_VERSION"), "latest");
   assert.match(getEnv(env, "COMPOSE_FILE"), /docker-compose\.release\.yaml$/);
-  assert.match(r.link, /^https:\/\/app\.acme\.test\/signup\?setup=st_/);
+  assert.equal(r.link, "https://app.acme.test/signup");
   assert.ok(!calls.some((c) => / (pull|up) /.test(c.line)), "no pull or up");
 });
 
@@ -346,7 +346,7 @@ test("status shows containers, and the setup link while there is no owner", asyn
   const s = await runStatus({ dir }, { ...d, exec, log: (l) => lines.push(l) });
   assert.equal(s.healthy, true);
   assert.equal(s.noOwner, true);
-  assert.match(lines.join("\n"), /signup\?setup=st_/);
+  assert.match(lines.join("\n"), /https:\/\/app\.acme\.test\/signup\b/);
   assert.match(lines.join("\n"), /root-api:latest/);
 });
 

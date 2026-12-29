@@ -102,7 +102,9 @@ export function applySelfhostKeys(input, { force = false, commit = null, compose
   ensure("ENCRYPTION_KEY", () => random(32).toString("hex"));
   // Without it every api <-> worker internal route stays off (they are dormant when unset).
   ensure("WORKER_SECRET", () => random(32).toString("hex"));
-  const setupToken = ensure("SELFHOST_SETUP_TOKEN", () => `st_${random(24).toString("hex")}`);
+  // Optional: only used when an operator explicitly configures SELFHOST_SETUP_TOKEN in root.env.
+  const rawToken = get("SELFHOST_SETUP_TOKEN");
+  const setupToken = isUnset(rawToken) ? "" : rawToken;
 
   // Wiring for the bundled stack. The compose file sets these too; writing them here keeps
   // root.env honest about what the app runs against. Each one that changes is named in the
@@ -142,9 +144,10 @@ export function applySelfhostKeys(input, { force = false, commit = null, compose
   };
 }
 
-/** The owner's one-time sign-up link. */
-export function setupLink(appDomain, token) {
-  return `https://${appDomain || "<APP_DOMAIN>"}/signup?setup=${token}`;
+/** The owner's sign-up URL (adds ?setup=<token> when SELFHOST_SETUP_TOKEN is set). */
+export function setupLink(appDomain, token = "") {
+  const base = `https://${appDomain || "<APP_DOMAIN>"}/signup`;
+  return token ? `${base}?setup=${token}` : base;
 }
 
 /**

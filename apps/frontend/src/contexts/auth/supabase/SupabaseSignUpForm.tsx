@@ -4,7 +4,7 @@ import type { SignUpFormProps } from "@/contexts/auth/slotTypes";
 import { AuthCard } from "./AuthCard";
 import { SignUpFields } from "./SignUpFields";
 
-export default function SupabaseSignUpForm({ afterAuth, redirectQuery, setupRequired, setupToken }: SignUpFormProps) {
+export default function SupabaseSignUpForm({ afterAuth, redirectQuery, setupRequired, setupTokenRequired, setupToken }: SignUpFormProps) {
   const { isAuthenticated, loading } = useAuth();
   // With autoconfirm the sign-up returns a session at once: go where the person was
   // headed (back to /cli-login to approve, for a teammate joining from the CLI).
@@ -18,6 +18,7 @@ export default function SupabaseSignUpForm({ afterAuth, redirectQuery, setupRequ
         afterAuth={afterAuth}
         signInHref={`/login${redirectQuery}`}
         setupRequired={setupRequired}
+        setupTokenRequired={setupTokenRequired}
         setupToken={setupToken}
       />
     </AuthCard>

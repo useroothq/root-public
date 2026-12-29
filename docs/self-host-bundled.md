@@ -90,15 +90,12 @@ node scripts/selfhost-keys.mjs root.env
 docker compose --env-file root.env up -d --build
 ```
 
-`root selfhost` and the key script both end by printing the owner's setup link,
-`https://$APP_DOMAIN/signup?setup=<SELFHOST_SETUP_TOKEN>`. Open it and create the first
-account; it becomes the owner. A sign-up without that token is refused, even on an
-empty instance, so whoever reaches the page first cannot take it over. Lost the link?
-`npx @useroothq/cli selfhost status` shows it, the token is `SELFHOST_SETUP_TOKEN` in `root.env`, and
-`docker compose --env-file root.env logs db-schema` prints the link for as long as
-there is no owner. After that the instance is closed: nobody else gets an account
-unless you invite them with a join link (Settings → Members → Create invite). See
-[Who can sign up](#who-can-sign-up).
+`root selfhost` and the key script both end by printing your sign-up URL,
+`https://$APP_DOMAIN/signup`. Open it and create the first account. That account becomes
+the owner, and registration locks automatically right after. Nobody else gets an account
+unless you invite them with a join link (Settings → Team → Create invite). If you want to
+gate the first sign-up behind a secret token on a public server, set `SELFHOST_SETUP_TOKEN`
+in `root.env` before starting. See [Who can sign up](#who-can-sign-up).
 
 `./update.sh` works the same way: it runs `docker compose --env-file root.env`,
 and `root.env` names both compose files through `COMPOSE_FILE`. The `db-schema`
@@ -154,14 +151,13 @@ use that on an install that already has data.
 | `SUPABASE_SERVICE_ROLE_KEY` | JWT with `role: service_role`. Server-side only. |
 | `ENCRYPTION_KEY` | 32-byte hex. Encrypts OAuth tokens at rest. |
 | `WORKER_SECRET` | 32-byte hex shared between API and worker for internal calls and notification sweeps. |
-| `SELFHOST_SETUP_TOKEN` | One-time secret. Only the sign-up that presents it becomes the owner. Useless once the owner exists. |
 | `SUPABASE_URL` | `http://supabase:8000`, the internal gateway. |
 | `VITE_SUPABASE_URL` | `https://$APP_DOMAIN`. |
 | `SELF_HOSTED`, `AUTH_PROVIDER`, `VITE_AUTH_PROVIDER` | `true`, `supabase`, `supabase`. |
 | `COMPOSE_FILE` | `docker-compose.yaml:docker-compose.selfhost.yaml`. `root selfhost` (prebuilt images) adds `:docker-compose.release.yaml`. |
 | `ROOT_VERSION` | Only from `root selfhost` (prebuilt images): the image release to run, `latest` unless you pass `--version`. `root update` moves it. |
 | `COMPOSE_PATH_SEPARATOR` | `:`, so the same `COMPOSE_FILE` line works on Windows. |
-| `DISABLE_SIGNUPS` | `true` (only if unset). Only the setup-token sign-up becomes the owner; after that only invitees. |
+| `DISABLE_SIGNUPS` | `true` (only if unset). The first sign-up becomes the owner; after that only invitees. |
 | `GOTRUE_MAILER_AUTOCONFIRM` | Only if unset: `false` when `SMTP_HOST` is set, else `true`. |
 | `APP_COMMIT` | The checkout's short commit, for the sidebar's version widget (`./update.sh` keeps it current). Skipped outside a git checkout. |
 
@@ -170,6 +166,7 @@ Optional, read by the compose file:
 | Variable | Default | Effect |
 |---|---|---|
 | `DISABLE_SIGNUPS` | `true` | Read by the API. `false` opens the instance: anyone who signs up gets their own team, on your AI keys. |
+| `SELFHOST_SETUP_TOKEN` | unset | Optional one-time secret. When set, only a sign-up at `/signup?setup=<token>` (or with the token entered in the form) can claim the owner account. |
 | `GOTRUE_MAILER_AUTOCONFIRM` | `true` | New accounts are confirmed at once and sign-up returns a session. Also passed to the API (as `AUTH_EMAIL_AUTOCONFIRM`), which then never trusts an email address on its own. |
 | `GOTRUE_DISABLE_SIGNUP` | `false` | `true` closes sign-up at the auth server, which also stops the owner and invitees from creating their login. Leave it `false`; `DISABLE_SIGNUPS` is the gate. |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` | unset, `587` | Mail server GoTrue sends through. |
@@ -182,9 +179,10 @@ Optional, read by the compose file:
 Sign-up at the auth server (GoTrue) stays open, because the owner and every invitee
 create their login there. What a login gets is decided by the API:
 
-- The owner: the one sign-up that presents `SELFHOST_SETUP_TOKEN` (the setup link).
-  The claim is a single row in `public.selfhost_instance_owner`, written atomically,
-  so two people signing up at the same moment cannot both become owner.
+- The owner: the first account created on a fresh instance. The claim is a single row in
+  `public.selfhost_instance_owner`, written atomically, so two people signing up at the
+  same moment cannot both become owner. If you set `SELFHOST_SETUP_TOKEN` in `root.env`,
+  only a sign-up that presents that token can claim ownership.
 - With `DISABLE_SIGNUPS=true` (the default), any other login that does not hold an
   invitation gets no account: no team, no workspace, nothing that spends your
   AI keys. The login page shows no "Create account" link.

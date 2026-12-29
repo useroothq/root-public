@@ -4,8 +4,10 @@ export type SignInFormProps = { redirectTo: string; redirectQuery: string };
 export type SignUpFormProps = {
   afterAuth: string;
   redirectQuery: string;
-  // Self-host set-up only (Supabase Auth): the first account presents the setup token.
+  // Self-host set-up only (Supabase Auth): the first account sets up the workspace.
   setupRequired?: boolean;
+  // True only when the operator configured SELFHOST_SETUP_TOKEN.
+  setupTokenRequired?: boolean;
   setupToken?: string;
 };
 export type InviteSignUpProps = { email: string; invitePath: string };

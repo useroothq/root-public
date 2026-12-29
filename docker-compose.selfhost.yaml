@@ -123,10 +123,11 @@ services:
     environment:
       SUPABASE_URL: http://supabase:8000
       AUTH_PROVIDER: supabase
-      # Closed by default: only the sign-up that presents SELFHOST_SETUP_TOKEN becomes the
-      # owner (one atomic claim, lib/instanceOwner.mjs); after that, only invitees.
+      # Closed by default: the first sign-up becomes the owner (one atomic claim,
+      # lib/instanceOwner.mjs); after that, only invitees. Set SELFHOST_SETUP_TOKEN in
+      # root.env if you also want to gate the first sign-up behind a secret link.
       DISABLE_SIGNUPS: ${DISABLE_SIGNUPS:-true}
-      SELFHOST_SETUP_TOKEN: ${SELFHOST_SETUP_TOKEN:?run scripts/selfhost-keys.mjs first}
+      SELFHOST_SETUP_TOKEN: ${SELFHOST_SETUP_TOKEN:-}
       # Tells the API that GoTrue confirms addresses without an email, so an invite
       # or pending seat is never handed over by email match, only by invite token.
       # Must be the same expression as the auth service's GOTRUE_MAILER_AUTOCONFIRM.

@@ -2,14 +2,17 @@
 // the "Create account" path (DISABLE_SIGNUPS) and the Google button when Google OAuth
 // isn't configured.
 //
-// DISABLE_SIGNUPS=true without SELFHOST_SETUP_TOKEN (an install on an external Supabase
-// project): registration stays OPEN until the first user (the owner) exists, then closes.
+// DISABLE_SIGNUPS=true without SELFHOST_SETUP_TOKEN (default self-host): registration
+// stays OPEN until the first user (the owner) exists, then closes. `setupRequired` is true
+// while no owner exists so /login sends the visitor straight to workspace setup, and
+// `setupTokenRequired` is false so no token input is shown.
 //
-// DISABLE_SIGNUPS=true with SELFHOST_SETUP_TOKEN (the bundled stack): closed from the
-// start, because the owner signs up through the setup link. signupsDisabled is always
-// true and `setupRequired` says whether the owner still has to do that. The field is
-// present only on such an instance; every other deployment, Cloud included, gets exactly
-// { signupsDisabled, googleEnabled, authProvider }.
+// DISABLE_SIGNUPS=true with SELFHOST_SETUP_TOKEN (opt-in locked setup): closed from the
+// start, because the owner signs up with the setup token. signupsDisabled is always true,
+// `setupRequired` says whether the owner still has to do that, and `setupTokenRequired`
+// tells the UI to ask for the token when it isn't in the URL.
+//
+// Cloud never sets DISABLE_SIGNUPS and gets exactly { signupsDisabled, googleEnabled, authProvider }.
 //
 // Both mirror the server gate in ensureUserAndTeam (lib/instanceOwner.mjs).
 
@@ -20,18 +23,17 @@ import { configuredSetupToken, ownerExists } from './instanceOwner.mjs';
 export async function buildAuthConfig({ env = process.env, getClient = getSupabaseClient } = {}) {
   let signupsDisabled = false;
   let setupRequired;
+  let setupTokenRequired;
   if (env.DISABLE_SIGNUPS === 'true') {
     let supabase = null;
     try { supabase = getClient(); } catch { /* ownerExists falls back */ }
-    if (configuredSetupToken(env)) {
-      signupsDisabled = true;
-      // On error, report set-up as still open: the page then offers the setup form, and
-      // the API still refuses anyone without the token.
-      setupRequired = !(await ownerExists(supabase, { env, fallback: false }));
-    } else {
-      // On error, don't lock the owner out.
-      signupsDisabled = await ownerExists(supabase, { env, fallback: false });
-    }
+    const hasToken = Boolean(configuredSetupToken(env));
+    // On error, don't lock the owner out (report no owner yet; if a token is configured
+    // the API still refuses anyone without it).
+    const hasOwner = await ownerExists(supabase, { env, fallback: false });
+    signupsDisabled = hasToken ? true : hasOwner;
+    setupRequired = !hasOwner;
+    setupTokenRequired = hasToken && !hasOwner;
   }
   return {
     signupsDisabled,
@@ -40,5 +42,6 @@ export async function buildAuthConfig({ env = process.env, getClient = getSupaba
     // picks its own at build time; this lets it tell a mismatched build apart.
     authProvider: resolveAuthProviderName(env),
     ...(setupRequired !== undefined && { setupRequired }),
+    ...(setupTokenRequired !== undefined && { setupTokenRequired }),
   };
 }

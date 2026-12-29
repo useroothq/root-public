@@ -158,8 +158,10 @@ export function box(lines) {
 }
 
 export function ownerBox(link) {
-  return box(["Root is running. Open this link to create the owner account:", "", link, "",
-    "Only a sign-up with this link becomes the owner. Keep it private."]);
+  const note = link.includes("?setup=")
+    ? "Only a sign-up with this link becomes the owner. Keep it private."
+    : "The first account becomes the owner. After that, only invited teammates can join.";
+  return box(["Root is running. Open this link to create the owner account:", "", link, "", note]);
 }
 
 /** Said before anything is asked: self-hosting is real work, and Cloud exists. */

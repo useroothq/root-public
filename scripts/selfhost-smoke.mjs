@@ -50,16 +50,30 @@ check('app serves the frontend', (await call('GET', `${APP}/`)).status === 200);
 check('api /health', (await call('GET', `${API}/health`)).json?.ok === true);
 check('auth /health', (await call('GET', `${APP}/auth/v1/health`)).status === 200);
 const cfg = (await call('GET', `${APP}/api/auth/config`)).json;
-check('auth config: closed, setup required', cfg?.signupsDisabled === true && cfg?.setupRequired === true, JSON.stringify(cfg));
-
-// 2. A sign-up without the setup token gets no account; with it, the owner.
-const stranger = await signup(`stranger-${Date.now()}@example.com`, pw());
-const strangerMe = await call('GET', `${APP}/api/me`, { token: stranger.json?.access_token });
-check('sign-up without the setup token is refused', strangerMe.json?.error === 'signups_disabled', strangerMe.text);
-const owner = await signup(`owner-${Date.now()}@example.com`, pw(), { name: 'Smoke Owner', company_name: 'Smoke Co', root_setup_token: env.SELFHOST_SETUP_TOKEN });
+if (env.SELFHOST_SETUP_TOKEN) {
+  check('auth config: closed, setup token required', cfg?.signupsDisabled === true && cfg?.setupRequired === true && cfg?.setupTokenRequired === true, JSON.stringify(cfg));
+  // 2. A sign-up without the setup token gets no account; with it, the owner.
+  const stranger = await signup(`stranger-${Date.now()}@example.com`, pw());
+  const strangerMe = await call('GET', `${APP}/api/me`, { token: stranger.json?.access_token });
+  check('sign-up without the setup token is refused', strangerMe.json?.error === 'signups_disabled', strangerMe.text);
+} else {
+  check('auth config: first-run setup open without token', cfg?.signupsDisabled === false && cfg?.setupRequired === true && cfg?.setupTokenRequired === false, JSON.stringify(cfg));
+}
+const owner = await signup(`owner-${Date.now()}@example.com`, pw(), {
+  name: 'Smoke Owner',
+  company_name: 'Smoke Co',
+  ...(env.SELFHOST_SETUP_TOKEN ? { root_setup_token: env.SELFHOST_SETUP_TOKEN } : {}),
+});
 const ownerToken = owner.json?.access_token;
 const me = await call('GET', `${APP}/api/me`, { token: ownerToken });
-check('owner sign-up with the setup token', !!me.json?.user?.id && !!me.json?.workspace?.id, me.text);
+check('owner sign-up succeeds', !!me.json?.user?.id && !!me.json?.workspace?.id, me.text);
+if (!env.SELFHOST_SETUP_TOKEN) {
+  const afterCfg = (await call('GET', `${APP}/api/auth/config`)).json;
+  check('auth config: signups close after owner is created', afterCfg?.signupsDisabled === true && afterCfg?.setupRequired === false, JSON.stringify(afterCfg));
+  const latecomer = await signup(`stranger-${Date.now()}@example.com`, pw());
+  const latecomerMe = await call('GET', `${APP}/api/me`, { token: latecomer.json?.access_token });
+  check('sign-up after owner is refused', latecomerMe.json?.error === 'signups_disabled', latecomerMe.text);
+}
 check('/api/me reports self_hosted', me.json?.self_hosted === true);
 check('the company name names the team and workspace', me.json?.team?.name === 'Smoke Co' && me.json?.workspace?.name === 'Smoke Co', JSON.stringify({ team: me.json?.team?.name, workspace: me.json?.workspace?.name }));
 const teamId = me.json?.team?.id;

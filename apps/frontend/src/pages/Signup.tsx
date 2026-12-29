@@ -45,6 +45,7 @@ const Signup = () => {
           afterAuth={afterAuth}
           redirectQuery={redirectQuery}
           setupRequired={authConfig.setupRequired}
+          setupTokenRequired={authConfig.setupTokenRequired}
           setupToken={searchParams.get("setup") ?? undefined}
         />
       </Suspense>

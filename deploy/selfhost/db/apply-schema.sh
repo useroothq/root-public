@@ -195,6 +195,7 @@ if [ "$(val "select count(*) from public.selfhost_instance_owner")" = "0" ]; the
     echo "db-schema:   https://${APP_DOMAIN:-<APP_DOMAIN>}/signup?setup=${SELFHOST_SETUP_TOKEN}"
     echo "db-schema: only a sign-up with this token becomes the owner."
   else
-    echo "db-schema: no owner yet, and SELFHOST_SETUP_TOKEN is not set: run scripts/selfhost-keys.mjs"
+    echo "db-schema: no owner yet. Create the owner account at:"
+    echo "db-schema:   https://${APP_DOMAIN:-<APP_DOMAIN>}/signup"
   fi
 fi

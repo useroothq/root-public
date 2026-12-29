@@ -14,8 +14,8 @@ import { getSupabaseAuthClient } from "./client";
 // user_metadata.root_setup_token, which the API checks before making them the owner, and the
 // company name in user_metadata.company_name, which names their team and workspace. Nobody
 // can have an account yet then, so there is no "Sign in" link.
-export function SignUpFields({ fixedEmail, afterAuth, signInHref, setupRequired, setupToken }: {
-  fixedEmail?: string; afterAuth: string; signInHref: string; setupRequired?: boolean; setupToken?: string;
+export function SignUpFields({ fixedEmail, afterAuth, signInHref, setupRequired, setupTokenRequired, setupToken }: {
+  fixedEmail?: string; afterAuth: string; signInHref: string; setupRequired?: boolean; setupTokenRequired?: boolean; setupToken?: string;
 }) {
   const [company, setCompany] = useState("");
   const [name, setName] = useState("");
@@ -74,7 +74,7 @@ export function SignUpFields({ fixedEmail, afterAuth, signInHref, setupRequired,
           <Input id="su-password" type="password" value={password} onChange={(e) => setPassword(e.target.value)}
             required minLength={8} disabled={busy} className={inputCls} autoComplete="new-password" />
         </Field>
-        {setupRequired && !setupToken && (
+        {setupRequired && setupTokenRequired && !setupToken && (
           <Field label="Setup token" htmlFor="su-setup" hint="Find SELFHOST_SETUP_TOKEN in root.env, or open the setup link printed by root selfhost.">
             <Input id="su-setup" placeholder="st_..." value={setup} onChange={(e) => setSetup(e.target.value)}
               required disabled={busy} className={inputCls} autoComplete="off" />

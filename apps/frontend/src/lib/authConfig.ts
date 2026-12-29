@@ -7,14 +7,20 @@ export type AuthConfig = {
   signupsDisabled: boolean;
   // Whether Google OAuth is configured (hide the dead button if not).
   googleEnabled: boolean;
-  // Bundled self-host stack only: no owner yet. The owner signs up with the setup token
-  // (/signup?setup=<SELFHOST_SETUP_TOKEN>); nobody else can until then.
+  // Self-host only: no owner yet, so /signup creates the initial workspace.
   setupRequired: boolean;
+  // Opt-in self-host lock: true only when the operator set SELFHOST_SETUP_TOKEN.
+  setupTokenRequired: boolean;
 };
 
 // Hosted-product defaults — used until the config loads or if the request
 // fails, so a transient error never hides sign-in or locks anyone out.
-const DEFAULTS: AuthConfig = { signupsDisabled: false, googleEnabled: true, setupRequired: false };
+const DEFAULTS: AuthConfig = {
+  signupsDisabled: false,
+  googleEnabled: true,
+  setupRequired: false,
+  setupTokenRequired: false,
+};
 
 let cached: AuthConfig | null = null;
 
@@ -24,10 +30,16 @@ export async function fetchAuthConfig(): Promise<AuthConfig> {
     const res = await fetch(`${apiUrl}/api/auth/config`);
     if (res.ok) {
       const json = await res.json();
+      const setupRequired = json.setupRequired === true;
+      const signupsDisabled = Boolean(json.signupsDisabled);
+      const setupTokenRequired = json.setupTokenRequired !== undefined
+        ? json.setupTokenRequired === true
+        : (setupRequired && signupsDisabled);
       cached = {
-        signupsDisabled: Boolean(json.signupsDisabled),
+        signupsDisabled,
         googleEnabled: json.googleEnabled !== false,
-        setupRequired: json.setupRequired === true,
+        setupRequired,
+        setupTokenRequired,
       };
       return cached;
     }

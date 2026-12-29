@@ -120,10 +120,25 @@ test('owner claim: a lookup error fails closed', async () => {
   );
 });
 
-test('no setup token configured (external Supabase install): the old first-user rule', async () => {
+test('default self-host (no setup token): first user claims atomically, second is refused', async () => {
   const env = { DISABLE_SIGNUPS: 'true', AUTH_PROVIDER: 'supabase' };
-  await assertMayCreateOwnTeam(fakeDb({ users: 0 }).client, 'auth-a', { env });
-  await assert.rejects(assertMayCreateOwnTeam(fakeDb({ users: 1 }).client, 'auth-b', { env }), refusedWith(/disabled/));
+  const { client, state } = fakeDb({ users: 0 });
+  const results = await Promise.allSettled([
+    assertMayCreateOwnTeam(client, 'auth-a', { env }),
+    assertMayCreateOwnTeam(client, 'auth-b', { env }),
+  ]);
+  assert.equal(results.filter((r) => r.status === 'fulfilled').length, 1);
+  assert.equal(results.find((r) => r.status === 'rejected').reason.code, 'SIGNUPS_DISABLED');
+  assert.ok(['auth-a', 'auth-b'].includes(state.claim.auth_user_id));
+  // Owner retries cleanly; everyone else is refused.
+  await assertMayCreateOwnTeam(client, state.claim.auth_user_id, { env });
+  await assert.rejects(assertMayCreateOwnTeam(client, 'auth-c', { env }), refusedWith(/disabled/));
+  // Legacy external Supabase install without selfhost_instance_owner falls back to users count.
+  await assertMayCreateOwnTeam(fakeDb({ users: 0, claimError: { message: 'missing table' } }).client, 'auth-a', { env });
+  await assert.rejects(
+    assertMayCreateOwnTeam(fakeDb({ users: 1, claimError: { message: 'missing table' } }).client, 'auth-b', { env }),
+    refusedWith(/disabled/),
+  );
 });
 
 // ── /api/auth/config ────────────────────────────────────────────────────────
@@ -142,23 +157,44 @@ test('auth config: Cloud (Clerk, nothing set) is exactly what main returns, and 
 test('auth config: Cloud ignores a stray SELFHOST_SETUP_TOKEN when DISABLE_SIGNUPS is unset', async () => {
   const cfg = await buildAuthConfig({ env: { SELFHOST_SETUP_TOKEN: TOKEN }, getClient: () => fakeDb().client });
   assert.equal('setupRequired' in cfg, false);
+  assert.equal('setupTokenRequired' in cfg, false);
   assert.equal(cfg.signupsDisabled, false);
 });
 
-test('auth config: external-Supabase self-host keeps the old answer (open until the first user)', async () => {
+test('auth config: default self-host (no setup token) is open for setup without token, then closes', async () => {
   const env = { DISABLE_SIGNUPS: 'true', AUTH_PROVIDER: 'supabase' };
-  assert.deepEqual(await buildAuthConfig({ env, getClient: () => fakeDb({ users: 0 }).client }),
-    { signupsDisabled: false, googleEnabled: false, authProvider: 'supabase' });
-  assert.equal((await buildAuthConfig({ env, getClient: () => fakeDb({ users: 2 }).client })).signupsDisabled, true);
+  assert.deepEqual(await buildAuthConfig({ env, getClient: () => fakeDb({ users: 0 }).client }), {
+    signupsDisabled: false,
+    googleEnabled: false,
+    authProvider: 'supabase',
+    setupRequired: true,
+    setupTokenRequired: false,
+  });
+  const after = await buildAuthConfig({ env, getClient: () => fakeDb({ claim: { auth_user_id: 'a' }, users: 1 }).client });
+  assert.equal(after.signupsDisabled, true);
+  assert.equal(after.setupRequired, false);
+  assert.equal(after.setupTokenRequired, false);
+  // External Supabase without claim table still checks users count.
+  assert.equal((await buildAuthConfig({ env, getClient: () => fakeDb({ users: 2, claimError: { message: 'missing' } }).client })).signupsDisabled, true);
   // On error, don't lock the owner out.
-  assert.equal((await buildAuthConfig({ env, getClient: () => { throw new Error('down'); } })).signupsDisabled, false);
+  const errCfg = await buildAuthConfig({ env, getClient: () => { throw new Error('down'); } });
+  assert.equal(errCfg.signupsDisabled, false);
+  assert.equal(errCfg.setupRequired, true);
+  assert.equal(errCfg.setupTokenRequired, false);
 });
 
-test('auth config: bundled stack is closed from the start and says whether set-up is pending', async () => {
+test('auth config: opt-in SELFHOST_SETUP_TOKEN closes signups from the start and requires the token', async () => {
   const empty = await buildAuthConfig({ env: SELFHOST, getClient: () => fakeDb().client });
-  assert.deepEqual(empty, { signupsDisabled: true, googleEnabled: false, authProvider: 'supabase', setupRequired: true });
+  assert.deepEqual(empty, {
+    signupsDisabled: true,
+    googleEnabled: false,
+    authProvider: 'supabase',
+    setupRequired: true,
+    setupTokenRequired: true,
+  });
   const claimed = await buildAuthConfig({ env: SELFHOST, getClient: () => fakeDb({ claim: { auth_user_id: 'a' } }).client });
   assert.equal(claimed.setupRequired, false);
+  assert.equal(claimed.setupTokenRequired, false);
   assert.equal(claimed.signupsDisabled, true);
   assert.equal(await ownerExists(fakeDb({ claimError: { message: 'x' } }).client, { env: SELFHOST, fallback: false }), false);
 });

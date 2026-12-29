@@ -13,10 +13,10 @@
 //   SUPABASE_SERVICE_ROLE_KEY  JWT {role: service_role}, server-side only
 //   ENCRYPTION_KEY             32-byte hex, encrypts OAuth tokens at rest
 //   WORKER_SECRET              shared secret for the api <-> worker internal calls (deal
-//                              overview, account summary, automations, backfill kicks)
-//   SELFHOST_SETUP_TOKEN       one-time secret for the first account: only a sign-up
-//                              that presents it (https://$APP_DOMAIN/signup?setup=<token>)
-//                              becomes the owner. Useless once the owner exists.
+//                              overview, account summary, backfill kicks)
+// Optional: set SELFHOST_SETUP_TOKEN in root.env if you want to require a secret setup
+// link (https://$APP_DOMAIN/signup?setup=<token>) for the first account. By default,
+// the first account created at /signup becomes the owner and registration locks after.
 // and sets APP_COMMIT (this checkout's commit, when it is a git checkout),
 // SUPABASE_URL (internal gateway), VITE_SUPABASE_URL (https://$APP_DOMAIN),
 // SELF_HOSTED=true, AUTH_PROVIDER=supabase, VITE_AUTH_PROVIDER=supabase, and
@@ -83,4 +83,8 @@ if (smtpButAutoconfirm) {
 }
 console.log(`next: docker compose --env-file ${file} up -d --build`);
 console.log(`then create the owner account at ${setupLink(appDomain, setupToken)}`);
-console.log('      (only a sign-up with this token becomes the owner; it is also in root.env and in `docker compose logs db-schema`)');
+if (setupToken) {
+  console.log('      (only a sign-up with this token becomes the owner; it is also in root.env and in `docker compose logs db-schema`)');
+} else {
+  console.log('      (the first account becomes the owner; after that only invited teammates can join)');
+}

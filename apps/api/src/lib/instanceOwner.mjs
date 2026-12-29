@@ -1,19 +1,18 @@
 // Who may create a team of their own on a closed self-host instance (DISABLE_SIGNUPS=true).
 //
-// Nobody, except the one person who sets the instance up. On the bundled stack
-// (docker-compose.selfhost.yaml) that person proves it with SELFHOST_SETUP_TOKEN, a
-// one-time secret scripts/selfhost-keys.mjs writes into root.env and db-schema prints in
-// its log. The sign-up page sends it as Supabase user_metadata.root_setup_token, so it
-// reaches the API with whichever request provisions the account first.
+// Nobody, except the one person who sets the instance up.
+//
+// By default on the bundled stack (docker-compose.selfhost.yaml), the first person to sign
+// up becomes the owner and registration closes immediately after. Operators who deploy to a
+// public URL ahead of first login can optionally set SELFHOST_SETUP_TOKEN in root.env: when
+// set, only a sign-up carrying that token in user_metadata.root_setup_token becomes the owner.
 //
 // The claim is a single row in public.selfhost_instance_owner (id is a boolean primary
 // key that can only be true, see deploy/selfhost/db/post-schema.sql). Two first sign-ups
-// racing each other both pass the token check, but only one INSERT of that row succeeds;
-// the other gets 23505 and is refused. "Count users, then insert" could not do that.
-//
-// Without SELFHOST_SETUP_TOKEN (an install against an external Supabase project that
-// predates the bundled stack) the old rule stays: the first user on an empty instance is
-// the owner. Cloud never sets DISABLE_SIGNUPS, so none of this runs there.
+// racing each other both pass the pre-check, but only one INSERT of that row succeeds;
+// the other gets 23505 and is refused. On an external Supabase install that predates the
+// claim table, we fall back to counting public.users. Cloud never sets DISABLE_SIGNUPS, so
+// none of this runs there.
 
 import { createHash, timingSafeEqual } from 'node:crypto';
 
@@ -52,12 +51,18 @@ async function readClaim(supabase) {
 
 /**
  * Whether the instance owner has been claimed. With a setup token configured this reads
- * the claim row; without one, whether any user exists (the legacy rule). Errors resolve
- * to `fallback` so the sign-in page never locks the owner out on a transient failure.
+ * the claim row; without one, it checks the claim row (when present) and falls back to
+ * whether any user exists. Errors resolve to `fallback` so the sign-in page never locks
+ * the owner out on a transient failure.
  */
 export async function ownerExists(supabase, { env = process.env, fallback = false } = {}) {
   try {
     if (configuredSetupToken(env)) return Boolean(await readClaim(supabase));
+    try {
+      if (await readClaim(supabase)) return true;
+    } catch {
+      /* external Supabase install without selfhost_instance_owner table */
+    }
     const { count, error } = await supabase.from('users').select('id', { count: 'exact', head: true });
     if (error) return fallback;
     return (count ?? 0) > 0;
@@ -72,7 +77,7 @@ export async function ownerExists(supabase, { env = process.env, fallback = fals
  * error with code SIGNUPS_DISABLED when it may not.
  *
  *   readPresentedToken  async () => the setup token this identity signed up with, or null.
- *                       Called only when there is no owner yet.
+ *                       Called only when SELFHOST_SETUP_TOKEN is configured and no owner exists yet.
  *   afterClaim          async () => called once, right after this identity won the claim
  *                       (used to drop the token from the user's metadata). Best-effort.
  */
@@ -84,8 +89,34 @@ export async function assertMayCreateOwnTeam(supabase, authUserId, {
   const expected = configuredSetupToken(env);
 
   if (!expected) {
+    let claimTableAvailable = false;
+    try {
+      const existing = await readClaim(supabase);
+      claimTableAvailable = true;
+      if (existing) {
+        if (existing.auth_user_id === authUserId) return;
+        throw refused(CLOSED);
+      }
+    } catch (err) {
+      if (err?.code === 'SIGNUPS_DISABLED') throw err;
+      /* external Supabase install without selfhost_instance_owner table */
+    }
+
     const { count } = await supabase.from('users').select('id', { count: 'exact', head: true });
     if ((count ?? 0) > 0) throw refused(CLOSED);
+
+    if (claimTableAvailable) {
+      const { error } = await supabase.from(OWNER_TABLE).insert({ id: true, auth_user_id: authUserId });
+      if (error) {
+        if (error.code === '23505') {
+          const winner = await readClaim(supabase);
+          if (winner?.auth_user_id === authUserId) return;
+          throw refused(CLOSED);
+        }
+        throw new Error(`owner claim failed: ${error.message}`);
+      }
+      try { await afterClaim(); } catch { /* best-effort */ }
+    }
     return;
   }
 
