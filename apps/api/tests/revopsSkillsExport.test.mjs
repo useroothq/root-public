@@ -6,9 +6,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
-import { publishedSkills, claudeSkillFile, writeExport, scanExport, writePluginSkills, routingText } from '../../../scripts/export-revops-skills.mjs';
 import { HIDDEN_SYSTEM_SKILLS } from '../src/lib/systemSkills.mjs';
 import { parseSkillFile } from '../src/lib/skillFile.mjs';
+
+const HAS_PUBLIC_EXPORT = existsSync(new URL('../../../scripts/lib/public-export.mjs', import.meta.url));
+if (!HAS_PUBLIC_EXPORT) {
+  test('revopsSkillsExport skipped in public mirror (scripts/lib/public-export.mjs is private)', { skip: true }, () => {});
+  process.exit(0);
+}
+const { publishedSkills, claudeSkillFile, writeExport, scanExport, writePluginSkills, routingText } = await import('../../../scripts/export-revops-skills.mjs');
 
 test('every visible system skill is published, no hidden one is', () => {
   const slugs = publishedSkills().map(s => s.slug);

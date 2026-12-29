@@ -47,7 +47,7 @@ export function SignUpFields({ fixedEmail, afterAuth, signInHref, setupRequired,
 
   if (sentTo) {
     return (
-      <div className="mt-6 rounded-lg bg-[#FBFAF7] p-4 text-[14.5px] leading-relaxed text-[#33322F] shadow-[inset_0_0_0_1px_#E3332F]">
+      <div className="mt-6 rounded-lg bg-[#FBFAF7] p-4 text-[14.5px] leading-relaxed text-[#33322F] shadow-[inset_0_0_0_1px_#E3E1DB]">
         We sent a confirmation link to <span className="font-medium text-[#1D1D1B]">{sentTo}</span>. Open it to finish signing up.
       </div>
     );
@@ -75,8 +75,8 @@ export function SignUpFields({ fixedEmail, afterAuth, signInHref, setupRequired,
             required minLength={8} disabled={busy} className={inputCls} autoComplete="new-password" />
         </Field>
         {setupRequired && !setupToken && (
-          <Field label="Setup token" htmlFor="su-setup" hint="SELFHOST_SETUP_TOKEN in root.env">
-            <Input id="su-setup" value={setup} onChange={(e) => setSetup(e.target.value)}
+          <Field label="Setup token" htmlFor="su-setup" hint="Find SELFHOST_SETUP_TOKEN in root.env, or open the setup link printed by root selfhost.">
+            <Input id="su-setup" placeholder="st_..." value={setup} onChange={(e) => setSetup(e.target.value)}
               required disabled={busy} className={inputCls} autoComplete="off" />
           </Field>
         )}

@@ -1,6 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="140 -16 46 96" role="img" aria-label="root">
-  <g fill="#1D1D1B"><rect x="155" y="6" width="13" height="64" rx="2.5"/><rect x="148" y="20" width="31" height="13" rx="2.5"/><rect x="155" y="57" width="23" height="13" rx="2.5"/></g>
-  <path d="M161.5 6V-5" stroke="#7FC241" stroke-width="3.2" stroke-linecap="round"/>
-  <path d="M161.5 -2c-1.8-5.6-6.6-7.6-11.4-6.8.8 5.2 4.8 8.2 11.4 6.8Z" fill="#7FC241"/>
-  <path d="M161.5 -4.2c2-5 6.7-6.8 11-5.9-1 4.8-5.2 7.4-11 5.9Z" fill="#7FC241"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 245 64" role="img" aria-label="Root" fill="#181916"><rect x="5" y="5" width="14" height="14" rx="7"/><rect x="25" y="5" width="14" height="14" rx="7"/><rect x="45" y="5" width="14" height="14" rx="7"/><rect x="5" y="25" width="14" height="34" rx="7"/><rect x="25" y="25" width="14" height="14" rx="7"/><rect x="45" y="45" width="14" height="14" rx="7"/><g fill="#181916" transform="translate(77 0)"><path d="M2 57V18H13.5V24Q18 17 34 17V28.5Q14 28 14 42V57ZM130 18H138V6H150V18H163V28H150V46.5H163V57H138V28H130Z"/><path fill-rule="evenodd" d="M38 29q0 -12 12 -12h17q12 0 12 12v17q0 12 -12 12h-17q-12 0 -12 -12ZM49.5 30q0 -2.5 2.5 -2.5h13q2.5 0 2.5 2.5v15q0 2.5 -2.5 2.5h-13q-2.5 0 -2.5 -2.5Z"/><path fill-rule="evenodd" d="M85 29q0 -12 12 -12h17q12 0 12 12v17q0 12 -12 12h-17q-12 0 -12 -12ZM96.5 30q0 -2.5 2.5 -2.5h13q2.5 0 2.5 2.5v15q0 2.5 -2.5 2.5h-13q-2.5 0 -2.5 -2.5Z"/></g></svg>

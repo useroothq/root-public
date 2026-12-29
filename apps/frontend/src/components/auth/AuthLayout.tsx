@@ -20,8 +20,7 @@ export const AUTH_V2 = {
   muted: "#6E6D68",
   faint: "#9A968D",
   line: "#E3E1DB",
-  accent: "#5E7F2E",
-  sprout: "#7FC241",
+  accent: "#066B39",
   font: "'Inter Tight Variable', ui-sans-serif, system-ui, -apple-system, sans-serif",
   mono: "ui-monospace, Menlo, monospace",
 } as const;
@@ -37,22 +36,21 @@ export function AuthHeading({ title, sub }: { title: string; sub?: string }) {
   );
 }
 
-/** The root wordmark: letters cut from one brick, the t grows a sprout. */
+/** The simplified Root lockup (dot-matrix R mark + geometric wordmark). */
 function Wordmark() {
   return (
-    <svg viewBox="0 -16 186 96" height="28" role="img" aria-label="Root">
-      <g fill={AUTH_V2.ink}>
-        <rect x="0" y="20" width="13" height="50" rx="2.5" />
-        <rect x="0" y="20" width="31" height="13" rx="2.5" />
-        <path fillRule="evenodd" d="M48 20h26a12 12 0 0 1 12 12v26a12 12 0 0 1-12 12H48a12 12 0 0 1-12-12V32a12 12 0 0 1 12-12ZM50 45a11 11 0 1 0 22 0a11 11 0 1 0-22 0Z" />
-        <path fillRule="evenodd" d="M104 20h26a12 12 0 0 1 12 12v26a12 12 0 0 1-12 12h-26a12 12 0 0 1-12-12V32a12 12 0 0 1 12-12ZM106 45a11 11 0 1 0 22 0a11 11 0 1 0-22 0Z" />
-        <rect x="155" y="6" width="13" height="64" rx="2.5" />
-        <rect x="148" y="20" width="31" height="13" rx="2.5" />
-        <rect x="155" y="57" width="23" height="13" rx="2.5" />
+    <svg viewBox="0 0 245 64" height="28" role="img" aria-label="Root" fill="#181916">
+      <rect x="5" y="5" width="14" height="14" rx="7" />
+      <rect x="25" y="5" width="14" height="14" rx="7" />
+      <rect x="45" y="5" width="14" height="14" rx="7" />
+      <rect x="5" y="25" width="14" height="34" rx="7" />
+      <rect x="25" y="25" width="14" height="14" rx="7" />
+      <rect x="45" y="45" width="14" height="14" rx="7" />
+      <g fill="#181916" transform="translate(77 0)">
+        <path d="M2 57V18H13.5V24Q18 17 34 17V28.5Q14 28 14 42V57ZM130 18H138V6H150V18H163V28H150V46.5H163V57H138V28H130Z" />
+        <path fillRule="evenodd" d="M38 29q0 -12 12 -12h17q12 0 12 12v17q0 12 -12 12h-17q-12 0 -12 -12ZM49.5 30q0 -2.5 2.5 -2.5h13q2.5 0 2.5 2.5v15q0 2.5 -2.5 2.5h-13q-2.5 0 -2.5 -2.5Z" />
+        <path fillRule="evenodd" d="M85 29q0 -12 12 -12h17q12 0 12 12v17q0 12 -12 12h-17q-12 0 -12 -12ZM96.5 30q0 -2.5 2.5 -2.5h13q2.5 0 2.5 2.5v15q0 2.5 -2.5 2.5h-13q-2.5 0 -2.5 -2.5Z" />
       </g>
-      <path d="M161.5 6V-5" stroke={AUTH_V2.sprout} strokeWidth="3.2" strokeLinecap="round" />
-      <path d="M161.5 -2c-1.8-5.6-6.6-7.6-11.4-6.8.8 5.2 4.8 8.2 11.4 6.8Z" fill={AUTH_V2.sprout} />
-      <path d="M161.5 -4.2c2-5 6.7-6.8 11-5.9-1 4.8-5.2 7.4-11 5.9Z" fill={AUTH_V2.sprout} />
     </svg>
   );
 }
