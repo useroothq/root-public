@@ -3,7 +3,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/root-wordmark-dark.svg" />
-    <img src=".github/assets/root-wordmark-light.svg" alt="Root" width="220" />
+    <img src=".github/assets/root-wordmark-light.svg" alt="Root" width="180" />
   </picture>
 </p>
 
@@ -24,15 +24,15 @@
 
 ## About
 
-Root is an open-source, self-hosted customer intelligence foundation. It connects your calls, emails, Slack threads, and CRM records into three core surfaces:
+Root is open-source customer intelligence you can self-host. It turns your calls, emails, Slack threads, and CRM records into three things your team and AI can actually use:
 
-- **Voice of Customer:** group recurring requests, bugs, feedback, churn risks, and win drivers into `Themes` and `Facts` with verbatim quotes, account revenue counted once per company, and an `Evidence Graph`.
-- **Customer Memory:** run `Entity resolution` across tools, build living `Account Briefs`, keep `CRM alignment`, track `Third-party mentions`, and enforce per-person `Privacy`.
-- **Feedback Loops:** keep your `Company Brain` in readable Markdown with `Git sync`, `Learning loops` that propose playbook edits from real calls, and a `Changelog` for team review.
+- **Voice of Customer:** recurring requests, bugs, feedback, churn risks, and win drivers grouped into `Themes` and `Facts`, with verbatim quotes, account revenue counted once per company, and an `Evidence Graph`.
+- **Customer Memory:** `Entity resolution` across your tools, living `Account Briefs`, `CRM alignment`, `Third-party mentions`, and per-person `Privacy`.
+- **Feedback Loops:** your `Company Brain` in readable Markdown with `Git sync`, `Learning loops` that propose playbook edits from real calls, and a `Changelog` for team review.
 
 Most teams can now build their own tools with AI to give agents context or analyze customer conversations. The ongoing work is keeping calls and emails up to date, matching people and companies across tools, and linking answers to evidence your team can check. Root handles that work as new conversations come in.
 
-Keep HubSpot or Pipedrive as your CRM. Run Root on your own infrastructure, own your PostgreSQL database, and feed Claude, ChatGPT, Codex, Cursor, or your own app over MCP, SQL, and REST.
+Run Root on your own server, own your PostgreSQL database, and feed Claude, ChatGPT, Codex, Cursor, or your own app over MCP, SQL, and REST.
 
 ## Screenshots
 
@@ -54,15 +54,6 @@ Keep HubSpot or Pipedrive as your CRM. Run Root on your own infrastructure, own 
     <td><img src=".github/assets/screenshots/go-to-market-brain.png" alt="Company Brain Markdown editor, Git sync, and pending update proposals" /></td>
   </tr>
 </table>
-
-## Supported Models
-
-| Provider | Ingestion &amp; Briefs | Local / Self-hosted |
-|---|:---:|:---:|
-| OpenRouter (`OPENROUTER_API_KEY`) | ✅ | ✅ |
-| Anthropic (`ANTHROPIC_API_KEY`) | ✅ | ✅ |
-| Ollama / any OpenAI-compatible endpoint (`LLM_BASE_URL`) | ✅ | ✅ |
-| Codex subscription runner (`ROOT_AI_RUNS_ON=codex`) | ✅ | ✅ |
 
 ## Who Root Is For
 
