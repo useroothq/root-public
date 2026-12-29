@@ -259,10 +259,10 @@ export default function PersonDetailView({
       : null;
   const nextTask = [...tasks.open].filter(t => t.due_at).sort((a, b) => new Date(a.due_at).getTime() - new Date(b.due_at).getTime())[0] || tasks.open[0] || null;
 
-  // Overview · Communication · Activity (GET-1804). The Overview IS the person's brief.
+  // Overview · Dossier · Activity (GET-1804). The Overview IS the person's brief.
   const TABS: RecordTab<Tab>[] = [
     { id: "overview", label: tr("recordPage.tabs.overview") },
-    { id: "communication", label: "Communication" },
+    { id: "communication", label: "Dossier" },
     { id: "activity", label: tr("recordPage.activity.activity"), count: acts.length },
   ];
 

@@ -269,10 +269,10 @@ export default function CompanyDetailView({
     [decisionMakers],
   );
 
-  // Overview · How they work · Activity · Org chart (GET-1804).
+  // Overview · Dossier · Activity · Org chart (GET-1804).
   const TABS: RecordTab<Tab>[] = [
     { id: "overview", label: tr("recordPage.tabs.overview") },
-    { id: "playbook", label: "How they work" },
+    { id: "playbook", label: "Dossier" },
     { id: "activity", label: tr("recordPage.activity.activity"), count: feed.length },
     { id: "orgchart", label: tr("recordPage.company.orgChart") },
   ];

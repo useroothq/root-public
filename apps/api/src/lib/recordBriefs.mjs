@@ -20,7 +20,7 @@ import {
   loadDealCandidates, listClaimLinks, WHERE_IT_STANDS, WORKING_STYLE,
   listNotes, listAccountNotes, listTeamPositions, teamReadContext,
 } from '@useroothq/core';
-import { createMessage, messageText } from './llm.mjs';
+import { createMessage, messageText, writingModel } from './llm.mjs';
 
 const inFlight = new Set();
 const lastTry = new Map();            // entityId -> ms of the last rewrite pass
@@ -272,7 +272,7 @@ export async function rewriteRecordBriefs(
   let n = 0;
   for (const spec of todo) {
     const r = await writeRecordBrief(supabase, workspaceId, entityId, {
-      spec, subject: { object, name }, facts, entities, model: insightBoardModel(),
+      spec, subject: { object, name }, facts, entities, model: writingModel(),
       relationship: resolvedRel,
       ask: (prompt) => ask(prompt, workspaceId),
     }).catch((err) => { console.warn('[RECORD_BRIEF] save failed:', err.message); return 'failed'; });
