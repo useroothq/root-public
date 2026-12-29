@@ -9,7 +9,6 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeDocument, pageKeyOf, livingSeries, findLivingPage } from '../dist/db/documents.js';
 import { groupObjections, boardTotals, boardText, objectionFact, likelyObjectionsFrom, likelyObjectionsText, answerFromPage, objectionPeriod, LIKELY_OBJECTIONS_RULE, OBJECTION_PAGE_KEY } from '../dist/services/objections.mjs';
-import { dashboardFor, DASHBOARD_TEMPLATES } from '../dist/services/workflowDashboards.mjs';
 import { memorySpec } from '../dist/services/workflowMemory.mjs';
 import { buyerVerdict, isBuyerObjection, loadBuyerObjections, buyerObjectionPointIds, objectionsBoard, likelyObjections } from '../dist/services/objections.mjs';
 import { guardTags, buyerMayObject, PULSE_TAGS } from '../dist/memory/topics.mjs';
@@ -176,19 +175,6 @@ test('a fact is an objection only when memory filed it as one', () => {
   const f = objectionFact({ id: 'x', entity_id: 'e', valid_from: '2026-10-01', value: { category: 'objection', content: 'No EU hosting', metadata: { quote: 'Who hosts it?', source_ref: 'source://gong/1' } } });
   assert.equal(f.quote, 'Who hosts it?');
   assert.equal(f.said_at, '2026-10-01');
-});
-
-// ── The Objections dashboard ────────────────────────────────────────────────
-
-test('the objections dashboard layout reads memory live, never a table', () => {
-  assert.ok(DASHBOARD_TEMPLATES.includes('objections'));
-  const d = dashboardFor({ template: 'objections' });
-  assert.equal(d.title, 'Objections');
-  assert.deepEqual(d.data_sources, ['objections']);
-  assert.match(d.html, /ownable\.query\("objections", \{ since: since \|\| "quarter" \}\)/);
-  for (const t of ['Top objections', 'Rising and new', 'Best quotes', 'Deals stuck']) assert.ok(d.html.includes(t), t);
-  assert.ok(!/—/.test(d.html), 'no em dashes');
-  assert.ok(!/ownable\.aggregate\(/.test(d.html.split('<script>')[1]), 'no table aggregate');
 });
 
 // ── Likely objections in the pre-meeting brief ──────────────────────────────

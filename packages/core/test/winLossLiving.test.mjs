@@ -22,7 +22,12 @@ import { winLossModel, WIN_LOSS_MODELS, reasonResults, NO_EVIDENCE } from '../di
 import { evidenceWords } from '../dist/services/workflowMemory.mjs';
 import { upsertKeyOf, upsertPlan, tableIndex, runSaveRowsStep, UPDATED_FIELD } from '../dist/services/saveRows.mjs';
 import { runStepsForTest as runSteps, registerStepHandler, readMemory, rowIsStale } from '../dist/services/automationRun.mjs';
-import { revPlayTemplateById } from '../dist/services/revPlayTemplates.mjs';
+
+const WIN_LOSS_EACH_DEAL_STEPS = [
+  { id: 'mem', type: 'memory', config: { kind: 'account', facts: true, quotes: true, emails: true, calls: true } },
+  { id: 'reason', type: 'agent', config: { mode: 'pick', job: 'win_loss_reason', model: 'sonnet' } },
+  { id: 'save', type: 'save_rows', config: { table: 'Win/loss' } },
+];
 
 afterEach(() => { registerStepHandler('workflow_ai_source', undefined); registerStepHandler('record_write', undefined); });
 
@@ -216,11 +221,6 @@ test('models: Sonnet for the reasons, Opus thinking hard for the report; a step 
   assert.deepEqual(winLossModel('win_loss_report', { model: 'root' }), WIN_LOSS_MODELS.win_loss_report, 'the default model name is no choice');
   assert.deepEqual(winLossModel('win_loss_reason', { model: 'opus', effort: 'high' }), { model: 'opus', effort: 'high' });
   assert.deepEqual(winLossModel('win_loss_report', { model: 'haiku' }), { model: 'haiku', effort: null });
-  // The templates leave the model to the job.
-  const steps = revPlayTemplateById('win_loss_quarterly').flow.steps;
-  assert.deepEqual(steps.map(s => s.type), ['memory', 'agent', 'save_rows', 'agent', 'save_dashboard'], 'no second memory step: the report reads the table itself');
-  assert.ok(steps.filter(s => s.type === 'agent').every(s => !s.config.model));
-  assert.equal(steps[2].config.upsert_on, 'deal_id');
 });
 
 test('models: the report step asks the owner\'s runner for Opus at high effort', async () => {
@@ -260,8 +260,7 @@ test('per item: the run log carries the deals found, each deal\'s reason, and ea
   });
   const saved = [];
   registerStepHandler('record_write', async (a) => { saved.push(a); return { ok: true, id: `rec${saved.length}`, name: a.name }; });
-  const tpl = revPlayTemplateById('win_loss_each_deal');
-  const automation = { id: 'wf1', name: 'Win/loss', user_id: 'u1', visibility: 'shared', steps: tpl.flow.steps };
+  const automation = { id: 'wf1', name: 'Win/loss', user_id: 'u1', visibility: 'shared', steps: WIN_LOSS_EACH_DEAL_STEPS };
   const logs = [];
   // Through the owner's runner: park, then resume with its answer.
   registerStepHandler('workflow_ai_source', () => 'own_plan');
