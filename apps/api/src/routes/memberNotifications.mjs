@@ -10,7 +10,7 @@ import { MEMBER_EMAIL_KEYS, supabaseDb, sweepMemberNotifications } from '../lib/
 export const memberNotificationsRouter = Router();
 
 memberNotificationsRouter.use((req, res, next) => {
-  const secret = process.env.WORKER_INTERNAL_SECRET;
+  const secret = process.env.WORKER_INTERNAL_SECRET || process.env.WORKER_SECRET;
   if (!secret) return res.status(404).json({ error: 'not_found' }); // feature off
   if (req.get('X-Internal-Secret') !== secret) return res.status(403).json({ error: 'forbidden' });
   next();

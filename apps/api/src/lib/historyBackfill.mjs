@@ -2,27 +2,14 @@ import { randomUUID } from 'crypto';
 import { checkBackfillBudget } from './backfillBudget.mjs';
 import { countHistoryAtSource, monthlyCredits } from './historyCount.mjs';
 import { getPlanFromSubscription, isSelfHosted } from './plans.mjs';
-import { ownerJobFilter, workspaceSyncMode, workspaceTrialLapsed } from './backfillStart.mjs';
+import { ownerJobFilter } from './backfillStart.mjs';
 import { sendEmail, loadFiledMeetingRows, loadReadMeetingRefs, unreadFiledMeetings } from '@useroothq/core';
 
-// Enqueue a history backfill for a workspace's EXISTING accounts. Called after a new
-// integration connects, so the accounts already in the graph get their past emails,
-// meetings, LinkedIn threads etc. pulled from the freshly-connected source. The worker
-// (contactEnrichmentJobs → enrichContactHistory) scans every connected source and dedups
-// by external_id, so re-running is safe: already-scanned sources produce no duplicates,
-// the new one fills in.
-//
-// Debounced: if a backfill is already pending/running for the workspace, we skip rather
-// than stack jobs when someone connects two tools back to back. Best-effort — a failure
-// here must never break the connect flow.
-export async function enqueueWorkspaceHistoryBackfill(supabase, workspaceId, { limit = 2000, reason = 'integration_connected', windowDays = 90, ownerUserId = null, paid = null, deepen = null } = {}) {
-  if (!workspaceId) return null;
-  // A paid read is the one thing in sync mode that is not a sync: it was chosen and bought. A deeper
-  // pass on upgrade (GET-1796, historyDeepen.mjs) is the other: the plan pays for it, and it starts
-  // at once, nobody is asked again.
-  if (!paid && !deepen && await workspaceSyncMode(supabase, workspaceId)) {
-    return enqueueWorkspaceSync(supabase, workspaceId, { limit, reason, ownerUserId });
-  }
+// Legacy paid purchases wait for confirmation. Standard imports use historyAction.
+export async function enqueueWorkspaceHistoryBackfill(supabase, workspaceId, { limit = 2000, reason = 'integration_connected', windowDays = 184, ownerUserId = null, paid = null, deepen = null } = {}) {
+  // A connection, plan upgrade or CRM sync never releases a historical read.
+  // The import screen creates its job only after the signed-in member accepts a quote.
+  if (!workspaceId || !paid) return null;
   try {
     // Debounce, but only against a job that hasn't started.
     //
@@ -181,7 +168,7 @@ export async function enqueueWorkspaceHistoryBackfill(supabase, workspaceId, { l
 // has nothing to price and nobody to ask: pending the moment email or a notetaker is connected,
 // on every plan state, on no credits. KEEP IN SYNC with SYNC_WINDOW_DAYS in contactHistoryEnricher.mjs.
 export const SYNC_WINDOW_DAYS = 365;
-export const SYNC_SOURCES = ['gmail_oauth', 'gmail', 'fireflies', 'fathom', 'granola', 'wispr'];
+export const SYNC_SOURCES = ['google_calendar', 'cal_com', 'calendly', 'smtp', 'linkedin', 'gmail_oauth', 'gmail', 'fireflies', 'fathom', 'granola', 'wispr'];
 
 const SYNC_ACTIVE = new Set(['pending', 'running']);
 
@@ -204,73 +191,9 @@ export async function historyFiledState(supabase, workspaceId, { ownerUserId = n
   return filedStateOf(data, { ownerUserId, days });
 }
 
-export async function enqueueWorkspaceSync(supabase, workspaceId, { limit = 2000, reason = 'integration_connected', ownerUserId = null } = {}) {
-  try {
-    // A payment adds no source. It must not start anything, least of all a read nobody chose.
-    if (reason === 'payment') return null;
-    if (await workspaceTrialLapsed(supabase, workspaceId)) return null;
-    const { data: provs } = await supabase.from('workflow_providers').select('id').in('name', SYNC_SOURCES);
-    const { data: conns } = await supabase.from('workflow_provider_connections')
-      .select('id, owner_user_id').eq('workspace_id', workspaceId).in('provider_id', (provs ?? []).map(p => p.id));
-    const mine = (conns ?? []).filter(c => !ownerUserId || c.owner_user_id === ownerUserId);
-    if (!mine.length) return null;   // a CRM on its own waits for email or a notetaker
+// Kept for older callers. Import history owns confirmation and queue insertion.
+export async function enqueueWorkspaceSync() { return null; }
 
-    // Same debounce as the backfill: a queued sync picks the new source up, a running one cannot.
-    const { data: inflight } = await ownerJobFilter(supabase
-      .from('contact_enrichment_jobs').select('job_id, status, state')
-      .eq('workspace_id', workspaceId).eq('status', 'pending').eq('state->>sync_only', 'true'), ownerUserId);
-    if (inflight?.length) {
-      // It was going to read one tool, and now there are two: it reads them all.
-      const [job] = inflight;
-      if (job.state?.reason !== reason) {
-        await supabase.from('contact_enrichment_jobs').update({ state: { ...job.state, reason: 'several_connected' } }).eq('job_id', job.job_id);
-      }
-      return null;
-    }
-
-    const { data: rows } = await supabase
-      .from('contacts')
-      .select('id, email, first_name, last_name, company, company_id, linkedin_url, linkedin_member_id')
-      .eq('workspace_id', workspaceId)
-      .or('email.not.is.null,linkedin_url.not.is.null')
-      .order('last_activity_at', { ascending: false, nullsFirst: false })
-      .limit(limit);
-    const contacts = (rows ?? []).filter(c => c.email || c.linkedin_url).map(c => ({
-      id: c.id, email: c.email ? String(c.email).toLowerCase().trim() : null,
-      first_name: c.first_name || null, last_name: c.last_name || null, company: c.company || null,
-      company_id: c.company_id || null, linkedin_url: c.linkedin_url || null, linkedin_member_id: c.linkedin_member_id || null,
-    }));
-
-    const jobId = randomUUID();
-    const { error } = await supabase.from('contact_enrichment_jobs').insert({
-      job_id: jobId, workspace_id: workspaceId, contact_ids: contacts.map(c => c.id), contacts,
-      window_days: SYNC_WINDOW_DAYS, status: 'pending',
-      state: { sync_only: true, reason, ...(ownerUserId ? { owner_user_id: ownerUserId } : {}) },
-    });
-    if (error) { console.error('[SYNC_ON_CONNECT] enqueue failed:', error.message); return null; }
-    console.log(`[SYNC_ON_CONNECT] ws=${workspaceId} job=${jobId} ${contacts.length} accounts, ${SYNC_WINDOW_DAYS}d (${reason})`);
-    return jobId;
-  } catch (err) {
-    console.error('[SYNC_ON_CONNECT] non-fatal:', err?.message || err);
-    return null;
-  }
-}
-
-// What this workspace's backfill would cost, and whether its plan can carry it.
-//
-// Two ways to price it, in order of how much we trust them:
-//
-//  1. COUNT the conversations already in the graph for the window. Exact, and available
-//     whenever a source synced before the backfill was asked for — a second integration
-//     connecting, or a re-run.
-//  2. PROJECT from CRM record volume. Every first backfill lands here, because records
-//     sync first and conversations arrive with the backfill itself. Deliberately sized
-//     off the largest customer workspace we have, so it over-estimates a normal one:
-//     an over-estimate costs a conversation with a customer, an under-estimate costs
-//     money nobody agreed to spend.
-//
-// Fails OPEN. A workspace whose plan or counts we cannot read gets its backfill, because
-// a lookup failing is not a reason to hold someone's onboarding.
 /**
  * The plan a backfill is priced against. A self-hosted install has no allowance and no ceiling: it
  * reads with the operator's own keys, so it prices as Custom (no limit) whatever subscription row

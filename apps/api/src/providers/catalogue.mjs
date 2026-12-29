@@ -9,8 +9,7 @@
  * API, HARDCODED_PROVIDERS and EXCLUDED and an isOAuth name-list in Integrations.tsx, and
  * another isOAuth name-list in SettingsModal.tsx — plus the workflow_providers table.
  * Six sources, no owner. They drifted, and every integration bug we have chased was that
- * drift: Salesforce shipped a working PKCE flow the catalogue filtered out; Gmail rendered
- * a paste-a-key form because one list said "gmail" while the provider is named
+ * drift: Gmail rendered a paste-a-key form because one list said "gmail" while the provider is named
  * "gmail_oauth"; Slack's Connect button called a path its router never answered; three
  * enrichment providers 404'd on connect because they were missing from NAMED_PROVIDERS.
  *
@@ -85,12 +84,6 @@ const SMTP_FIELDS = [
 const FELLOW_FIELDS = [
   { name: 'api_key',   label: 'API key',             type: 'password', placeholder: 'Paste your Fellow API key', description: 'User settings → Developer API → create a key with Super Admin access, so every meeting in your Fellow workspace comes in. It is shown once.' },
   { name: 'subdomain', label: 'Workspace subdomain', type: 'text',     placeholder: 'acme',                      description: 'The part before .fellow.app in your Fellow address — for acme.fellow.app, enter acme.' },
-];
-
-const RINGCENTRAL_FIELDS = [
-  { name: 'jwt',           label: 'JWT credential',          type: 'password', placeholder: 'Paste the JWT', description: 'RingCentral Developer Console → Credentials → Create JWT, as a Super Admin service user, restricted to the Root app. It is shown once.' },
-  { name: 'client_id',     label: 'Client ID (optional)',     type: 'text',     placeholder: 'Only for your own RingCentral app', description: 'Leave empty to connect through the Root app. Fill in only if your admin created a private app for us.', optional: true },
-  { name: 'client_secret', label: 'Client secret (optional)', type: 'password', placeholder: 'Only with your own client ID', description: "Your private app's client secret, if you entered a client ID.", optional: true },
 ];
 
 const POSTHOG_FIELDS = [
@@ -175,31 +168,8 @@ export const CATALOGUE = {
     webhook: 'auto',
     webhookNote: 'One Fellow connection covers the whole team. With a Super Admin key we receive every meeting in the Fellow workspace; with a regular key, only the key owner\'s. If webhooks are not enabled on your Fellow workspace, meetings still import on a schedule, just not in realtime.',
   },
-  ringcentral: {
-    display: 'RingCentral', category: 'meetings',
-    // JWT bearer auth (GET-289): the customer pastes a JWT made for a service user, restricted to
-    // our RingCentral app (RINGCENTRAL_CLIENT_ID / _SECRET). A customer with their own private app
-    // adds its client id + secret. One connection reads the whole company call log.
-    auth: 'credentials',
-    authFields: RINGCENTRAL_FIELDS,
-    keyUrl:  process.env.RINGCENTRAL_CLIENT_ID
-      ? `https://developers.ringcentral.com/console/my-credentials/create?client_id=${encodeURIComponent(process.env.RINGCENTRAL_CLIENT_ID)}`
-      : 'https://developers.ringcentral.com/console/my-credentials',
-    keyHint: 'Sign in to the RingCentral Developer Console as a Super Admin (ideally a service user, so the connection survives people leaving) → Credentials → Create JWT → restrict it to the Root app → paste it here. We read your company call log and, if you have RingSense, its call transcripts.',
-    // RingCentral has no account-level "call ended" event: the worker polls the company call log
-    // every 5 minutes (pollers/ringcentral.mjs). Nothing to register.
-    webhook: 'none',
-    webhookNote: 'One RingCentral connection covers the whole company. Calls import every 5 minutes. Calls transcribed by RingSense are analysed and scored; other calls are logged on the contact with their duration and direction.',
-    hidden: true, hiddenWhy: 'Hidden for now on request (2026-11-17). The integration still works for anyone already connected.',
-  },
 
   // ── CRM ───────────────────────────────────────────────────────────────────
-  salesforce: {
-    display: 'Salesforce', category: 'crm', auth: 'oauth2',   // PKCE handler mounted in index.mjs
-    keyHint: 'Sign in with Salesforce.',
-    webhook: 'none',
-    hidden: true, hiddenWhy: 'Hidden for now on request (2026-11-17). The integration still works for anyone already connected.',
-  },
   hubspot: {
     display: 'HubSpot', category: 'crm', auth: 'api_key',
     keyUrl:  null,   // The private-app page is portal-scoped; no portal-free deep link.
@@ -217,14 +187,6 @@ export const CATALOGUE = {
     keyHint: 'Settings → Personal preferences → API → copy your personal API token.',
     webhook: 'none',
     hidden: true, hiddenWhy: 'Removed from the catalogue on request. HubSpot is the CRM we offer.',
-  },
-  attio: {
-    display: 'Attio', category: 'crm', auth: 'api_key',
-    keyUrl:  null,   // app.attio.com/{workspace-slug}/settings/developers — slug is per-user.
-    keyHint: 'Settings → Developers → New access token. You must be an admin.',
-    // Same as Pipedrive: their API allows it, our worker has no /inbound/attio route yet.
-    webhook: 'none',
-    hidden: true, hiddenWhy: 'Removed from the shared integrations on request (2026-11-17).',
   },
 
   // ── Enrichment ────────────────────────────────────────────────────────────
@@ -300,11 +262,11 @@ export const CATALOGUE = {
   // ── Product ───────────────────────────────────────────────────────────────
   linear: {
     display: 'Linear', category: 'productivity', auth: 'oauth2',
-    keyHint: 'Sign in with Linear. An owner or admin connects it once for the workspace.',
-    // Writes, not reads: insight topics go to Linear as issues (GET-825). Status sync back is
-    // the follow-up; until its /inbound route exists the webhook stays 'none'.
+    keyHint: 'Connect with a Linear API key (lin_api_…) or OAuth. An owner or admin connects it once for the workspace.',
+    logoInDb: true,
+    // Writes, not reads: insight topics go to Linear as issues (GET-825), and Jev-gated
+    // reality sync proposes closing issues when conversations show work shipped.
     webhook: 'none',
-    hidden: true, hiddenWhy: 'Hidden for now on request (2026-11-17). The integration still works for anyone already connected.',
   },
 
   // ── Database ──────────────────────────────────────────────────────────────
@@ -427,8 +389,6 @@ const SCOPE_OVERRIDES = {
   // workspace and its webhook can be workspace-scoped, so one connection covers the team.
   // Must agree with COMPANY_BY_NAME in sourceScope.mjs (tests/sourceScope.test.mjs checks).
   fellow: 'workspace',
-  // RingCentral is the company phone system: one service-user JWT reads every call (GET-289).
-  ringcentral: 'workspace',
   // A mailbox, a calendar and a scheduling link are one person's, always.
   gmail_oauth: 'personal',
   google_calendar: 'personal',

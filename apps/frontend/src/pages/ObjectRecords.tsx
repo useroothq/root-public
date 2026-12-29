@@ -91,12 +91,15 @@ function useStoredSorts(id: string) {
   return [sorts, set] as const;
 }
 
-export default function ObjectRecords({ crumbsBefore }: {
+export default function ObjectRecords({ crumbsBefore, objectKey }: {
   /** Crumbs ahead of the object's name: the /data page's "Data model" (GET-1617). */
   crumbsBefore?: Crumb[];
+  /** Explicit object key when embedded inside /data?object=... rather than /objects/:key. */
+  objectKey?: string;
 } = {}) {
   const t = useT();
-  const { key = "" } = useParams();
+  const { key: paramKey = "" } = useParams();
+  const key = objectKey ?? paramKey;
   const navigate = useNavigate();
   const fields = useFields();
   const [showArchived, setShowArchived] = useState(false);

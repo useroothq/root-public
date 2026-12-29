@@ -222,7 +222,7 @@ export function deriveClaim(observations: Observation[]): DerivedClaim | null {
 //   effective = source_authority × freshness × event_validity
 // and the highest-effective value wins. event_validity rides in on the observation's
 // source_confidence (set by canonical projection; 1.0 for a plain state field). This is
-// what powers "Salesforce says churned, Stripe says paid → resolved to customer".
+// what powers "HubSpot says churned, Stripe says paid → resolved to customer".
 
 const FRESHNESS_FACTOR: Record<Freshness, number> = { fresh: 1.0, aging: 0.8, suspect: 0.5, expired: 0.2 };
 

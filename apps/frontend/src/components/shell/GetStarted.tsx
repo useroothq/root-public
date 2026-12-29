@@ -28,7 +28,7 @@ import { SyncDoneDialog } from "@/components/SyncDoneDialog";
 import { isWorkspaceAdmin } from "@/lib/roles";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Logo } from "@/components/connect/ToolRow";
-import { backfillCountLine, backfillNote, backfillPercent, backfillSources, backfillStats, keepMax, readingQueuePercent, syncCountLine, syncPercent, syncDoneMayOpen, toolName, topButton, type BackfillPreview } from "@/lib/getStarted";
+import { backfillCountLine, backfillNote, backfillPercent, backfillSources, backfillStats, keepMax, readingQueuePercent, syncCountLine, syncPercent, toolName, topButton, type BackfillPreview } from "@/lib/getStarted";
 import { appLocale } from "@/i18n/languages";
 
 export type { BackfillPreview } from "@/lib/getStarted";
@@ -123,16 +123,29 @@ function ProgressDetails({ title, pct, count, note, stats, sources }: {
 /** What the Syncing… button opens: where the sync has got to, from the graph, live (GET-1193). */
 export const monthsOf = (days: number | undefined) => Math.max(1, Math.round((days ?? 90) / 30));
 
-function SyncDetails({ sync, share, backfillDays }: { sync: SyncStatus; share: number | null; backfillDays?: number }) {
+function syncWindowLabel(p: SyncStatus["progress"] | undefined): string {
+  if (p?.read_from) {
+    const d = new Date(p.read_from);
+    if (!Number.isNaN(d.getTime())) {
+      return `Import · since ${d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}`;
+    }
+  }
+  if (p?.window_days && p.window_days > 0) {
+    return `Import · ${monthsOf(p.window_days)} months`;
+  }
+  return "Import history";
+}
+
+function SyncDetails({ sync, share }: { sync: SyncStatus; share: number | null; backfillDays?: number }) {
   const p = sync.progress;
   const queued = !!p?.queued;
   const started = queued ? "You're next in line. It starts on its own." : p?.started_at ? `Started ${when(p.started_at)}.` : null;
   return (
     <ProgressDetails
-      title={queued ? "Waiting to start" : "Sync · 12 months"}
+      title={queued ? "Waiting to start" : syncWindowLabel(p)}
       pct={queued ? null : share}
       count={queued ? null : syncCountLine(p)}
-      note={<>{started && <div>{started}</div>}<div>Next: Backfill · {monthsOf(backfillDays)} months, on your AI plan.</div></>}
+      note={started ? <div>{started}</div> : null}
       stats={[["Accounts", sync.counts?.accounts ?? 0], ["People", sync.counts?.people ?? 0], ["Conversations", sync.counts?.conversations ?? 0]]}
       sources={p?.sources ?? []}
     />
@@ -225,15 +238,13 @@ function CloudSyncButton() {
     setParams(params, { replace: true });
   }, [loaded, params]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Sync done: once by itself per sync, not mid-connect; Settings and this button reopen it.
-  const due = !!c && syncDoneMayOpen(c, { panelOpen: false, connecting: false });
+  // Legacy SyncDoneDialog (local runner prompt) no longer auto-opens — Cloud reads automatically via gpt-6-luna.
   const share = useSyncPercent(c?.sync);
   useEffect(() => {
     if (params.get("syncdone") === "1") {
-      setStartAt(null); setSyncDoneOpen(true);
       params.delete("syncdone"); setParams(params, { replace: true });
-    } else if (due) setSyncDoneOpen(true);
-  }, [due, params]); // eslint-disable-line react-hooks/exhaustive-deps
+    }
+  }, [params]); // eslint-disable-line react-hooks/exhaustive-deps
   const closeSyncDone = () => {
     setSyncDoneOpen(false);
     fetch(`${apiUrl}/api/onboarding/sync-seen`, {

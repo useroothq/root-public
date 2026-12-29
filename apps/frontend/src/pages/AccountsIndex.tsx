@@ -5,7 +5,7 @@ import { COMPANY_PARAM, isPersonalList } from "@/components/shell/spaces";
 import AccountsList from "@/components/account/AccountsList";
 import { recordNavState } from "@/components/record/listOrder";
 
-export default function AccountsIndex() {
+export default function AccountsIndex({ hideSidebar = false }: { hideSidebar?: boolean } = {}) {
   const navigate = useNavigate();
   const { search } = useLocation();
 
@@ -19,7 +19,7 @@ export default function AccountsIndex() {
   };
   return (
     <div className="h-full flex flex-col bg-background overflow-hidden">
-      <AccountsList onOpen={openCompany} only={["accounts"]} personal={isPersonalList(search)} company={!isPersonalList(search)} />
+      <AccountsList onOpen={openCompany} only={["accounts"]} personal={isPersonalList(search)} company={!isPersonalList(search)} hideSidebar={hideSidebar} />
     </div>
   );
 }

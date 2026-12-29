@@ -15,11 +15,13 @@
 // Outside the provider (every other plan) the hooks are no-ops, so pages can call them
 // unconditionally.
 
+import { SidebarWorkspaceSelector } from "@/components/SidebarWorkspaceSelector";
+import { useAuth } from "@/contexts/AuthContext";
 import * as React from "react";
 import { matchPath, useLocation } from "react-router-dom";
 import {
   BarChart3, Building2, Home as HomeIcon, KeyRound, Plug,
-  Pencil, Users2, Webhook, Workflow, Radio, Inbox } from "lucide-react";
+  Pencil, Users2, Webhook, Workflow, Radio } from "lucide-react";
 import { InlineEditInput } from "@/components/ui/inline-edit-input";
 import { PageTopBar, type Crumb } from "@/components/ui/page-top-bar";
 import { railTintFor } from "@/components/shell/rail";
@@ -39,24 +41,14 @@ const ConnectDialogs = React.lazy(() => import("@/components/connect/ConnectDial
 
 type RouteMeta = { title: string; icon: React.ElementType; parent?: Parent };
 
-const INTEGRATIONS: Parent = { label: "Integrations", href: "/integrations" };
-
-// The API plan's pages, in the order the sidebar lists them. A path not here gets no bar.
+// The API plan's pages that still need a secondary bar. Routes owned by AppSidebar's horizontal header
+// (/companies, /people, /events, /workflows, /voice, /brain, /data) return null so no duplicate bar appears.
 const ROUTES: [pattern: string, meta: RouteMeta][] = [
-  ["/",                { title: "Home",              icon: HomeIcon }],
-  ["/inbox",           { title: "Inbox",             icon: Inbox }],
-  ["/companies",       { title: "Companies",         icon: Building2 }],
-  ["/companies/:id",   { title: "Company",           icon: Building2, parent: { label: "Companies", href: "/companies" } }],
-  ["/events",          { title: "Events",            icon: Radio }],
-  ["/people",        { title: "People",            icon: Users2 }],
-  ["/people/:id",    { title: "Person",            icon: Users2,    parent: { label: "People", href: "/people" } }],
-  ["/integrations",    { title: "Personal",          icon: Plug,      parent: INTEGRATIONS }],
-  ["/company-sources", { title: "Shared",            icon: Users2,    parent: INTEGRATIONS }],
+  ["/integrations",    { title: "Integrations",      icon: Plug }],
+  ["/company-sources", { title: "Integrations",      icon: Plug }],
   ["/webhooks",        { title: "Webhooks",          icon: Webhook }],
   ["/keys",            { title: "API keys",          icon: KeyRound }],
   ["/keys/:id",        { title: "Key",               icon: KeyRound,  parent: { label: "API keys", href: "/settings?section=api-keys" } }],
-  ["/workflows",     { title: "Plays",             icon: Workflow }],
-  ["/workflows/:id", { title: "Play",              icon: Workflow,       parent: { label: "Plays", href: "/workflows" } }],
   ["/usage",           { title: "Usage and billing", icon: BarChart3 }],
   ["/billing",         { title: "Usage and billing", icon: BarChart3 }],
 ];
@@ -85,7 +77,7 @@ export function ApiTopBarProvider({ children }: { children: React.ReactNode }) {
 
   return (
     <ApiTopBarContext.Provider value={ctx}>
-      {route && (
+      {route && !/^\/(companies|people|relationships|changelog|events|routing|agents|settings)?\/?$/.test(pathname) && (
         <ApiTopBar
           route={route}
           slots={slots}
@@ -108,6 +100,8 @@ function ApiTopBar({ route, slots }: {
   const { pathname } = useLocation();
   const t = useT();
   const Icon = route.icon;
+  const { userData } = useAuth();
+  const home = pathname === "/";
   // The route's own names are the shell's and are translated; a page's own title is its data.
   const routeParent = route.parent ? { ...route.parent, label: shellLabel(route.parent.label) } : null;
   const parent = slots?.parent === null ? null : slots?.parent ?? routeParent;
@@ -135,9 +129,9 @@ function ApiTopBar({ route, slots }: {
 
   return (
     <PageTopBar
-      className="bg-background pr-3 sm:pr-4"
-      icon={<Icon strokeWidth={1.6} className={railTintFor(pathname) ?? undefined} />}
-      crumbs={crumbs}
+      className={home ? "h-16 bg-background px-3 text-[20px] tracking-tight md:px-0 [&_button]:tracking-normal" : "bg-background pr-3 sm:pr-4"}
+      icon={home ? <SidebarWorkspaceSelector collapsed picker={false} /> : <Icon strokeWidth={1.6} className={railTintFor(pathname) ?? undefined} />}
+      crumbs={home ? [{ label: <strong className="font-semibold">{userData?.workspace?.name || title}</strong> }] : crumbs}
       actions={
         <>
           <React.Suspense fallback={null}><SyncStatusButton /></React.Suspense>

@@ -20,16 +20,16 @@
 // OpenAI-compatible API.
 //
 // Which model is config, per TIER, never a string at the call site:
-//   tier 'extraction' (default)  EXTRACTION_MODEL        → EXTRACTION_FALLBACK_MODEL
-//     classify, extract, judge, label — short structured answers, high volume.
-//   tier 'writing'               WRITING_MODEL           → WRITING_FALLBACK_MODEL
-//     prose a person reads: drafts, reports, coaching. Defaults to GLM 5.2 → EXTRACTION_MODEL.
+//   tier 'ingestion' (default, alias 'extraction')  INGESTION_MODEL → FALLBACK_MODEL
+//     reading calls (Engine V2), emails, Slack, classify, extract, sort, judge.
+//   tier 'writing' (aliases 'brain', 'brain_strong') WRITING_MODEL   → FALLBACK_MODEL || INGESTION_MODEL
+//     Account & Person Briefs, Voice/Insights board, Brain setup & proposals, reports, drafts.
 // A call site may still pass `model` for a deliberate override (an eval, an env-configured
 // feature); the tier's fallback still applies unless `fallback: false`.
 //
-// Serving hosts are pinned per model (EXTRACTION_PROVIDER, EXTRACTION_FALLBACK_PROVIDER,
-// WRITING_PROVIDER): one open model is served by many hosts, some quantised, and an eval only
-// holds on the host it ran on.
+// Serving hosts are pinned per model (INGESTION_PROVIDER, WRITING_PROVIDER, FALLBACK_PROVIDER;
+// legacy EXTRACTION_PROVIDER / EXTRACTION_FALLBACK_PROVIDER still honored): one open model is
+// served by many hosts, some quantised, and an eval only holds on the host it ran on.
 
 import { refuseInSyncOnly } from './syncOnly.mjs';
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -40,17 +40,9 @@ import { usageRowsFor } from './usageCost.mjs';
 import { usageTag } from '../meters.mjs';
 
 const OPENROUTER_BASE = 'https://openrouter.ai/api/v1';
-const DEFAULT_MODEL = 'claude-haiku-4-5-20251001';
+const DEFAULT_INGESTION_MODEL_ANTHROPIC = 'claude-haiku-4-5-20251001';
+const DEFAULT_INGESTION_MODEL_OPENROUTER = 'openai/gpt-6-luna';
 const DEFAULT_WRITING_MODEL = 'z-ai/glm-5.2';
-// The GTM Brain's research setup (GET-1442): picked from a 9-model test on one real website, for
-// quality at the lowest price (about 1.5 cents a whole setup; Sonnet 5.5 was 22, GLM 5.2 3 and flatter).
-const DEFAULT_BRAIN_MODEL = 'openai/gpt-5.6-luna';
-const DEFAULT_BRAIN_FALLBACK_MODEL = 'deepseek/deepseek-v4.1-flash';
-// The research calls that decide how the Brain reads (GET-1734): the company's overview and products, its
-// positioning and pillars, and its competitors. Luna wrote them too generic; these few calls get GLM 5.2
-// (open weights, about 3 cents a setup in the GET-1442 test, against 22 for Sonnet), with Luna behind it.
-// The other steps stay on the brain tier.
-const DEFAULT_BRAIN_STRONG_MODEL = 'z-ai/glm-5.2';
 
 // Reasoning models spend max_tokens on thinking BEFORE the answer. A budget sized for a
 // 12-fact JSON array can be eaten entirely by reasoning and return an empty answer. Open
@@ -207,59 +199,83 @@ function anthropic() {
   return anthropicClient;
 }
 
-// ── Model config ─────────────────────────────────────────────────────────────────
+// ── Model config (3 clean env vars: INGESTION_MODEL, WRITING_MODEL, FALLBACK_MODEL) ──
 
 const env = (k) => (process.env[k] || '').trim();
+const hasCompatibleEndpoint = () => !!(env('OPENROUTER_API_KEY') || env('LLM_API_KEY') || env('LLM_BASE_URL'));
 
-/** The extraction tier's model. Read per call so a config change needs no rebuild. */
-export function pipelineModel() {
-  return env('EXTRACTION_MODEL') || DEFAULT_MODEL;
+/**
+ * Ingestion tier (data in): reading calls (Engine V2), emails, Slack, classification, fact
+ * extraction, topic sorting, action-item/promise closure.
+ * Reads INGESTION_MODEL (legacy alias: EXTRACTION_MODEL); defaults to openai/gpt-6-luna when
+ * OpenRouter or an OpenAI-compatible endpoint is configured, else claude-haiku-4-5-20251001.
+ */
+export function ingestionModel() {
+  return env('INGESTION_MODEL') || env('EXTRACTION_MODEL')
+    || (hasCompatibleEndpoint() ? DEFAULT_INGESTION_MODEL_OPENROUTER : DEFAULT_INGESTION_MODEL_ANTHROPIC);
 }
 
-/** The Insights board's model: sorting insights, naming topics, recommendations. Its own setting,
- *  Haiku unless INSIGHT_BOARD_MODEL says otherwise. The board's calls are short, structured JSON:
- *  a model that reasons first spent ~5,500 output tokens a call on them and sometimes ran out
- *  before answering, where Haiku answered in ~700 for the same price per call. Through OpenRouter
- *  (not a `claude-` id, which goes to the Anthropic key), so it bills where the pipeline bills. */
-export const INSIGHT_BOARD_DEFAULT_MODEL = 'anthropic/claude-haiku-4.5';
+/** Backwards-compatible alias for ingestionModel(). */
+export const pipelineModel = ingestionModel;
+
+/**
+ * Writing tier (knowledge out): Account & Person Briefs, Voice / Insights board, Brain setup &
+ * learning proposals, win/loss & backfill reports, drafts.
+ * Reads WRITING_MODEL; defaults to z-ai/glm-5.2 when OpenRouter/compatible endpoint is configured,
+ * else falls back to ingestionModel() (Claude Haiku on Anthropic-only installs).
+ */
+export function writingModel() {
+  if (env('WRITING_MODEL')) return env('WRITING_MODEL');
+  if (!hasCompatibleEndpoint() && env('ANTHROPIC_API_KEY')) return ingestionModel();
+  return DEFAULT_WRITING_MODEL;
+}
+
+/** Shared backup model: reads FALLBACK_MODEL (legacy aliases honored by tier helpers below). */
+export function fallbackModel() {
+  return env('FALLBACK_MODEL') || env('EXTRACTION_FALLBACK_MODEL') || env('WRITING_FALLBACK_MODEL') || null;
+}
+
+/** The ingestion tier's fallback, or null when unset or identical to ingestionModel(). */
+export function ingestionFallbackModel() {
+  const m = env('FALLBACK_MODEL') || env('EXTRACTION_FALLBACK_MODEL');
+  return m && m !== ingestionModel() ? m : null;
+}
+
+/** Backwards-compatible alias for ingestionFallbackModel(). */
+export const pipelineFallbackModel = ingestionFallbackModel;
+
+/** The writing tier's fallback: FALLBACK_MODEL (legacy: WRITING_FALLBACK_MODEL), else INGESTION_MODEL. */
+export function writingFallbackModel() {
+  const m = env('FALLBACK_MODEL') || env('WRITING_FALLBACK_MODEL') || ingestionModel();
+  return m && m !== writingModel() ? m : null;
+}
+
+/**
+ * Voice / Insights board model. Converged into WRITING_MODEL (honoring legacy INSIGHT_BOARD_MODEL
+ * if explicitly set). Falls back to INGESTION_MODEL on Anthropic-only installs where the default
+ * OpenRouter writing model has no key.
+ */
+export const INSIGHT_BOARD_DEFAULT_MODEL = DEFAULT_WRITING_MODEL;
 export function insightBoardModel() {
   if (env('INSIGHT_BOARD_MODEL')) return env('INSIGHT_BOARD_MODEL');
-  // The default is an OpenRouter id. An install with no OpenRouter key (a self-hosted one on its
-  // Anthropic key alone) would have a board that never answers: it runs on the reading model.
-  return env('OPENROUTER_API_KEY') || env('LLM_API_KEY') || env('LLM_BASE_URL') ? INSIGHT_BOARD_DEFAULT_MODEL : pipelineModel();
+  if (env('WRITING_MODEL')) return env('WRITING_MODEL');
+  return hasCompatibleEndpoint() ? DEFAULT_WRITING_MODEL : ingestionModel();
 }
 
-/** The extraction tier's fallback, or null when none is set. */
-export function pipelineFallbackModel() {
-  const m = env('EXTRACTION_FALLBACK_MODEL');
-  return m && m !== pipelineModel() ? m : null;
-}
-
-/** The writing tier's model. */
-export function writingModel() {
-  return env('WRITING_MODEL') || DEFAULT_WRITING_MODEL;
-}
-
-/** The brain tier (GET-1442): the GTM Brain's research setup. BRAIN_MODEL, else GPT-5.6 Luna. */
+/** GTM Brain setup & learning model. Converged into WRITING_MODEL (legacy BRAIN_MODEL honored). */
 export function brainModel() {
-  return env('BRAIN_MODEL') || DEFAULT_BRAIN_MODEL;
+  return env('BRAIN_MODEL') || writingModel();
 }
 
-/** The strong brain tier (GET-1734): BRAIN_STRONG_MODEL, else GLM 5.2. */
+/** Strong Brain tier. Converged into WRITING_MODEL (legacy BRAIN_STRONG_MODEL honored). */
 export function brainStrongModel() {
-  return env('BRAIN_STRONG_MODEL') || DEFAULT_BRAIN_STRONG_MODEL;
+  return env('BRAIN_STRONG_MODEL') || writingModel();
 }
 
-/** The brain tier's fallback: BRAIN_FALLBACK_MODEL, else DeepSeek V4.1 Flash. */
+/** Brain fallback. Converged into writingFallbackModel() (legacy BRAIN_FALLBACK_MODEL honored). */
 export function brainFallbackModel() {
-  const m = env('BRAIN_FALLBACK_MODEL') || DEFAULT_BRAIN_FALLBACK_MODEL;
+  const m = env('BRAIN_FALLBACK_MODEL') || writingFallbackModel();
   return m && m !== brainModel() ? m : null;
-}
-
-/** The writing tier's fallback: WRITING_FALLBACK_MODEL, else the extraction model. */
-export function writingFallbackModel() {
-  const m = env('WRITING_FALLBACK_MODEL') || pipelineModel();
-  return m && m !== writingModel() ? m : null;
 }
 
 /**
@@ -310,37 +326,31 @@ export function modelSetupStatus() {
   return {
     providers: { anthropic: anthropicKey, claudeVia, openaiCompatible: compatible, endpoint: ep.host, openRouter: ep.openRouter, local: ep.local },
     jobs: [
-      job('extraction', 'Reading calls and email', pipelineModel(), pipelineFallbackModel()),
-      job('writing', 'Writing summaries and reports', writingModel(), writingFallbackModel()),
-      job('brain', 'Researching your GTM Brain', brainModel(), brainFallbackModel()),
-      job('brain_strong', 'Reading your company and competitors', brainStrongModel(), brainModel()),
-      job('insights', 'Insights board', insightBoardModel(), null),
+      job('ingestion', 'Ingestion (calls, emails & facts)', ingestionModel(), ingestionFallbackModel()),
+      job('writing', 'Writing (briefs, insights & Brain)', writingModel(), writingFallbackModel()),
     ],
   };
 }
 
 /** [primary, fallback] for a tier. */
-export function tierModels(tier = 'extraction') {
+export function tierModels(tier = 'ingestion') {
   if (tier === 'brain') return [brainModel(), brainFallbackModel()];
   if (tier === 'brain_strong') { const m = brainStrongModel(); return [m, m !== brainModel() ? brainModel() : brainFallbackModel()]; }
   return tier === 'writing'
     ? [writingModel(), writingFallbackModel()]
-    : [pipelineModel(), pipelineFallbackModel()];
+    : [ingestionModel(), ingestionFallbackModel()];
 }
 
-// The host pin for a model id. The extraction fallback model uses EXTRACTION_FALLBACK_PROVIDER;
-// a writing model with its own WRITING_PROVIDER uses that; everything else uses
-// EXTRACTION_PROVIDER — the rule the worker's door had, kept exactly.
+// The host pin for a model id (OpenRouter only): INGESTION_PROVIDER / WRITING_PROVIDER /
+// FALLBACK_PROVIDER (with legacy EXTRACTION_PROVIDER / EXTRACTION_FALLBACK_PROVIDER aliases).
 function providerPinFor(model) {
   const list = (varName) => env(varName).split(',').map(s => s.trim()).filter(Boolean);
-  // The board's own model is pinned only by its own setting. Inheriting EXTRACTION_PROVIDER pinned
-  // Haiku to the pipeline's host, which does not serve it: OpenRouter answered "no endpoints".
-  if (model === insightBoardModel() && model !== pipelineModel()) return list('INSIGHT_BOARD_PROVIDER');
-  // The brain's models are pinned only by BRAIN_PROVIDER: the pipeline's host may not serve them.
-  if ((model === brainModel() || model === brainFallbackModel()) && model !== pipelineModel() && model !== pipelineFallbackModel()) return list('BRAIN_PROVIDER');
-  if (model === pipelineFallbackModel()) return list('EXTRACTION_FALLBACK_PROVIDER');
-  if (model === writingModel() && list('WRITING_PROVIDER').length) return list('WRITING_PROVIDER');
-  return list('EXTRACTION_PROVIDER');
+  const first = (...names) => { for (const n of names) { const v = list(n); if (v.length) return v; } return []; };
+  if (model === insightBoardModel() && model !== ingestionModel() && model !== writingModel()) return first('INSIGHT_BOARD_PROVIDER');
+  if ((model === brainModel() || model === brainFallbackModel()) && model !== ingestionModel() && model !== writingModel() && model !== ingestionFallbackModel()) return first('BRAIN_PROVIDER');
+  if (model === ingestionFallbackModel()) return first('FALLBACK_PROVIDER', 'EXTRACTION_FALLBACK_PROVIDER');
+  if (model === writingModel() && first('WRITING_PROVIDER').length) return first('WRITING_PROVIDER');
+  return first('INGESTION_PROVIDER', 'EXTRACTION_PROVIDER');
 }
 
 /**
@@ -483,10 +493,15 @@ function contentText(content) {
   return String(content ?? '');
 }
 
+/** Newer Claude models (5.5+) reject `temperature` with 400 invalid_request_error. Pure. */
+export function modelDeprecatesTemperature(model) {
+  return /claude-[a-z]+-(?:5[.-]5|[6-9])\b/i.test(String(model ?? ''));
+}
+
 async function callModel({ feature, model: m, max_tokens, system, messages, temperature }) {
   if (m.startsWith('claude-')) {
-    try {
-      const params = { model: m, max_tokens, messages, ...(system ? { system } : {}), ...(temperature != null ? { temperature } : {}) };
+    const send = async (temp) => {
+      const params = { model: m, max_tokens, messages, ...(system ? { system } : {}), ...(temp != null ? { temperature: temp } : {}) };
       if (anthropicAcceptsFeature && feature) params.feature = feature;
       const msg = await anthropic().messages.create(params);
       // The id we asked for, not the provider's spelling (OpenRouter answers anthropic/...): the
@@ -495,8 +510,15 @@ async function callModel({ feature, model: m, max_tokens, system, messages, temp
       // OpenRouter returns what the call cost; meterLLM prefers it to the price table.
       if (typeof msg.usage?.cost === 'number' && msg.cost_usd == null) msg.cost_usd = msg.usage.cost;
       return msg;
+    };
+    const initialTemp = modelDeprecatesTemperature(m) ? null : temperature;
+    try {
+      return await send(initialTemp);
     } catch (err) {
       const status = err?.status ?? null;
+      if (status === 400 && initialTemp != null && /temperature.*deprecated/i.test(err?.message || '')) {
+        return await send(null);
+      }
       // 400 is usually a bad request, but "credit balance is too low" is also a 400 — and it is
       // the outage this door exists for (classifyProviderError, GET-885).
       const unavailable = status == null || status >= 500 || classifyProviderError(err).kind !== 'other'
@@ -514,22 +536,36 @@ async function openRouterMessage({ feature, model, max_tokens, system, messages,
   if (!ep.key && ep.openRouter) throw new ModelUnavailableError('OPENROUTER_API_KEY (or LLM_API_KEY) is not set', { model });
   const label = ep.openRouter ? 'openrouter' : ep.host;
 
+  const isOpenAiDirect = !ep.openRouter && /(^|\.)openai\.com$/i.test(ep.host || '');
+  const wireModel = isOpenAiDirect ? String(model || '').replace(/^openai\//i, '') : model;
+  const isOpenAiReasoning = isOpenAiDirect && /^(gpt-[5-9]|o[1-9])\b/i.test(wireModel);
   const sys = systemText(system);
+  const isAnthropicOnOpenRouter = ep.openRouter && String(model || '').startsWith('anthropic/');
+  const isOpenAiOnOpenRouter = ep.openRouter && String(model || '').startsWith('openai/');
+  const systemMsg = !sys ? [] : [{
+    role: 'system',
+    content: (isAnthropicOnOpenRouter && sys.length >= 2000)
+      ? [{ type: 'text', text: sys, cache_control: { type: 'ephemeral' } }]
+      : sys,
+  }];
   // Reasoning headroom is OpenRouter's default (its open models think before answering); on another
   // server only an explicit EXTRACTION_REASONING_HEADROOM adds it, since e.g. OpenAI caps output.
   const headroom = Number(process.env.EXTRACTION_REASONING_HEADROOM) || (ep.openRouter ? DEFAULT_REASONING_HEADROOM : 0);
+  const tokenLimit = (max_tokens || 1024) + headroom;
   const body = {
-    model,
+    model: wireModel,
     messages: [
-      ...(sys ? [{ role: 'system', content: sys }] : []),
+      ...systemMsg,
       ...messages.map(msg => ({ role: msg.role, content: contentText(msg.content) })),
     ],
-    max_tokens: (max_tokens || 1024) + headroom,
-    temperature: temperature ?? 0,
+    ...(isOpenAiReasoning ? { max_completion_tokens: tokenLimit } : { max_tokens: tokenLimit }),
+    ...(modelDeprecatesTemperature(model) || isOpenAiReasoning ? {} : { temperature: temperature ?? 0 }),
+    ...(isOpenAiDirect && sys.length >= 2000 ? { prompt_cache_key: `root:${feature || 'pipeline'}` } : {}),
   };
   // OpenRouter-only fields: other servers reject parameters they do not know.
   if (ep.openRouter) {
     body.usage = { include: true };   // OpenRouter returns the real billed cost per call
+    if (isOpenAiOnOpenRouter && sys.length >= 2000) body.prompt_cache_key = `root:${feature || 'pipeline'}`;
     const pin = providerPinFor(model);
     if (pin.length) body.provider = { order: pin, allow_fallbacks: false };
   }

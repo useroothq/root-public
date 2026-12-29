@@ -3,9 +3,15 @@
 //
 // Pure: no database, no model.
 
-const KINDS = new Set(['learned', 'question', 'response', 'ours', 'mention', 'relayed', 'todo']);
+import { normaliseHeadcount } from './headcount.mjs';
+import { normaliseSource } from './dealSource.mjs';
+import { normaliseCsTeam } from './csTeam.mjs';
+
+const KINDS = new Set(['learned', 'question', 'response', 'ours', 'mention', 'relayed', 'todo', 'promise']);
 const CERTAINTY = new Set(['committed', 'likely', 'exploring', 'hypothetical']);
 const CHANGE = new Set(['updates', 'resolves', 'contradicts']);
+// A promise on file (GET-1900) is changed (a new promise updates it) or taken back (withdraws), nothing else.
+const PROMISE_CHANGE = new Set(['updates', 'withdraws']);
 const READ_TYPES = new Set(['risk', 'opportunity', 'dynamic', 'gap', 'our_mistake']);
 
 const squash = (s) => String(s ?? '').toLowerCase().normalize('NFKD').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
@@ -156,19 +162,27 @@ function findOneQuote(scope, quote) {
  *  - a learned item whose quote our side spoke becomes "ours"
  *  - change.of points to an open item, answers to an item of this conversation
  *  - because names at most 2 EARLIER kept items of this conversation (GET-1802); anything else is dropped
+ *  - promises on file (GET-1900, [{ id, deliverable }]): a new promise may update one, our side may
+ *    withdraw one; a promise said again (the same deliverable, no change) is dropped as a repeat
+ *  - known records (GET-1900, pickKnown's [{ ref, id, name, kind, match }]): an "about" that is a known
+ *    ref becomes that record's name ("c:" for a company, "x:" for a person or a mention) with about_id,
+ *    about_kind and about_match, so filing lands on that record. Any other ref still has to be on the roster.
  */
 /** The roster's refs in a text ("p1", "u2", "s1") written as the people's names. Pure. */
 export function namesForRefs(text, refs) {
-  return String(text).replace(/\b([pus]\d{1,2})\b/g, (m, ref) => {
+  return String(text).replace(/\b([pusk]\d{1,2})\b/g, (m, ref) => {
     const p = refs.get(ref);
     return p?.name && !/^speaker \d+$/i.test(p.name) ? p.name : m;
   });
 }
 
-export function checkItems(raw, { lines, roster, openIds = [], priorIds = [], frame = null }) {
+export function checkItems(raw, { lines, roster, openIds = [], priorIds = [], frame = null, promises = [], known = [] }) {
   const same = new Set(frame?.same_side ?? []);
   const refs = new Map(roster.map(p => [p.ref, p]));
   const open = new Set(openIds);
+  const onFile = new Map((promises ?? []).filter(p => p?.id).map(p => [p.id, p]));
+  const knownBy = new Map((known ?? []).filter(k => k?.ref && k?.id).map(k => [k.ref, k]));
+  const named = new Map([...knownBy, ...refs]);   // a known ref in a fact reads as their name, as a roster ref does
   const kept = [];
   const dropped = [];
   const seen = new Set(priorIds);
@@ -178,7 +192,7 @@ export function checkItems(raw, { lines, roster, openIds = [], priorIds = [], fr
     const item = { ...it };
     if (!item.fact || !String(item.fact).trim()) continue;   // an empty item is nothing, not a drop
     // A ref is the reader's label, never words for a person: "Meet p1 next Wednesday" reads with their name.
-    for (const f of ['fact', 'context']) if (item[f]) item[f] = namesForRefs(item[f], refs);
+    for (const f of ['fact', 'context']) if (item[f]) item[f] = namesForRefs(item[f], named);
     if (!item.kind) item.kind = 'learned';
     if (!KINDS.has(item.kind)) { drop(item, `unknown kind ${item.kind}`); continue; }
     if (!item.id || seen.has(item.id)) { drop(item, 'missing or repeated id'); continue; }
@@ -187,6 +201,12 @@ export function checkItems(raw, { lines, roster, openIds = [], priorIds = [], fr
       const at = findQuote(citedText(lines, item.lines) ?? lines, item.quote) ?? findQuote(lines, item.quote);
       if (at?.ref) { item.about = at.ref; item.speaker ??= at.ref; }
     }
+    // A known record by its ref (GET-1900): code resolves it to that record; never a name match.
+    const k = knownBy.get(String(item.about ?? ''));
+    if (k) {
+      item.about = `${k.kind === 'company' && item.kind !== 'mention' ? 'c' : 'x'}:${k.name}`;
+      item.about_id = k.id; item.about_kind = k.kind; item.about_match = k.match ?? null;
+    } else { delete item.about_id; delete item.about_kind; delete item.about_match; }
     const about = String(item.about ?? '');
     if (!about.startsWith('c:') && !about.startsWith('x:') && !refs.has(about)) { drop(item, `about ${about || '(none)'} is not on the roster`); continue; }
     // Someone talked about but not in the room: what is said about them is a mention.
@@ -206,10 +226,43 @@ export function checkItems(raw, { lines, roster, openIds = [], priorIds = [], fr
     } else if (item.speaker && !refs.has(item.speaker)) {
       item.speaker = null;
     }
+    // A question is about who asked it; a response is about who answered it — never the listener (#642).
+    if (item.kind === 'question' && item.speaker && refs.has(item.speaker) && (refs.get(about)?.side === 'us' || same.has(about))) {
+      item.about = item.speaker;
+    }
+    if (item.kind === 'response' && item.speaker && refs.has(item.speaker) && refs.get(about)?.side === 'them' && !same.has(about)) {
+      item.about = item.speaker;
+    }
+    // A promise (GET-1856) is ours to keep: one their side made is a to-do of theirs, never a promise of ours.
+    // The reader's own words say it: a to-do of ours written as "Promised …" is a promise (GET-1856).
+    if (item.kind === 'todo' && /^promised\b/i.test(String(item.fact).trim()) && item.speaker && (refs.get(item.speaker)?.side === 'us' || same.has(item.speaker))) {
+      item.kind = 'promise';
+      if (item.about === item.speaker) delete item.about;
+    }
+    // One with no speaker we can place is a statement of ours, not a promise anyone can be held to.
+    if (item.kind === 'promise' && item.speaker && refs.get(item.speaker)?.side === 'them' && !same.has(item.speaker)) {
+      item.kind = 'todo';
+      item.about = item.speaker;   // a to-do is on who must do it, not who it was promised to
+    } else if (item.kind === 'promise' && !(item.speaker && (refs.get(item.speaker)?.side === 'us' || same.has(item.speaker)))) {
+      item.kind = 'ours';
+    }
+    if (item.kind === 'promise') {
+      item.deliverable = String(item.deliverable ?? '').replace(/\s+/g, ' ').trim().slice(0, 140) || String(item.fact).trim().slice(0, 140);
+      item.by = String(item.by ?? '').replace(/\s+/g, ' ').trim().slice(0, 60) || null;
+    } else { delete item.deliverable; delete item.by; }
     if (item.certainty && !CERTAINTY.has(item.certainty)) delete item.certainty;
     if (item.kind !== 'learned') delete item.certainty;
     if (item.change) {
-      if (!CHANGE.has(item.change.type) || !open.has(item.change.of)) delete item.change;
+      const c = item.change;
+      const ok = onFile.has(c?.of)
+        ? PROMISE_CHANGE.has(c.type) && (c.type === 'updates' ? item.kind === 'promise' : ['ours', 'response', 'promise'].includes(item.kind))
+        : CHANGE.has(c?.type) && open.has(c?.of);
+      if (!ok) delete item.change;
+    }
+    // A promise already on file, said again: nothing new to file (GET-1900).
+    if (item.kind === 'promise' && !item.change) {
+      const same_ = [...onFile.values()].find(p => squash(p.deliverable) && squash(p.deliverable) === squash(item.deliverable));
+      if (same_) { drop(item, `repeats promise ${same_.id}`); continue; }
     }
     if (item.when && !/^\d{4}-\d{2}-\d{2}$/.test(String(item.when))) delete item.when;
     // Relayed (GET-1174): who first said it and the answer worked out stay as short text; on any
@@ -218,6 +271,24 @@ export function checkItems(raw, { lines, roster, openIds = [], priorIds = [], fr
       item.from = String(item.from ?? '').trim().slice(0, 80) || null;
       item.answer = String(item.answer ?? '').trim().slice(0, 240) || null;
     } else { delete item.from; delete item.answer; }
+    // Headcount (GET-1838): the company's size, on a learned fact about a company only, as a number
+    // or { min, max }. Anything else the reader put there is dropped, never guessed at.
+    if (item.headcount != null) {
+      const hc = item.kind === 'learned' && String(item.about ?? '').startsWith('c:') ? normaliseHeadcount(item.headcount) : null;
+      if (hc == null) delete item.headcount; else item.headcount = hc;
+    }
+    // The company's CS team size (GET-1858): on a learned fact about a company only, as a number or
+    // { min, max }, like the headcount.
+    if (item.cs_team != null) {
+      const cs = item.kind === 'learned' && String(item.about ?? '').startsWith('c:') ? normaliseCsTeam(item.cs_team) : null;
+      if (cs == null) delete item.cs_team; else item.cs_team = cs;
+    }
+    // Where the company came from (GET-1857): on a fact about a company ("c:" or "x:"), as
+    // { channel, via } with a known channel. Anything else is dropped, never guessed at.
+    if (item.source != null) {
+      const src = /^[cx]:/.test(String(item.about ?? '')) ? normaliseSource(item.source) : null;
+      if (src == null) delete item.source; else item.source = src;
+    }
     seen.add(item.id);
     kept.push(item);
   }
@@ -253,14 +324,17 @@ export function applySort(items, raw) {
   const by = new Map((Array.isArray(raw) ? raw : []).map(s => [s?.id, s]));
   return items.map(i => {
     const s = by.get(i.id);
-    return s ? { ...i, section: s.section ?? 'notes', signal: s.signal ?? null, tag: s.tag ?? null } : { ...i, section: 'notes', signal: null, tag: null };
+    if (!s) return { ...i, section: 'notes', signal: null, tag: null };
+    // The theme (GET-1845) is optional: a model trained without it leaves it out and the fact files fine.
+    const theme = s.theme != null && String(s.theme).trim() ? s.theme : null;
+    return { ...i, section: s.section ?? 'notes', signal: s.signal ?? null, tag: s.tag ?? null, ...(theme ? { theme_raw: theme } : {}) };
   });
 }
 
 /**
  * Changes, applied to the open items on file. `open` is [{ id, fact, … }]; returns the new open
  * list and the events ("o1 resolved by i3"). updates: the old item is replaced and kept as history;
- * resolves: closed; contradicts: both stand, flagged.
+ * resolves: closed; contradicts: both stand, flagged; withdraws (a promise, GET-1900): taken back.
  */
 export function applyChanges(open, items, { date }) {
   const byId = new Map(open.map(o => [o.id, { ...o }]));
@@ -272,7 +346,9 @@ export function applyChanges(open, items, { date }) {
     if (c.type === 'resolves') { old.status = 'resolved'; old.resolved_by = i.id; old.resolved_on = date; }
     if (c.type === 'updates') { old.status = 'replaced'; old.replaced_by = i.id; old.replaced_on = date; }
     if (c.type === 'contradicts') { old.flag = 'contradicted'; old.contradicted_by = i.id; }
-    events.push({ type: c.type, of: c.of, by: i.id, on: date, was: old.fact, now: i.fact });
+    if (c.type === 'withdraws') { old.status = 'withdrawn'; old.withdrawn_by = i.id; old.withdrawn_on = date; }
+    // The claim it is on file as, when the caller knows it (GET-1900): filing retires that one.
+    events.push({ type: c.type, of: c.of, by: i.id, on: date, was: old.fact, now: i.fact, ...(old.claim ? { claim: old.claim } : {}) });
   }
   return { open: [...byId.values()], events };
 }
@@ -281,7 +357,7 @@ export function applyChanges(open, items, { date }) {
 export function checkFrame(raw, roster) {
   const refs = new Set(roster.map(p => p.ref));
   const f = raw && typeof raw === 'object' ? raw : {};
-  const TYPES = ['sale', 'customer', 'partner_planning', 'internal', 'personal', 'other'];
+  const TYPES = ['sale', 'customer', 'partner_planning', 'internal', 'investor', 'personal', 'vendor', 'other'];
   return {
     type: TYPES.includes(f.type) ? f.type : 'other',
     same_side: (Array.isArray(f.same_side) ? f.same_side : []).filter(r => refs.has(r)),
@@ -312,7 +388,7 @@ export function gateSignals(items, frame) {
     // What our own side said is never the buyer's pain, objection, budget or wish (GET-1626): our
     // audit of their pipeline presented on the call, our roadmap, our answers, our promises. A
     // competitor or a timeline we name stands.
-    const ours = i.kind === 'ours' || i.kind === 'response' || (i.kind === 'todo' && same.has(i.speaker));
+    const ours = i.kind === 'ours' || i.kind === 'response' || i.kind === 'promise' || (i.kind === 'todo' && same.has(i.speaker));
     if (t && ours && !OURS_KEEPS.has(t)) return { ...i, signal: null, signal_gated: t };
     if (t && !sale && i.kind !== 'mention' && !OFF_SALE_KEEPS.has(t)) return { ...i, signal: null, signal_gated: t };
     // Heard second hand from someone else's buyer: market evidence, never a signal on this account.

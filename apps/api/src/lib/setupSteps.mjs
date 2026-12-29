@@ -1,3 +1,5 @@
+import { onboardingProgress } from './onboardingProgress.mjs';
+
 // Where setup stands and what to do next (GET-1666), for whoami. Pure.
 //
 // An agent in Claude or ChatGPT runs setup from here: whoami returns `next_step` (the one thing to do
@@ -5,15 +7,17 @@
 // list). A workspace that is set up gets none. GET /v2/workspace/status keeps its long how-to list for
 // the older setup flow; this is the short one, in the words of today's tools.
 //
-// The order is the onboarding in chat (GET-1675): the audit first when there is CRM data to read (it is
-// what a new user came for), the GTM Brain from their website (they choose what goes in), then the
-// Context Graph (email, meeting notes), which the user may skip and do later in the app. Root does not
-// ask for a CRM sync during onboarding: the audit reads the CRM through the user's own agent (GET-1677).
+// The order is onboarding (GET-1865): who they are, the GTM Brain (the foundation), the GTM audit, the
+// roadmap. That is the free result, in the user's own agent. The audit reads the CRM through the
+// user's own agent (GET-1677); Root does not ask for a CRM sync. The audit and the roadmap can be
+// skipped for now (whoami { defer }) and come back with whoami { resume }. Connecting email and a
+// note-taker is not onboarding: it is offered once onboarding is done, as the Team trial's next step.
 // Steps marked `optional` are offered as "connect it now, or skip".
 
 /**
  * @param setup   whoami's setup block: { onboarded, has_icp, crm_connected, email_connected,
- *                notetaker_connected, sync, brain: { setup }, audit_readings, audit_roadmaps }
+ *                notetaker_connected, sync, brain: { setup }, audit_readings, audit_roadmaps,
+ *                onboarding_progress (workspaces.onboarding_progress as stored) }
  * @param opts    { tools: the tools this caller may use (null = unknown, all), appUrl, admin }
  * @returns       [{ id, what, why, do: { tool, args } | { open: url, choices?: [{ provider, label, open }] }, optional?, group?, skill? }]
  *                `skill`: the skill to open first (my_desk { skill }) and follow for this step.
@@ -42,6 +46,8 @@ export function setupSteps(setup = {}, { tools = null, appUrl = 'https://app.use
   const can = (t) => !tools || tools.includes(t);
   const page = (path) => `${String(appUrl).replace(/\/+$/, '')}${path}`;
   const connect = (group) => connectDo(page, group);
+  const progress = onboardingProgress(s, s.onboarding_progress);
+  const deferred = (id) => progress.steps.find((st) => st.id === id)?.state === 'deferred';
   const steps = [];
 
   // Who they are (GET-1739), first: a chat sign-up never passes /welcome, so the names are still the
@@ -62,31 +68,6 @@ export function setupSteps(setup = {}, { tools = null, appUrl = 'https://app.use
     });
   }
 
-  // The first audit: once the CRM has synced, read it. Only when we know no reading exists yet
-  // (audit_readings is null where the count could not be read, e.g. a self-hosted build without it).
-  // Wherever the person started (the app's /welcome or a chat), the first audit is the first thing the
-  // agent does: the app hands over with "run our first GTM audit" and this step is it. It names the
-  // gtm-audit skill, which holds how to run it (score, interview, then the roadmap and readout).
-  const synced = s.crm_connected && (s.sync?.state === 'done' || Number(s.sync?.counts?.accounts ?? 0) > 0);
-  if (synced && s.audit_readings === 0 && can('metrics')) {
-    steps.push({
-      id: 'first_audit', skill: AUDIT_SKILL,
-      what: 'Run the GTM audit',
-      why: 'A scorecard of your pipeline, process and data quality, every number computed from your CRM. It is saved, so the next one shows what changed.',
-      do: { tool: 'metrics', args: { kind: 'audit' } },
-    });
-  } else if (!synced && s.audit_readings === 0 && can('metrics')) {
-    // No CRM synced to Root yet (GET-1677), or a sync still running: the agent reads the CRM through its
-    // own connector (or a CSV export). Records and dates only, never notes, emails or transcripts. A big
-    // CRM goes through count mode: totals only.
-    steps.push({
-      id: 'first_audit', skill: AUDIT_SKILL,
-      what: 'Run the GTM audit through your own CRM connector',
-      why: 'Root does not need your CRM connected to it. Read the deals (with stage history if your connector has it) and the companies through your own HubSpot connector or a CSV export, records and dates only, and send them; Root scores them, keeps the snapshot and the reading, so the next run shows what changed. More than a few thousand deals: use count mode (metrics { kind: "audit", mode: "counts", crm }) and send only the totals. The metrics tool lists the exact fields.',
-      do: { tool: 'metrics', args: { kind: 'audit', snapshot: { deals: '<deals read through your CRM connector>', stage_history: '<optional>', accounts: '<companies>' } } },
-    });
-  }
-
   // The Brain: done when a setup run finished, or (workspaces older than setup runs) an ICP exists.
   const brainDone = s.brain?.setup === 'done' || s.has_icp === true;
   if (!brainDone && can('brain') && admin) {
@@ -95,7 +76,7 @@ export function setupSteps(setup = {}, { tools = null, appUrl = 'https://app.use
     steps.push({
       id: 'gtm_brain',
       what: running ? 'Finish setting up the GTM Brain' : needsSite ? 'Set up the GTM Brain: ask for the company website first' : 'Set up the GTM Brain',
-      why: 'Everything Root does reads it: who you are, who you sell to, your competitors and your voice. It is researched from the website and anything the user already wrote down, and the user decides what goes in.',
+      why: 'Everything Root does reads it: who you are, who you sell to, your competitors and your voice. It is researched from the website and anything the user already wrote down, one step at a time in a set order, and nothing goes in until the user approves it in this chat. At the end, give them the link to see it in the app.',
       do: { tool: 'brain', args: needsSite ? { action: 'setup', website: '<ask the user>', name: '<ask the user>' } : { action: 'setup' } },
     });
   }
@@ -111,8 +92,49 @@ export function setupSteps(setup = {}, { tools = null, appUrl = 'https://app.use
     });
   }
 
-  // The Context Graph: after the Brain, offered as "connect now, or skip and do it later in the app".
-  if (!s.email_connected) {
+  // The first audit, after the Brain: once the CRM has synced, read it. Only when we know no reading
+  // exists yet (audit_readings is null where the count could not be read, e.g. a self-hosted build
+  // without it), and not when the user skipped it for now. It names the gtm-audit skill, which holds
+  // how to run it (score, interview, then the roadmap and readout). No CRM access: skip it with
+  // `defer`, the roadmap waits with it.
+  const synced = s.crm_connected && (s.sync?.state === 'done' || Number(s.sync?.counts?.accounts ?? 0) > 0);
+  if (synced && s.audit_readings === 0 && !deferred('audit') && can('metrics')) {
+    steps.push({
+      id: 'first_audit', skill: AUDIT_SKILL,
+      what: 'Run the GTM audit',
+      why: 'A scorecard of your pipeline, process and data quality, every number computed from your CRM. It is saved, so the next one shows what changed.',
+      do: { tool: 'metrics', args: { kind: 'audit' } },
+      ...(admin && can('whoami') ? { defer: DEFER('audit') } : {}),
+    });
+  } else if (!synced && s.audit_readings === 0 && !deferred('audit') && can('metrics')) {
+    // No CRM synced to Root yet (GET-1677), or a sync still running: the agent reads the CRM through its
+    // own connector (or a CSV export). Records and dates only, never notes, emails or transcripts. A big
+    // CRM goes through count mode: totals only.
+    steps.push({
+      id: 'first_audit', skill: AUDIT_SKILL,
+      what: 'Run the GTM audit through your own CRM connector',
+      why: 'The audit needs the user\'s relationships, read in this chat: nothing is connected to Root. Look for a CRM connector you have here (HubSpot, Salesforce, Attio, Pipedrive). None: ask the user where their relationships live (a CRM, a spreadsheet) and ask them to connect it to you with this chat\'s connectors, or to share a CSV export. Read the deals (with stage history if the connector has it) and the companies, records and dates only, and send them; Root scores them, keeps the snapshot and the reading, so the next run shows what changed. More than a few thousand deals: use count mode (metrics { kind: "audit", mode: "counts", crm }) and send only the totals. The metrics tool lists the exact fields.',
+      do: { tool: 'metrics', args: { kind: 'audit', snapshot: { deals: '<deals read through your CRM connector>', stage_history: '<optional>', accounts: '<companies>' } } },
+      ...(admin && can('whoami') ? { defer: DEFER('audit') } : {}),
+    });
+  }
+
+  // The roadmap (GET-1672): after the first audit (GET-1777: the Brain is not required). Once one is
+  // kept it is no longer a setup step; the agent asks for it again. Skipped for now: not listed.
+  if (roadmapGate(s).ready && Number(s.audit_readings) > 0 && s.audit_roadmaps === 0 && !deferred('roadmap') && can('metrics')) {
+    steps.push({
+      id: 'roadmap', skill: AUDIT_SKILL,
+      what: 'Build the fix-first roadmap',
+      why: 'The audit says what is wrong; the roadmap says what to change first, who owns it and how you will know it worked. It is kept, so the next one shows what the team closed.',
+      do: { tool: 'metrics', args: { kind: 'roadmap' } },
+      ...(admin && can('whoami') ? { defer: DEFER('roadmap') } : {}),
+    });
+  }
+
+  // The Context Graph: only once onboarding is done (the Team trial's next step, GET-1871), offered as
+  // "connect now, or skip and do it later in the app". A member joining a workspace that is already
+  // onboarded gets these: their own mailbox and calls are theirs to connect.
+  if (progress.done && !s.email_connected) {
     steps.push({
       id: 'connect_email', group: 'context_graph', optional: true,
       what: 'Connect your email (Gmail or Outlook)',
@@ -121,7 +143,7 @@ export function setupSteps(setup = {}, { tools = null, appUrl = 'https://app.use
     });
   }
 
-  if (!s.notetaker_connected) {
+  if (progress.done && !s.notetaker_connected) {
     steps.push({
       id: 'connect_notetaker', group: 'context_graph', optional: true,
       what: 'Connect your note-taker (Granola, Fireflies, Fathom, Gong)',
@@ -130,18 +152,16 @@ export function setupSteps(setup = {}, { tools = null, appUrl = 'https://app.use
     });
   }
 
-  // The roadmap (GET-1672), last: after the first audit (GET-1777: the Brain is not required). Once one is kept it is no longer a setup step; the agent asks for it again.
-  if (roadmapGate(s).ready && Number(s.audit_readings) > 0 && s.audit_roadmaps === 0 && can('metrics')) {
-    steps.push({
-      id: 'roadmap', skill: AUDIT_SKILL,
-      what: 'Build the fix-first roadmap',
-      why: 'The audit says what is wrong; the roadmap says what to change first, who owns it and how you will know it worked. It is kept, so the next one shows what the team closed.',
-      do: { tool: 'metrics', args: { kind: 'roadmap' } },
-    });
-  }
-
   return steps;
 }
+
+/** How to skip a step for now: the call, and when to offer it. */
+const DEFER = (step) => ({
+  tool: 'whoami', args: { defer: step },
+  when: step === 'audit'
+    ? 'Only after you asked where their relationships live and they cannot connect a CRM or share a CSV now, or want it later; whoami { resume: "audit" } takes it back up.'
+    : 'Only when the user wants it later; whoami { resume: "roadmap" } takes it back up.',
+});
 
 /**
  * Whether the roadmap can be offered (GET-1672, GET-1777): Root has the CRM's records to build it on.
@@ -172,7 +192,7 @@ export function roadmapGate(setup = {}) {
 export const CONNECT_CHOICES = {
   email: { open: 'gmail', choices: [['gmail', 'Gmail'], ['calendar', 'Google Calendar']] },
   notetaker: { open: 'notetaker', choices: [['granola', 'Granola'], ['fireflies', 'Fireflies'], ['fathom', 'Fathom']] },
-  crm: { open: 'hubspot', choices: [['hubspot', 'HubSpot']] },   // Salesforce is not offered (GET-1728)
+  crm: { open: 'hubspot', choices: [['hubspot', 'HubSpot']] },
 };
 
 /** A connect step's `do`: the link to open, plus one link per provider. Pure. */

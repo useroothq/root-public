@@ -12,23 +12,24 @@ const rail = (nav: ReturnType<typeof settingsNav>) => groupNav(nav).flatMap((g) 
 test("admin rail: Account (Profile, Integrations, API keys), Workspace (General, Members, Billing with Usage, AI); no Models or Skills (GET-1185, GET-1412, GET-1447)", () => {
   const nav = settingsNav({ isWorkspaceAdmin: true, isOwner: false });
   assert.deepEqual(groupNav(nav).map((g) => g.group), ["Account", "Workspace"]);
-  assert.deepEqual(rail(nav), ["profile", "integrations", "api-keys", "general", "data-model", "members", "repository", "billing-usage", "inference"]);
-  for (const id of ["ai-models", "ai-subscription", "plans"]) assert.ok(!ids(nav).includes(id), `${id} is out`);
-  assert.equal(nav.find((i) => i.id === "preferences")!.label, "Preferences");
+  assert.deepEqual(rail(nav), ["profile", "my-permissions", "integrations", "api-keys", "general", "data-model", "members", "repository", "approvals", "insights", "billing-usage"]);
+  for (const id of ["ai-models", "ai-subscription", "plans", "preferences"]) assert.ok(!ids(nav).includes(id), `${id} is out`);
   assert.equal(nav.find((i) => i.id === "profile")!.label, "Profile");
   assert.equal(nav.find((i) => i.id === "billing-usage")!.label, "Billing");
   assert.equal(nav.find((i) => i.id === "members")!.label, "Members");
 });
 
-test("Profile has Profile, Preferences, About you, Permissions and Security as tabs (GET-1158, GET-1174, GET-1337, GET-1412)", () => {
+test("Profile has Profile, About you and Security as tabs; Permissions is its own row; Preferences is gone (GET-1935)", () => {
   const nav = settingsNav({ isWorkspaceAdmin: false, isOwner: false });
-  for (const id of ["profile", "preferences", "about-you", "my-permissions", "security"]) {
-    assert.deepEqual(tabsOf(id, nav).map((t) => t.tabLabel ?? t.label), ["Profile", "Preferences", "About you", "Permissions", "Security"], id);
+  for (const id of ["profile", "security"]) {
+    assert.deepEqual(tabsOf(id, nav).map((t) => t.tabLabel ?? t.label), ["Profile", "Security"], id);
     assert.equal(railIdOf(id, nav), "profile");
   }
-  assert.ok(!rail(nav).includes("preferences"), "no Preferences row of its own");
-  assert.equal(resolveSection("preferences", nav), "preferences", "old links open the tab");
-  assert.equal(resolveSection("appearance", nav), "preferences");
+  assert.equal(railIdOf("my-permissions", nav), "my-permissions");
+  assert.deepEqual(tabsOf("my-permissions", nav), []);
+  assert.equal(resolveSection("my-permissions", nav), "my-permissions", "legacy link still resolves");
+  assert.equal(resolveSection("preferences", nav), "profile", "old Preferences links open Profile, where the language is");
+  assert.equal(resolveSection("appearance", nav), "profile");
   assert.equal(resolveSection("privacy", nav), "profile", "export and delete live on Profile");
 });
 
@@ -57,12 +58,14 @@ test("Repository is one Workspace row for everyone, self-host too; the old Vault
   }
 });
 
-test("Integrations has Personal, Shared and Webhooks as tabs", () => {
+test("Integrations is one page with Webhooks as its tab; old Shared links land on it (GET-1934)", () => {
   const nav = settingsNav({ isWorkspaceAdmin: false, isOwner: false });
-  for (const id of ["integrations", "company-sources", "webhooks"]) {
-    assert.deepEqual(tabsOf(id, nav).map((t) => t.tabLabel ?? t.label), ["Personal", "Shared", "Webhooks"], id);
+  for (const id of ["integrations", "webhooks", "import-history"]) {
+    assert.deepEqual(tabsOf(id, nav).map((t) => t.tabLabel ?? t.label), ["Integrations", "Webhooks", "Import history"], id);
     assert.equal(railIdOf(id, nav), "integrations");
   }
+  assert.ok(!ids(nav).includes("company-sources"), "no Shared tab");
+  assert.equal(resolveSection("company-sources", nav), "integrations");
 });
 
 test("API keys is an Account row (was Workspace › Developers); Agent activity is hidden since 2026-11-19 (GET-1412)", () => {
@@ -82,24 +85,23 @@ test("resolveSection: aliases, unknown and hidden ids fall back to Preferences",
   const nav = settingsNav({ isWorkspaceAdmin: true, isOwner: false });
   assert.equal(resolveSection("usage", nav), "usage", "an old Usage link opens the Usage tab");
   assert.equal(resolveSection("billing-usage", nav), "usage", "the rail row opens Usage first");
-  assert.equal(resolveSection("ai-subscription", nav), "inference", "AI subscription is the Inference page now");
-  assert.equal(resolveSection("ai", nav), "inference", "old ?section=ai links land on Inference");
   assert.equal(resolveSection("plans", nav), "billing", "Plans is Billing's Change level");
   assert.equal(resolveSection("team", nav), "general");
   assert.equal(resolveSection("privacy", nav), "profile");
   assert.equal(resolveSection("nonsense", nav), "profile");
   assert.equal(resolveSection("models", nav), "profile");
   assert.equal(resolveSection(null, nav), "profile");
+  for (const old of ["ai-subscription", "ai", "inference", "inference-logs"]) assert.equal(resolveSection(old, nav), "profile");
 });
 
 test("a member sees General, Members, Billing, Usage and AI; General, Members and Billing say admins only", () => {
   const member = settingsNav({ isWorkspaceAdmin: false, isOwner: false });
-  assert.deepEqual(rail(member), ["profile", "integrations", "api-keys", "general", "data-model", "members", "repository", "billing-usage", "inference"]);
+  assert.deepEqual(rail(member), ["profile", "my-permissions", "integrations", "api-keys", "general", "data-model", "members", "repository", "approvals", "insights", "billing-usage"]);
   for (const id of ["general", "members", "billing"]) {
     assert.equal(member.find((i) => i.id === id)!.adminOnly, true, id);
     assert.equal(resolveSection(id, member), id);
   }
-  for (const id of ["usage", "inference"]) assert.ok(!member.find((i) => i.id === id)!.adminOnly, `${id} is everyone's`);
+  for (const id of ["usage"]) assert.ok(!member.find((i) => i.id === id)!.adminOnly, `${id} is everyone's`);
 });
 
 test("Usage and Billing are two tabs on one page, Usage first; AI is its own page (GET-1449)", () => {
@@ -109,10 +111,7 @@ test("Usage and Billing are two tabs on one page, Usage first; AI is its own pag
     assert.equal(railIdOf(id, nav), "billing-usage", id);
   }
   assert.equal(resolveSection("billing", nav), "billing", "?section=billing (Change level, top-ups) opens the Billing tab");
-  // Inference has one tab more since GET-1752: Logs, every model run.
-  assert.deepEqual(tabsOf("inference", nav).map((t) => t.label), ["Inference", "Logs"]);
-  assert.equal(railIdOf("inference-logs", nav), "inference");
-  assert.equal(nav.find((i) => i.id === "inference")!.group, "Workspace");
+  assert.ok(!nav.some(i => i.id.startsWith("inference")));
 });
 
 test("Settings › Data model is public (GET-1617): in every rail, self-host too, before Members, opened inside Settings", () => {
@@ -143,7 +142,7 @@ test("every row opens inside Settings; Review is the Logs drawer's, not a Settin
 
 test("self-host admin: Integrations, API keys (GET-1742), Instance setup first in Workspace, AI but no Billing or Usage", () => {
   const nav = settingsNav({ isWorkspaceAdmin: true, isOwner: false, selfHosted: true });
-  assert.deepEqual(rail(nav), ["profile", "integrations", "api-keys", "instance", "general", "data-model", "members", "repository", "inference"]);
+  assert.deepEqual(rail(nav), ["profile", "my-permissions", "integrations", "api-keys", "instance", "general", "data-model", "members", "repository", "approvals", "insights"]);
   assert.equal(resolveSection("notifications", nav), "profile", "a hidden section lands on Preferences");
   assert.equal(resolveSection("developers", nav), "api-keys");
 });
@@ -153,18 +152,46 @@ test("self-host member: no Instance setup", () => {
   assert.ok(!ids(nav).includes("instance"));
 });
 
-test("Workspace › General has two tabs, General and Permissions; both admins only; Branding is hidden (GET-1254)", () => {
+test("Workspace › General is one page; its Permissions tab and About you are gone, their links land on Permissions and Profile (GET-1935); Branding is hidden", () => {
   const nav = settingsNav({ isWorkspaceAdmin: true, isOwner: false });
-  assert.deepEqual(ids(tabsOf("general", nav)), ["general", "permissions"]);
-  assert.deepEqual(ids(tabsOf("permissions", nav)), ["general", "permissions"]);
-  assert.equal(railIdOf("permissions", nav), "general");
-  assert.equal(resolveSection("permissions", nav), "permissions");
-  assert.ok(!rail(nav).includes("permissions"));
+  assert.deepEqual(tabsOf("general", nav), []);
+  assert.ok(!ids(nav).includes("permissions"));
+  assert.ok(!ids(nav).includes("about-you"));
+  assert.equal(resolveSection("permissions", nav), "my-permissions");
+  assert.equal(resolveSection("about-you", nav), "profile");
   // Branding is off the page (2026-11-11): an old link lands on the fallback, not on Branding.
   assert.ok(!ids(nav).includes("branding"));
   assert.notEqual(resolveSection("branding", nav), "branding");
-  const member = settingsNav({ isWorkspaceAdmin: false, isOwner: false });
-  assert.equal(member.find((i) => i.id === "permissions")?.adminOnly, true);
+});
+
+test("Approvals is one Workspace row for everyone, self-host too (GET-1966)", () => {
+  for (const input of [
+    { isWorkspaceAdmin: true, isOwner: false },
+    { isWorkspaceAdmin: false, isOwner: false },
+    { isWorkspaceAdmin: false, isOwner: false, selfHosted: true },
+  ] as const) {
+    const nav = settingsNav(input);
+    const row = nav.find((i) => i.id === "approvals")!;
+    assert.equal(row.group, "Workspace");
+    assert.equal(row.label, "Approvals");
+    assert.ok(!row.adminOnly && !row.unlisted, "everyone reads the approval policy");
+    assert.equal(resolveSection("approvals", nav), "approvals");
+  }
+});
+
+test("Insights is one Workspace row for everyone, self-host too", () => {
+  for (const input of [
+    { isWorkspaceAdmin: true, isOwner: false },
+    { isWorkspaceAdmin: false, isOwner: false },
+    { isWorkspaceAdmin: false, isOwner: false, selfHosted: true },
+  ] as const) {
+    const nav = settingsNav(input);
+    const row = nav.find((i) => i.id === "insights")!;
+    assert.equal(row.group, "Workspace");
+    assert.equal(row.label, "Insights");
+    assert.ok(!row.adminOnly && !row.unlisted, "everyone reads workspace/personal insights");
+    assert.equal(resolveSection("insights", nav), "insights");
+  }
 });
 
 test("Endpoints and Apps are removed; their old links are in REMOVED_SECTIONS, so they land on the Settings home (GET-1412)", async () => {

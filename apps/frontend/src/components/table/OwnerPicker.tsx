@@ -6,7 +6,7 @@ import { useState, type ReactNode } from "react";
 import { Check } from "lucide-react";
 import { toast } from "sonner";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { useApi } from "@/components/logdrawer/LogsDrawer";
+import { useApi } from "@/lib/useApi";
 import { useWorkspaceMembers } from "@/components/ui/member-avatar";
 import { cn } from "@/lib/utils";
 import { useT } from "@/i18n";

@@ -1,7 +1,7 @@
 // POST /v2/sql — read-only SQL over the workspace's own warehouse views (GET-1616).
 //
-// Body { query, limit? }. One SELECT over root_sql's six views (accounts, people, deals,
-// activities, deal_stage_history, sync_runs); limit defaults to 1,000 rows, 5,000 at most. Answers
+// Body { query, limit? }. One SELECT over root_sql's views (accounts, people, deals,
+// activities, deal_stage_history, sync_runs, facts); limit defaults to 1,000 rows, 5,000 at most. Answers
 // { columns, rows, row_count, truncated, ms }. A refused query is a 400 with the reason in plain words.
 //
 // Who sees what (GET-1645): exactly what the caller sees everywhere else. The book comes from

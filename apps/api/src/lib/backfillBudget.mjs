@@ -38,10 +38,12 @@ export const CREDITS_PER_UNIT = {
 };
 
 // What each one actually costs us, for the estimate we report alongside the decision.
+// Updated 2026-12-13 (#642) for openai/gpt-6-luna via OpenRouter + prompt caching
+// (measured $0.013/meeting across 34 real calls before caching).
 export const UNIT_COST_USD = {
-  meeting: 0.061, // extraction + summary + scoring + insights
-  call: 0.0137, // extraction + scoring
-  email_thread: 0.0048, // extraction
+  meeting: 0.015, // Engine v2 (gpt-6-luna) + summary + scoring + insights
+  call: 0.008, // Engine v2 (gpt-6-luna) + scoring
+  email_thread: 0.003, // Engine v2 (gpt-6-luna)
   note: 0,
 };
 

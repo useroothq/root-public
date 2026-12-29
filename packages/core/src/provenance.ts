@@ -40,7 +40,7 @@ export function confidenceBand(c: number | null | undefined): ConfidenceBand {
  * One observation that backs the claim, rendered for a citation row.
  *
  * `ref` is the pointer the evidence panel resolves into a real link. A supporting observation
- * with no ref is still worth showing — knowing a fact came from Salesforce on Tuesday is most
+ * with no ref is still worth showing — knowing a fact came from HubSpot on Tuesday is most
  * of verification — but it cannot promise a link it does not have, so the field stays null
  * rather than becoming a dead one.
  */

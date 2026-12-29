@@ -95,12 +95,9 @@ test('requireAction follows the role table: rules are personal, webhooks take an
   assert.equal(pass(requireAction('rules.write'), { viewerScope: 'member' }).went, true, 'no workspace named: the route answers');
 });
 
-test('the score route only stakes for a role that may write, and the brain page takes an admin (GET-1060)', async () => {
+test('the score route only stakes for a role that may write (GET-1060)', async () => {
   const { readFileSync } = await import('node:fs');
   const read = (f) => readFileSync(new URL(f, import.meta.url), 'utf8');
   assert.match(read('../src/routes/v2/score.mjs'), /stake = can\(principalFromReq\(req\), 'score\.write'\)/);
   assert.match(read('../src/lib/scoreIdentifier.mjs'), /!icp && signals\.length && stake/);
-  const brains = read('../src/routes/v2/brains.mjs');
-  assert.match(brains, /brainsV2Router\.put\('\/:slug\/page', requireAction\('write_brain\.use'\), writePage\)/);
-  assert.match(brains, /brainV2Router\.put\('\/page', allowQueryParams\(\[\]\), requireAction\('write_brain\.use'\), writePage\)/);
 });

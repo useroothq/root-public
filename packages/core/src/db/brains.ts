@@ -761,7 +761,6 @@ const RECORDERS: Record<string, { name: string; logo: string }> = {
   fathom: { name: 'Fathom', logo: 'fathom.svg' },
   recall: { name: 'Root', logo: 'root.svg' },
   fellow: { name: 'Fellow', logo: 'fellow.png' },
-  ringcentral: { name: 'RingCentral', logo: 'ringcentral.svg' },
 };
 
 /** One internal meeting: who was there, the notes (as the raw-visibility rule allows) and what

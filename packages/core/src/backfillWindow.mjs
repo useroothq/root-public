@@ -14,6 +14,7 @@ import { resolvePlan } from './planLevels.mjs';
 export const BACKFILL_DAYS = Object.freeze({
   trial: 90,
   level_1: 90,
+  team: 180,
   level_2: 180,
   level_3: 180,
   level_4: 180,
@@ -33,6 +34,20 @@ export function backfillDaysForPlanId(planId) {
 /** Days of history a `subscriptions` row reads, through the same resolution every gate uses. */
 export function backfillDaysForSubscription(sub, now = Date.now()) {
   const resolved = resolvePlan(sub, now);
-  if (resolved.kind === 'none') return DEFAULT_BACKFILL_DAYS;
+  if (resolved.kind === 'none' || resolved.kind === 'free') return DEFAULT_BACKFILL_DAYS;
   return backfillDaysForPlanId(resolved.planId);
+}
+
+// Explicitly quoted, usage-funded imports have a fixed workspace start. Clamp
+// calendar anniversaries to the last day of the target month (including Feb 29).
+export function importWindow(saved, now = new Date()) {
+  const before = months => {
+    const date = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - months, 1));
+    const last = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 0));
+    date.setUTCDate(Math.min(last.getUTCDate(), now.getUTCDate()));
+    return date.toISOString().slice(0, 10);
+  };
+  const readFrom = saved || before(6);
+  const earliest = before(12);
+  return { readFrom, earliest, start: readFrom < earliest ? earliest : readFrom };
 }

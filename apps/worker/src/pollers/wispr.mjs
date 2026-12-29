@@ -37,11 +37,12 @@ export function nextCursor({ since, newest, holdAt = null, failedAt = null }) {
   return to > Date.parse(since) ? new Date(to).toISOString() : since;
 }
 
-async function listSince(client, sinceIso) {
+export async function listSince(client, sinceIso, strict = false) {
   const out = [];
   let cursor;
   for (let page = 0; page < MAX_PAGES; page++) {
     const d = await client.call('search_meetings', { since: sinceIso, limit: PAGE_SIZE, ...(cursor ? { cursor } : {}) });
+    if (strict && (!Array.isArray(d?.meetings) || (d.has_more && (!d.next_cursor || page+1 === MAX_PAGES)))) throw Error('Incomplete Wispr page');
     out.push(...(d?.meetings ?? []));
     if (!d?.has_more || !d?.next_cursor) break;
     cursor = d.next_cursor;
@@ -86,9 +87,9 @@ async function pollConnection(supabase, conn) {
  * window. Already-read meetings are no-ops, so a resumed run pays only for new ones. `guard` runs
  * between meetings so the job can stop (credits, AI provider) part way through.
  */
-export async function replayWisprHistory(supabase, workspaceId, { sinceIso, guard = async () => {}, onceOnly = true, onProgress = null } = {}) {
+export async function replayWisprHistory(supabase, workspaceId, { sinceIso, ids = null, guard = async () => {}, onceOnly = true, onProgress = null } = {}) {
   let read = 0, seen = 0;
-  const conns = await getWisprConnections(supabase, workspaceId);
+  const conns = (await getWisprConnections(supabase, workspaceId)).filter(c=>!ids || ids.includes(c.id));
   for (const [part, conn] of conns.entries()) {
     try {
       const { read: meetings } = planScan(await listSince(wisprClient(supabase, conn), sinceIso));

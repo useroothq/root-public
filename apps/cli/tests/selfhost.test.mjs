@@ -212,6 +212,19 @@ test("selfhost keys: sets one and restarts, and says so when nothing changed (GE
   assert.equal(r2.restarted, false);
 });
 
+test("selfhost keys: preserves release COMPOSE_FILE so prebuilt installs never try to build from source (GET-1997)", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ns-keys-release-"));
+  const releaseCompose = "docker-compose.yaml:docker-compose.selfhost.yaml:docker-compose.release.yaml";
+  writeFileSync(join(dir, MARKER), JSON.stringify({ mode: "release" }));
+  writeFileSync(join(dir, "root.env"), `APP_DOMAIN=acme.test\nCOMPOSE_FILE=${releaseCompose}\nROOT_VERSION=1.2.3\n`);
+
+  const { exec } = fakeExec(dockerOk);
+  await runKeys({ dir, yes: true, exaKey: "exa-release" }, { exec, log: () => {}, cwd: dir });
+  const envAfter = readFileSync(join(dir, "root.env"), "utf8");
+  assert.equal(getEnv(envAfter, "EXA_API_KEY"), "exa-release");
+  assert.equal(getEnv(envAfter, "COMPOSE_FILE"), releaseCompose, "must keep docker-compose.release.yaml");
+});
+
 test("selfhost keys: refuses a folder that is not an install, and an unknown provider", async () => {
   const empty = mkdtempSync(join(tmpdir(), "ns-none-"));
   const { exec } = fakeExec(dockerOk);

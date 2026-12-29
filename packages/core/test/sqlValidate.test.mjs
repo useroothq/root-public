@@ -1,4 +1,4 @@
-// SQL access, the parser gate (GET-1616): one read-only SELECT over the six warehouse views, plain
+// SQL access, the parser gate (GET-1616): one read-only SELECT over the warehouse views, plain
 // built-in functions only. The database holds without this layer; these pin what it refuses before
 // a query ever reaches the database, including the ways people try to get around it.
 import { test } from 'node:test';
@@ -17,8 +17,15 @@ const no = async (q, pattern) => {
   return r.reason;
 };
 
-test('the six views', () => {
-  assert.deepEqual([...SQL_VIEWS], ['accounts', 'people', 'deals', 'activities', 'deal_stage_history', 'sync_runs']);
+test('the views', () => {
+  assert.deepEqual([...SQL_VIEWS], ['accounts', 'people', 'deals', 'activities', 'deal_stage_history', 'sync_runs', 'facts']);
+});
+
+test('the facts view (GET-1839) answers counting questions in one GROUP BY', async () => {
+  await ok(`select account_name, count(distinct account_id) from facts
+    where category in ('pain', 'objection') and said_at >= date_trunc('quarter', now()) group by 1 order by 2 desc`);
+  await ok(`select competitor, count(distinct deal_id) from root_sql.facts
+    where category = 'primary_reason' and deal_outcome = 'lost' group by 1`);
 });
 
 test('ordinary analytics queries pass', async () => {
@@ -93,7 +100,7 @@ test('writes hidden inside a SELECT are refused', async () => {
   await no('select * from (select * from deals for no key update) q', /Row locks/);
 });
 
-test('only the six views are readable, however the name is spelled', async () => {
+test('only the views are readable, however the name is spelled', async () => {
   await no('select * from users', /"users" is not one of the views/);
   await no('select * from public.users', /"public.users" is not one of them/);
   await no('select * from "public"."users"', /public/);

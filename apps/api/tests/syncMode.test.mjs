@@ -24,6 +24,7 @@ function fake(tables) {
   };
 }
 const ws = { workspaces: [{ id: 'w', team_id: 't' }] };
+const liveTrial = () => ({ subscriptions: [{ team_id: 't', plan_id: 'trial', status: 'trialing', trial_ends_at: new Date(Date.now() + 86400_000).toISOString() }] });
 const sub = (plan_id) => ({ subscriptions: [{ team_id: 't', plan_id, plan_name: plan_id, status: 'active' }] });
 
 test('a new workspace on a level syncs; Enterprise keeps the confirmed backfill (GET-1445)', async () => {
@@ -49,15 +50,13 @@ const connected = (name) => ({
   workflow_provider_connections: [{ id: 'c', workspace_id: 'w', provider_id: 'p', owner_user_id: 'u' }],
 });
 
-test('email on an empty graph starts the sync at once: pending, twelve months, no estimate', async () => {
-  const db = fake({ ...connected('gmail_oauth'), contacts: [], contact_enrichment_jobs: [] });
-  assert.ok(await enqueueWorkspaceSync(db, 'w', { reason: 'connect:gmail_oauth' }));
-  const job = db.inserted[0];
-  assert.equal(job.status, 'pending');
-  assert.equal(job.window_days, SYNC_WINDOW_DAYS);
-  assert.equal(job.state.sync_only, true);
-  assert.equal(job.state.estimate, undefined);
-  assert.equal(job.state.started_at, undefined, 'started_at opens the backfill credits window; a sync spends none');
+test('connecting email cannot start history without an estimate and approval', async () => {
+  const db = fake({ ...ws, ...liveTrial(), ...connected('gmail_oauth'), contacts: [], contact_enrichment_jobs: [] });
+  for (const enqueue of [enqueueWorkspaceSync,enqueueWorkspaceHistoryBackfill]) {
+    assert.equal(await enqueue(db,'w',{reason:'connect:gmail_oauth'}),null);
+    assert.equal(await enqueue(db,'w',{reason:'upgrade',deepen:{days:180}}),null);
+  }
+  assert.equal(db.inserted.length,0);
 });
 
 test('a CRM alone waits, and a payment starts nothing', async () => {
@@ -68,21 +67,25 @@ test('a CRM alone waits, and a payment starts nothing', async () => {
   assert.equal(db.inserted.length, 0);
 });
 
-test('a member syncs only on a connection of their own', async () => {
-  const db = fake({ ...connected('granola'), contacts: [], contact_enrichment_jobs: [] });
+test('a member connection also requires confirmation', async () => {
+  const db = fake({ ...ws, ...liveTrial(), ...connected('granola'), contacts: [], contact_enrichment_jobs: [] });
   assert.equal(await enqueueWorkspaceSync(db, 'w', { ownerUserId: 'other' }), null);
-  assert.ok(await enqueueWorkspaceSync(db, 'w', { ownerUserId: 'u' }));
-  assert.equal(db.inserted[0].state.owner_user_id, 'u');
+  assert.equal(await enqueueWorkspaceSync(db, 'w', { ownerUserId: 'u' }), null);
+  assert.equal(db.inserted.length, 0);
 });
 
-test('a lapsed trial starts no sync; a Free row and a live trial do', async () => {
+test('no plan automatically starts a historical sync', async () => {
   const past = new Date(Date.now() - 86400_000).toISOString();
   const row = (s) => ({ subscriptions: [{ team_id: 't', ...s }] });
   const base = { ...ws, ...connected('gmail_oauth'), contacts: [], contact_enrichment_jobs: [] };
   const lapsed = fake({ ...base, ...row({ plan_id: 'api', status: 'trialing', trial_ends_at: past }) });
   assert.equal(await enqueueWorkspaceSync(lapsed, 'w'), null);
-  assert.ok(await enqueueWorkspaceSync(fake({ ...base, ...row({ plan_id: 'free', status: 'active' }) }), 'w'));
-  assert.ok(await enqueueWorkspaceSync(fake({ ...base, ...row({ plan_id: 'api', status: 'trialing', trial_ends_at: new Date(Date.now() + 86400_000).toISOString() }) }), 'w'));
+  assert.equal(await enqueueWorkspaceSync(fake({ ...base, ...row({ plan_id: 'free', status: 'active' }) }), 'w'), null);
+  assert.equal(await enqueueWorkspaceSync(fake({ ...base }), 'w'), null, 'a team with no row is on Free');
+  assert.ok(!await enqueueWorkspaceSync(fake({ ...base, ...row({ plan_id: 'team', status: 'active', stripe_subscription_id: 's' }) }), 'w'));
+  const noTeam = fake({ workspaces: [{ id: 'w' }], ...connected('gmail_oauth'), contacts: [], contact_enrichment_jobs: [] });
+  assert.ok(!await enqueueWorkspaceSync(noTeam, 'w'), 'a workspace we cannot place stays stopped');
+  assert.ok(!await enqueueWorkspaceSync(fake({ ...base, ...row({ plan_id: 'api', status: 'trialing', trial_ends_at: new Date(Date.now() + 86400_000).toISOString() }) }), 'w'));
 });
 
 test('the state reads from the jobs', () => {
@@ -144,16 +147,17 @@ test('after a sync the estimate is what it filed and nobody read; before one it 
 
 test('the size plan-fit recommends is a size /subscribe sells', async () => {
   const { recommendedSize, sizeForPurchase } = await import('../src/lib/plans.mjs');
-  process.env.STRIPE_PRICE_LEVEL_1 = 'price_a'; process.env.STRIPE_PRICE_LEVEL_2 = 'price_b'; process.env.STRIPE_PRICE_LEVEL_3 = 'price_c';
+  process.env.STRIPE_PRICE_TEAM = 'price_t'; process.env.STRIPE_PRICE_LEVEL_1 = 'price_a'; process.env.STRIPE_PRICE_LEVEL_2 = 'price_b'; process.env.STRIPE_PRICE_LEVEL_3 = 'price_c';
   try {
-    // Conversations a month (GET-1799): Starter to 500, Team to 2,000, Managed above (set up with us).
-    assert.equal(sizeForPurchase(recommendedSize(1500)).priceEnv, 'STRIPE_PRICE_LEVEL_2');
-    assert.equal(sizeForPurchase(recommendedSize(100)).priceEnv, 'STRIPE_PRICE_LEVEL_1');
+    // Conversations a month: Team to 2,000, Managed above (set up with us). Old level prices sell nothing.
+    assert.equal(sizeForPurchase(recommendedSize(1500)).priceEnv, 'STRIPE_PRICE_TEAM');
+    assert.equal(sizeForPurchase(recommendedSize(100)).priceEnv, 'STRIPE_PRICE_TEAM');
+    assert.equal(sizeForPurchase('level_2'), null, 'the old Team is no longer sold');
     assert.equal(recommendedSize(3000), 'white_glove');
     assert.equal(sizeForPurchase(recommendedSize(3000)), null, 'Managed is never a checkout');
     assert.equal(sizeForPurchase(3333), null, 'a size not on sale is refused, never swapped');
   } finally {
-    delete process.env.STRIPE_PRICE_LEVEL_1; delete process.env.STRIPE_PRICE_LEVEL_2; delete process.env.STRIPE_PRICE_LEVEL_3;
+    delete process.env.STRIPE_PRICE_TEAM; delete process.env.STRIPE_PRICE_LEVEL_1; delete process.env.STRIPE_PRICE_LEVEL_2; delete process.env.STRIPE_PRICE_LEVEL_3;
   }
 });
 

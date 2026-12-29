@@ -87,6 +87,15 @@ export function pairUnknownSpeaker(roster, refOf) {
   if (!us.some(p => spoken.has(p.ref))) return null;
   const unknown = roster.filter(p => p.side === 'unknown' && spoken.has(p.ref));
   const silent = roster.filter(p => p.side === 'them' && !spoken.has(p.ref));
+  // Diarizer ghost labels ("Speaker 3", "Speaker 4") on calls where all real speakers already spoke
+  // under their names: tag them as ghosts so downstream cards and counterpart checks ignore them.
+  const identifiedSpoken = roster.filter(p => p.side !== 'unknown' && spoken.has(p.ref));
+  if (silent.length === 0 && identifiedSpoken.length >= 2 && unknown.length >= 1) {
+    for (const u of unknown) {
+      if (/^speaker\s*\d*$/i.test(String(u.name ?? '').trim())) u.ghost = true;
+    }
+    return null;
+  }
   if (unknown.length !== 1 || silent.length !== 1) return null;
   for (const [label, ref] of refOf) if (ref === unknown[0].ref) refOf.set(label, silent[0].ref);
   roster.splice(roster.indexOf(unknown[0]), 1);

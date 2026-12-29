@@ -1,135 +1,177 @@
-// The welcome after onboarding (GET-1735), on Home, once: the free trial and the days left (from the
-// workspace's real trial end), what the trial includes (the plan catalogue's TRIAL, never a price),
-// what to do next (connect your agent, run the first GTM audit), and a real person to reach.
-// When it shows is lib/trialWelcome.ts; /welcome arms it, closing it marks it seen.
+// The Team trial's two pop-ups (GET-1871). When they show is lib/trialWelcome.ts.
+//
+// TrialWelcomeDialog, on Home: once onboarding is done (the Brain, the audit and the roadmap, done in
+// the agent), "you have Team for N days", what Team adds, and Connect your data. Once per person.
+// TrialEndedDialog, everywhere in the app: the 14 days are over and nothing was bought, so the
+// workspace is on Free. Upgrade to Team, or continue on Free. Once per browser session.
 import { useState } from "react";
-import { toast } from "sonner";
-import { ArrowLeft, ArrowUpRight, Copy, Plug, Sparkles } from "lucide-react";
-import { TRIAL } from "@plan-levels";
+import { useNavigate } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
+import { ArrowRight, Check, Lock } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { usePlan } from "@/hooks/usePlan";
 import { useBillingState } from "@/hooks/useBilling";
-import { credits, usd } from "@/lib/billingModel";
-import { welcomeArmedKey, welcomeSeenKey, welcomeView } from "@/lib/trialWelcome";
-import { ONBOARDING_PROMPT } from "@/lib/onboardingPrompt";
+import { paywallSeenKey, paywallView, welcomeSeenKey, welcomeView } from "@/lib/trialWelcome";
 import { contactUrl } from "@/config/contact";
-import { ConnectMcpPanel } from "@/components/connect/ConnectMcpDialog";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 
-const read = (key: string) => { try { return localStorage.getItem(key) === "1"; } catch { return false; } };
+const apiUrl = import.meta.env.VITE_API_URL ?? "";
+const readLocal = (key: string) => { try { return localStorage.getItem(key) === "1"; } catch { return false; } };
+const readSession = (key: string) => { try { return sessionStorage.getItem(key) === "1"; } catch { return false; } };
+
+const TEAM_ADDS = "The Inbox, Companies, People and the data model, with your CRM, calls and email read in and joined to the right accounts, people and deals.";
+
+function useMe() {
+  const { userData, session } = useAuth();
+  const { selfHosted } = usePlan();
+  const me = userData as { user?: { id?: string }; workspace?: { id?: string }; self_hosted?: boolean } | null;
+  return {
+    userId: String(me?.user?.id ?? ""),
+    workspaceId: String(me?.workspace?.id ?? ""),
+    token: session?.access_token ?? "",
+    self: !!(selfHosted || me?.self_hosted),
+  };
+}
+
+/** GET /api/onboarding/done: when this workspace finished onboarding, or null. */
+function useOnboardingDoneAt(token: string, workspaceId: string, enabled: boolean) {
+  return useQuery<string | null>({
+    queryKey: ["onboarding-done", workspaceId],
+    queryFn: () => fetch(`${apiUrl}/api/onboarding/done${workspaceId ? `?workspaceId=${encodeURIComponent(workspaceId)}` : ""}`, { headers: { Authorization: `Bearer ${token}` } })
+      .then((r) => (r.ok ? r.json() : { done_at: null })).then((b) => b?.done_at ?? null).catch(() => null),
+    enabled: enabled && !!token,
+    staleTime: 60_000,
+  });
+}
+
+function useBrainReady(token: string, workspaceId: string, enabled: boolean) {
+  return useQuery<boolean>({
+    queryKey: ["brain-ready", workspaceId],
+    queryFn: () => fetch(`${apiUrl}/api/brain/files?workspaceId=${encodeURIComponent(workspaceId)}`, { headers: { Authorization: `Bearer ${token}` } })
+      .then((r) => (r.ok ? r.json() : { files: [] }))
+      .then((b) => Array.isArray(b?.files) ? b.files.length > 0 : Array.isArray(b) && b.length > 0)
+      .catch(() => false),
+    enabled: enabled && !!token && !!workspaceId,
+    staleTime: 60_000,
+  });
+}
+
+const primaryBtn = "inline-flex h-8 items-center rounded-[9px] bg-foreground px-4 text-[12.5px] font-medium text-background transition-opacity hover:opacity-90";
+const quietBtn = "inline-flex h-8 items-center rounded-[9px] px-3 text-[12.5px] font-medium text-muted-foreground hover:bg-hover hover:text-foreground";
 
 export function TrialWelcomeDialog() {
-  const { userData } = useAuth();
-  const { selfHosted } = usePlan();
-  const me = userData as { user?: { id?: string; created_at?: string | null; account_setup_completed_at?: string | null }; self_hosted?: boolean } | null;
-  const userId = String(me?.user?.id ?? "");
-  const self = !!(selfHosted || me?.self_hosted);
+  const navigate = useNavigate();
+  const { userId, workspaceId, token, self } = useMe();
   const billing = useBillingState(!self);
+  const doneAt = useOnboardingDoneAt(token, workspaceId, !self && !!userId);
+  const brain = useBrainReady(token, workspaceId, !self && !!userId && !doneAt.data);
   const [closed, setClosed] = useState(false);
-  const [connecting, setConnecting] = useState(false);
 
+  const seenKey = welcomeSeenKey(userId, workspaceId);
   const view = userId && !closed ? welcomeView({
-    onboardingCompleted: !!me?.user?.account_setup_completed_at || self,
-    armed: read(welcomeArmedKey(userId)),
-    accountCreatedAt: me?.user?.created_at ?? null,
-    dismissed: read(welcomeSeenKey(userId)),
+    onboardingDoneAt: doneAt.data,
+    brainReady: brain.data === true,
+    dismissed: readLocal(seenKey),
     selfHosted: self,
     billing: billing.isError ? null : billing.data,
-    included: { usageUsd: TRIAL.usageUsd, credits: TRIAL.credits },
+  }) : null;
+
+  const close = (nudgeConfig = true) => {
+    setClosed(true);
+    try {
+      localStorage.setItem(seenKey, "1");
+      if (nudgeConfig && workspaceId) {
+        localStorage.setItem(`root.config.nudge:${workspaceId}`, "1");
+        window.dispatchEvent(new CustomEvent("root-config-nudge"));
+      }
+    } catch { /* private mode */ }
+  };
+  if (!view) return null;
+  const days = view.daysLeft === 1 ? "1 day" : `${view.daysLeft} days`;
+
+  return (
+    <Dialog open onOpenChange={(o) => { if (!o) close(true); }}>
+      <DialogContent className="max-w-[440px] gap-0 overflow-hidden rounded-2xl border-border/80 p-0 shadow-2xl">
+        <div className="px-7 pb-6 pt-7">
+          <div className="inline-flex items-center gap-1.5 rounded-full border border-border/80 bg-muted/50 px-2.5 py-0.5 text-[11px] font-medium tracking-wide text-muted-foreground">
+            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+            {days} free trial
+          </div>
+          <DialogTitle className="mt-3.5 text-[19px] font-semibold tracking-[-0.02em] text-foreground">
+            Welcome to Root Team
+          </DialogTitle>
+          <DialogDescription className="mt-1.5 text-[13px] leading-relaxed text-muted-foreground">
+            Your Company Brain is ready. Use Root Team free for {days}, no card required.
+          </DialogDescription>
+
+          <ul className="mt-5 space-y-2.5 text-[13px] text-foreground/90">
+            {[
+              "Voice of Customer, Companies, People, and Data Model",
+              "CRM, calls, and email joined to every account",
+              "Shared team memory with per-person privacy",
+            ].map((item) => (
+              <li key={item} className="flex items-start gap-2.5">
+                <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-foreground/70" strokeWidth={2.2} />
+                <span className="leading-snug">{item}</span>
+              </li>
+            ))}
+          </ul>
+
+          <div className="mt-6 flex items-center justify-between gap-3 pt-1">
+            <button type="button" onClick={() => close(true)} className={quietBtn}>
+              Later
+            </button>
+            <button
+              type="button"
+              onClick={() => { close(false); navigate("/settings?section=integrations"); }}
+              className="inline-flex h-9 items-center gap-1.5 rounded-[10px] bg-foreground px-4 text-[13px] font-medium text-background transition-opacity hover:opacity-90"
+            >
+              <span>Connect your sources</span>
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+export function TrialEndedDialog() {
+  const navigate = useNavigate();
+  const { userId, self } = useMe();
+  const billing = useBillingState(!self);
+  const [closed, setClosed] = useState(false);
+
+  const view = userId && !closed ? paywallView({
+    selfHosted: self,
+    billing: billing.isError ? null : billing.data,
+    closedThisSession: readSession(paywallSeenKey(userId)),
   }) : null;
 
   const close = () => {
     setClosed(true);
-    try { localStorage.setItem(welcomeSeenKey(userId), "1"); localStorage.removeItem(welcomeArmedKey(userId)); } catch { /* private mode */ }
+    try { sessionStorage.setItem(paywallSeenKey(userId), "1"); } catch { /* private mode */ }
   };
-  const copy = async () => {
-    try { await navigator.clipboard.writeText(ONBOARDING_PROMPT); toast("Copied. Paste it into your agent."); } catch { toast.error("Couldn't copy"); }
-  };
-
   if (!view) return null;
-  const trial = view.trial;
 
   return (
     <Dialog open onOpenChange={(o) => { if (!o) close(); }}>
-      <DialogContent className="max-w-[520px] gap-0 overflow-hidden rounded-2xl p-0">
-        {connecting ? (
-          <>
-            <DialogTitle className="sr-only">Connect your agent</DialogTitle>
-            <DialogDescription className="sr-only">Connect Claude, ChatGPT or Claude Code to Root.</DialogDescription>
-            <ConnectMcpPanel />
-            <div className="border-t border-hairline px-5 py-4">
-              <p className="text-[12.5px] text-muted-foreground">Then paste this into your agent to run your first GTM audit:</p>
-              <div className="mt-2 flex items-start gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2.5">
-                <span className="min-w-0 flex-1 font-mono text-[12px] leading-relaxed text-foreground">{ONBOARDING_PROMPT}</span>
-                <button type="button" onClick={() => void copy()} aria-label="Copy the prompt"
-                  className="inline-flex h-6 flex-none items-center gap-1 rounded-md border border-border bg-card px-2 text-[11.5px] font-medium text-ink-2 hover:bg-hover hover:text-foreground">
-                  <Copy className="h-3 w-3" aria-hidden />Copy
-                </button>
-              </div>
-            </div>
-            <div className="flex items-center justify-between border-t border-hairline px-5 py-3">
-              <button type="button" onClick={() => setConnecting(false)}
-                className="inline-flex h-8 items-center gap-1 rounded-[9px] px-2 text-[12.5px] font-medium text-muted-foreground hover:bg-hover hover:text-foreground">
-                <ArrowLeft className="h-3.5 w-3.5" aria-hidden />Back
-              </button>
-              <button type="button" onClick={close}
-                className="inline-flex h-8 items-center rounded-[9px] bg-foreground px-4 text-[12.5px] font-medium text-background transition-opacity hover:opacity-90">Done</button>
-            </div>
-          </>
-        ) : (
-          <>
-            <div className="px-6 pb-5 pt-6">
-              <DialogTitle className="text-[17px] font-semibold tracking-[-0.015em]">Welcome to Root</DialogTitle>
-              <DialogDescription className="mt-1.5 text-[13px] text-muted-foreground">
-                {trial
-                  ? `You're on the free trial. ${trial.daysLeft === 1 ? "1 day" : `${trial.daysLeft} days`} left.`
-                  : "Your workspace is ready."}
-              </DialogDescription>
-            </div>
-
-            {trial && (
-              <div className="flex gap-3 border-t border-hairline px-6 py-4">
-                <Sparkles className="mt-0.5 h-4 w-4 flex-none text-muted-foreground" aria-hidden />
-                <div>
-                  <p className="text-[14px] font-medium">What your trial includes</p>
-                  <p className="mt-1 text-[12.5px] leading-relaxed tabular-nums text-muted-foreground">
-                    {usd(trial.usageUsd)} of usage for our models and {credits(trial.credits)} data credits. Every feature, no card.
-                  </p>
-                </div>
-              </div>
-            )}
-
-            <div className="flex gap-3 border-t border-hairline px-6 py-4">
-              <Plug className="mt-0.5 h-4 w-4 flex-none text-muted-foreground" aria-hidden />
-              <div className="min-w-0 flex-1">
-                <p className="text-[14px] font-medium">Next: connect your agent</p>
-                <p className="mt-1 text-[12.5px] leading-relaxed text-muted-foreground">
-                  Claude, ChatGPT or Claude Code. Then ask it to run your first GTM audit.
-                </p>
-                <button type="button" onClick={() => setConnecting(true)}
-                  className="mt-3 inline-flex h-8 items-center rounded-[9px] bg-brand px-3 text-[12.5px] font-medium text-brand-foreground transition-opacity hover:opacity-90">
-                  Connect your agent
-                </button>
-              </div>
-            </div>
-
-            <div className="border-t border-hairline px-6 py-4">
-              <p className="text-[14px] font-medium">We're here</p>
-              <p className="mt-1 text-[12.5px] leading-relaxed text-muted-foreground">
-                Stuck, or want a hand setting up? You'll reach a real person on our team.{" "}
-                <a href={contactUrl()} target="_blank" rel="noopener noreferrer"
-                  className="inline-flex items-center gap-0.5 font-medium text-foreground underline decoration-border underline-offset-2 hover:decoration-foreground">
-                  Talk to us<ArrowUpRight className="h-3 w-3" aria-hidden />
-                </a>
-              </p>
-            </div>
-
-            <div className="flex justify-end border-t border-hairline px-6 py-3">
-              <button type="button" onClick={close}
-                className="inline-flex h-8 items-center rounded-[9px] bg-foreground px-4 text-[12.5px] font-medium text-background transition-opacity hover:opacity-90">Got it</button>
-            </div>
-          </>
-        )}
+      <DialogContent className="max-w-[480px] gap-0 overflow-hidden rounded-2xl p-0">
+        <div className="px-6 pb-5 pt-6">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-border bg-muted/40">
+            <Lock className="h-[18px] w-[18px] text-foreground" aria-hidden />
+          </div>
+          <DialogTitle className="mt-4 text-[17px] font-semibold tracking-[-0.015em]">Your Team trial has ended</DialogTitle>
+          <DialogDescription className="mt-1.5 text-[13px] leading-relaxed text-muted-foreground">
+            Upgrade to Team to keep the Inbox, Companies, People and the data model, and to keep your CRM, calls and email reading in. Everything you synced is still here and comes back the moment you upgrade.
+          </DialogDescription>
+          <p className="mt-3 text-[13px] text-foreground"><span className="font-semibold">Team</span> · $149 a month</p>
+        </div>
+        <div className="flex items-center justify-between gap-2 border-t border-hairline px-6 py-3">
+          <button type="button" onClick={close} className={quietBtn}>Continue on Free</button>
+          <button type="button" onClick={() => { close(); navigate("/settings?section=billing&change=1"); }} className={primaryBtn}>Upgrade to Team</button>
+        </div>
+        <p className="border-t border-hairline px-6 py-3 text-[12px] text-muted-foreground">On Free your GTM Brain, audits and roadmaps keep working.</p>
       </DialogContent>
     </Dialog>
   );

@@ -1,59 +1,50 @@
-// The welcome after onboarding (GET-1735): when it shows, and when it carries the trial lines.
+// The Team trial's pop-ups (GET-1871): the welcome once onboarding is done, the paywall once it ends.
 //
-// Run: node --test apps/frontend/tests/trialWelcome.test.ts
+// Run: npx tsx --test apps/frontend/tests/trialWelcome.test.ts
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { welcomeView, welcomeArmedKey, welcomeSeenKey } from "../src/lib/trialWelcome.ts";
-import { TRIAL } from "../../../packages/core/src/planLevels.mjs";
+import { welcomeView, paywallView, welcomeSeenKey, paywallSeenKey } from "../src/lib/trialWelcome.ts";
 
 const NOW = new Date(2026, 11, 2, 12, 0).getTime();
 const DAY = 86_400_000;
-const included = { usageUsd: TRIAL.usageUsd, credits: TRIAL.credits };
 const onTrial = (daysLeft: number, active = true) => ({
-  level: null, trial: { active, endsAt: new Date(NOW + daysLeft * DAY).toISOString(), usageUsd: 99, credits: 99 },
+  level: null, trial: { active, endsAt: new Date(NOW + daysLeft * DAY).toISOString(), usageUsd: 10, credits: 1000 },
 });
-const base = { onboardingCompleted: true, armed: true, dismissed: false, selfHosted: false, included, now: NOW };
+const done = new Date(NOW - DAY).toISOString();
+const base = { onboardingDoneAt: done, dismissed: false, selfHosted: false, now: NOW };
 
-test("a new workspace on its trial: shows, with days left from the real end date and the catalogue's allowance", () => {
-  const v = welcomeView({ ...base, billing: onTrial(6.5) });
-  assert.deepEqual(v, { trial: { daysLeft: 7, usageUsd: TRIAL.usageUsd, credits: TRIAL.credits } });
-  assert.equal(welcomeView({ ...base, billing: onTrial(0.2) })?.trial?.daysLeft, 1);
+test("onboarding done on a running Team trial: shows, with the days left from the real end date", () => {
+  assert.deepEqual(welcomeView({ ...base, billing: onTrial(13.5) }), { daysLeft: 14 });
+  assert.equal(welcomeView({ ...base, billing: onTrial(0.2) })?.daysLeft, 1);
 });
 
-test("never shows before onboarding is done, when not armed by the first run, or once dismissed", () => {
-  assert.equal(welcomeView({ ...base, onboardingCompleted: false, billing: onTrial(7) }), null);
-  assert.equal(welcomeView({ ...base, armed: false, billing: onTrial(7) }), null);
+test("never before onboarding is done, while it loads, or once dismissed", () => {
+  assert.equal(welcomeView({ ...base, onboardingDoneAt: null, billing: onTrial(7) }), null);
+  assert.equal(welcomeView({ ...base, onboardingDoneAt: undefined, billing: onTrial(7) }), null);
   assert.equal(welcomeView({ ...base, dismissed: true, billing: onTrial(7) }), null);
-});
-
-test("waits for the billing state on a hosted build, so the trial lines never pop in late", () => {
   assert.equal(welcomeView({ ...base, billing: undefined }), null);
 });
 
-test("no trial (a level, billing off, an unreadable state, an ended trial): shows without the trial lines", () => {
-  const level = { level: { id: "level_1" }, trial: null } as never;
-  assert.deepEqual(welcomeView({ ...base, billing: level }), { trial: null });
-  assert.deepEqual(welcomeView({ ...base, billing: { level: null, trial: null } }), { trial: null });
-  assert.deepEqual(welcomeView({ ...base, billing: null }), { trial: null });
-  assert.deepEqual(welcomeView({ ...base, billing: { ...onTrial(7), billing_disabled: true } }), { trial: null });
-  assert.deepEqual(welcomeView({ ...base, billing: onTrial(-1, false) }), { trial: null });
+test("no running trial (Team, billing off, ended, self-host): no welcome", () => {
+  assert.equal(welcomeView({ ...base, billing: { level: { id: "team" }, trial: null } as never }), null);
+  assert.equal(welcomeView({ ...base, billing: { ...onTrial(7), billing_disabled: true } }), null);
+  assert.equal(welcomeView({ ...base, billing: onTrial(-1, false) }), null);
+  assert.equal(welcomeView({ ...base, selfHosted: true, billing: onTrial(7) }), null);
 });
 
-test("self-host never shows it: the welcome is the Cloud trial's (GET-1742)", () => {
-  assert.equal(welcomeView({ ...base, selfHosted: true, billing: undefined }), null);
-  assert.equal(welcomeView({ ...base, selfHosted: true, billing: onTrial(7) }), null);
-  assert.equal(welcomeView({ ...base, selfHosted: true, armed: false, billing: undefined, accountCreatedAt: new Date(NOW - 2 * DAY).toISOString() }), null);
+test("the paywall: an ended trial on Free, once a session; never on Team, a running trial, billing off or self-host", () => {
+  const p = { selfHosted: false, closedThisSession: false, now: NOW };
+  assert.ok(paywallView({ ...p, billing: { ...onTrial(-1, false), free: true } }));
+  assert.equal(paywallView({ ...p, closedThisSession: true, billing: onTrial(-1, false) }), null);
+  assert.equal(paywallView({ ...p, billing: onTrial(5) }), null);
+  assert.equal(paywallView({ ...p, billing: { level: { id: "team" }, trial: null } as never }), null);
+  assert.equal(paywallView({ ...p, billing: { ...onTrial(-1, false), billing_disabled: true } }), null);
+  assert.equal(paywallView({ ...p, selfHosted: true, billing: onTrial(-1, false) }), null);
+  assert.equal(paywallView({ ...p, billing: null }), null);
 });
 
 test("the flags are per person", () => {
-  assert.notEqual(welcomeArmedKey("a"), welcomeArmedKey("b"));
-  assert.notEqual(welcomeArmedKey("a"), welcomeSeenKey("a"));
-});
-
-test("someone who set up in a chat never passes /welcome: a new account counts as armed on Cloud too (GET-1739)", () => {
-  const chat = { ...base, armed: false, billing: onTrial(6) };
-  assert.deepEqual(welcomeView({ ...chat, accountCreatedAt: new Date(NOW - DAY).toISOString() })?.trial?.daysLeft, 6);
-  assert.equal(welcomeView({ ...chat, accountCreatedAt: new Date(NOW - 30 * DAY).toISOString() }), null);
-  assert.equal(welcomeView({ ...chat, accountCreatedAt: new Date(NOW - DAY).toISOString(), dismissed: true }), null);
+  assert.notEqual(welcomeSeenKey("a"), welcomeSeenKey("b"));
+  assert.notEqual(paywallSeenKey("a"), welcomeSeenKey("a"));
 });

@@ -2,7 +2,7 @@
 // in place, the Options menu that shows and hides columns, and the dialog that adds a field.
 import { toolbarButtonCls } from "@/components/ui/button";
 import { useCallback, useMemo, useState } from "react";
-import { Plus, Settings2, Sparkles, User, X } from "lucide-react";
+import { Plus, Settings2, X } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import type { Column } from "@/components/ui/data-table";
@@ -19,8 +19,7 @@ import {
 import { cn } from "@/lib/utils";
 import { ColorPicker, CurrencyInput } from "@/components/table/Tag";
 import { TAG_CLS, normalizeCurrency, optionColor, type TagColor } from "@/lib/fieldTags";
-import { useT, type TFn, type TKey } from "@/i18n";
-import type { Catalog } from "@/i18n/locales/en/index";
+import { useT, type TKey } from "@/i18n";
 
 /** Which columns this person hid on this table, remembered in the browser. */
 export function useHiddenColumns(tableId: string, initiallyHidden: string[] = []) {
@@ -127,42 +126,7 @@ const READABLE_STANDARD: Record<string, string[]> = {
 };
 const FNS: RollupFn[] = ["count", "sum", "avg", "min", "max", "latest", "earliest"];
 
-/** A new field on one object. Its description is what the AI reads when it fills it later. */
-// Ready-made AI fields (GET-1165): a click fills the name, the type and the prompt.
-// The examples are the app's suggestions, so they are written in the reader's language; once picked,
-// the name, prompt and options are the workspace's own field and are kept as typed.
-type ExampleId = keyof Catalog["records"]["addField"]["examples"];
-type AiExampleDef = { id: ExampleId; type: "text" | "number" | "currency" | "date" | "boolean" | "select"; options?: number };
-type AiExample = { label: string; type: AiExampleDef["type"]; prompt: string; options?: string[] };
-// Not what every call already yields (budget, competitors, pain, goals, timeline, decision makers,
-// tech stack, objections, next step: those are on Intel). These are a business's own questions.
-const AI_EXAMPLES: Record<string, AiExampleDef[]> = {
-  company: [
-    { id: "seatsNeeded", type: "number" },
-    { id: "contractEnds", type: "date" },
-    { id: "useCase", type: "select", options: 3 },
-  ],
-  deal: [
-    { id: "pilotAgreed", type: "boolean" },
-    { id: "contractLength", type: "select", options: 3 },
-    { id: "securityReview", type: "boolean" },
-  ],
-  person: [
-    { id: "bestChannel", type: "select", options: 4 },
-    { id: "reportsTo", type: "text" },
-  ],
-  custom: [
-    { id: "partnerType", type: "select", options: 3 },
-    { id: "commission", type: "number" },
-  ],
-};
-const exampleOf = (tr: TFn, d: AiExampleDef): AiExample => ({
-  label: tr(`records.addField.examples.${d.id}.label` as TKey),
-  prompt: tr(`records.addField.examples.${d.id}.prompt` as TKey),
-  type: d.type,
-  ...(d.options ? { options: Array.from({ length: d.options }, (_, i) => tr(`records.addField.examples.${d.id}.o${i + 1}` as TKey)) } : {}),
-});
-
+/** A new field on one object. */
 export function AddFieldDialog({ object, objectLabel, open, onOpenChange, onCreated }: {
   object: string; objectLabel?: string; open: boolean; onOpenChange: (open: boolean) => void; onCreated?: (f: FieldDef) => void;
 }) {
@@ -180,8 +144,6 @@ export function AddFieldDialog({ object, objectLabel, open, onOpenChange, onCrea
   const [readField, setReadField] = useState("");
   const [fn, setFn] = useState<RollupFn>("count");
   const [description, setDescription] = useState("");
-  // Filled by the AI from calls (GET-1165): the description becomes the prompt it follows.
-  const [ai, setAi] = useState(false);
   const [options, setOptions] = useState<string[]>([]);
   const [option, setOption] = useState("");
   // Option colours and a currency (GET-1236): an option left alone keeps its automatic colour.
@@ -189,17 +151,9 @@ export function AddFieldDialog({ object, objectLabel, open, onOpenChange, onCrea
   const [currency, setCurrency] = useState("");
   const [busy, setBusy] = useState(false);
   const choice = type === "select" || type === "multi_select";
-  const aiable = type !== "relation" && type !== "lookup" && type !== "rollup";
-  const byAi = ai && aiable;
-  const examples = (AI_EXAMPLES[object] ?? AI_EXAMPLES.custom).map((d) => exampleOf(t, d));
-  // A workspace object is read through the accounts, deals and people it links to; with no link, there are no calls to read.
-  const builtIn = object === "company" || object === "person" || object === "deal";
-  const readsCalls = builtIn || (model.data?.links ?? []).some((l) => !l.archived_at &&
-    ((l.from_object === object && ["company", "person", "deal"].includes(l.to_object)) || (l.to_object === object && ["company", "person", "deal"].includes(l.from_object))));
-  const useExample = (x: AiExample) => { setLabel(x.label); setType(x.type); setDescription(x.prompt); setOptions(x.options ?? []); };
 
   const reset = () => {
-    setLabel(""); setType("text"); setDescription(""); setOptions([]); setOption(""); setAi(false); setColors({}); setCurrency("");
+    setLabel(""); setType("text"); setDescription(""); setOptions([]); setOption(""); setColors({}); setCurrency("");
     setTo(""); setMany(false); setInverse(""); setThrough(""); setReadField(""); setFn("count");
   };
   const objects = model.data?.object_list ?? [];
@@ -239,8 +193,8 @@ export function AddFieldDialog({ object, objectLabel, open, onOpenChange, onCrea
           ...(choice ? { option_colors: Object.fromEntries(options.filter((o) => colors[o]).map((o) => [o, colors[o]])) } : {}),
           ...(type === "currency" && currency.trim() ? { currency: normalizeCurrency(currency) } : {}),
         };
-        const field = await create({ object, label, type, description, options: choice ? options : [], ...(byAi ? { filled_by: "ai" } : {}), ...extra, ...style });
-        toast.success(byAi ? t("records.addField.addedAi", { label: field.label }) : t("records.addField.added", { label: field.label }));
+        const field = await create({ object, label, type, description, options: choice ? options : [], ...extra, ...style });
+        toast.success(t("records.addField.added", { label: field.label }));
         onCreated?.(field);
       }
       reset();
@@ -346,45 +300,12 @@ export function AddFieldDialog({ object, objectLabel, open, onOpenChange, onCrea
               )}
             </div>
           )}
-          {aiable && (
-            <div className="flex flex-col gap-1 text-[12px] text-muted-foreground">
-              {t("records.addField.filledBy")}
-              <div className="grid grid-cols-2 gap-1.5">
-                {([[false, t("records.addField.typedIn"), User], [true, t("records.addField.aiFills"), Sparkles]] as const).map(([v, name, Icon]) => (
-                  <button key={String(v)} type="button" onClick={() => setAi(v)} aria-pressed={ai === v}
-                    className={cn("inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border text-[12.5px] transition-colors",
-                      ai === v ? "border-foreground/40 bg-hover text-foreground" : "border-border text-muted-foreground hover:text-foreground")}>
-                    <Icon className={cn("h-3.5 w-3.5", v && "text-violet-500")} />{name}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
           <label className="flex flex-col gap-1 text-[12px] text-muted-foreground">
-            {byAi ? t("records.addField.prompt") : t("records.addField.description")}
-            <textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={byAi ? 4 : 2} maxLength={byAi ? 2000 : 500}
-              placeholder={byAi ? t("records.addField.promptPlaceholder") : t("records.addField.descriptionPlaceholder")}
+            {t("records.addField.description")}
+            <textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={2} maxLength={500}
+              placeholder={t("records.addField.descriptionPlaceholder")}
               className={cn(inputCls, "h-auto py-2")} />
           </label>
-          {byAi && (
-            <div className="flex flex-col gap-1.5 text-[12px] text-muted-foreground">
-              <div className="flex flex-wrap items-center gap-1.5">
-                {t("records.addField.try")}
-                {examples.map((x) => (
-                  <button key={x.label} type="button" onClick={() => useExample(x)}
-                    className="h-6 rounded-full border border-border px-2 text-[12px] text-foreground/80 transition-colors hover:bg-hover hover:text-foreground">{x.label}</button>
-                ))}
-              </div>
-              {builtIn && (
-                <span className="text-[11.5px] text-muted-foreground/70">{t("records.addField.alreadyRead")}</span>
-              )}
-              {readsCalls ? (
-                <span className="text-[11.5px] text-muted-foreground/70">{t("records.addField.afterEachCall")}</span>
-              ) : (
-                <span className="text-[11.5px] text-amber-700 dark:text-amber-400">{t("records.addField.notLinked")}</span>
-              )}
-            </div>
-          )}
           <div className="flex justify-end gap-2 pt-1">
             <Button type="button" variant="ghost" size="sm" onClick={() => onOpenChange(false)}>{t("records.addField.cancel")}</Button>
             <Button type="submit" size="sm" disabled={busy || !ready}>{t("records.addField.addField")}</Button>

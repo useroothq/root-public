@@ -33,32 +33,32 @@ const PRESETS: { id: string; cost: string; lines: string }[] = [
   {
     id: "cloud",
     cost: "$",
-    lines: "OPENROUTER_API_KEY=sk-or-…\nEXTRACTION_MODEL=deepseek/deepseek-v4.1-flash\nEXTRACTION_PROVIDER=Novita,DeepInfra,BaseTen\nEXTRACTION_FALLBACK_MODEL=z-ai/glm-5.2\nEXTRACTION_FALLBACK_PROVIDER=Z.AI,Novita,Mistral\nWRITING_MODEL=z-ai/glm-5.2\nINSIGHT_BOARD_MODEL=anthropic/claude-haiku-4.5",
+    lines: "OPENROUTER_API_KEY=sk-or-…\nINGESTION_MODEL=openai/gpt-6-luna\nWRITING_MODEL=z-ai/glm-5.2\nFALLBACK_MODEL=deepseek/deepseek-v4.1-flash",
   },
   {
     id: "anthropic",
     cost: "$$",
-    lines: "ANTHROPIC_API_KEY=sk-ant-…\nEXTRACTION_MODEL=claude-haiku-5-5\nWRITING_MODEL=claude-sonnet-5-5\nINSIGHT_BOARD_MODEL=claude-haiku-5-5",
+    lines: "ANTHROPIC_API_KEY=sk-ant-…\nINGESTION_MODEL=claude-haiku-4-5-20251001\nWRITING_MODEL=claude-sonnet-5",
   },
   {
     id: "best",
     cost: "$$$",
-    lines: "ANTHROPIC_API_KEY=sk-ant-…\nEXTRACTION_MODEL=claude-sonnet-5-5\nWRITING_MODEL=claude-opus-5-5\nINSIGHT_BOARD_MODEL=claude-sonnet-5-5",
+    lines: "ANTHROPIC_API_KEY=sk-ant-…\nINGESTION_MODEL=claude-sonnet-5\nWRITING_MODEL=claude-opus-4-8\nFALLBACK_MODEL=claude-haiku-4-5-20251001",
   },
   {
     id: "openrouter",
     cost: "$",
-    lines: "OPENROUTER_API_KEY=sk-or-…\nEXTRACTION_MODEL=anthropic/claude-haiku-4.5\nWRITING_MODEL=z-ai/glm-5.2\nINSIGHT_BOARD_MODEL=anthropic/claude-haiku-4.5",
+    lines: "OPENROUTER_API_KEY=sk-or-…\nINGESTION_MODEL=anthropic/claude-haiku-4.5\nWRITING_MODEL=z-ai/glm-5.2",
   },
   {
     id: "compatible",
     cost: "varies",
-    lines: "LLM_BASE_URL=https://api.your-provider.com/v1\nLLM_API_KEY=…\nEXTRACTION_MODEL=<model id>\nWRITING_MODEL=<model id>\nINSIGHT_BOARD_MODEL=<model id>",
+    lines: "LLM_BASE_URL=https://api.your-provider.com/v1\nLLM_API_KEY=…\nINGESTION_MODEL=<model id>\nWRITING_MODEL=<model id>",
   },
   {
     id: "local",
     cost: "free",
-    lines: "LLM_BASE_URL=http://host.docker.internal:11434/v1\nEXTRACTION_MODEL=qwen2.5:32b\nWRITING_MODEL=qwen2.5:32b\nINSIGHT_BOARD_MODEL=qwen2.5:32b",
+    lines: "LLM_BASE_URL=http://host.docker.internal:11434/v1\nINGESTION_MODEL=qwen2.5:32b\nWRITING_MODEL=qwen2.5:32b",
   },
 ];
 
@@ -149,7 +149,7 @@ export function InstanceSetup() {
         <SettingsGroup title={t("settings.instanceSetup.ai")}>
           <SettingsRow label={t("settings.instanceSetup.onCodex")} hint={t("settings.instanceSetup.onCodexHint")}
             leading={<img src="/provider-logos/codex.png" alt="" className="h-5 w-5 rounded" />}>
-            <Link to="/settings?section=inference" className="text-[12.5px] text-muted-foreground underline underline-offset-4 hover:text-foreground">{t("settings.instanceSetup.openInference")}</Link>
+            <Link to="/settings?section=ai-subscription" className="text-[12.5px] text-muted-foreground underline underline-offset-4 hover:text-foreground">{t("settings.instanceSetup.openInference")}</Link>
           </SettingsRow>
         </SettingsGroup>
       ) : <>

@@ -241,12 +241,23 @@ export function nativeGoogleClient(supabase, conn, { fetchImpl = globalThis.fetc
       const pageToken = a.page_token ?? a.pageToken;
       if (pageToken) q.set('pageToken', pageToken);
       const list = await get(`${GMAIL}/messages?${q}`);
+      if (a.idsOnly) {
+        return ok({
+          unreadable: 0,
+          messages: (list.messages || []).filter((m) => m?.id).map((m) => ({
+            messageId: m.id,
+            threadId: m.threadId ?? null,
+          })),
+          nextPageToken: list.nextPageToken || null,
+          resultSizeEstimate: list.resultSizeEstimate ?? null,
+        });
+      }
       const ids = (list.messages || []).map((m) => m.id).filter(Boolean);
       // One unreadable message must not cost the page: it is skipped (and, not being filed, read
       // again by the next scan while it is inside the window). A revoked grant still stops the read.
       let unreadable = 0;
       const full = await pool(ids, FETCH_CONCURRENCY, async (id) => {
-        try { return await get(`${GMAIL}/messages/${encodeURIComponent(id)}?format=full`); }
+        try { return await get(`${GMAIL}/messages/${encodeURIComponent(id)}?format=${a.metadataOnly ? "metadata" : "full"}`); }
         catch (e) {
           if (e?.code === 'google_token_revoked') throw e;
           if (e.status !== 404) {   // 404: deleted between list and get

@@ -81,8 +81,9 @@ export const SHORTCUTS: { group: string; items: { keys: string[]; label: string 
   ] },
   { group: "Go to", items: [
     { keys: ["G", "H"], label: "Home" },
-    { keys: ["G", "W"], label: "Plays" },
+    { keys: ["G", "V"], label: "Voice" },
     { keys: ["G", "A"], label: "Companies" },
+    { keys: ["G", "P"], label: "People" },
     { keys: ["G", "M"], label: "Brain" },
   ] },
   { group: "In a list", items: [
@@ -99,5 +100,5 @@ export const SHORTCUTS: { group: string; items: { keys: string[]; label: string 
 
 /** The go-to sequences and where they lead. */
 export const GO_TO: Record<string, string> = {
-  "g h": "/", "g w": "/workflows", "g a": "/companies", "g m": "/brain",
+  "g h": "/", "g v": "/voice", "g a": "/companies", "g p": "/people", "g m": "/brain",
 };

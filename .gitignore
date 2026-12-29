@@ -57,3 +57,9 @@ apps/frontend/playwright-report/
 
 # Supabase CLI local state (linked project ref, CLI versions)
 supabase/.temp/
+
+# Local agent rules, benchmarks, portal dumps & packed CLI self-host bundle
+.agents/
+bench/
+hubspot-profile.json
+apps/cli/selfhost-bundle/

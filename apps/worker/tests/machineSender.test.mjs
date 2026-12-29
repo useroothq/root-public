@@ -39,7 +39,6 @@ test('a suffix is a domain boundary, never a substring', () => {
 test('relay and machine are different reasons, and stay different', () => {
   // A relay is a HUMAN conversation owned by another integration — the email is a worse copy.
   assert.equal(machineSenderReason('no-reply@fellow.app'), 'relay');
-  assert.equal(machineSenderReason('notify@ringcentral.com'), 'relay');
   assert.equal(machineSenderReason('alerts@justcall.io'), 'relay');
   // A machine has no human voice at any point.
   assert.equal(machineSenderReason('hr@app.bamboohr.com'), 'machine');

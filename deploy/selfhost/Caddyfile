@@ -16,7 +16,7 @@
     }
 }
 
-{$APP_DOMAIN} {
+{$APP_DOMAIN} {$APP_DOMAIN_ALIASES} {
     import security_headers
     # Sign-in, sign-up, password reset, email links. The browser's supabase-js client
     # uses https://$APP_DOMAIN as its Supabase URL, so it calls /auth/v1/* here.
@@ -29,11 +29,12 @@
             X-Frame-Options "DENY"
             Permissions-Policy "geolocation=(), microphone=(), camera=(), payment=()"
         }
+        encode zstd gzip
         reverse_proxy frontend:80
     }
 }
 
-{$API_DOMAIN} {
+{$API_DOMAIN} {$API_DOMAIN_ALIASES} {
     import security_headers
     # The api's /internal/* routes are for the worker, which calls them on the compose
     # network (ROOT_API_INTERNAL_URL=http://api:3000). Never from outside: the only guard
@@ -49,7 +50,7 @@
     }
 }
 
-{$MCP_DOMAIN} {
+{$MCP_DOMAIN} {$MCP_DOMAIN_ALIASES} {
     import security_headers
     reverse_proxy mcp:3002
 }

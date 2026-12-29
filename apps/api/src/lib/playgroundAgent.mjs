@@ -84,7 +84,7 @@ import { suggestStages, getWorkspacePipelines, saveWorkspacePipelines } from '@u
 import { listSkills, skillCatalog, missingProviders, listSkillReferenceNames, getSkillReference, createSkill } from './skills.mjs';
 import { memoryEnabled } from './memoryExtract.mjs';
 import { recordObservations } from './recordObservations.mjs';
-import { providerToken, hubspotPipelines, hubspotSearch, hubspotGet, attioSearch, attioGet, attioStages } from './crmLookup.mjs';
+import { providerToken, hubspotPipelines, hubspotSearch, hubspotGet } from './crmLookup.mjs';
 import { gmailRecent, firefliesKey, firefliesRecent, firefliesGet, calendarEvents, fathomKey, fathomRecent, fathomGet, fellowConnection, fellowRecent, fellowGet } from './sourceLookup.mjs';
 import { generateTestCases, evaluateTriggering } from './skillEval.mjs';
 import { runSandboxSkill } from './sandboxExecutor.mjs';
@@ -152,7 +152,7 @@ import { seedScorecardFromMemory } from './scorecardSeed.mjs';
 import { readSiteText } from '../services/websiteSignals.mjs';
 import { runClosedDeals } from './closedDealsRecord.mjs';
 import { buildPortfolio } from './portfolio.mjs';
-import { visibleBook, inBook, can, agentToolAction } from '@useroothq/core';
+import { visibleBook, inBook, ExceptSet, can, agentToolAction } from '@useroothq/core';
 import { resolveFocusFor } from './visibility.mjs';
 import { getVisibleRecommendations } from './recommendations.mjs';
 // The primitives the plugin's skills are written against. Same functions the /v2 routes
@@ -624,7 +624,7 @@ const TOOLS = [
   {
     name: 'crm_lookup',
     description:
-      "Look something up LIVE in the connected CRM (HubSpot or Attio), right now — READ-ONLY. Everything else you read comes from the graph, which syncs every 15 minutes; use this when the operator asks what the CRM itself says, when a record may not have synced yet, or when they ask you to go and fetch something from HubSpot. Three operations: 'pipelines' returns the deal pipelines and their stages in HubSpot's own order, including which stages it counts as closed-won and closed-lost; 'search' is free text over companies, contacts or deals; 'get' reads one record by its HubSpot id, with its associated records. You CANNOT write to the CRM — there is no such tool, by design. When a live lookup turns up something the graph is missing, file it with `record` so it becomes part of the account rather than a fact that lives only in this conversation. Always say the answer came from HubSpot rather than the graph.",
+      "Look something up LIVE in the connected CRM (HubSpot), right now — READ-ONLY. Everything else you read comes from the graph, which syncs every 15 minutes; use this when the operator asks what the CRM itself says, when a record may not have synced yet, or when they ask you to go and fetch something from HubSpot. Three operations: 'pipelines' returns the deal pipelines and their stages in HubSpot's own order, including which stages it counts as closed-won and closed-lost; 'search' is free text over companies, contacts or deals; 'get' reads one record by its HubSpot id, with its associated records. You CANNOT write to the CRM — there is no such tool, by design. When a live lookup turns up something the graph is missing, file it with `record` so it becomes part of the account rather than a fact that lives only in this conversation. Always say the answer came from HubSpot rather than the graph.",
     input_schema: {
       type: 'object',
       properties: {
@@ -916,7 +916,7 @@ const TOOLS = [
     description:
       "Why we believe one specific fact about one account: how confident the claim is, how fresh, how many separate systems back it, which observations it was derived from, when a source last confirmed it, and whether any system currently holds a DIFFERENT value.\n\n"
       + "Use it when the operator pushes back on a fact — \"are you sure she's still the VP?\", \"where did that stage come from?\", \"how do you know that?\" — or when you are about to lean hard on one fact and want to know whether it can carry the weight.\n\n"
-      + "Report what it returns rather than summarising it away. \"Two systems, last confirmed in March, and Salesforce still says Director\" is the answer; \"yes, that's right\" is not. If `disputed_by` is non-empty, SAY SO and name the system — a disagreement the operator finds out about later is worth more against you than it ever was for you.",
+      + "Report what it returns rather than summarising it away. \"Two systems, last confirmed in March, and HubSpot still says Director\" is the answer; \"yes, that's right\" is not. If `disputed_by` is non-empty, SAY SO and name the system — a disagreement the operator finds out about later is worth more against you than it ever was for you.",
     input_schema: {
       type: 'object',
       properties: {
@@ -1481,7 +1481,7 @@ const TOOLS = [
         providers: {
           type: 'array',
           items: { type: 'string' },
-          description: 'Optional. Exact catalogue names to offer, e.g. ["hubspot","attio"]. Overrides `categories`. Use when you know precisely which two or three matter.',
+          description: 'Optional. Exact catalogue names to offer, e.g. ["hubspot","fireflies"]. Overrides `categories`. Use when you know precisely which two or three matter.',
         },
         note: {
           type: 'string',
@@ -1617,7 +1617,7 @@ const ONBOARDING_TOOLS = [
   {
     name: 'fetch_crm_stages',
     description:
-      "Pull the workspace's REAL pipeline stages from their connected CRM (HubSpot or Attio) so Root speaks their exact stage language instead of a default. It returns a ready-made markdown `table` \u2014 paste it into your answer VERBATIM rather than describing the stages in sentences. Returns each stage with a suggested canonical mapping. The CRM is the source of truth — use this whenever a CRM is connected, instead of proposing stages of your own. ALWAYS confirm the won/lost mapping with the user before saving. With no supported CRM connected it returns a starting SUGGESTION shaped by their business type — offer it, let them rename, reorder, add and remove, and save only what they agree to. Nobody should be asked to invent a pipeline from a blank page, and nothing is saved until they say yes.",
+      "Pull the workspace's REAL pipeline stages from their connected CRM (HubSpot) so Root speaks their exact stage language instead of a default. It returns a ready-made markdown `table` \u2014 paste it into your answer VERBATIM rather than describing the stages in sentences. Returns each stage with a suggested canonical mapping. The CRM is the source of truth — use this whenever a CRM is connected, instead of proposing stages of your own. ALWAYS confirm the won/lost mapping with the user before saving. With no supported CRM connected it returns a starting SUGGESTION shaped by their business type — offer it, let them rename, reorder, add and remove, and save only what they agree to. Nobody should be asked to invent a pipeline from a blank page, and nothing is saved until they say yes.",
     input_schema: { type: 'object', properties: {} },
   },
   {
@@ -2773,31 +2773,24 @@ async function executeToolInner(supabase, workspaceId, name, input, ctx = {}) {
       // Live + READ-ONLY. crmLookup.mjs has no write path at all (see its header): the
       // agent reads the customer's CRM and writes to the GRAPH, so Root never silently
       // edits someone's system of record.
-      // Whichever CRM this workspace actually has. HubSpot first only because it is the
-      // richer read; an Attio workspace gets the same three operations.
-      let crm = 'hubspot';
-      let token = await providerToken(supabase, workspaceId, 'hubspot');
-      if (!token) { token = await providerToken(supabase, workspaceId, 'attio'); crm = token ? 'attio' : crm; }
-      if (!token) return { error: 'no_crm_connected', message: 'No HubSpot or Attio connection on this workspace. Everything else comes from the graph.' };
+      const crm = 'hubspot';
+      const token = await providerToken(supabase, workspaceId, 'hubspot');
+      if (!token) return { error: 'no_crm_connected', message: 'No HubSpot connection on this workspace. Everything else comes from the graph.' };
       try {
         const op = String(input.operation ?? '');
         const object = String(input.object ?? '') || 'companies';
         const src = `${crm}_live`;
         if (op === 'pipelines') {
-          return { source: src, pipelines: crm === 'attio' ? await attioStages(token) : await hubspotPipelines(token) };
+          return { source: src, pipelines: await hubspotPipelines(token) };
         }
         if (op === 'search') {
           if (!input.query) return { error: 'query_required' };
-          const results = crm === 'attio'
-            ? await attioSearch(token, object, input.query, Number(input.limit) || 10)
-            : await hubspotSearch(token, object, input.query, Number(input.limit) || 10);
+          const results = await hubspotSearch(token, object, input.query, Number(input.limit) || 10);
           return { source: src, object, count: results.length, results };
         }
         if (op === 'get') {
           if (!input.id) return { error: 'id_required' };
-          const record = crm === 'attio'
-            ? await attioGet(token, object, String(input.id))
-            : await hubspotGet(token, object, String(input.id));
+          const record = await hubspotGet(token, object, String(input.id));
           return record ? { source: src, object, record } : { error: 'not_found' };
         }
         return { error: 'unknown_operation', detail: "operation must be 'pipelines', 'search' or 'get'" };
@@ -3028,7 +3021,14 @@ async function executeToolInner(supabase, workspaceId, name, input, ctx = {}) {
     }
     case 'revenue_report_data': {
       const months = Math.min(Math.max(Number(input.months) || 6, 1), 36);
-      const payload = await buildRevenueReportPayload(supabase, workspaceId, { months });
+      const book = await visibleBook(supabase, workspaceId, ctx.userId, { isAdmin: ctx.canEditStages });
+      const member = ctx.canEditStages ? null : (ctx.userId ?? null);
+      const scope = book == null
+        ? { member, book: null, hidden: [] }
+        : (book instanceof ExceptSet
+          ? { member, book: null, hidden: [...book.hidden] }
+          : { member, book: [...book], hidden: [] });
+      const payload = await buildRevenueReportPayload(supabase, workspaceId, { months, scope });
       // A workspace with nothing closed and nothing open cannot have this report written
       // about it, and saying so beats handing back a shape full of nulls for the model to
       // narrate as if it were a finding.
@@ -3157,7 +3157,7 @@ async function executeToolInner(supabase, workspaceId, name, input, ctx = {}) {
           // No reverse function, by design: derive the token over this workspace's own
           // documents (and their sections, for a hit that cited one) and match.
           const token = String(input.cite).trim();
-          const docs = await listDocuments(supabase, workspaceId, { includeSuperseded: true, limit: 500 });
+          const docs = await listDocuments(supabase, workspaceId, { includeSuperseded: true, viewerUserId: ctx?.userId ?? null, limit: 500 });
           outer: for (const d of docs) {
             if (citeKey(documentRef(d.id)) === token) { writtenId = d.id; break; }
             for (let s = 0; s < 16; s++) {
@@ -3165,7 +3165,7 @@ async function executeToolInner(supabase, workspaceId, name, input, ctx = {}) {
             }
           }
         }
-        const detail = writtenId ? await getDocument(supabase, workspaceId, writtenId) : null;
+        const detail = writtenId ? await getDocument(supabase, workspaceId, writtenId, { viewerUserId: ctx?.userId ?? null }) : null;
         if (detail) {
           const doc = detail.document;
           if (doc.subject_entity_id && !(await accountVisible(doc.subject_entity_id))) return REDACTED_ACCOUNT;
@@ -4177,7 +4177,7 @@ async function executeToolInner(supabase, workspaceId, name, input, ctx = {}) {
       if (!ctx.canEditStages) return { error: 'not_permitted' };
       // First connected CRM we can read stages from, in preference order.
       let provider = null, conn = null;
-      for (const name of ['hubspot', 'attio']) {
+      for (const name of ['hubspot']) {
         const { data: prov } = await supabase.from('workflow_providers').select('id').eq('name', name).maybeSingle();
         if (!prov?.id) continue;
         const { data: c } = await supabase.from('workflow_provider_connections')
@@ -4195,7 +4195,7 @@ async function executeToolInner(supabase, workspaceId, name, input, ctx = {}) {
           .from('workspaces').select('business_type').eq('id', workspaceId).maybeSingle();
         return {
           error: 'no_crm_connected',
-          message: 'No HubSpot or Attio connection found. Offer the suggestion below, let them rename, reorder, add and remove, then save with set_workspace_stages.',
+          message: 'No HubSpot connection found. Offer the suggestion below, let them rename, reorder, add and remove, then save with set_workspace_stages.',
           suggestion: suggestStages(ws?.business_type ?? null),
           suggestion_basis: ws?.business_type === 'software'
             ? 'A product-led funnel, because this workspace is set up as software.'
@@ -5397,7 +5397,7 @@ export async function* streamAgentTurn({ supabase, workspaceId, history, userMes
       const missing = [];
       if (!names.has('stripe'))                              missing.push('Stripe — a payment then auto-closes the deal (the closed loop). Recommend this first if they take payments.');
       if (!has(['gmail_oauth', 'gmail', 'smtp']))            missing.push('Email (Gmail or SMTP) — so their inbox feeds the account graph.');
-      if (!has(['fireflies', 'fathom', 'granola', 'wispr', 'fellow', 'ringcentral', 'cal_com'])) missing.push('A meeting notetaker (Fireflies / Fathom / Granola / Fellow) — so calls become searchable intel.');
+      if (!has(['fireflies', 'fathom', 'granola', 'wispr', 'fellow', 'cal_com'])) missing.push('A meeting notetaker (Fireflies / Fathom / Granola / Fellow) — so calls become searchable intel.');
       system += `\n\n--- CONNECTED SOURCES ---\nConnected: ${names.size ? [...names].join(', ') : 'none yet'}.`;
       if (missing.length) {
         system += `\nHIGH-VALUE MISSING — recommend the user connect these in Integrations (don't push, just flag the value):\n- ${missing.join('\n- ')}`;

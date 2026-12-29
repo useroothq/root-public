@@ -406,9 +406,9 @@ test('the redirect URI is derived from API_DOMAIN when unset or left at the exam
 
 // ── Mounting ──────────────────────────────────────────────────────────────────
 
-test('the route is mounted on open-source builds only, so Cloud\'s route table is unchanged', () => {
+test('the route is mounted on open-source builds and SELF_HOSTED=true, so Cloud\'s route table is unchanged', () => {
   const src = readFileSync(new URL('../src/index.mjs', import.meta.url), 'utf8');
-  assert.match(src, /if \(!HAS_HOSTED\) app\.use\('\/api\/oauth\/google',\s+oauthGoogleRouter\);/);
+  assert.match(src, /if \(!HAS_HOSTED \|\| process\.env\.SELF_HOSTED === 'true'\) app\.use\('\/api\/oauth\/google',\s+oauthGoogleRouter\);/);
   const route = readFileSync(new URL('../src/routes/api/oauthGoogle.mjs', import.meta.url), 'utf8');
   assert.match(route, /oauthGoogleRouter\.get\('\/:product\/authorize', verifySupabaseAuth,/, 'authorize needs a member session');
   assert.match(route, /if \(mode !== 'native'\)/, 'authorize refuses where Composio is the transport');

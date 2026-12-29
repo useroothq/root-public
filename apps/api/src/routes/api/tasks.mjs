@@ -1,4 +1,4 @@
-import { requestBook, inBook, requestHidden } from '../../lib/visibility.mjs';
+import { requestBook, inBook, requestHidden, requestOpens, requestViewer, openableIds } from '../../lib/visibility.mjs';
 // /api/tasks — what's going on, and what to do about it.
 //
 // Two things land here:
@@ -346,9 +346,21 @@ async function buildTaskList(supabase, req, workspaceId, { entityIds = null, inc
     // 2. What you owe people. Extracted from meeting transcripts by the worker
     //    and written as action_item.* claims — the promises you made out loud.
     const rows = await actionRowsP;
+    // Enforce closed-book (person/company/deal), hidden personal records (all entity types including
+    // custom `record`), and internal-meeting owner scoping BEFORE enrichment or deduplication (GET-1943).
+    const [openable, hidden, rawSeats] = await Promise.all([
+      openableIds(supabase, workspaceId, req, (rows ?? []).map((r) => r.entity_id)),
+      requestHidden(supabase, workspaceId, req),
+      seatsByEmail(supabase, workspaceId, (rows ?? []).map((r) => r.value?.owner_email)).catch(() => new Map()),
+    ]);
+    const authorizedRows = (rows ?? []).filter((r) => canAccessTaskRow(r, {
+      viewerUserId: requestViewer(req),
+      viewerScope: req.viewerScope ?? 'member',
+      book: openable, hidden, seats: rawSeats, inBookFn: (set, id) => set.has(id),
+    }));
     // A task read out of an email is the business of the people on that email (GET-253).
     const viewer = await viewerP;
-    const visibleRows = await filterDerivedForViewer(supabase, workspaceId, rows ?? [], viewer);
+    const visibleRows = await filterDerivedForViewer(supabase, workspaceId, authorizedRows, viewer);
 
     const allItems = visibleRows.map(r => {
       const v = r.value || {};
@@ -377,6 +389,10 @@ async function buildTaskList(supabase, req, workspaceId, { entityIds = null, inc
         due_phrase:  v.due_phrase || null,
         source_type: v.source_type || null,
         source_id:   v.source_id || null,
+        internal:    isInternalTask(r),
+        linear_issues: linearIssuesOf(v),
+        progress_note: progressNoteOf(v),
+        progress_updated_at: v.progress_updated_at || null,
         ...taskProvenance(v),
         recorded_at: r.computed_at,
         completed_at:     v.completed_at || null,
@@ -710,10 +726,10 @@ async function buildTaskList(supabase, req, workspaceId, { entityIds = null, inc
             r.for_name = fullNameOf(contact);
             r.for_entity_id = contact.id;
             if (contact.company_id && companyName.has(contact.company_id)) {
-              Object.assign(r, { company: companyName.get(contact.company_id), company_id: contact.company_id, account: null, internal: false });
+              Object.assign(r, { company: companyName.get(contact.company_id), company_id: contact.company_id, account: null, internal: r.source_type === 'internal_meeting' });
             }
           } else if (company) {
-            Object.assign(r, { company: company.name, company_id: company.id, account: null, internal: false });
+            Object.assign(r, { company: company.name, company_id: company.id, account: null, internal: r.source_type === 'internal_meeting' });
           }
         }
       }
@@ -785,7 +801,6 @@ async function buildTaskList(supabase, req, workspaceId, { entityIds = null, inc
     const me = req.internalUserId;
     // Personal is private (GET-1143): a task on a teammate's personal record is theirs alone, in the
     // Everyone view too. Assigned to me, I still see it.
-    const hidden = await requestHidden(supabase, workspaceId, req);
     const onHidden = (row) => [row.entity_id, row.company_id, ...(row.entity_ids ?? [])].some(id => id && hidden.has(id));
     const isMine = (row) => (row.assignee?.id === me) || ((!personal || !row.assignee) && !onHidden(row));
     const scopedCommitments = commitments.filter(isMine);
@@ -893,17 +908,17 @@ tasksRouter.get('/record/:recordId', verifySupabaseAuth, async (req, res) => {
 tasksRouter.patch('/:entityId/:property', verifySupabaseAuth, async (req, res) => {
   try {
     const { entityId, property } = req.params;
-    const { workspaceId, status } = req.body || {};
-    if (!workspaceId) return res.status(400).json({ error: 'workspaceId_required' });
+    const workspaceId = writeGuard(req, res); if (!workspaceId) return;
+    const { status } = req.body || {};
     // ignored (GET-1334): the Inbox's Ignore. A person decided it isn't theirs to do: it closes like
     // done, marked ignored, so it leaves the Inbox, stays on the record and can be reopened.
     if (!['open', 'done', 'ignored'].includes(status)) return res.status(400).json({ error: 'invalid_status' });
-    if (!property.startsWith('action_item.')) return res.status(400).json({ error: 'not_an_action_item' });
+    if (!property.startsWith('action_item.') || !isUuid(entityId)) return res.status(400).json({ error: 'not_an_action_item' });
 
     const supabase = getSupabaseClient();
     const { data: row, error } = await supabase
       .from('claims')
-      .select('id, value')
+      .select('id, entity_id, property, value')
       .eq('workspace_id', workspaceId)
       .eq('entity_id', entityId)
       .eq('property', property)
@@ -911,13 +926,14 @@ tasksRouter.patch('/:entityId/:property', verifySupabaseAuth, async (req, res) =
       .maybeSingle();
     if (error) throw error;
     if (!row) return res.status(404).json({ error: 'not_found' });
+    if (!await callerCanAccessTask(supabase, workspaceId, req, row)) return res.status(404).json({ error: 'not_found' });
 
     const prev = row.value || {};
     // The same edit the bulk route and the public API make (core statusValue, GET-830).
     const ignored = status === 'ignored';
     const closed = statusValue(prev, ignored ? 'done' : status, new Date().toISOString(), ignored ? { reason: 'you ignored it' } : {});
     const next = ignored ? { ...closed, ignored: true } : status === 'open' ? { ...closed, ignored: null } : closed;
-    const { error: upErr } = await supabase.from('claims').update({ value: next }).eq('id', row.id);
+    const { error: upErr } = await supabase.from('claims').update({ value: next }).eq('id', row.id).eq('workspace_id', workspaceId);
     if (upErr) throw upErr;
 
     // Follow-up write-back (Phase 4): a task Root created in HubSpot follows its tick there. After
@@ -938,6 +954,63 @@ tasksRouter.patch('/:entityId/:property', verifySupabaseAuth, async (req, res) =
   }
 });
 
+// PATCH /api/tasks/:entityId/:property/progress — link Linear issues, update progress note, and/or
+// close/reopen a commitment (GET-1943). Starts from the raw stored claim value so quotes stay intact.
+tasksRouter.patch('/:entityId/:property/progress', verifySupabaseAuth, async (req, res) => {
+  try {
+    const { entityId, property } = req.params;
+    const workspaceId = writeGuard(req, res); if (!workspaceId) return;
+    if (!property.startsWith('action_item.') || !isUuid(entityId)) return res.status(400).json({ error: 'not_an_action_item' });
+    const parsed = parseTaskProgressPatch(req.body);
+    if (parsed.error) return res.status(400).json(parsed);
+
+    const supabase = getSupabaseClient();
+    const { data: row, error } = await supabase
+      .from('claims')
+      .select('id, entity_id, property, value')
+      .eq('workspace_id', workspaceId)
+      .eq('entity_id', entityId)
+      .eq('property', property)
+      .is('invalid_at', null)
+      .maybeSingle();
+    if (error) throw error;
+    if (!row) return res.status(404).json({ error: 'not_found' });
+    if (!await callerCanAccessTask(supabase, workspaceId, req, row)) return res.status(404).json({ error: 'not_found' });
+
+    const out = await applyTaskProgress(supabase, workspaceId, row, parsed.patch, {
+      onWritten: async ({ prev, value }) => {
+        if ((prev.status ?? 'open') === (value.status ?? 'open')) return;
+        const { hubspotTaskIdOf, syncTaskStatusToHubspot } = await import('@useroothq/core');
+        const hubspotTaskId = await hubspotTaskIdOf(supabase, workspaceId, entityId, property, prev);
+        if (hubspotTaskId) await syncTaskStatusToHubspot({ supabase, workspaceId, hubspotTaskId, done: value.status === 'done' });
+      },
+    });
+    if (!out.ok) {
+      const code = out.error === 'too_many_linear_issues' ? 400 : out.error === 'not_found' ? 404 : out.error === 'conflict' ? 409 : 500;
+      return res.status(code).json({ error: out.error, ...(out.max ? { max: out.max } : {}) });
+    }
+    const viewer = await requestMessageViewer(supabase, req, workspaceId);
+    const closedOn = taskEvidenceForViewer(
+      out.value.completed_evidence && typeof out.value.completed_evidence === 'object' ? out.value.completed_evidence : null,
+      out.value.completed_reason || null,
+      viewer,
+    );
+    return res.json({
+      ok: true,
+      id: out.id,
+      status: out.value.status || 'open',
+      linear_issues: linearIssuesOf(out.value),
+      progress_note: progressNoteOf(out.value),
+      progress_updated_at: out.value.progress_updated_at || null,
+      completed_at: out.value.completed_at || null,
+      completed_reason: closedOn.reason,
+    });
+  } catch (err) {
+    console.error('[PATCH /api/tasks/:entityId/:property/progress]', err);
+    return res.status(500).json({ error: 'internal_error' });
+  }
+});
+
 // ─── Tasks made and moved by hand (Phase 3.7) ────────────────────────────────
 //
 // New, rescheduled and bulk-closed tasks. The writes live in lib/taskActions.mjs, shared with the
@@ -947,15 +1020,30 @@ tasksRouter.patch('/:entityId/:property', verifySupabaseAuth, async (req, res) =
 import {
   isUuid, parseNewTask, parseDue, parseBulk, newTaskKeys, newTaskValue, fileTasks, snoozeTask,
   applyBulkStatus, readTaskClaim, accountRows, loopOwner, memberOf, dueOf,
+  parseTaskProgressPatch, isInternalTask, canAccessTaskRow, linearIssuesOf, progressNoteOf, applyTaskProgress,
 } from '../../lib/taskActions.mjs';
-import { companyOfContact } from '@useroothq/core';
+import { companyOfContact, readTaskClaims } from '@useroothq/core';
 
 /** The caller of a write route, when the workspace in the body is the one they signed in to. */
 function writeGuard(req, res) {
   const workspaceId = req.body?.workspaceId;
   if (!workspaceId) { res.status(400).json({ error: 'workspaceId_required' }); return null; }
   if (req.workspaceId !== workspaceId) { res.status(403).json({ error: 'workspace_not_found_or_unauthorized' }); return null; }
+  if (req.workspaceRole === 'viewer') { res.status(403).json({ error: 'viewer_read_only' }); return null; }
   return workspaceId;
+}
+
+async function callerCanAccessTask(supabase, workspaceId, req, row) {
+  const [openable, hidden, seats] = await Promise.all([
+    openableIds(supabase, workspaceId, req, [row?.entity_id]),
+    requestHidden(supabase, workspaceId, req),
+    seatsByEmail(supabase, workspaceId, [row?.value?.owner_email]).catch(() => new Map()),
+  ]);
+  return canAccessTaskRow(row, {
+    viewerUserId: req.internalUserId ?? null,
+    viewerScope: req.viewerScope ?? 'member',
+    book: openable, hidden, seats, inBookFn: (set, id) => set.has(id),
+  });
 }
 
 /**
@@ -963,17 +1051,28 @@ function writeGuard(req, res) {
  * that assembles a task, so this mirrors its fields for a single row rather than inventing a second
  * shape: the account binding, the owner's seat and face, the deal's name and the suggested actions.
  */
-async function taskRow(supabase, workspaceId, { entityId, property, value, recordedAt }) {
+async function taskRow(supabase, workspaceId, { entityId, property, value, recordedAt, viewer = null }) {
   const v = value ?? {};
+  const closedOn = viewer
+    ? taskEvidenceForViewer(
+        v.completed_evidence && typeof v.completed_evidence === 'object' ? v.completed_evidence : null,
+        v.completed_reason || null,
+        viewer,
+      )
+    : { reason: v.completed_reason || null, evidence: v.completed_evidence && typeof v.completed_evidence === 'object' ? v.completed_evidence : null };
   const row = {
     id: `${entityId}:${property}`, entity_id: entityId, title: v.title || null,
     owner_kind: v.owner_kind || 'user', owner_name: v.owner_name || null, owner_email: v.owner_email || null,
     status: v.status || 'open', ...dueOf(v, recordedAt), due_phrase: v.due_phrase || null,
     source_type: v.source_type || null, source_id: v.source_id || null,
+    internal: isInternalTask({ property, value: v }),
+    linear_issues: linearIssuesOf(v),
+    progress_note: progressNoteOf(v),
+    progress_updated_at: v.progress_updated_at || null,
     ...taskProvenance(v),
     recorded_at: recordedAt,
-    completed_at: v.completed_at || null, completed_reason: v.completed_reason || null, completed_by: v.completed_by || null,
-    completed_evidence: v.completed_evidence && typeof v.completed_evidence === 'object' ? v.completed_evidence : null,
+    completed_at: v.completed_at || null, completed_reason: closedOn.reason, completed_by: v.completed_by || null,
+    completed_evidence: closedOn.evidence,
     reopened_at: v.reopened_at || null,
   };
   const [{ data: ent }, { data: claims }, seats, { data: rel }] = await Promise.all([
@@ -1033,11 +1132,15 @@ tasksRouter.post('/', verifySupabaseAuth, async (req, res) => {
       .eq('workspace_id', workspaceId).eq('id', input.entityId).maybeSingle();
     if (entErr) throw entErr;
     // A workspace's own record takes tasks too (GET-1168), like an account or a person.
+    // Enforce closed-book and hidden-record visibility on both entity and deal targets (GET-1943).
     if (!ent || !['company', 'person', 'record'].includes(ent.type)) return res.status(404).json({ error: 'entity_not_found' });
+    if (!await requestOpens(supabase, workspaceId, req, ent.id, ent.type)) return res.status(404).json({ error: 'entity_not_found' });
     if (input.dealId) {
       const { data: deal } = await supabase.from('entities').select('id, type')
         .eq('workspace_id', workspaceId).eq('id', input.dealId).maybeSingle();
-      if (!deal || deal.type !== 'deal') return res.status(400).json({ error: 'deal_not_found' });
+      if (!deal || deal.type !== 'deal' || !await requestOpens(supabase, workspaceId, req, deal.id, deal.type)) {
+        return res.status(400).json({ error: 'deal_not_found' });
+      }
     }
 
     const creator = await memberOf(supabase, workspaceId, req.internalUserId).catch(() => null);
@@ -1065,8 +1168,9 @@ tasksRouter.post('/', verifySupabaseAuth, async (req, res) => {
     // Hand back the task as the list will read it: the settled claim when there is one (a repeat
     // click answers with the task as it is now, snoozed or done), else what was just written.
     const live = await readTaskClaim(supabase, workspaceId, input.entityId, keys.property).catch(() => null);
+    const viewer = await requestMessageViewer(supabase, req, workspaceId);
     const task = await taskRow(supabase, workspaceId, {
-      entityId: input.entityId, property: keys.property, value: live?.value ?? value, recordedAt: live?.computed_at ?? now,
+      entityId: input.entityId, property: keys.property, value: live?.value ?? value, recordedAt: live?.computed_at ?? now, viewer,
     });
     return res.status(created ? 201 : 200).json({ task, created, settled });
   } catch (err) {
@@ -1085,7 +1189,17 @@ tasksRouter.post('/bulk', verifySupabaseAuth, async (req, res) => {
     const workspaceId = writeGuard(req, res); if (!workspaceId) return;
     const parsed = parseBulk(req.body);
     if (parsed.error) return res.status(400).json({ error: parsed.error, ...(parsed.max ? { max: parsed.max } : {}) });
-    const results = await applyBulkStatus(getSupabaseClient(), workspaceId, parsed.ids, parsed.status);
+    const supabase = getSupabaseClient();
+    const rows = await readTaskClaims(supabase, workspaceId, parsed.ids.filter((a) => a.parsed).map((a) => a.parsed));
+    const [openable, hidden, seats] = await Promise.all([
+      openableIds(supabase, workspaceId, req, rows.map((r) => r.entity_id)),
+      requestHidden(supabase, workspaceId, req),
+      seatsByEmail(supabase, workspaceId, rows.map((r) => r.value?.owner_email)).catch(() => new Map()),
+    ]);
+    const allowedRows = rows.filter((r) => canAccessTaskRow(r, {
+      viewerUserId: req.internalUserId ?? null, viewerScope: req.viewerScope ?? 'member', book: openable, hidden, seats, inBookFn: (set, id) => set.has(id),
+    }));
+    const results = await applyBulkStatus(supabase, workspaceId, parsed.ids, parsed.status, { claimRows: allowedRows });
     const ok = results.filter((r) => r.ok).length;
     return res.json({ status: parsed.status, results, counts: { ok, failed: results.length - ok } });
   } catch (err) {
@@ -1106,7 +1220,12 @@ tasksRouter.patch('/:entityId/:property/due', verifySupabaseAuth, async (req, re
     if (!property.startsWith('action_item.') || !isUuid(entityId)) return res.status(404).json({ error: 'not_an_action_item' });
     const due = parseDue(req.body);
     if (due.error) return res.status(400).json({ error: due.error });
-    const out = await snoozeTask(getSupabaseClient(), workspaceId, { entityId, property, dueAt: due.dueAt });
+    const supabase = getSupabaseClient();
+    const existing = await readTaskClaim(supabase, workspaceId, entityId, property);
+    if (!existing || !await callerCanAccessTask(supabase, workspaceId, req, { entity_id: entityId, property, value: existing.value })) {
+      return res.status(404).json({ error: 'not_found' });
+    }
+    const out = await snoozeTask(supabase, workspaceId, { entityId, property, dueAt: due.dueAt });
     if (!out) return res.status(404).json({ error: 'not_found' });
     return res.json({ ok: true, id: `${entityId}:${property}`, due_at: out.value.due_at, due_phrase: null, settled: out.settled });
   } catch (err) {

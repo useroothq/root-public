@@ -20,9 +20,9 @@ const here = dirname(fileURLToPath(import.meta.url));
 // The everyday set (GET-1712), listed by default and in this order. The tool list was about 22k tokens
 // of the user's agent's context; this set is about half that. metrics and audit_answers come from
 // their own module (src/metricsTools.js), so they are not in this literal set.
-const DOCUMENTED = ['whoami', 'brain', 'brief', 'search', 'find', 'conversations', 'score', 'record', 'sql', 'skills'];
+const DOCUMENTED = ['whoami', 'brain', 'brief', 'search', 'find', 'conversations', 'documents', 'workflows', 'tasks', 'score', 'record', 'sql', 'skills'];
 // Off the default list since GET-1712, listed and served with toolset=all. Their routes are untouched.
-const UNLISTED = ['activity', 'inbox', 'tasks', 'assign', 'records', 'webhooks', 'plays', 'rules'];
+const UNLISTED = ['activity', 'inbox', 'assign', 'records', 'webhooks', 'rules'];
 const EXPECTED = [...DOCUMENTED, ...UNLISTED];
 
 async function pluginTools() {
@@ -71,9 +71,9 @@ test('a member is offered no operator tools, and an admin all of them (GET-1121)
   const { createServer } = await import('../src/server.js');
   const names = (opts) => Object.keys(createServer({ toolset: 'all', ...opts })._registeredTools);
   const admin = names({}), all = new Set(admin);
-  for (const t of ['assign', 'plays', 'webhooks']) all.delete(t);
+  for (const t of ['assign', 'webhooks']) all.delete(t);
   const member = names({ tools: all });
-  for (const t of ['assign', 'plays', 'webhooks']) {
+  for (const t of ['assign', 'webhooks']) {
     assert.ok(admin.includes(t), t);
     assert.ok(!member.includes(t), t);
   }
@@ -101,7 +101,7 @@ test('the default toolset lists and serves the everyday set; all adds the rest',
     assert.ok(every.has(t), `${t} is served with toolset=all`);
   }
   // Folded and retired names are never registered under their own name, with any toolset.
-  for (const t of ['context', 'get_account', 'deals', 'pulse', 'set_icp', 'reports', 'workflows', 'audit_answers', 'api_search', 'execute']) assert.ok(!every.has(t), t);
+  for (const t of ['context', 'get_account', 'deals', 'pulse', 'set_icp', 'reports', 'audit_answers', 'api_search', 'execute']) assert.ok(!every.has(t), t);
 });
 
 // GET-1744: an agent can suggest archiving Brain files (never delete them); the person accepts it in the app.
@@ -116,6 +116,35 @@ test('brain has the archive action, with the files and a reason', async () => {
   assert.match(brain.description, /kept and can be restored/);
 });
 
+// GET-1839: counting and linking questions are one GROUP BY over the facts view, so the sql tool names it
+// with its columns and shows the two questions it exists for.
+test('sql names the facts view, its columns and two example questions', async () => {
+  process.env.ROOT_API_KEY ??= 'k';
+  const { createServer } = await import('../src/server.js');
+  const sql = createServer()._registeredTools.sql;
+  assert.match(sql.description, /\bfacts\(fact_id, entity_id, entity_type, person_id, person_name, account_id, account_name/);
+  for (const col of ['deal_outcome', 'category', 'competitor', 'quote', 'speaker_role', 'said_at', 'source_kind', 'replaces', 'theme_id', 'theme_name']) {
+    assert.match(sql.description, new RegExp(`\\b${col}\\b`), col);
+  }
+  assert.match(sql.description, /count\(distinct account_id\)[\s\S]*date_trunc\('quarter', now\(\)\)/, 'complaints by account this quarter');
+  assert.match(sql.description, /category = 'primary_reason' and deal_outcome = 'lost'/, 'lost deals by competitor');
+});
+
+// GET-1846: "what do customers complain about most" is a count first (metrics complaints, or facts by
+// theme), and transcripts are read only to quote.
+test('sql and metrics send "complain about most" to the counts first, transcripts only to quote', async () => {
+  process.env.ROOT_API_KEY ??= 'k';
+  const { createServer } = await import('../src/server.js');
+  const tools = createServer()._registeredTools;
+  for (const name of ['sql', 'metrics']) {
+    const d = tools[name].description;
+    assert.match(d, /complain about[\s\S]*most/i, name);
+    assert.match(d, /transcripts only to quote/, name);
+  }
+  assert.match(tools.sql.description, /metrics \{ kind: 'complaints' \} first/);
+  assert.match(tools.sql.description, /theme_name, when the facts view has it/);
+});
+
 test('the default list is about half the tokens it was (GET-1712)', async () => {
   process.env.ROOT_API_KEY ??= 'k';
   const { createServer } = await import('../src/server.js');
@@ -128,8 +157,8 @@ test('the default list is about half the tokens it was (GET-1712)', async () => 
   const { tools } = await c.listTools();
   await c.close();
   const tokens = Math.round(JSON.stringify(tools.map(({ name, description, inputSchema }) => ({ name, description, inputSchema }))).length / 4);
-  // Was about 22,900 with 26 tools. Raise this only with a deliberate decision to widen the list.
-  assert.ok(tokens < 13000, `tools/list is ~${tokens} tokens`);
+  // Was about 22,900 with 26 tools. Widened deliberately for documents, workflows (GET-1941), and tasks (GET-1943).
+  assert.ok(tokens < 13500, `tools/list is ~${tokens} tokens`);
 });
 
 // GET-1386: a fresh Claude Code agent told to open my_desk { skill } found no my_desk. Claude Code calls

@@ -30,23 +30,23 @@ test("versionLabel prints the release, else the short commit, never the word ver
   assert.equal(versionLabel(null, null), null);
 });
 
-// The CLI defaults to Root Cloud, so a self-host's commands must say where the install is.
+// Every command names its server: the CLI remembers the last one it signed in to (GET-1896).
 
-test("cliUrlFlag points the CLI at a self-host, and stays off on Root Cloud", () => {
+test("cliUrlFlag names the self-host, and Root Cloud's API on Root Cloud", () => {
   assert.equal(cliUrlFlag("https://app.example.com/"), " --url https://app.example.com");
   assert.equal(cliUrlFlag("http://localhost:8080"), " --url http://localhost:8080");
-  assert.equal(cliUrlFlag("https://api.useroothq.com"), "");
-  assert.equal(cliUrlFlag("https://app.useroothq.com"), "");
+  assert.equal(cliUrlFlag("https://api.useroothq.com"), " --url https://api.useroothq.com");
+  assert.equal(cliUrlFlag("https://app.useroothq.com"), " --url https://api.useroothq.com");
   assert.equal(cliUrlFlag(undefined), "");
   assert.equal(cliUrlFlag("not a url"), "");
 });
 
-test("runner and backfill commands carry --url on a self-host", () => {
+test("runner and backfill commands carry --url, on a self-host and on Root Cloud", () => {
   assert.equal(
     runnerCommand("ws1", "codex", "https://app.example.com"),
     "npx @useroothq/cli@latest runner install --agent codex --workspace ws1 --url https://app.example.com",
   );
-  assert.equal(runnerCommand("ws1", "claude", "https://app.useroothq.com"), "npx @useroothq/cli@latest runner install --agent claude --workspace ws1");
+  assert.equal(runnerCommand("ws1", "claude", "https://app.useroothq.com"), "npx @useroothq/cli@latest runner install --agent claude --workspace ws1 --url https://api.useroothq.com");
   assert.equal(backfillCommand("ws1", "https://app.example.com"), "npx @useroothq/cli@latest backfill --workspace ws1 --url https://app.example.com");
   assert.equal(backfillCommand(), "npx @useroothq/cli@latest backfill");
 });

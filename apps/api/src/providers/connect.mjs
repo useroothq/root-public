@@ -117,8 +117,7 @@ export async function connectProvider({
   // Captured in plaintext because the blob is encrypted and we cannot read it back, and
   // outbound email has to attribute to the right mailbox and the right rep.
   //
-  // When the form carries no address, the provider is asked who it is: RingCentral already knows
-  // from the JWT it just validated, HubSpot names a CRM owner. That address is the second source of
+  // When the form carries no address, the provider is asked who it is: HubSpot names a CRM owner. That address is the second source of
   // evidence for the workspace's OWN domain (GET-291) — the fact that tells a client's staff from
   // their customers, and the one four separate bugs were guessing at.
   const accountEmail = (credentials?.email || credentials?.username || '').trim().toLowerCase()

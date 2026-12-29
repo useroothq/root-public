@@ -5,7 +5,7 @@
 //   2. A personal note-taker or mailbox (Granola, Fathom, Fireflies, Wispr, Gmail): the call puts the
 //      buyer in the rep's book. Facts from a business call are the team's. The words stay with the
 //      people who were on it, the CEO included.
-//   3. A company call tool (Fellow, RingCentral): one connection for the team, and each call lands
+//   3. A company call tool (Fellow): one connection for the team, and each call lands
 //      with its host and attendees.
 //
 // Three layers, as in privacy/memoryVisibility.mjs: the record (held to the book on a closed
@@ -263,9 +263,8 @@ test('Gmail: an email\'s words are for the people on it; a cc counts, the CEO do
 
 // ── 3. Company call tools ──────────────────────────────────────────────────────────────────────────
 
-test('Fellow and RingCentral are company sources: everyone sees the connection, only an admin changes it', () => {
+test('Fellow is a company source: everyone sees the connection, only an admin changes it', () => {
   assert.equal(sourceScope('fellow', 'meetings'), 'company');
-  assert.equal(sourceScope('ringcentral', 'calls'), 'company');
   assert.equal(canSeeConnection({ scope: 'company', ownerUserId: CEO, viewerUserId: MINA, viewerIsAdmin: false }), true);
   assert.equal(canManageConnection({ scope: 'company', ownerUserId: CEO, viewerUserId: MINA, viewerIsAdmin: false }), false);
 });
@@ -295,7 +294,7 @@ test('Fellow: the recording is for its host and attendees, not for the admin who
   assert.equal(canReadMeetingRaw(meta, await viewer(db, CEO)), false);
 });
 
-test('RingCentral: a call with no member on it is nobody\'s; its words stay closed to the whole team', async () => {
+test('A company call tool: a call with no member on it is nobody\'s; its words stay closed to the whole team', async () => {
   const db = world();
   const host = await resolveCallHost(db, WS, { organizerEmail: OTTO, recorderEmail: null });
   assert.equal(host, null, 'never guessed onto a teammate');

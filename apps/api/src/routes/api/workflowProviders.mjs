@@ -51,7 +51,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
  * Is this workspace allowed to connect this provider?
  *
  * Returns null to allow, or a 402 body to refuse. Slack's two connections are the gated ones
- * (GATED_INTEGRATIONS): the bot is on every Cloud plan, Slack messages on Custom. HubSpot, Salesforce and the other 20+ integrations are open to
+ * (GATED_INTEGRATIONS): the bot is on every Cloud plan, Slack messages on Custom. HubSpot and the other 20+ integrations are open to
  * every plan, and a self-hosted install connects every one of them (GET-576, GET-1722).
  *
  * Fails OPEN. A metering or lookup hiccup must never stop a customer connecting a
@@ -75,7 +75,7 @@ async function assertIntegrationAllowed(supabase, req, providerId) {
     // Onboarding exception: connecting the CRM is the whole point of onboarding, so let a
     // workspace still being set up (onboarding not yet completed) connect its CRM regardless
     // of plan. Slack stays gated — it isn't part of the data-source step.
-    const CRM_ONBOARDING = new Set(['salesforce', 'hubspot', 'attio']);
+    const CRM_ONBOARDING = new Set(['hubspot']);
     if (CRM_ONBOARDING.has(name)) {
       const workspaceId = req.body?.workspace_id || req.query?.workspace_id || req.workspaceId || null;
       if (workspaceId) {
@@ -210,12 +210,12 @@ workflowProvidersRouter.post('/connections', verifySupabaseAuth, async (req, res
     const { workspace_id, provider_id, name, credentials } = req.body;
     if (!workspace_id || !provider_id) return res.status(400).json({ error: 'workspace_id and provider_id required' });
 
-    // Salesforce, HubSpot and Slack are Custom-only. Every provider connection in the
+    // Slack is gated by plan (GATED_INTEGRATIONS). Every provider connection in the
     // product lands here, whatever route it started from, so this is the one place the
     // gate actually holds — the OAuth callbacks are unauthenticated provider redirects
     // and cannot check a plan.
     //
-    // The other 20+ integrations are open on every plan, deliberately. Pipedrive, Attio
+    // The other 20+ integrations are open on every plan, deliberately. Pipedrive
     // and Close are what a self-serve operator actually runs, and blocking those would
     // break the product for the exact audience it is built for.
     const gate = await assertIntegrationAllowed(supabase, req, provider_id);

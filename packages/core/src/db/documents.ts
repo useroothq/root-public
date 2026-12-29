@@ -27,6 +27,37 @@ export type DocumentKind =
   | 'brain_page';
 export type DocumentCadence = 'weekly' | 'monthly' | 'quarterly' | 'one_off';
 export type DocumentStatus = 'live' | 'superseded' | 'deleted';
+export type DocumentVisibility = 'workspace' | 'personal';
+
+export const DOCUMENT_VISIBILITIES: DocumentVisibility[] = ['workspace', 'personal'];
+
+/**
+ * May this viewer read this document (GET-1941)? Workspace documents follow account/book rules;
+ * personal documents are strictly private to their author_user_id (never visible to other
+ * workspace members or admins, or to unauthenticated/workspace-wide keys with no user). Pure.
+ */
+export function canReadDocument(
+  doc: { visibility?: string | null; author_user_id?: string | null } | null | undefined,
+  viewerUserId: string | null | undefined,
+): boolean {
+  if (!doc) return false;
+  if ((doc.visibility ?? 'workspace') !== 'personal') return true;
+  return Boolean(viewerUserId && doc.author_user_id && doc.author_user_id === viewerUserId);
+}
+
+/** Filter a list of documents by viewer readability and optional visibility mode ('all' | 'workspace' | 'personal'). Pure. */
+export function filterReadableDocuments<T extends { visibility?: string | null; author_user_id?: string | null }>(
+  docs: T[],
+  { viewerUserId = null, visibility = 'all' }: { viewerUserId?: string | null; visibility?: 'all' | DocumentVisibility } = {},
+): T[] {
+  return (docs ?? []).filter((d) => {
+    if (!canReadDocument(d, viewerUserId)) return false;
+    const v = (d.visibility ?? 'workspace') === 'personal' ? 'personal' : 'workspace';
+    if (visibility === 'personal') return v === 'personal';
+    if (visibility === 'workspace') return v === 'workspace';
+    return true;
+  });
+}
 
 export const DOCUMENT_KINDS: DocumentKind[] = [
   'brief', 'plan', 'report', 'meeting_brief', 'objection_prep', 'call',
@@ -73,6 +104,7 @@ export interface DocumentSummary {
   created_at: string;
   updated_at: string;
   author_user_id: string | null;
+  visibility?: DocumentVisibility;
 }
 
 export interface DocumentRow extends DocumentSummary {
@@ -88,7 +120,7 @@ export interface DocumentRow extends DocumentSummary {
   deleted_at: string | null;
 }
 
-const SUMMARY_COLS = 'id, kind, series, cadence, title, headline, subject_entity_id, period_start, period_end, skill, version, status, word_count, created_at, updated_at, author_user_id, written_by';
+const SUMMARY_COLS = 'id, kind, series, cadence, title, headline, subject_entity_id, period_start, period_end, skill, version, status, word_count, created_at, updated_at, author_user_id, written_by, visibility';
 const ROW_COLS = `${SUMMARY_COLS}, workspace_id, sections, body_md, content_hash, generated_from, thread_id, written_by, supersedes_id, legacy_claim_id, deleted_at`;
 
 // ── Refs ─────────────────────────────────────────────────────────────────────
@@ -390,6 +422,8 @@ export interface WriteDocumentInput {
   brainPath?: string | null;
   /** Default true: a new brief on the same account replaces the live one. */
   supersede?: boolean;
+  /** 'workspace' (default) or 'personal' (private to authorUserId, GET-1941). */
+  visibility?: DocumentVisibility;
   /**
    * A page kept current (GET-1383): the stable key of one page, like "objection-playbook". The next
    * write with the same key rewrites THAT page in place (same id, version + 1) and keeps the text it
@@ -416,33 +450,66 @@ export function pageKeyOf(key: string | null | undefined): string | null {
 /** The series a kept page files under. Pure. */
 export const livingSeries = (key: string) => `page:${key}`;
 
-/** The live page with this key, or null. */
-export async function findLivingPage(supabase: SupabaseClient, workspaceId: string, key: string): Promise<DocumentRow | null> {
+/** The live page with this key, or null. Scoped by visibility and (for personal) author_user_id (GET-1941). */
+export async function findLivingPage(
+  supabase: SupabaseClient,
+  workspaceId: string,
+  key: string,
+  opts: { visibility?: DocumentVisibility; authorUserId?: string | null } = {},
+): Promise<DocumentRow | null> {
   const k = pageKeyOf(key);
   if (!k) return null;
-  const { data } = await supabase.from('documents').select(ROW_COLS)
-    .eq('workspace_id', workspaceId).eq('series', livingSeries(k)).eq('status', 'live')
-    .order('created_at', { ascending: false }).limit(1);
-  return ((data ?? [])[0] as unknown as DocumentRow) ?? null;
+  const vis: DocumentVisibility = opts.visibility === 'personal' ? 'personal' : 'workspace';
+  if (vis === 'personal' && !opts.authorUserId) return null;
+  let q = supabase.from('documents').select(ROW_COLS)
+    .eq('workspace_id', workspaceId).eq('series', livingSeries(k)).eq('status', 'live');
+  if (vis === 'personal') q = q.eq('visibility', 'personal').eq('author_user_id', opts.authorUserId!);
+  const { data } = await q.order('created_at', { ascending: false }).limit(20);
+  const rows = ((data ?? []) as unknown as DocumentRow[]).filter((d) =>
+    vis === 'personal'
+      ? d.visibility === 'personal' && d.author_user_id === opts.authorUserId
+      : (d.visibility ?? 'workspace') !== 'personal',
+  );
+  return rows[0] ?? null;
 }
 
 /**
  * The live page a kept-current write replaces. By its key; or, when the write names its own series (a
  * report that belongs to "Win/loss"), by that series and the page's title, so it stays in its series.
+ * Strictly scoped to matching visibility and (for personal) author_user_id (GET-1941).
  */
-async function livingPageFor(supabase: SupabaseClient, workspaceId: string, key: string, input: WriteDocumentInput): Promise<DocumentRow | null> {
-  if (!input.series) return findLivingPage(supabase, workspaceId, key);
-  const { data } = await supabase.from('documents').select(ROW_COLS)
-    .eq('workspace_id', workspaceId).eq('series', input.series).eq('title', String(input.title).trim().slice(0, 300)).eq('status', 'live')
-    .order('created_at', { ascending: false }).limit(1);
-  return ((data ?? [])[0] as unknown as DocumentRow) ?? null;
+async function livingPageFor(
+  supabase: SupabaseClient,
+  workspaceId: string,
+  key: string,
+  input: WriteDocumentInput,
+  visibility: DocumentVisibility,
+): Promise<DocumentRow | null> {
+  if (visibility === 'personal' && !input.authorUserId) return null;
+  if (!input.series) return findLivingPage(supabase, workspaceId, key, { visibility, authorUserId: input.authorUserId ?? null });
+  let q = supabase.from('documents').select(ROW_COLS)
+    .eq('workspace_id', workspaceId).eq('series', input.series).eq('title', String(input.title).trim().slice(0, 300)).eq('status', 'live');
+  if (visibility === 'personal') q = q.eq('visibility', 'personal').eq('author_user_id', input.authorUserId!);
+  const { data } = await q.order('created_at', { ascending: false }).limit(20);
+  const rows = ((data ?? []) as unknown as DocumentRow[]).filter((d) =>
+    visibility === 'personal'
+      ? d.visibility === 'personal' && d.author_user_id === input.authorUserId
+      : (d.visibility ?? 'workspace') !== 'personal',
+  );
+  return rows[0] ?? null;
 }
 
-async function keepPageCurrent(supabase: SupabaseClient, workspaceId: string, key: string, input: WriteDocumentInput): Promise<DocumentRow> {
+async function keepPageCurrent(
+  supabase: SupabaseClient,
+  workspaceId: string,
+  key: string,
+  input: WriteDocumentInput,
+  visibility: DocumentVisibility,
+): Promise<DocumentRow> {
   const series = input.series ?? livingSeries(key);
-  const live = await livingPageFor(supabase, workspaceId, key, input);
+  const live = await livingPageFor(supabase, workspaceId, key, input, visibility);
   // The first write is an ordinary new page, filed under the key.
-  if (!live) return writeDocument(supabase, workspaceId, { ...input, pageKey: null, series, supersede: false });
+  if (!live) return writeDocument(supabase, workspaceId, { ...input, visibility, pageKey: null, series, supersede: false });
 
   const sections = normalizeSectionCites((input.sections ?? [])
     .filter(s => s && (String(s.label ?? '').trim() || String(s.body ?? '').trim()))
@@ -461,6 +528,7 @@ async function keepPageCurrent(supabase: SupabaseClient, workspaceId: string, ke
     subject_entity_id: live.subject_entity_id, period_start: live.period_start, period_end: live.period_end,
     generated_from: live.generated_from ?? [], author_user_id: (live as any).author_user_id ?? null, skill: live.skill,
     thread_id: (live as any).thread_id ?? null, written_by: (live as any).written_by ?? 'automation',
+    visibility: (live as any).visibility ?? 'workspace',
     status: 'superseded', supersedes_id: live.supersedes_id ?? null, version: live.version,
     created_at: live.created_at, updated_at: now,
   }).select('id').single();
@@ -506,11 +574,16 @@ async function keepPageCurrent(supabase: SupabaseClient, workspaceId: string, ke
  */
 async function findSuperseded(
   supabase: SupabaseClient, workspaceId: string,
-  doc: { kind: DocumentKind; subject_entity_id: string | null; series: string | null; cadence: DocumentCadence | null; period_end: string | null; title: string; brain_id?: string | null; brain_path?: string | null },
+  doc: { kind: DocumentKind; subject_entity_id: string | null; series: string | null; cadence: DocumentCadence | null; period_end: string | null; title: string; brain_id?: string | null; brain_path?: string | null; visibility?: DocumentVisibility; author_user_id?: string | null },
 ): Promise<{ id: string; version: number } | null> {
+  const vis = doc.visibility === 'personal' ? 'personal' : 'workspace';
   let q = supabase.from('documents').select('id, version, period_end, title')
-    .eq('workspace_id', workspaceId).eq('status', 'live').eq('kind', doc.kind)
+    .eq('workspace_id', workspaceId).eq('status', 'live').eq('kind', doc.kind).eq('visibility', vis)
     .order('created_at', { ascending: false }).limit(20);
+  if (vis === 'personal') {
+    if (!doc.author_user_id) return null;
+    q = q.eq('author_user_id', doc.author_user_id);
+  }
   // A brain page is its PATH: the next write to "Decisions" is Decisions' next version.
   if (doc.kind === 'brain_page') {
     if (!doc.brain_id || !doc.brain_path) return null;
@@ -544,9 +617,13 @@ async function findSuperseded(
 
 export async function writeDocument(supabase: SupabaseClient, workspaceId: string, input: WriteDocumentInput): Promise<DocumentRow> {
   if (!DOCUMENT_KINDS.includes(input.kind)) throw new Error(`unknown document kind: ${input.kind}`);
-  // A page kept current (GET-1383): rewritten in place under its key.
+  const visibility: DocumentVisibility = input.visibility === 'personal' ? 'personal' : 'workspace';
+  if (visibility === 'personal' && !input.authorUserId) {
+    throw new Error('personal document requires authorUserId');
+  }
+  // A page kept current (GET-1383): rewritten in place under its key, strictly within visibility + author (GET-1941).
   const pageKey = pageKeyOf(input.pageKey);
-  if (pageKey) return keepPageCurrent(supabase, workspaceId, pageKey, input);
+  if (pageKey) return keepPageCurrent(supabase, workspaceId, pageKey, input, visibility);
   // A section with text and no heading is kept under "Summary": an answer written as one plain
   // paragraph used to be dropped here, and the steps after it read nothing (GET-788).
   const sections = normalizeSectionCites((input.sections ?? [])
@@ -561,6 +638,7 @@ export async function writeDocument(supabase: SupabaseClient, workspaceId: strin
   const previous = input.supersede === false ? null : await findSuperseded(supabase, workspaceId, {
     kind: input.kind, subject_entity_id: subject, series, cadence, period_end: input.periodEnd ?? null, title: input.title,
     brain_id: input.brainId ?? null, brain_path: input.brainPath ?? null,
+    visibility, author_user_id: input.authorUserId ?? null,
   });
 
   const { data: doc, error } = await supabase.from('documents').insert({
@@ -579,6 +657,7 @@ export async function writeDocument(supabase: SupabaseClient, workspaceId: strin
     period_end: input.periodEnd ?? null,
     generated_from: (input.generatedFrom ?? []).map(String).filter(Boolean).slice(0, 8),
     author_user_id: input.authorUserId ?? null,
+    visibility,
     skill: input.skill ?? null,
     thread_id: input.threadId ?? null,
     written_by: input.writtenBy ?? 'web_agent',
@@ -715,12 +794,26 @@ export interface ListDocumentsFilters {
   until?: string | null;
   titleContains?: string | null;
   includeSuperseded?: boolean;
+  /** Viewer for personal document isolation (GET-1941). Omit for workspace-only reads. */
+  viewerUserId?: string | null;
+  visibility?: 'all' | DocumentVisibility;
   limit?: number;
 }
 
 export async function listDocuments(supabase: SupabaseClient, workspaceId: string, f: ListDocumentsFilters = {}): Promise<DocumentSummary[]> {
+  const visMode = f.visibility ?? 'all';
+  if (visMode === 'personal' && !f.viewerUserId) return [];
   let q = supabase.from('documents').select(SUMMARY_COLS).eq('workspace_id', workspaceId);
   q = f.includeSuperseded ? q.neq('status', 'deleted') : q.eq('status', 'live');
+  if (visMode === 'workspace') {
+    q = q.or('visibility.is.null,visibility.eq.workspace');
+  } else if (visMode === 'personal') {
+    q = q.eq('visibility', 'personal').eq('author_user_id', f.viewerUserId!);
+  } else if (f.viewerUserId && /^[0-9a-f-]{36}$/i.test(f.viewerUserId)) {
+    q = q.or(`visibility.is.null,visibility.eq.workspace,and(visibility.eq.personal,author_user_id.eq.${f.viewerUserId})`);
+  } else if (!f.viewerUserId) {
+    q = q.or('visibility.is.null,visibility.eq.workspace');
+  }
   // Brain pages live in their brain (GET-431). They have no subject, so without this they
   // would read as workspace reports and land in the Pages index.
   if (f.kinds?.length) q = q.in('kind', f.kinds);
@@ -734,7 +827,7 @@ export async function listDocuments(supabase: SupabaseClient, workspaceId: strin
   if (f.titleContains) q = q.ilike('title', `%${f.titleContains.replace(/[%_]/g, '')}%`);
   const { data, error } = await q.order('created_at', { ascending: false }).limit(Math.min(f.limit ?? 100, 500));
   if (error) throw error;
-  return (data ?? []) as unknown as DocumentSummary[];
+  return filterReadableDocuments((data ?? []) as unknown as DocumentSummary[], { viewerUserId: f.viewerUserId ?? null, visibility: visMode });
 }
 
 /**
@@ -880,11 +973,18 @@ export async function documentRawSources(
   return out;
 }
 
-export async function getDocument(supabase: SupabaseClient, workspaceId: string, id: string): Promise<DocumentDetail | null> {
+export async function getDocument(
+  supabase: SupabaseClient,
+  workspaceId: string,
+  id: string,
+  { viewerUserId = null }: { viewerUserId?: string | null } = {},
+): Promise<DocumentDetail | null> {
   const { data: doc } = await supabase.from('documents').select(ROW_COLS)
     .eq('workspace_id', workspaceId).eq('id', id).neq('status', 'deleted').maybeSingle();
   if (!doc) return null;
   const row = doc as unknown as DocumentRow;
+  // Fail-closed personal isolation (GET-1941): personal documents are unreadable unless viewerUserId matches author_user_id.
+  if (!canReadDocument(row, viewerUserId)) return null;
 
   const [{ data: sources }, { data: outLinks }, { data: inLinks }, { count: chunks }] = await Promise.all([
     supabase.from('document_sources')
@@ -904,7 +1004,7 @@ export async function getDocument(supabase: SupabaseClient, workspaceId: string,
     if (!ids.length) return [] as DocumentSummary[];
     const { data } = await supabase.from('documents').select(SUMMARY_COLS)
       .eq('workspace_id', workspaceId).in('id', ids).neq('status', 'deleted');
-    return (data ?? []) as unknown as DocumentSummary[];
+    return filterReadableDocuments((data ?? []) as unknown as DocumentSummary[], { viewerUserId, visibility: 'all' });
   };
 
   const [labels, outgoing, backlinks, versions, related] = await Promise.all([
@@ -915,8 +1015,8 @@ export async function getDocument(supabase: SupabaseClient, workspaceId: string,
     row.subject_entity_id
       ? supabase.from('documents').select(SUMMARY_COLS).eq('workspace_id', workspaceId).eq('status', 'live')
           .eq('subject_entity_id', row.subject_entity_id).neq('id', row.id)
-          .order('created_at', { ascending: false }).limit(12)
-          .then(r => (r.data ?? []) as unknown as DocumentSummary[])
+          .order('created_at', { ascending: false }).limit(24)
+          .then(r => filterReadableDocuments((r.data ?? []) as unknown as DocumentSummary[], { viewerUserId, visibility: 'all' }).slice(0, 12))
       : Promise.resolve([] as DocumentSummary[]),
   ]);
 
@@ -973,10 +1073,12 @@ export interface DocumentSearchHit {
  */
 export async function searchDocuments(
   supabase: SupabaseClient, workspaceId: string, query: string,
-  opts: { limit?: number; kinds?: DocumentKind[]; subjectEntityIds?: string[] } = {},
+  opts: { limit?: number; kinds?: DocumentKind[]; subjectEntityIds?: string[]; viewerUserId?: string | null; visibility?: 'all' | DocumentVisibility } = {},
 ): Promise<DocumentSearchHit[]> {
   const q = String(query ?? '').trim();
   if (!q) return [];
+  const visMode = opts.visibility ?? 'all';
+  if (visMode === 'personal' && !opts.viewerUserId) return [];
   const limit = Math.min(opts.limit ?? 8, 30);
   const pool = Math.max(limit * 4, 24);
   const vector = await embed(q);
@@ -1011,6 +1113,10 @@ export async function searchDocuments(
   for (const r of ranked) {
     const d = docs.get(r.hit.document_id);
     if (!d) continue;
+    if (!canReadDocument(d, opts.viewerUserId ?? null)) continue;
+    const dv = (d.visibility ?? 'workspace') === 'personal' ? 'personal' : 'workspace';
+    if (visMode === 'personal' && dv !== 'personal') continue;
+    if (visMode === 'workspace' && dv !== 'workspace') continue;
     if (opts.kinds?.length && !opts.kinds.includes(d.kind)) continue;
     if (opts.subjectEntityIds?.length && !opts.subjectEntityIds.includes(d.subject_entity_id ?? '')) continue;
     hits.push({
@@ -1037,9 +1143,9 @@ async function listDocumentsByIds(supabase: SupabaseClient, workspaceId: string,
  * skill reads the last brief through these, which is what lets briefs compound. With an id
  * and a ref, so the agent can open one and cite it.
  */
-export async function documentPreviews(supabase: SupabaseClient, workspaceId: string, entityId: string, limit = 8) {
+export async function documentPreviews(supabase: SupabaseClient, workspaceId: string, entityId: string, limit = 8, viewerUserId: string | null = null) {
   const [{ data: about }, { data: mentioned }] = await Promise.all([
-    supabase.from('documents').select('id, kind, title, headline, body_md, created_at, period_end')
+    supabase.from('documents').select('id, kind, title, headline, body_md, created_at, period_end, visibility, author_user_id')
       .eq('workspace_id', workspaceId).eq('subject_entity_id', entityId).eq('status', 'live')
       .order('created_at', { ascending: false }).limit(limit),
     supabase.from('document_links').select('document_id').eq('workspace_id', workspaceId)
@@ -1047,10 +1153,10 @@ export async function documentPreviews(supabase: SupabaseClient, workspaceId: st
   ]);
   const mentionIds = (mentioned ?? []).map(m => m.document_id).filter(id => !(about ?? []).some(a => a.id === id));
   const { data: others } = mentionIds.length
-    ? await supabase.from('documents').select('id, kind, title, headline, body_md, created_at, period_end')
+    ? await supabase.from('documents').select('id, kind, title, headline, body_md, created_at, period_end, visibility, author_user_id')
         .eq('workspace_id', workspaceId).in('id', mentionIds).eq('status', 'live')
     : { data: [] as any[] };
-  return [...(about ?? []), ...(others ?? [])].map(d => {
+  return filterReadableDocuments([...(about ?? []), ...(others ?? [])], { viewerUserId, visibility: 'all' }).map(d => {
     const text = String(d.headline || d.body_md || '').replace(/\s+/g, ' ').trim();
     return {
       type: d.kind as string,
@@ -1158,6 +1264,7 @@ export async function reviseDocumentMarkdown(
     subject_entity_id: row.subject_entity_id, period_start: row.period_start, period_end: row.period_end,
     generated_from: row.generated_from ?? [], author_user_id: (row as any).author_user_id ?? null, skill: row.skill,
     thread_id: (row as any).thread_id ?? null, written_by: (row as any).written_by ?? 'automation',
+    visibility: (row as any).visibility ?? 'workspace',
     status: 'superseded', supersedes_id: row.supersedes_id ?? null, version: row.version,
     created_at: row.created_at, updated_at: now,
   }).select('id').single();

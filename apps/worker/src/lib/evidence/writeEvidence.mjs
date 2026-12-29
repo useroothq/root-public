@@ -14,8 +14,8 @@ import { pushEvidenceFile } from './pushEvidence.mjs';
 // and we do NOT scatter it into vault files. So the writer is gated to API-plan workspaces.
 // Cached per workspace (5-min TTL) so it's not a plan lookup on every single touch.
 // One plan at levels (GET-1445): every level and the trial own their data this way; Enterprise
-// (their own database) and a workspace with no plan do not.
-const metered = (planId) => !!planId && planId !== 'enterprise';
+// (their own database) and a workspace on Free (GET-1869) do not.
+const metered = (planId) => !!planId && planId !== 'enterprise' && planId !== 'free';
 const _planCache = new Map();   // workspaceId -> { planId, at }
 export async function isApiPlanWorkspace(supabase, workspaceId) {
   const hit = _planCache.get(workspaceId);

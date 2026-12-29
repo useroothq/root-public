@@ -20,7 +20,7 @@ import { meterLLM } from '../utils/meterLLM.mjs';
 
 const MISSING = new Set(['42P01', 'PGRST205', '42703', 'PGRST204']);
 const EMAIL_PROPS = ['interaction.email_received', 'interaction.email_sent'];
-const CRM_SOURCE = /hubspot|salesforce|attio|pipedrive|crm/i;
+const CRM_SOURCE = /hubspot|pipedrive|crm/i;
 const CHUNK = 200;
 const MAX_PEOPLE = 400;
 

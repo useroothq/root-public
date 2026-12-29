@@ -9,28 +9,79 @@
 
 export const JEV_URL = 'https://api.typesafe.ai/v1/systemone';
 export const JEV_MODEL = 'jev-latest';
+export const JEV_OPENROUTER_URL = 'https://openrouter.ai/api/alpha/decisions';
+export const JEV_OPENROUTER_MODEL = 'typesafe/jev-1.13';
+export const JEV_OPENROUTER_PRIVACY = Object.freeze({ zdr: true, data_collection: 'deny' });
 /** Input price, USD per token ($0.042 per million). Output is free. */
 export const JEV_INPUT_USD = 0.042 / 1_000_000;
 
-/** Is Jev set up on this server? */
-export const jevKey = (env = process.env) => (env?.TYPESAFE_API_KEY ? String(env.TYPESAFE_API_KEY) : null);
+/**
+ * Resolve which real Jev door is configured (no fake scores).
+ * Prefers direct TypeSafe (`TYPESAFE_API_KEY`), then OpenRouter Decisions API (`OPENROUTER_API_KEY`, matching Edda).
+ */
+export function jevConfig(env = process.env) {
+  const ts = env?.TYPESAFE_API_KEY ? String(env.TYPESAFE_API_KEY).trim() : '';
+  if (ts) return { provider: 'typesafe', key: ts, url: JEV_URL, model: JEV_MODEL };
+  const or = env?.OPENROUTER_API_KEY ? String(env.OPENROUTER_API_KEY).trim() : '';
+  if (or) return { provider: 'openrouter', key: or, url: JEV_OPENROUTER_URL, model: JEV_OPENROUTER_MODEL };
+  return null;
+}
+
+/** Is Jev set up on this server (direct TypeSafe or OpenRouter)? */
+export const jevKey = (env = process.env) => jevConfig(env)?.key ?? null;
 
 /**
- * One Jev call. -> { model, answers, usage, cost_usd }. Throws on an HTTP error or an answer without
- * `answers`, so a caller can fall back to a model that writes.
+ * One real Jev call (TypeSafe direct or OpenRouter Decisions API with ZDR).
+ * -> { model, answers, usage, cost_usd }. Throws on an HTTP error or missing `answers`.
  */
-export async function jev({ state, questions, model = JEV_MODEL }, { key, fetch = globalThis.fetch, timeoutMs = 15_000 } = {}) {
-  const resp = await fetch(JEV_URL, {
+export async function jev(
+  { state, questions, model },
+  { key, provider = null, env = process.env, fetch = globalThis.fetch, timeoutMs = 15_000 } = {},
+) {
+  const resolved = key ? null : jevConfig(env);
+  const useKey = key ?? resolved?.key ?? null;
+  if (!useKey) throw new Error('jev: no API key configured (set OPENROUTER_API_KEY or TYPESAFE_API_KEY)');
+
+  const viaOpenRouter =
+    provider === 'openrouter' ||
+    (!provider && (resolved?.provider === 'openrouter' || String(useKey).startsWith('sk-or-')));
+
+  const url = viaOpenRouter ? JEV_OPENROUTER_URL : JEV_URL;
+  const chosenModel = model ?? (viaOpenRouter ? JEV_OPENROUTER_MODEL : JEV_MODEL);
+  const payload = viaOpenRouter
+    ? {
+        model: chosenModel,
+        state: typeof state === 'string' ? state : JSON.stringify(state),
+        questions,
+        provider: { ...JEV_OPENROUTER_PRIVACY },
+      }
+    : { model: chosenModel, state, questions };
+
+  const resp = await fetch(url, {
     method: 'POST',
-    headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
-    body: JSON.stringify({ model, state, questions }),
+    headers: {
+      authorization: `Bearer ${useKey}`,
+      'content-type': 'application/json',
+      ...(viaOpenRouter ? { 'x-title': 'root:linear-reality-sync' } : {}),
+    },
+    body: JSON.stringify(payload),
     ...(typeof AbortSignal?.timeout === 'function' ? { signal: AbortSignal.timeout(timeoutMs) } : {}),
   });
   const text = await resp.text();
   let body = null;
   try { body = text ? JSON.parse(text) : null; } catch { /* not JSON */ }
-  if (!resp.ok) throw Object.assign(new Error(`jev ${resp.status}: ${String(body?.detail ?? text).slice(0, 160)}`), { status: resp.status });
+  if (!resp.ok || body?.error) {
+    const detail = body?.error?.message ?? body?.detail ?? text;
+    throw Object.assign(new Error(`jev ${resp.status}: ${String(detail).slice(0, 160)}`), { status: resp.status });
+  }
   if (!body?.answers || typeof body.answers !== 'object') throw new Error('jev: no answers');
   const input = Number(body.usage?.input_tokens) || 0;
-  return { model: body.model ?? model, answers: body.answers, usage: { input_tokens: input, output_tokens: Number(body.usage?.output_tokens) || 0 }, cost_usd: input * JEV_INPUT_USD };
+  const output = Number(body.usage?.output_tokens) || 0;
+  const reportedCost = Number(body.usage?.cost);
+  return {
+    model: body.model ?? chosenModel,
+    answers: body.answers,
+    usage: { input_tokens: input, output_tokens: output },
+    cost_usd: Number.isFinite(reportedCost) ? reportedCost : input * JEV_INPUT_USD,
+  };
 }

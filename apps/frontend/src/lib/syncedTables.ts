@@ -32,7 +32,7 @@ export interface SyncedRow {
   line: SyncLine | null;
 }
 
-const PROVIDER_NAMES: Record<string, string> = { hubspot: "HubSpot", salesforce: "Salesforce", pipedrive: "Pipedrive", attio: "Attio" };
+const PROVIDER_NAMES: Record<string, string> = { hubspot: "HubSpot", pipedrive: "Pipedrive" };
 
 /** The provider's own name: "HubSpot". */
 export const providerName = (p: string): string => PROVIDER_NAMES[p] ?? (p ? p.charAt(0).toUpperCase() + p.slice(1) : p);

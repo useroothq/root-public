@@ -6,7 +6,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { cleanLinks, linkReadUrl, readLinks, repoDocUrl, repoDocs, ownCovers, ownNote, ownSourcesFor, loadOwnDocs, MAX_LINKS,
-  startRun, latestRun, advanceRun, stepPrompt, runSources } from '../dist/brain/index.mjs';
+  startRun, latestRun, stepPrompt, runSources } from '../dist/brain/index.mjs';
 import { memDb } from './helpers/memDb.mjs';
 
 const WS = 'ws1';
@@ -104,57 +104,6 @@ test("a run keeps the links it was started with, and the worker's read of the co
   assert.deepEqual(await runSources(db, run.id), { links: ['https://fernpoint.example/deck'] }, 'only the links that pass');
   const docs = await loadOwnDocs(db, WS, run.id, { get: async () => long('Our pitch deck.'), contents: null });
   assert.deepEqual(docs.map(d => d.url), ['https://github.com/harborline/gtm/blob/main/gtm/icp.md', 'https://fernpoint.example/deck']);
-});
-
-test('a run whose company has docs: the steps say they start from them, cite them, and a dead website no longer stops it', async () => {
-  const db = memDb();
-  await startRun(db, WS, { userId: 'u1', mode: 'server', aiSource: 'credits' });
-  const own = [{ url: 'https://github.com/harborline/gtm/blob/main/gtm/icp.md', title: 'icp.md', text: '# ICP\nRegional carriers.', kind: 'repo' }];
-  const prompts = {};
-  const deps = {
-    readSite: async () => [], search: null, emails: async () => [], ownDocs: async () => own, judge: async () => null,
-    credits: async (req) => {
-      prompts[req.feature] = req.messages[0].content;
-      if (req.feature === 'brain-setup:icp') return JSON.stringify({ items: [{ section: 'personas', title: 'Fleet manager', sources: [own[0].url], reason: 'From icp.md' }] });
-      return '{"items":[]}';
-    },
-  };
-  const ctx = { website: 'harborline.example', company: 'Harborline' };
-  const seen = [];
-  for (let i = 0; i < 10; i++) {
-    const cur = await latestRun(db, WS);
-    const r = await advanceRun(db, cur, ctx, deps);
-    if (!r) break;
-    seen.push(`${r.step}:${r.status}`);
-  }
-  assert.equal(seen[0], 'company:done', 'the website could not be read, but their docs could');
-  assert.ok(seen.includes('icp:done'));
-  assert.match(prompts['brain-setup:icp'], /THEIR OWN DOCS/);
-  const persona = (db.tables.workspace_context_files ?? []).find(f => f.path === 'brain/personas/fleet-manager.md');
-  assert.ok(persona, 'the persona drafted from their doc is written');
-});
-
-test('the note a step shows while it reads their docs', async () => {
-  const db = memDb();
-  await startRun(db, WS, { userId: 'u1', mode: 'server', aiSource: 'credits' });
-  const own = [{ url: 'https://github.com/h/gtm/blob/main/icp.md', title: 'icp.md', text: '# ICP\nx', kind: 'repo' }];
-  const notes = [];
-  const origMark = db.from.bind(db);
-  db.from = (t) => {
-    const q = origMark(t);
-    if (t !== 'brain_setup_runs') return q;
-    const up = q.update;
-    q.update = (row) => { for (const s of row.steps ?? []) if (s.status === 'running' && s.note) notes.push(`${s.id}:${s.note}`); return up(row); };
-    return q;
-  };
-  const deps = { readSite: async () => [{ url: 'https://h.example', text: 'x'.repeat(300) }], search: null, emails: async () => [], ownDocs: async () => own,
-    credits: async () => '{"items":[]}' };
-  let cur = await latestRun(db, WS);
-  await advanceRun(db, cur, { website: 'h.example', company: 'H' }, deps);
-  cur = await latestRun(db, WS);
-  await advanceRun(db, cur, { website: 'h.example', company: 'H' }, deps);
-  assert.ok(notes.includes('company:Reading your docs: 1 file'), notes.join(' | '));
-  assert.ok(notes.includes('icp:Starting from your icp.md'), notes.join(' | '));
 });
 
 // GET-1543: a repo handed over at onboarding is a read-only source. The folders asked for are read,

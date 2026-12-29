@@ -116,7 +116,7 @@ export async function handleComposio(req, res) {
   // connectedAccountId can't produce a valid signature, so this ordering leaks nothing.
   const { data: conn } = await supabase
     .from('workflow_provider_connections')
-    .select('id, workspace_id, owner_user_id, account_email, composio_connection_id, workflow_providers!inner(name)')
+    .select('id, created_at, workspace_id, owner_user_id, account_email, composio_connection_id, workflow_providers!inner(name)')
     .eq('composio_connection_id', connectedAccountId)
     // One Google Super account is two rows (GET-1321); it has no triggers, but never fail on two.
     .limit(1).maybeSingle();
@@ -197,7 +197,53 @@ async function contactsByAnyEmail(supabase, workspaceId, emails) {
     .in('id', [...emailByEntity.keys()]);
   const inView = (contacts || []).map(c => ({ ...c, email: emailByEntity.get(c.id) }));
   const seen = new Set(inView.map(c => c.id));
-  return [...inView, ...found.filter(c => !seen.has(c.id))];
+  const merged = [...inView, ...found.filter(c => !seen.has(c.id))];
+  for (const c of merged) seen.add(c.id);
+
+  // Server backfills create newly discovered Gmail people in entities + entity_identifiers
+  // outside withSyncOnly(), before they have any activity (so the `contacts` view doesn't
+  // include them yet). Resolve those existing person entities so their first email can file.
+  const missingIds = [...emailByEntity.keys()].filter(id => !seen.has(id));
+  if (missingIds.length) {
+    const { data: personEnts } = await supabase.from('entities')
+      .select('id')
+      .eq('workspace_id', workspaceId)
+      .eq('type', 'person')
+      .in('id', missingIds);
+    const personIds = (personEnts || []).map(e => e.id);
+    if (personIds.length) {
+      // Root stores person→company links in entity_list_rows (kind='person', company_id).
+      // Fall back to relationships only for any person without a list-row company_id.
+      const compByPerson = new Map();
+      const { data: listRows } = await Promise.resolve(
+        supabase.from('entity_list_rows')
+          .select('entity_id, company_id')
+          .eq('workspace_id', workspaceId)
+          .eq('kind', 'person')
+          .in('entity_id', personIds),
+      ).catch(() => ({ data: [] }));
+      for (const r of listRows || []) {
+        if (r.company_id && !compByPerson.has(r.entity_id)) compByPerson.set(r.entity_id, r.company_id);
+      }
+      const unlinkedIds = personIds.filter(id => !compByPerson.has(id));
+      if (unlinkedIds.length) {
+        const { data: rels } = await Promise.resolve(
+          supabase.from('relationships')
+            .select('from_entity_id, to_entity_id')
+            .eq('workspace_id', workspaceId)
+            .in('from_entity_id', unlinkedIds)
+            .in('relationship_type', ['works_at', 'employed_by', 'belongs_to']),
+        ).catch(() => ({ data: [] }));
+        for (const r of rels || []) {
+          if (!compByPerson.has(r.from_entity_id)) compByPerson.set(r.from_entity_id, r.to_entity_id);
+        }
+      }
+      for (const id of personIds) {
+        merged.push({ id, company_id: compByPerson.get(id) ?? null, email: emailByEntity.get(id) });
+      }
+    }
+  }
+  return merged;
 }
 // Match existing contacts only (Gmail never bootstraps new contacts — same rule as the
 // native poller). Attribution owner is the mailbox member (conn.owner_user_id) directly.
@@ -266,10 +312,18 @@ export async function ingestGmail(supabase, conn, data, { triggerSlug = '' } = {
   const ccList = h ? h.cc : listCc;
   const counterparts = [...new Set((sentByTeam ? [...toList, ...ccList] : [fromAddr])
     .filter((e) => e && !internalEmails.has(e)))];
-  // Nobody outside the team on it (a teammate writing to a teammate): nothing to file.
-  if (!counterparts.length) return 0;
+  // Teammate-to-teammate emails (e.g. co-founders): file strictly as `Internal email`
+  // with `is_internal: true`, `team_member: true`, and `companyId: null` so they show up in
+  // /activities without ever polluting buyers, companies, Voice, ARR, or CRM deals.
+  const teamCounterparts = counterparts.length === 0
+    ? [...new Set((sentHere ? [...toList, ...ccList] : [fromAddr, ...toList, ...ccList])
+        .filter((e) => e && e !== mailbox && internalEmails.has(e)))]
+    : [];
+  const isInternalTeamMail = counterparts.length === 0 && teamCounterparts.length > 0;
+  if (!counterparts.length && !isInternalTeamMail) return 0;
 
-  const contacts = await contactsByAnyEmail(supabase, workspaceId, counterparts);
+  const lookupEmails = isInternalTeamMail ? teamCounterparts : counterparts;
+  const contacts = await contactsByAnyEmail(supabase, workspaceId, lookupEmails);
   if (!contacts.length) return 0;
 
   if (!h) h = await fetchMessageHeaders(supabase, workspaceId, conn, messageId);
@@ -303,7 +357,7 @@ export async function ingestGmail(supabase, conn, data, { triggerSlug = '' } = {
   // Only from the SENDER's mailbox: a cc'd teammate's copy of the same send must not confirm it
   // a second time. The body hash is sent ONLY when we have the real body — a hashed snippet
   // would differ from the draft every time and label the entire corpus 'edited'.
-  if (sentHere) {
+  if (sentHere && !isInternalTeamMail) {
     let fullBody = pick(data, 'messageText', 'message_text', 'body_text', 'text');
     if (!fullBody && (await hasOpenProposalFor(supabase, workspaceId, counterparts).catch(() => false))) {
       fullBody = await fetchSentBody(supabase, workspaceId, conn, messageId);
@@ -329,7 +383,7 @@ export async function ingestGmail(supabase, conn, data, { triggerSlug = '' } = {
 
   const copy = { owner_user_id: ownerUserId, message_id: String(messageId), ...(conn.id ? { connection_id: conn.id } : {}) };
   for (const contact of contacts) {
-    const internalCounterpart = internalIds.has(contact.id);
+    const internalCounterpart = isInternalTeamMail || internalIds.has(contact.id);
     // A reply label (and any suppression it triggers) is for a person answering our outreach —
     // never a newsletter, never a teammate, never an email that isn't a reply (GET-245).
     const replyEligible = !sentByTeam && !bulk && !internalCounterpart
@@ -340,8 +394,8 @@ export async function ingestGmail(supabase, conn, data, { triggerSlug = '' } = {
     const result = await logActivity(supabase, {
       workspaceId,
       contactId:   contact.id,
-      companyId:   contact.company_id || null,
-      type:        sentByTeam ? 'email_sent' : 'email_received',
+      companyId:   isInternalTeamMail ? null : (contact.company_id || null),
+      type:        (isInternalTeamMail ? sentHere : sentByTeam) ? 'email_sent' : 'email_received',
       source:      'gmail',
       externalId,
       occurredAt,
@@ -353,7 +407,7 @@ export async function ingestGmail(supabase, conn, data, { triggerSlug = '' } = {
       // reads email, writes the noema.read record credits are counted from, and is the only thing
       // that does. Extracting here read the same mail unbilled — Activity said Read, billing said 0 —
       // and made a backfill pay a model call per filed message. Every other source already files
-      // with extraction off (Fireflies, Fellow, Granola, Fathom, RingCentral, calendar).
+      // with extraction off (Fireflies, Fellow, Granola, Fathom, calendar).
       suppressExtraction: true,
       rawData: {
         message_id: messageId,
@@ -366,15 +420,17 @@ export async function ingestGmail(supabase, conn, data, { triggerSlug = '' } = {
         // mailbox holds a copy (a bcc leaves no trace in the headers, only in the mailbox).
         participants,
         mailbox_owner_ids: ownerUserId ? [ownerUserId] : [],
+        source_mailbox: mailbox || null,
         gmail_copies: [copy],
         thread_id: threadId,
         body_text: bodyText,
         text: writtenText,
         // How much quoted history sat under it. The thread is not stored twice; this says it existed.
         quoted_chars: split.quotedChars || 0,
-        is_outbound: sentByTeam,
+        is_outbound: isInternalTeamMail ? sentHere : sentByTeam,
         bulk,
         reply_eligible: replyEligible,
+        ...(isInternalTeamMail ? { is_internal: true, team_member: true, root_tag: 'Internal email' } : {}),
       },
     });
     if (result) logged++;

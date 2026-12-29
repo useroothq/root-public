@@ -24,7 +24,7 @@ test('pickPrimaryPipeline: HubSpot picks `default` wherever it sits in the list'
 test('pickPrimaryPipeline: without a `default`, HubSpot falls back to the first; other providers always take the first', () => {
   const noDefault = pipelines.filter(p => p.id !== 'default');
   assert.equal(pickPrimaryPipeline('hubspot', noDefault)?.id, '815000004');
-  assert.equal(pickPrimaryPipeline('attio', pipelines)?.id, '815000004');
+  assert.equal(pickPrimaryPipeline('pipedrive', pipelines)?.id, '815000004');
   assert.equal(pickPrimaryPipeline('pipedrive', [])?.id, undefined);
   assert.equal(primaryPipelineRef('pipedrive', []), null);
 });
@@ -65,7 +65,7 @@ test('resolvePrimaryPipeline: counts only when the marked primary is empty, and 
 
   let called = false;
   const never = async () => { called = true; return 0; };
-  assert.equal((await resolvePrimaryPipeline('attio', pipelines, 'tok', never))?.id, '815000004');
+  assert.equal((await resolvePrimaryPipeline('pipedrive', pipelines, 'tok', never))?.id, '815000004');
   assert.equal(called, false, 'only HubSpot has a marker that can point at an empty pipeline');
 });
 

@@ -108,7 +108,7 @@ onboardingRouter.post('/reports', async (req, res) => {
       ? await supabase.from('subscriptions').select('*').eq('team_id', ws.team_id).maybeSingle()
       : { data: null };
     // Every plan gets them (GET-1445); a workspace with no plan does not.
-    if (getPlanFromSubscription(sub).kind === 'none') {
+    if (getPlanFromSubscription(sub).kind === 'free') {
       console.log(`[onboarding/reports] ws=${workspaceId} no plan — no reports`);
       return res.json({ started: false, skipped: 'no_plan' });
     }
@@ -128,7 +128,7 @@ onboardingRouter.post('/reports', async (req, res) => {
 // One answer for both flows: the API plan's Get started page ticks these off, and the Workspace
 // agent reads the same state to know what to ask next. Every step is a fact about the workspace,
 // not a click we remember: a CRM that is connected is connected however it got that way.
-export const CRM_PROVIDERS = ['hubspot', 'salesforce', 'attio', 'pipedrive'];
+export const CRM_PROVIDERS = ['hubspot', 'pipedrive'];
 export const MAIL_PROVIDERS = ['gmail_oauth', 'gmail', 'smtp'];
 export const NOTES_PROVIDERS = ['fellow', 'fireflies', 'granola', 'wispr', 'fathom', 'otter', 'zoom'];
 export const CALENDAR_PROVIDERS = ['google_calendar'];
@@ -177,7 +177,7 @@ onboardingRouter.get('/checklist', verifySupabaseAuth, async (req, res) => {
       workspacePlanLive(supabase, workspaceId),
       workspaceOnFree(supabase, workspaceId),
       workspaceSyncMode(supabase, workspaceId),
-      syncStatus(supabase, workspaceId, owner).catch(() => null),
+      syncStatus(supabase, workspaceId, owner, req.internalUserId ?? null).catch(() => null),
       historyReadJobs(supabase, workspaceId).catch(() => []),
     ]);
     // What the running backfill has filed so far (GET-1211): the Backfilling pop-up's three counts.
@@ -285,6 +285,22 @@ onboardingRouter.get('/first-run', verifySupabaseAuth, async (req, res) => {
     return res.json({ done: !!user.account_setup_completed_at, creator, domain: join.domain, join: join.matches });
   } catch (err) {
     console.error('[GET /api/onboarding/first-run]', err);
+    return res.status(500).json({ error: 'internal_error' });
+  }
+});
+
+// GET /api/onboarding/done — when this workspace finished onboarding (the Brain, the audit, the roadmap),
+// stamped once by whoami (GET-1865). The app's Team trial pop-up opens on it (GET-1871). Null until then.
+onboardingRouter.get('/done', verifySupabaseAuth, async (req, res) => {
+  try {
+    const supabase = getSupabaseClient();
+    const workspaceId = await resolveWorkspaceId(supabase, req.user, req.workspaceId);
+    if (!workspaceId) return res.json({ done_at: null });
+    const { data } = await supabase.from('workspaces').select('onboarding_progress').eq('id', workspaceId).maybeSingle();
+    const doneAt = data?.onboarding_progress?.done_at;
+    return res.json({ done_at: typeof doneAt === 'string' ? doneAt : null });
+  } catch (err) {
+    console.error('[GET /api/onboarding/done]', err);
     return res.status(500).json({ error: 'internal_error' });
   }
 });
@@ -432,7 +448,7 @@ onboardingRouter.get('/status', verifySupabaseAuth, async (req, res) => {
     const owner = await backfillOwnerFor(supabase, workspaceId, req.internalUserId).catch(() => null);
     return res.json({
       // The history sync (GET-1087): running, then what landed, then whether the pop-up was seen.
-      sync: await syncStatus(supabase, workspaceId, owner).catch(() => null),
+      sync: await syncStatus(supabase, workspaceId, owner, req.internalUserId ?? null).catch(() => null),
       // NEW gate: has the user finished the connect wizard and entered the app.
       activated,
       completed,

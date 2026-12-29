@@ -158,7 +158,7 @@ export async function checkLinkedinSlot(supabase, workspaceId) {
     .maybeSingle();
   const plan = getPlanFromSubscription(subscription);
   // Every plan connects as many LinkedIn accounts as it needs (GET-1445); a workspace with no plan, none.
-  const limit = plan.kind === 'none' ? 0 : Infinity;
+  const limit = plan.kind === 'free' ? 0 : Infinity;
   const { count } = await supabase
     .from('workspace_linkedin_connections')
     .select('id', { count: 'exact', head: true })

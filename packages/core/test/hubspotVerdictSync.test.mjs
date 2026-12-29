@@ -265,12 +265,28 @@ test('connect: deals in scope, their companies plus customers, the people on the
   assert.ok(d.tables.relationships.some(r => r.type === 'stakeholder_of' && r.from_entity_id === ana && r.to_entity_id === deal));
 });
 
-test('no HubSpot conversations by default; the switch turns the old path back on', async () => {
+test('no HubSpot conversations by default (except rep notes); the switch turns the old path back on', async () => {
   const off = await run(portal(), db());
-  for (const o of ENGAGEMENTS) assert.equal(off.hs.searches(o).length, 0, `${o} not read`);
-  assert.deepEqual(off.result.engagements, {});
+  for (const o of ['calls', 'emails', 'meetings']) assert.equal(off.hs.searches(o).length, 0, `${o} not read`);
+  assert.ok(off.hs.searches('notes').length > 0, 'rep notes always sync by default');
+  assert.deepEqual(Object.keys(off.result.engagements), ['notes']);
   const on = await run(portal(), db(), null, { engagements: true });
   assert.equal(on.hs.searches('calls').length > 0, true);
+});
+
+test('a note logged on the deal alone lands on the deal\'s account and links to the deal by default (GET-1852)', async () => {
+  const p = portal();
+  p.notes = [{ id: '951', properties: { hs_timestamp: '2026-10-06T00:00:00Z', hs_note_body: 'Budget frozen until April; call booked for 3 April.', hs_lastmodifieddate: '2026-10-06T00:00:00Z' } }];
+  p.assoc['notes/deals'] = { 951: ['201'] };
+  const d = db();
+  const { result } = await run(p, d, null);
+  assert.equal(result.engagements.notes.unattached, 0, 'not dropped');
+  assert.equal(result.engagements.notes.logged, 1);
+  const acme = idOf(d, 'hubspot_company', '101');
+  const obs = d.tables.observations.find((o) => String(o.external_id ?? '').startsWith('hubspot_notes_951_'));
+  assert.ok(obs, 'the note is an observation');
+  assert.equal(obs.entity_id, acme, 'filed on the account the deal belongs to');
+  assert.equal(result.engagements.notes.deal_links, 1, 'and linked to its deal');
 });
 
 test('the switch is read from crm_sync_configs.sync_engagements', async () => {
@@ -324,7 +340,8 @@ test('incremental: the same scope as connect, plus a company that gets its first
     assert.equal(s.body.filterGroups.length, 2);
     for (const g of s.body.filterGroups) assert.ok(g.filters.some(f => f.propertyName === 'hs_lastmodifieddate'));
   }
-  for (const o of ENGAGEMENTS) assert.equal(hs.searches(o).length, 0);
+  for (const o of ['calls', 'emails', 'meetings']) assert.equal(hs.searches(o).length, 0);
+  assert.ok(hs.searches('notes').length > 0, 'rep notes sync on incremental runs by default');
 });
 
 test('hourly tier: companies and deals (with their people) only', async () => {

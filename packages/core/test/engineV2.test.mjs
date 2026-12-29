@@ -402,3 +402,69 @@ test('itemCauseLinks maps because and answers to claim ids, only when both ends 
   ]);
   assert.deepEqual(itemCauseLinks([], claimOf), []);
 });
+
+// GET-1856: a promise is ours to keep, with what and by when; one their side makes is a to-do of theirs.
+test('a promise is ours: deliverable and deadline kept, one said by them becomes a to-do', async () => {
+  const { lines, roster } = setup();
+  const { kept } = checkItems([
+    { id: 'i1', kind: 'promise', about: 'p1', fact: 'Promised setup in two weeks', quote: 'Usually two weeks', lines: ['L3'], deliverable: '  Setup   in two weeks ', by: 'two weeks', when: '2026-09-15' },
+    { id: 'i2', kind: 'promise', about: 'p1', fact: 'Will confirm budget of $55k', quote: "We're at fifty-five, give or take", lines: ['L5'], deliverable: 'Budget' },
+    { id: 'i3', kind: 'learned', about: 'p1', fact: 'Asked about onboarding', quote: 'How long does onboarding usually take', lines: ['L2'], deliverable: 'x', by: 'y' },
+  ], { lines, roster });
+  assert.deepEqual(kept.map(i => [i.id, i.kind]), [['i1', 'promise'], ['i2', 'todo'], ['i3', 'learned']]);
+  assert.equal(kept[1].about, 'p1');   // their to-do sits on them, who must do it
+  assert.equal(kept[0].deliverable, 'Setup in two weeks');
+  assert.equal(kept[0].by, 'two weeks');
+  assert.equal(kept[0].when, '2026-09-15');
+  assert.equal(kept[1].deliverable, undefined);
+  assert.equal(kept[2].by, undefined);
+  const { promiseOf, PROMISE_CATEGORY } = await import('../dist/engineV2/file.mjs');
+  assert.equal(PROMISE_CATEGORY, 'our_commitment');
+  assert.deepEqual(promiseOf(kept[0], { promisedBy: 'Theo Lind', to: { id: 'c-1', first_name: 'Mara', last_name: 'Fenwick' } }), {
+    deliverable: 'Setup in two weeks', due_at: '2026-09-15', due_phrase: 'two weeks', promised_by: 'Theo Lind', promised_to: 'Mara Fenwick', promised_to_contact_id: 'c-1',
+  });
+});
+
+test('a promise from a voice we cannot place is a statement of ours, never a promise or a to-do on the buyer', () => {
+  const { lines, roster } = setup();
+  const { kept } = checkItems([
+    { id: 'i1', kind: 'promise', about: 'p1', fact: 'Board approved the budget', quote: 'the board approved the budget', lines: ['L4'], deliverable: 'x' },
+    { id: 'i2', kind: 'promise', about: 'p1', fact: 'Promised a sync', deliverable: 'Sync' },
+  ], { lines, roster });
+  assert.deepEqual(kept.map(i => [i.kind, i.about]), [['ours', 'p1'], ['ours', 'p1']]);
+  assert.equal(kept[0].deliverable, undefined);
+});
+
+test('a to-do of ours the reader wrote as "Promised …" is a promise; theirs stays a to-do', () => {
+  const { lines, roster } = setup();
+  const { kept } = checkItems([
+    { id: 'i1', kind: 'todo', about: 'u1', fact: 'Promised setup in two weeks', quote: 'Usually two weeks', lines: ['L3'] },
+    { id: 'i2', kind: 'todo', about: 'p1', fact: 'Promised to confirm the budget', quote: "We're at fifty-five, give or take", lines: ['L5'] },
+  ], { lines, roster });
+  assert.deepEqual(kept.map(i => i.kind), ['promise', 'todo']);
+  assert.equal(kept[0].deliverable, 'Promised setup in two weeks');
+});
+
+test('a source stays on a company item with a known channel, and is dropped anywhere else (GET-1857)', () => {
+  const { lines, roster } = setup();
+  const { kept } = checkItems([
+    { id: 'i1', kind: 'learned', about: 'c:Northwind', fact: 'Came in through a partner', lines: ['L4'], source: { channel: 'partner', via: 'Fernpoint' } },
+    { id: 'i2', kind: 'learned', about: 'p1', fact: 'Budget about $55k', lines: ['L5'], source: { channel: 'partner' } },
+    { id: 'i3', kind: 'learned', about: 'c:Northwind', fact: 'Board approved the budget', lines: ['L4'], source: { channel: 'telepathy' } },
+  ], { lines, roster });
+  const by = Object.fromEntries(kept.map(i => [i.id, i]));
+  assert.deepEqual(by.i1.source, { channel: 'partner', via: 'Fernpoint' });
+  assert.equal(by.i2.source, undefined);
+  assert.equal(by.i3.source, undefined);
+});
+
+test('question about us and response about them normalize to the speaker (#642)', () => {
+  const { lines, roster } = setup();
+  const { kept } = checkItems([
+    { id: 'i1', kind: 'question', about: 'u1', fact: 'Asked how long onboarding takes', quote: 'How long does onboarding take', lines: ['L2'] },
+    { id: 'i2', kind: 'response', about: 'p1', fact: 'Said onboarding usually takes two weeks', quote: 'Usually two weeks', lines: ['L3'] },
+  ], { lines, roster });
+  const by = Object.fromEntries(kept.map(i => [i.id, i]));
+  assert.equal(by.i1.about, 'p1');
+  assert.equal(by.i2.about, 'u1');
+});

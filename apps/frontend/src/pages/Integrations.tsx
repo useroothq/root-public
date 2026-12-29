@@ -21,6 +21,9 @@ import { apiBaseUrl } from "@/config/agentEndpoints";
 import { accountLine, anySyncing, backfillLabel, backfillLeft, sourceStatus, syncedLabel, type CardConn, type ReadProgress, type SyncProgress } from "@/components/integrations/sourceCardModel";
 import { AddIntegrationDialog, type TileState } from "@/components/integrations/AddIntegrationDialog";
 import { forTab, offeredInCatalog } from "@/components/integrations/integrationCatalog";
+import { IntegrationsMarketplace } from "@/components/integrations/IntegrationsMarketplace";
+import { withComingSoon } from "@/components/integrations/marketplaceModel";
+import { BuzzConnectionCard } from "@/components/integrations/BuzzConnectionCard";
 import { Button } from "@/components/ui/button";
 
 // Gmail + Google Calendar connect through Composio, not our own OAuth app. The connect flow
@@ -143,9 +146,10 @@ function groupByCategory<T extends { category?: string }>(items: T[]): Array<[st
 // flows inside the Settings scroll container instead of nesting a second one.
 export default function Integrations({ embedded = false, connectProvider, chromeless = false, onClose, onConnected, scope, onWrongScope }: {
   embedded?: boolean;
-  /** Render ONE side as its own page: "personal" = Personal integrations, "company" = Shared integrations.
+  /** "all" is the Integrations marketplace (GET-1934): every tool on one page, personal or shared.
+   *  "personal" / "company" render one side as its own page (the old Personal and Shared tabs).
    *  Omitted, both sections render on one page (the old Sources layout). */
-  scope?: SourceScope;
+  scope?: SourceScope | "all";
   /** A `connect=` deep link for a provider that belongs on the OTHER page. The page hands it
    *  over instead of connecting here, because the new connection would then land in a list
    *  this page does not show and look like it silently failed. */
@@ -175,7 +179,7 @@ export default function Integrations({ embedded = false, connectProvider, chrome
   // Shared tabs too. In the chat, or anywhere without a side, it stays the list.
   const apiCards = !!scope && !chromeless;
   // Outside the API plan's own bar, the app's top bar names the side the way that bar does.
-  useTopBarCrumbs(apiCards && !embedded ? [{ label: "Integrations", href: "/integrations" }, { label: scope === "company" ? "Shared" : "Personal" }] : null);
+  useTopBarCrumbs(apiCards && !embedded && scope !== "all" ? [{ label: "Integrations", href: "/integrations" }, { label: scope === "company" ? "Shared" : "Personal" }] : null);
   // The backend refuses a gated integration off-plan and on self-host (assertIntegrationAllowed in
   // workflowProviders.mjs). This mirrors it, so a plan sees it locked rather than failing on connect.
   // The raw plan, not can() alone: this is product shape, and can() is open while the paywall is off.
@@ -213,6 +217,39 @@ export default function Integrations({ embedded = false, connectProvider, chrome
   const [connSaving, setConnSaving] = useState(false);
   const [connSuccess, setConnSuccess] = useState<string|null>(null);
   const [connOAuthLoading, setConnOAuthLoading] = useState(false);
+  const [linearApiKey, setLinearApiKey] = useState("");
+  const [linearKeyBusy, setLinearKeyBusy] = useState(false);
+
+  const handleLinearApiKeyConnect = async () => {
+    const key = linearApiKey.trim();
+    if (!key || !workspaceId || !token) return;
+    setLinearKeyBusy(true);
+    setConnTestResult(null);
+    try {
+      const res = await fetch(`${apiUrl}/api/workflow-providers/linear/oauth/api-key`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          workspace_id: workspaceId,
+          api_key: key,
+          connectionName: connName.trim() || "Linear",
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setConnTestResult({ verified: false, message: data.message || data.error || "Could not connect Linear." });
+        return;
+      }
+      setLinearApiKey("");
+      setConnSuccess("Linear");
+      refreshConnections();
+      setTimeout(finishConnect, 1200);
+    } catch {
+      setConnTestResult({ verified: false, message: "Network error connecting Linear." });
+    } finally {
+      setLinearKeyBusy(false);
+    }
+  };
   // Composio "Integration Engine" config: is a Composio key set for this workspace? Gmail +
   // Calendar connect stay locked until it is. Managers configure it; everyone can connect once set.
   const [composioConfigured, setComposioConfigured] = useState(false);
@@ -347,8 +384,7 @@ export default function Integrations({ embedded = false, connectProvider, chrome
 
   // The database is the only answer to "how does this connect" — see the auth_type
   // column on workflow_providers. This used to be a hardcoded list of provider
-  // names kept in two files, and the two drifted: Salesforce ships a full PKCE
-  // flow that the catalogue filtered out, and Gmail rendered a key form because
+  // names kept in two files, and the two drifted: Gmail rendered a key form because
   // one list said "gmail" while the provider is named "gmail_oauth".
   const isOAuth = (p: AvailableProvider | null) => p?.auth_type === "oauth2";
 
@@ -365,6 +401,13 @@ export default function Integrations({ embedded = false, connectProvider, chrome
   // change, so Radix never fires `onOpenChange` and `onClose` never runs. The connection had
   // genuinely worked; the dialog then sat on a spinner for a form it had already filled in.
   const finishConnect = () => {
+    if (connecting && ["gmail_oauth", "google_calendar", "smtp", "granola", "fathom", "fireflies",
+      "fellow", "wispr", "cal_com", "calendly", "slack_personal"].includes(connecting.name)) {
+      toast.success(connecting.display_name + " connected", {
+        description: "Review dates and estimated usage before importing history.",
+        action: { label: "Import history", onClick: () => window.location.assign("/settings?section=import-history") },
+      });
+    }
     setConnecting(null);
     setConnSuccess(null);
     setAddOpen(false);
@@ -472,7 +515,7 @@ export default function Integrations({ embedded = false, connectProvider, chrome
     }
     const gmailAliases = new Set(["gmail", "google", "gmail_oauth", "googlemail", "google-mail"]);
     const target = allProviders.find(p => p.name === slug || (gmailAliases.has(slug) && (p.name === "gmail" || p.name === "gmail_oauth")));
-    if (target && scope && onWrongScope && scopeOfProvider(target) !== scope) {
+    if (target && scope && scope !== "all" && onWrongScope && scopeOfProvider(target) !== scope) {
       onWrongScope(scopeOfProvider(target), slug);
       return;
     }
@@ -815,7 +858,7 @@ export default function Integrations({ embedded = false, connectProvider, chrome
   };
 
   const addButton = scope === "company" && !isManager ? null : (
-    <button onClick={() => openCatalog(scope ?? null)}
+    <button onClick={() => openCatalog(scope === "all" ? null : scope ?? null)}
       aria-label="Add an integration"
       data-tour="add-integration"
       className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border/70 bg-card px-2.5 text-[12.5px] text-foreground transition-colors duration-fast hover:bg-hover">
@@ -909,7 +952,7 @@ export default function Integrations({ embedded = false, connectProvider, chrome
                   disabled={stripeBackfill.busy}
                   className="inline-flex items-center gap-1 h-7 px-3 rounded bg-foreground text-background hover:opacity-90 text-[11px] font-medium disabled:opacity-50"
                 >
-                  {stripeBackfill.busy && stripeBackfill.mode === "apply" ? "Importing…" : `Import ${stripeBackfill.result.matchedPayers} customer(s) → Client`}
+                  {stripeBackfill.busy ? "Importing…" : `Import ${stripeBackfill.result.matchedPayers} customer(s) → Client`}
                 </button>
               ) : (
                 <div className="text-muted-foreground/70">Nothing to import — no past payers match an existing contact.</div>
@@ -930,16 +973,56 @@ export default function Integrations({ embedded = false, connectProvider, chrome
           <input value={connName} onChange={e=>setConnName(e.target.value)}
             className="w-full h-9 rounded-lg border border-border bg-background px-3 text-[13px] text-foreground focus:border-foreground/40 outline-none"/>
         </div>
+        {connecting?.name === "linear" && (
+          <div className="space-y-2.5 rounded-lg border border-border/80 bg-muted/20 p-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-[11.5px] font-medium text-foreground">Connect with Linear API key</div>
+              <a
+                href="https://linear.app/settings/api"
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 text-[11px] font-medium text-brand-ink hover:underline"
+              >
+                Create key <ExternalLink className="h-3 w-3" />
+              </a>
+            </div>
+            <input
+              type="password"
+              value={linearApiKey}
+              onChange={(e) => setLinearApiKey(e.target.value)}
+              placeholder="lin_api_…"
+              onKeyDown={(e) => { if (e.key === "Enter") void handleLinearApiKeyConnect(); }}
+              className="w-full h-9 rounded-lg border border-border bg-background px-3 text-[13px] text-foreground focus:border-foreground/40 outline-none placeholder:text-muted-foreground/70"
+            />
+            <button
+              type="button"
+              onClick={() => void handleLinearApiKeyConnect()}
+              disabled={linearKeyBusy || !linearApiKey.trim()}
+              className="w-full inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-lg bg-[#066B39] text-white text-[13px] font-medium hover:bg-[#05582F] transition-colors disabled:opacity-40"
+            >
+              {linearKeyBusy ? <><RefreshCw className="h-3.5 w-3.5 animate-spin" />Connecting…</> : "Connect Linear with API key"}
+            </button>
+            <div className="flex items-center gap-2 pt-1 text-[11px] text-muted-foreground/70">
+              <span className="h-px flex-1 bg-border" />
+              <span>or</span>
+              <span className="h-px flex-1 bg-border" />
+            </div>
+          </div>
+        )}
         {connTestResult && (
           <div className="text-[12px] px-3 py-2 rounded-lg border text-red-600 border-red-200 bg-red-50">
             {connTestResult.message}
           </div>
         )}
         <button onClick={handleOAuthConnect} disabled={connOAuthLoading}
-          className="w-full inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-lg bg-primary text-primary-foreground text-[13px] font-semibold hover:bg-primary/90 transition-colors disabled:opacity-40">
+          className={connecting?.name === "linear"
+            ? "w-full inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-lg border border-border bg-background text-foreground text-[13px] font-medium hover:bg-hover transition-colors disabled:opacity-40"
+            : "w-full inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-lg bg-primary text-primary-foreground text-[13px] font-semibold hover:bg-primary/90 transition-colors disabled:opacity-40"}>
           {connOAuthLoading ? <><RefreshCw className="h-3.5 w-3.5 animate-spin"/>Connecting…</> : `Connect ${connecting?.display_name} via OAuth`}
         </button>
-        <p className="text-[12px] text-muted-foreground/70 text-center">You'll be redirected to authorize securely</p>
+        <p className="text-[12px] text-muted-foreground/70 text-center">
+          {connecting?.name === "linear" ? "Reads open issues and updates status only after approval or high-confidence auto-close." : "You'll be redirected to authorize securely"}
+        </p>
       </div>
     ) : (
       <div className="min-w-0 rounded-xl border border-border p-5 space-y-4">
@@ -1192,12 +1275,13 @@ export default function Integrations({ embedded = false, connectProvider, chrome
   // The API plan's two-pane Add integration dialog (GET-638). Same state and flows as the list's
   // dialog: `addOpen` opens it, `connecting` is the tool in its detail step, and the connect
   // buttons call the existing OAuth / LinkedIn / key-form handlers.
+  const scopeOfTool = (p: AvailableProvider): SourceScope => (p.name === "linkedin" ? "personal" : scopeOfProvider(p));
+  const tileState = (p: AvailableProvider): TileState =>
+    (p as AvailableProvider & { coming_soon?: boolean }).coming_soon ? "soon"
+      : needsSetup(p.name) ? "setup"
+      : integrationLocked(p.name) ? "locked" : "open";
+  const isToolConnected = (t: AvailableProvider) => (t.name === "linkedin" ? linkedinAccountCount > 0 : (connCountByProvider.get(t.name) ?? 0) > 0);
   const apiAddDialog = () => {
-    const scopeOfTool = (p: AvailableProvider): SourceScope => (p.name === "linkedin" ? "personal" : scopeOfProvider(p));
-    const tileState = (p: AvailableProvider): TileState =>
-      (p as AvailableProvider & { coming_soon?: boolean }).coming_soon ? "soon"
-        : needsSetup(p.name) ? "setup"
-        : integrationLocked(p.name) ? "locked" : "open";
     const p = connecting;
     let form: ReactNode = null;
     let cta: ReactNode = null;
@@ -1221,6 +1305,51 @@ export default function Integrations({ embedded = false, connectProvider, chrome
         );
       } else if (connSuccess) {
         form = connectForm;
+      } else if (p.name === "linear") {
+        if (connTestResult && !connTestResult.verified) notice = errorLine(connTestResult.message);
+        form = (
+          <div className="space-y-3">
+            <div>
+              <div className="flex items-center justify-between gap-2 mb-1.5">
+                <label htmlFor="linear-api-key" className="text-[12px] font-medium text-ink-2">Linear API key</label>
+                <a
+                  href="https://linear.app/settings/api"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 text-[11.5px] font-medium text-brand-ink hover:underline"
+                >
+                  Create key <ExternalLink className="h-3 w-3" />
+                </a>
+              </div>
+              <input
+                id="linear-api-key"
+                type="password"
+                autoFocus
+                value={linearApiKey}
+                onChange={(e) => { setLinearApiKey(e.target.value); if (connTestResult) setConnTestResult(null); }}
+                placeholder="lin_api_…"
+                onKeyDown={(e) => { if (e.key === "Enter" && linearApiKey.trim() && !linearKeyBusy) void handleLinearApiKeyConnect(); }}
+                className="w-full h-9 rounded-lg border border-border bg-background px-3 text-[13px] text-foreground focus:border-foreground/40 outline-none placeholder:text-muted-foreground/70"
+              />
+              <p className="mt-1.5 text-[11.5px] text-muted-foreground">
+                Paste a personal API key from Linear → Settings → API. Stored encrypted for this workspace.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleOAuthConnect}
+              disabled={connOAuthLoading}
+              className="text-[12px] text-muted-foreground underline underline-offset-4 hover:text-foreground transition-colors disabled:opacity-40"
+            >
+              {connOAuthLoading ? "Starting OAuth…" : "Use OAuth instead"}
+            </button>
+          </div>
+        );
+        cta = (
+          <Button size="sm" onClick={() => void handleLinearApiKeyConnect()} disabled={linearKeyBusy || !linearApiKey.trim()}>
+            {linearKeyBusy ? <><RefreshCw className="animate-spin" />Connecting…</> : label}
+          </Button>
+        );
       } else if (isOAuth(p)) {
         if (connTestResult && !connTestResult.verified) notice = errorLine(connTestResult.message);
         cta = (
@@ -1238,8 +1367,8 @@ export default function Integrations({ embedded = false, connectProvider, chrome
         open={addOpen}
         onOpenChange={(o) => { setAddOpen(o); if (!o) setConnecting(null); }}
         // The Personal tab offers personal tools, the Shared tab the team's (GET-1141).
-        providers={forTab(allProviders.filter(t => offeredInCatalog(t, connCountByProvider.get(t.name) ?? 0)), scope ?? null, scopeOfTool)}
-        isConnected={(t) => (t.name === "linkedin" ? linkedinAccountCount > 0 : (connCountByProvider.get(t.name) ?? 0) > 0)}
+        providers={forTab(allProviders.filter(t => offeredInCatalog(t, connCountByProvider.get(t.name) ?? 0)), scope === "all" ? null : scope ?? null, scopeOfTool)}
+        isConnected={isToolConnected}
         tileState={tileState}
         selected={connecting}
         onSelect={(t) => {
@@ -1259,7 +1388,7 @@ export default function Integrations({ embedded = false, connectProvider, chrome
   };
 
   if (apiCards) {
-    const side: SourceScope = scope ?? "personal";
+    const side: SourceScope | "all" = scope ?? "personal";
     const workspaceName = userData?.workspace?.name ?? null;
     // One dialog for every tool (GET-638); each tool's detail step says whether it is personal
     // or shared and who may connect it.
@@ -1298,7 +1427,7 @@ export default function Integrations({ embedded = false, connectProvider, chrome
         </SourceCard>
       );
     };
-    const linkedinCards = side === "personal" && showLinkedInRow
+    const linkedinCards = side !== "company" && showLinkedInRow
       ? linkedinStatus!.connections!.map((c) => {
           const seats = (linkedinStatus?.limit ?? 0) > 0 ? `${linkedinStatus?.used ?? 0} of ${linkedinStatus?.limit} team seats used` : null;
           const canMore = linkedinStatus?.can_connect_more !== false;
@@ -1319,7 +1448,37 @@ export default function Integrations({ embedded = false, connectProvider, chrome
           );
         })
       : [];
-    const conns = side === "personal" ? personalConns : companyConns;
+    const conns = side === "all" ? allConns : side === "personal" ? personalConns : companyConns;
+    const composioCard = side !== "company" && !selfHosted && workspaceId && canManageComposio && composioChecked && !composioConfigured && !googleNative
+      ? <ComposioConfigCard apiUrl={apiUrl} token={token} workspaceId={workspaceId} canManage={canManageComposio} onConfigured={setComposioConfigured} />
+      : null;
+    // The marketplace (GET-1934): every tool on one page. A row opens that tool's connect step in
+    // the same dialog the + card opened; the connected tools keep their cards and manage menus.
+    if (side === "all") {
+      const tools = withComingSoon(allProviders.filter(t =>
+        offeredInCatalog(t, connCountByProvider.get(t.name) ?? 0) && (t.name === "linkedin" ? linkedinAccountCount === 0 : true)));
+      const addTool = (t: AvailableProvider) => {
+        // LinkedIn connects in its own popup; here it gets the detail step first, as in the dialog.
+        if (t.name === "linkedin") { setConnecting(t); setConnTestResult(null); setConnSuccess(null); setAddScope(null); setAddOpen(true); return; }
+        startConnect(t); setAddScope(null); setAddOpen(true);
+      };
+      return (
+        <div>
+          {connsLoaded ? (
+            <IntegrationsMarketplace
+              tools={tools}
+              isConnected={isToolConnected}
+              tileState={tileState}
+              onAdd={addTool}
+              connectedCount={linkedinCards.length + conns.length}
+              connected={<SourceGrid>{linkedinCards}{conns.map(connCard)}</SourceGrid>}
+              top={composioCard} />
+          ) : <div className="h-40" aria-busy />}
+          {apiAddDialog()}
+          {disconnectDialog}
+        </div>
+      );
+    }
     // In Settings the section already has its Personal / Shared tabs and its own scroll: just the
     // grid, with the + card to add one.
     if (embedded) return (
@@ -1468,6 +1627,7 @@ export default function Integrations({ embedded = false, connectProvider, chrome
           >
             {companyConns.map(renderConn)}
           </SourceSection>
+          {workspaceId && <BuzzConnectionCard workspaceId={workspaceId} canManage={isManager} />}
         </div>
         )}
       </div>

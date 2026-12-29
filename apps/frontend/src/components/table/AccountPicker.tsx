@@ -5,7 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ArrowUpRight, Check, Search, X } from "lucide-react";
 import { EntityAvatar } from "@/components/EntityAvatar";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { useApi } from "@/components/logdrawer/LogsDrawer";
+import { useApi } from "@/lib/useApi";
 import { cn } from "@/lib/utils";
 import { useT } from "@/i18n";
 

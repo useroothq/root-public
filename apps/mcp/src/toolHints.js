@@ -15,9 +15,10 @@ export const TOOL_HINTS = {
   // skills (was my_desk) saves a skill and rolls an assignment back (GET-1498), so it is not a read any more.
   skills: OVERWRITES,
   tasks: ADDS, inbox: ADDS,
+  documents: ADDS,
   // brain writes the ICP and the rules too since GET-1712.
   brain: OVERWRITES, webhooks: OVERWRITES,
-  plays: OVERWRITES, records: OVERWRITES,
+  workflows: OVERWRITES, records: OVERWRITES,
   // The numbers computed in code (GET-1665), `reports` until GET-1712. It also takes the audit's snapshot and the
   // interview's answers (GET-1791), kept as stated facts: marked a read so every number is not a permission prompt.
   metrics: READ,
@@ -29,7 +30,7 @@ export const TOOL_HINTS = {
 export const TOOL_TITLES = {
   search: 'Search memory', conversations: 'Read conversation', inbox: 'Check Inbox', brain: 'GTM Brain', tasks: 'Tasks', record: 'Record',
   whoami: 'Who am I', find: 'Find', brief: 'Get brief', activity: 'Activity', sql: 'Run SQL',
-  skills: 'Skills', metrics: 'Get metrics',
+  skills: 'Skills', metrics: 'Get metrics', documents: 'Documents', workflows: 'Workflows',
 };
 
 export const toolHints = (name) => ({ ...(TOOL_HINTS[name] ?? { readOnlyHint: false }), ...(TOOL_TITLES[name] ? { title: TOOL_TITLES[name] } : {}) });
@@ -57,7 +58,7 @@ export const OLD_TOOL_NAMES = {
   data_model: 'records', context: 'brief', get_context: 'brief', my_desk: 'skills', query: 'activity', attention: 'inbox', priorities: 'inbox',
   get_insights: 'search', insights: 'search', pulse: 'search',
   get_account: 'brief', deals: 'find', set_icp: 'brain', reports: 'metrics',
-  workflows: 'plays',
+  // GET-1941: `workflows` is now its own operational tool, separate from buying-intent `plays`.
   // GET-1791: the audit's answers are metrics { kind: 'audit', answers }. `rules` is its own tool again, off the
   // default list, so it is no longer an old name.
   audit_answers: 'metrics',

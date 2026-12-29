@@ -385,10 +385,19 @@ export async function createContextFile(sb, ws, uid, body) {
   return contextFileOut(file, links, access, boxes, uid, role);
 }
 
+/** Shared Brain files live in workspace_context_files with path 'brain/...' and must go through /api/brain governance (GET-1964). */
+function guardBrainFile(file, uid) {
+  const p = String(file?.path ?? '');
+  if (!p.startsWith('brain/')) return;
+  if (p.startsWith('brain/people/') && file.created_by === uid) return;
+  fail(409, 'Brain files must be updated through /api/brain so approval rules apply.');
+}
+
 /** Edit a file: { title?, body?, kind?, visibility?, revbox_ids? }. kind 'icp' or 'about' marks it. */
 export async function updateContextFile(sb, ws, uid, fileId, body) {
   const error = validateContextFile(body, { partial: true }); if (error) fail(400, error);
   let { file, links, role, access, boxes } = await loadContextFile(sb, ws, uid, fileId);
+  guardBrainFile(file, uid);
   const content = ['title', 'body', 'visibility'].some(k => k in body) || ('kind' in body && !marked(body.kind) && !marked(file.kind));
   if (content && !contextFileEditable(file, uid, role, access, links)) fail(403, 'You cannot change this file.');
   if ('document_id' in body && body.document_id !== file.document_id) fail(400, 'A linked document cannot be swapped. Add it as a new file.');
@@ -425,6 +434,7 @@ export async function updateContextFile(sb, ws, uid, fileId, body) {
 /** Delete a file everywhere (every tag, and on Cloud its legacy box copies). Its creator or a workspace owner/admin. */
 export async function deleteContextFile(sb, ws, uid, fileId) {
   const { file, role } = await loadContextFile(sb, ws, uid, fileId);
+  guardBrainFile(file, uid);
   if (marked(file.kind) ? !isAdmin(role) : (file.created_by !== uid && !isAdmin(role))) fail(403, marked(file.kind) ? `Only a workspace owner or admin can delete the ${MARK_NAME[file.kind]} file.` : 'Only the person who added this file or a workspace admin can delete it.');
   // The history outlives the file: its last text is kept as a version.
   await recordContextVersion(sb, ws, file, { kind: 'person', userId: uid, changelog: 'Deleted' });
@@ -446,9 +456,37 @@ export async function recordContextVersion(sb, ws, file, author = {}) {
     author_kind: author.kind ?? 'person', author_user_id: author.userId ?? null, author_name: author.name ?? null,
     changelog: author.changelog ? String(author.changelog).slice(0, CHANGELOG_MAX) : null, git_sha: author.gitSha ?? null,
   };
+  const editSessionId = author.editSessionId || author.basedOn?.edit_session_id || null;
   // GET-1054: an Intelligence update records what it read (author.basedOn: { deals } or { claims }).
   // Only sent when there is one, and dropped on retry if the based_on column is not migrated yet.
   try {
+    // Coalesce ongoing saves from the same person within the same editor visit into one version row
+    // so pausing every 6–10 seconds doesn't spawn unlimited versions.
+    if (editSessionId && (author.kind ?? 'person') === 'person' && author.userId) {
+      const latest = await rows(
+        sb.from('workspace_context_file_versions')
+          .select('id, author_kind, author_user_id, based_on')
+          .eq('workspace_id', ws)
+          .eq('file_id', file.id)
+          .order('created_at', { ascending: false })
+          .limit(1),
+      ).catch(() => []);
+      const prev = latest?.[0] ?? null;
+      if (
+        prev?.id &&
+        prev.author_kind === 'person' &&
+        prev.author_user_id === author.userId &&
+        prev.based_on?.edit_session_id === editSessionId
+      ) {
+        await rows(
+          sb.from('workspace_context_file_versions')
+            .update({ title: row.title, body: row.body, changelog: row.changelog })
+            .eq('workspace_id', ws)
+            .eq('id', prev.id),
+        );
+        return;
+      }
+    }
     try { await rows(sb.from('workspace_context_file_versions').insert(author.basedOn ? { ...row, based_on: author.basedOn } : row)); }
     catch (e) { if (!author.basedOn || !/based_on/.test(e?.message ?? '')) throw e; await rows(sb.from('workspace_context_file_versions').insert(row)); }
   } catch (e) {
@@ -474,6 +512,7 @@ export async function listContextVersions(sb, ws, uid, fileId) {
 /** Put a version's title and text back. The restore is a new version, so the text it replaces is kept too. */
 export async function restoreContextVersion(sb, ws, uid, fileId, versionId) {
   const { file } = await loadContextFile(sb, ws, uid, fileId);
+  guardBrainFile(file, uid);
   const v = await one(sb.from('workspace_context_file_versions').select(VERSION_COLS).eq('workspace_id', ws).eq('file_id', file.id).eq('id', versionId).maybeSingle());
   if (!v) fail(404, 'Version not found.');
   if (file.document_id) fail(400, 'This file is a linked document. Restore it in the document itself.');

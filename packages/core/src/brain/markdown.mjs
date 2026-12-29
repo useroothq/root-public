@@ -71,9 +71,17 @@ export const COMPANY_PATH = 'brain/COMPANY.md';
 export const VALUE_PROP_PATH = 'brain/VALUE-PROP.md';
 export const HOW_WE_SELL_PATH = 'brain/HOW-WE-SELL.md';
 export const VOICE_PATH = 'brain/VOICE.md';
+// Brand direction, visual rules, approved claims and examples (GET-1970): protected under core governance.
+export const BRAND_PATH = 'brain/BRAND.md';
 export const MARKET_PATH = 'brain/MARKET.md';
 // How the team counts its numbers (GET-1660): the semantic layer's settings, read by every report.
 export const METRICS_PATH = 'brain/METRICS.md';
+// What the team is aiming for per period (GET-1930): pipeline coverage and the gap are measured against it.
+export const TARGETS_PATH = 'brain/TARGETS.md';
+// Who carries quota, when they start and how long they take to ramp (GET-1930): sales capacity reads it.
+export const CAPACITY_PATH = 'brain/CAPACITY.md';
+// Who reviews changes to the shared Brain, target turnaround, and dispute rules (GET-1963, GET-1966).
+export const GOVERNANCE_PATH = 'brain/GOVERNANCE.md';
 /** The ICP foundation's mirror (what ICP scoring reads): the first segment in icp/. */
 export const ICP_PATH = 'brain/icp/core.md';
 
@@ -83,8 +91,12 @@ export const TOP_FILES = [
   { key: 'value-prop', path: VALUE_PROP_PATH, name: 'VALUE-PROP.md', title: 'Value prop', about: 'What we sell, proof points and use cases' },
   { key: 'how-we-sell', path: HOW_WE_SELL_PATH, name: 'HOW-WE-SELL.md', title: 'How we sell', about: 'Motions, process and pricing approach' },
   { key: 'voice', path: VOICE_PATH, name: 'VOICE.md', title: 'Voice', about: 'How we sound' },
+  { key: 'brand', path: BRAND_PATH, name: 'BRAND.md', title: 'Brand', about: 'Positioning guardrails, vocabulary, visual rules and reference examples' },
   { key: 'market', path: MARKET_PATH, name: 'MARKET.md', title: 'Market', about: "What's shifting, keywords and signals" },
   { key: 'metrics', path: METRICS_PATH, name: 'METRICS.md', title: 'Metrics', about: 'How we count our numbers: what win rate and pipeline mean here' },
+  { key: 'targets', path: TARGETS_PATH, name: 'TARGETS.md', title: 'Targets', about: 'What we aim to close each period' },
+  { key: 'capacity', path: CAPACITY_PATH, name: 'CAPACITY.md', title: 'Capacity', about: 'Who sells, their quota, when they start and how long they take to ramp' },
+  { key: 'governance', path: GOVERNANCE_PATH, name: 'GOVERNANCE.md', title: 'Governance', about: 'Who reviews changes to the shared Brain, target turnaround, and how disputes are handled' },
 ];
 export const topFileOf = (path) => TOP_FILES.find(f => f.path === path) ?? null;
 
@@ -98,7 +110,14 @@ export const FOLDERS = [
   { key: 'pillars', label: 'Message pillars', about: 'The pains to lead with, the answer to each, and its proof' },
   { key: 'competitors', label: 'Competitors', about: 'Who we lose to and how we win' },
   { key: 'objections', label: 'Objections', about: 'What buyers push back on, and the answer that works' },
+  { key: 'pain-points', label: 'Pain points', about: 'Recurring problems buyers and prospects describe, ranked by independent companies' },
+  { key: 'product-feedback', label: 'Product feedback', about: 'Capabilities, gaps, and feature requests surfaced across conversations' },
+  { key: 'customer-language', label: 'Customer language', about: 'Exact words and phrases buyers use to describe their problems and goals' },
   { key: 'signals', label: 'Signals', about: 'What makes an account ready now: hiring, tech stack, funding, leadership' },
+  { key: 'reports', label: 'Reports', about: 'Intelligence reports, win/loss analyses, and leadership briefings over time' },
+  { key: 'domains', label: 'Domains', about: 'Company memory per RevOps domain: where we stand, what we decided and what we are hearing' },
+  { key: 'motions', label: 'Motions', about: 'GTM and growth motions: owner, stages, handoffs, assets, tracking and review rhythm' },
+  { key: 'skills', label: 'Skills', about: 'Reusable team skills: owner, scope, inputs, outputs, acceptance criteria and version' },
 ];
 export const FOLDER_KEYS = FOLDERS.map(f => f.key);
 /** A folder the team or its agent started (brain/campaigns/…), not one of ours: its label from its name. Pure. */
@@ -185,6 +204,27 @@ export const KINDS = {
     { key: 'do', label: 'Do', type: 'list' },
     { key: 'dont', label: "Don't", type: 'list' },
     { key: 'phrases', label: 'Phrases', type: 'list' },
+  ] },
+  pain_point: { fields: [
+    { key: 'accounts', label: 'Accounts', type: 'number' },
+    { key: 'mentions', label: 'Mentions', type: 'number' },
+    { key: 'last_seen', label: 'Last seen', type: 'date' },
+    { key: 'phrasings', label: 'How they describe it', type: 'list' },
+  ] },
+  product_feedback: { fields: [
+    { key: 'accounts', label: 'Accounts', type: 'number' },
+    { key: 'mentions', label: 'Mentions', type: 'number' },
+    { key: 'last_seen', label: 'Last seen', type: 'date' },
+    { key: 'requests', label: 'What they asked for', type: 'list' },
+  ] },
+  customer_language: { fields: [
+    { key: 'phrases', label: 'Verbatim buyer phrases', type: 'list' },
+    { key: 'last_seen', label: 'Last seen', type: 'date' },
+  ] },
+  report: { fields: [
+    { key: 'kind', label: 'Kind', type: 'enum', options: ['intelligence', 'win-loss', 'leadership', 'other'] },
+    { key: 'period_start', label: 'Period start', type: 'date' },
+    { key: 'period_end', label: 'Period end', type: 'date' },
   ] },
 };
 const BLOCK_KINDS = Object.entries(KINDS).filter(([, k]) => k.block);
@@ -561,6 +601,10 @@ export function kindOfPath(path) {
   if (p === MARKET_PATH) return 'overview';
   if (folder === 'personas') return 'persona';
   if (folder === 'objections') return 'objection';
+  if (folder === 'pain-points') return 'pain_point';
+  if (folder === 'product-feedback') return 'product_feedback';
+  if (folder === 'customer-language') return 'customer_language';
+  if (folder === 'reports') return 'report';
   if (folder === 'competitors') return 'competitor';
   if (folder === 'pillars') return 'pillar';
   if (folder === 'products') return 'product';
@@ -621,7 +665,7 @@ export function capabilitiesOf(file) {
 // The section names before GET-1410 (items), so proposals from older agents, the setup steps and the
 // update loop keep landing: market (Overview / ICP / Company), personas, pillars, objections,
 // competitors, signals, keywords, voice; and the folders before GET-1416 (company, market, messaging).
-const LEGACY = { pillars: 'pillar', signals: 'signal', keywords: 'keyword', voice: 'voice', personas: 'persona', objections: 'objection', competitors: 'competitor' };
+const LEGACY = { pillars: 'pillar', signals: 'signal', keywords: 'keyword', voice: 'voice', personas: 'persona', objections: 'objection', competitors: 'competitor', 'pain-points': 'pain_point', 'product-feedback': 'product_feedback', 'customer-language': 'customer_language', reports: 'report' };
 // A section name and a title's key -> a whole file, or a section of one.
 const FIXED = {
   company: { company: { path: COMPANY_PATH }, 'about-us': { path: COMPANY_PATH }, 'our-company': { path: COMPANY_PATH }, 'value-prop': { path: VALUE_PROP_PATH },
@@ -885,8 +929,9 @@ function withEvidence(meta, body, evidence) {
  */
 export function applyChange(target, text, change = {}, { at = new Date(), origin = 'agent' } = {}) {
   if (change.replace != null) return String(change.replace).replace(/\r\n/g, '\n');
-  if (!String(text ?? '').trim()) return newFileText(target, change, { at, origin });
-  const { meta, body } = parseFile(text);
+  const rawBase = String(text ?? '').trim() ? text : (change.template ? String(change.template) : '');
+  if (!rawBase.trim()) return newFileText(target, change, { at, origin });
+  const { meta, body } = parseFile(rawBase);
   const tail = sourceTail({ origin, evidence: change.evidence, detail: change.source ?? null, at });
   let m = { ...meta }, b = body;
   if (target.blockFile && target.block) {
@@ -905,6 +950,20 @@ export function applyChange(target, text, change = {}, { at = new Date(), origin
       for (const s of nextParts.sections) {
         const have = parts.sections.find(x => sameHeading(x.heading, s.heading));
         if (have) have.text = s.text; else parts.sections.push(s);
+      }
+      b = joinSections(parts);
+    }
+    if (change.section_append?.heading && Array.isArray(change.section_append.lines) && change.section_append.lines.length) {
+      const parts = splitSections(b);
+      let sec = parts.sections.find(x => sameHeading(x.heading, change.section_append.heading));
+      if (!sec) {
+        sec = { heading: change.section_append.heading, text: '' };
+        parts.sections.push(sec);
+      }
+      const existingLines = new Set(sec.text.split(/\r?\n/).map(l => l.trim()).filter(Boolean));
+      const toAdd = change.section_append.lines.map(l => String(l).trim()).filter(l => l && !existingLines.has(l));
+      if (toAdd.length) {
+        sec.text = sec.text.trim() ? `${sec.text.trimEnd()}\n${toAdd.join('\n')}` : toAdd.join('\n');
       }
       b = joinSections(parts);
     }
@@ -967,13 +1026,14 @@ export function diffStat(diff) {
 
 const RULES = `## Rules for every agent
 
-- Read this file first, then follow the links to what the task needs.
+- Read this file first, then load only the specific area or skill needed for the task instead of dumping the whole brain.
 - Every claim ends with its source and date, like (research: comparison pages, Nov 18 2026). A guess says: ${'${HYPOTHESIS}'}
-- Never change the brain silently: suggest a change (a diff) and let a person accept it.
+- Never change accepted shared knowledge silently: drafts and proposals stay outside accepted guidance until reviewed under [GOVERNANCE.md](GOVERNANCE.md).
+- Every shared skill lives in \`skills/\` with an explicit owner, scope, inputs, outputs, acceptance criteria and version; brand checks run through \`skills/brand-verification.md\` before human release.
 - What one customer said stays on their account, not here. Quotes are short, with who said it and when.
 - Files link to each other: a persona links the objections it raises and the competitors it compares; a competitor links the objections it causes; an objection links the proof points in VALUE-PROP.md; an ICP segment links its personas; a message pillar links the capability in products/ that answers it, and a capability's Solves line links the pillars it answers.
 - One file per underlying thing. Before a new objection, competitor or persona, search the brain: the same thing said in other words is added to its file (a new line under What they say), not a new file. Objections are named by their theme (Price, Data privacy, No proof yet), the buyers' own words go inside.
-- One document is one file at the top (COMPANY.md, VALUE-PROP.md, HOW-WE-SELL.md, VOICE.md, MARKET.md); a folder is only for what there are many of (icp/, personas/, products/, pillars/, competitors/, objections/, signals/).`;
+- One document is one file at the top (COMPANY.md, VALUE-PROP.md, HOW-WE-SELL.md, VOICE.md, BRAND.md, MARKET.md, GOVERNANCE.md); a folder is only for what there are many of (icp/, personas/, products/, pillars/, competitors/, objections/, signals/, motions/, skills/).`;
 
 /** brain/BRAIN.md as it starts: how the brain is organised, the rules, and an empty map. Pure. */
 export function brainRootText({ company = null, at = new Date() } = {}) {

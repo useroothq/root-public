@@ -35,10 +35,9 @@ export const RETIRED_TOOLS = {
   // serves them for power users. A call on the default list gets the pointer below.
   activity: 'search for what was said, find for lists, or sql for counts across many accounts',
   inbox: 'find { kind: "accounts", filters: { last_activity_before: "14d" } } for who went quiet, or brief { focus } for one account',
-  tasks: 'the Tasks list in the app; record logs a new commitment',
   assign: 'skills for the team\'s skills; assigning is done in the app',
   records: 'find and brief to read records, record to add what you learned',
-  plays: 'nothing for now: Plays are coming soon',
+  plays: 'workflows',
   webhooks: 'the Webhooks settings in the app',
   execute: 'sql or metrics for questions across many accounts',
   api_search: 'sql or metrics for questions across many accounts',
@@ -47,7 +46,7 @@ export const RETIRED_TOOLS = {
 };
 
 /** Tools still served with toolset=all, off the default list since GET-1712. */
-export const UNLISTED_TOOLS = new Set(['activity', 'inbox', 'tasks', 'assign', 'records', 'plays', 'webhooks', 'rules']);
+export const UNLISTED_TOOLS = new Set(['activity', 'inbox', 'assign', 'records', 'webhooks', 'rules']);
 
 /** "Use X instead.", or for a job with no tool yet ("nothing for now: …") that sentence itself. Pure. */
 const pointer = (instead) => !instead ? '' : instead.startsWith('nothing') ? `${instead[0].toUpperCase()}${instead.slice(1)}. ` : `Use ${instead} instead. `;

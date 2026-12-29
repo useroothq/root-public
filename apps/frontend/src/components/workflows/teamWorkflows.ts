@@ -5,13 +5,26 @@
 // With no plan, the read-only Workflows page and the user's own agent over MCP.
 
 export type Visibility = "company" | "personal";
-export type Trigger = { kind: string; frequency: string | null; at: string | null; day_of_week: number | null; day_of_month: number | null; timezone: string };
+export type CallScope = "all" | "internal" | "external";
+export type CallTopic = "product_dev" | "gtm" | "customer" | "hiring" | "ops" | "general";
+export type LinearMode = "always" | "product_dev";
+export type Trigger = {
+  kind: string;
+  frequency: string | null;
+  at: string | null;
+  day_of_week: number | null;
+  day_of_month: number | null;
+  timezone: string;
+  call_scope?: CallScope;
+  topics?: CallTopic[];
+  tools?: string[];
+};
 /** The model a Play runs on, named (GET-1517); `source_label` is who pays, `effort` a runner's setting. */
-export type ModelRef = { id: string; label: string; vendor: string; logo: string | null; source?: string; source_label?: string; effort?: string | null };
+export type ModelRef = { id: string; label: string; vendor: string; logo: string | null; source?: string; source_label?: string; effort?: string | null; configured?: boolean };
 export type TeamWorkflow = {
   id: string; name: string; description: string | null; runtime: "team" | "agent";
   status: "live" | "draft"; enabled: boolean; visibility: Visibility;
-  owner: { id: string; name: string | null } | null; model: ModelRef | null; trigger: Trigger;
+  owner: { id: string; name: string | null; email?: string | null; profile_picture_url?: string | null } | null; model: ModelRef | null; trigger: Trigger;
   next_run_at: string | null; runs_30d: number; last_run_at: string | null; last_status: string | null; can_edit: boolean;
   /** May remove it from the app, agent-made ones too (GET-1562). */
   can_delete?: boolean;
@@ -19,15 +32,43 @@ export type TeamWorkflow = {
   records_30d?: number | null;
 };
 export type RunUsage = { model: string; input_tokens: number; output_tokens: number; cost_usd: number | string; billable_usd: number | string };
+export type RunDeliveries = {
+  email?: { ok: boolean; sent: number; total: number; skipped?: boolean };
+  webhook?: { ok: boolean; status: number | null };
+};
 export type TeamRun = {
   id: string; status: string; error: string | null; trigger: string | null; started_at: string; finished_at: string | null;
   duration_ms: number | null; document_id: string | null; usage: RunUsage | null;
+  deliveries?: RunDeliveries;
   /** page: a workspace page (Company). private: on the run, its owner's only (Personal). hidden: someone else's private output. */
   output: "page" | "private" | "hidden" | null;
 };
+export type LinearChannel = {
+  on: boolean;
+  mode: LinearMode;
+  create_issues: boolean;
+  team_id: string | null;
+  connected: boolean;
+  teams: { id: string; key: string; name: string }[];
+};
+export type EmailChannel = {
+  on: boolean;
+  to: string[];
+  configured?: boolean;
+};
+export type WebhookChannel = {
+  on: boolean;
+  url: string | null;
+  configured?: boolean;
+};
 export type TeamWorkflowDetail = TeamWorkflow & {
   instructions: string;
-  channels: { slack: { on: boolean; identity_name: string | null; avatar: string | null; connected: boolean } };
+  channels: {
+    slack: { on: boolean; identity_name: string | null; avatar: string | null; connected: boolean };
+    linear?: LinearChannel;
+    email?: EmailChannel;
+    webhook?: WebhookChannel;
+  };
   memory: { on: boolean; note: string };
   /** Reads the Brain and may suggest updates to it (default on). */
   brain: { on: boolean };
@@ -58,9 +99,25 @@ const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", 
 const ordinal = (n: number) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? "th" : ({ 1: "st", 2: "nd", 3: "rd" } as Record<number, string>)[n % 10] ?? "th"}`;
 const zone = (tz: string | null | undefined) => (tz && tz !== "UTC" ? ` (${tz.split("/").pop()!.replace(/_/g, " ")})` : "");
 
-/** The trigger in words: "Mondays at 08:00", "Every day at 07:30 (Berlin)", "Only when tested". Pure. */
+export const CALL_TOPIC_LABELS: Record<CallTopic, string> = {
+  product_dev: "Product dev",
+  gtm: "GTM",
+  customer: "Customer",
+  hiring: "Hiring",
+  ops: "Ops",
+  general: "General",
+};
+
+/** The trigger in words: "Mondays at 08:00", "After internal calls (Product dev)", "Only when tested". Pure. */
 export function triggerWords(t: Trigger | null | undefined): string {
   if (!t || t.kind === "manual") return "Only when tested";
+  if (t.kind === "call_ended") {
+    const scopeWord = t.call_scope === "internal" ? "internal calls" : t.call_scope === "external" ? "external calls" : "a call";
+    const topics = Array.isArray(t.topics) && t.topics.length
+      ? ` (${t.topics.map((k) => CALL_TOPIC_LABELS[k] ?? k).join(", ")})`
+      : "";
+    return `After ${scopeWord}${topics}`;
+  }
   if (t.kind === "clock") {
     const at = t.at ?? "08:00";
     const when = t.frequency === "weekly" ? `${DAYS[t.day_of_week ?? 1]}s`
@@ -107,7 +164,15 @@ export type Tab = "all" | "company" | "personal";
 export const rowsForTab = (rows: TeamWorkflow[], tab: Tab) => (tab === "all" ? rows : rows.filter((r) => r.visibility === tab));
 
 /** The one-line confirm before a Personal workflow is shared with the workspace. */
-export const SHARE_CONFIRM = "Everyone in the workspace will see this play and its results";
+export const SHARE_CONFIRM = "Everyone in the workspace will see this workflow and its results";
+
+/** Parse comma- or newline-separated recipient emails into a clean array. Pure. */
+export function parseEmailList(raw: string): string[] {
+  return raw
+    .split(/[\s,;]+/)
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+}
 
 /** The dot's tone for a row: live and healthy, failing, or off. Pure. */
 export function statusTone(w: Pick<TeamWorkflow, "status" | "last_status">): "ok" | "failing" | "none" {

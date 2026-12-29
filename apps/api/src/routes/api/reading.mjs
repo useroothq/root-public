@@ -7,7 +7,7 @@
 //   PUT    /api/reading/me                    { off } reading on your plan off or on (GET-1356)
 //   PUT    /api/reading/workflows             { ai_source: 'own_plan' | 'credits' }   admins only (GET-1374):
 //                                             who pays for workflow AI steps. Own plan is the default.
-//   PUT    /api/reading/ai                    { ai_runs_on: 'ours' | 'codex' }   admins only (GET-1740): all of the
+//   PUT    /api/reading/ai                    { ai_runs_on: 'ours' | 'codex' | 'claude' }   admins only (GET-1740): all of the
 //                                             workspace's AI on a Codex runner. Codex needs a Codex runner seen first.
 import { Router } from 'express';
 import { getSupabaseClient, readingOf, READING_MODES, workflowAiSource, AI_SOURCES, aiRunsOnOf, instanceAiRunsOn, AI_RUNS_ON, listModelRuns, readingQueueCounts } from '@useroothq/core';
@@ -90,9 +90,9 @@ readingRouter.put('/ai', async (req, res, next) => {
     if (!AI_RUNS_ON.includes(to)) return res.status(400).json({ error: 'invalid_ai_runs_on' });
     if (instanceAiRunsOn() === 'codex') return res.status(409).json({ error: 'set_by_instance', message: 'This server runs all AI on Codex (ROOT_AI_RUNS_ON in root.env).' });
     const supabase = getSupabaseClient();
-    if (to === 'codex') {
-      const { data: seen } = await supabase.from('own_model_runners').select('id').eq('workspace_id', req.workspaceId).eq('agent', 'codex').limit(1);
-      if (!seen?.length) return res.status(409).json({ error: 'no_codex_runner', message: 'Connect a Codex runner first.' });
+    if (to !== 'ours') {
+      const { data: seen } = await supabase.from('own_model_runners').select('id').eq('workspace_id', req.workspaceId).eq('agent', to).limit(1);
+      if (!seen?.length) return res.status(409).json({ error: `no_${to}_runner`, message: `Connect a ${to === 'claude' ? 'Claude' : 'Codex'} runner first.` });
     }
     const { error } = await supabase.from('workspaces').update({ ai_runs_on: to }).eq('id', req.workspaceId);
     if (error) throw error;

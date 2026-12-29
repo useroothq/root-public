@@ -1,7 +1,9 @@
-import { requestBook, inBook } from '../../lib/visibility.mjs';
+import { requestHidden, requestViewer, openableIds } from '../../lib/visibility.mjs';
 import { Router } from 'express';
 import { getSupabaseClient, isoDateIn, shiftIsoDate, getWorkspaceTimezone, filterDerivedForViewer, derivedViewerForContext, readContextFromReq,
-  parseTaskId, taskIdOf, readTaskClaims, applyBulkStatus, TASK_STATUSES, hubspotTaskIdOf, syncTaskStatusToHubspot } from '@useroothq/core';
+  parseTaskId, taskIdOf, readTaskClaims, applyBulkStatus, TASK_STATUSES, hubspotTaskIdOf, syncTaskStatusToHubspot, seatsByEmail,
+  parseLinearIssueKey, linearIssuesOf, progressNoteOf, applyTaskProgress, taskEvidenceForViewer } from '@useroothq/core';
+import { parseTaskProgressPatch, isInternalTask, canAccessTaskRow } from '../../lib/taskActions.mjs';
 
 // GET /v2/action-items — the agent's read path for commitments extracted from
 // meetings/emails. Action items live as `action_item.*` state claims on the
@@ -29,6 +31,10 @@ actionItemsV2Router.get('/', async (req, res) => {
     const owner  = (req.query.owner  || 'me').toString();
     const status = (req.query.status || 'open').toString();
     const due    = (req.query.due    || 'all').toString();
+    const scope  = (req.query.scope  || 'all').toString();
+    const linearIssueRaw = req.query.linear_issue ? req.query.linear_issue.toString().trim() : null;
+    const linearIssue = linearIssueRaw ? parseLinearIssueKey(linearIssueRaw) : null;
+    if (linearIssueRaw && !linearIssue) return res.status(400).json({ error: 'invalid_linear_issue' });
     const focus  = req.query.focus ? req.query.focus.toString().trim() : null;
     const limit  = Math.min(parseInt(req.query.limit, 10) || 200, 500);
 
@@ -50,74 +56,102 @@ actionItemsV2Router.get('/', async (req, res) => {
       if (!focusEntityId) return res.json({ items: [], count: 0 });
     }
 
-    let q = supabase.from('claims')
-      .select('entity_id, property, value, computed_at, supporting_observation_ids')
-      .eq('workspace_id', workspaceId)
-      .like('property', 'action_item.%')
-      .is('invalid_at', null)
-      .order('computed_at', { ascending: false })
-      // Owner, title and privacy filter in JS below, so read past the page and cut after them:
-      // a limit taken first came back short on a mixed list and never said it was cut.
-      .limit(Math.min(limit * 4, 1000));
-    if (focusEntityId) q = q.eq('entity_id', focusEntityId);
-    // Filter status in the query, not after the limit: a workspace holds hundreds of closed tasks,
-    // and a limit taken first returned whichever rows came back, so open ones went missing.
-    if (status === 'done') q = q.eq('value->>status', 'done');
-    else if (status === 'open') q = q.or('value->>status.is.null,value->>status.eq.open');
-    const { data: rows, error } = await q;
-    if (error) throw error;
-    // An action item read out of a private message is the team's; its quote follows the message (GET-985).
-    const book = await requestBook(supabase, workspaceId, req);
-    const visibleRows = await filterDerivedForViewer(supabase, workspaceId,
-      (rows || []).filter(r => inBook(book, r.entity_id)),
-      await derivedViewerForContext(supabase, readContextFromReq(req)));
-
+    // Paginate through claims until we collect `limit + 1` matching rows (or exhaust the workspace)
+    // so scope / linear_issue / owner / due filters never produce false negatives (GET-1943).
+    const PAGE = 500;
+    const MAX_SCAN = 5000;
     const now = Date.now();
-    let items = visibleRows.map(r => {
-      const v = r.value || {};
-      return {
-        id:          r.property,
-        task_id:     taskIdOf(r.entity_id, r.property),
-        entity_id:   r.entity_id,
-        title:       v.title || null,
-        owner_kind:  v.owner_kind || 'user',
-        owner_name:  v.owner_name || null,
-        status:      v.status || 'open',
-        due_at:      v.due_at || null,
-        due_phrase:  v.due_phrase || null,
-        source_type: v.source_type || null,
-        source_id:   v.source_id || null,
-        recorded_at: r.computed_at,
-        ...(v.status === 'done' ? { completed_at: v.completed_at || null, completed_reason: v.completed_reason || null } : {}),
-      };
-    }).filter(i => i.title);
+    const [hidden, viewer, horizon] = await Promise.all([
+      requestHidden(supabase, workspaceId, req),
+      derivedViewerForContext(supabase, readContextFromReq(req)),
+      due === 'today' || due === 'week'
+        ? getWorkspaceTimezone(supabase, workspaceId)
+            .catch(() => undefined)
+            .then((tz) => {
+              const today = isoDateIn(new Date(now), tz);
+              return today ? (due === 'today' ? today : shiftIsoDate(today, 7)) : null;
+            })
+        : Promise.resolve(null),
+    ]);
+    const viewerUserId = requestViewer(req);
+    const viewerScope = req.viewerScope ?? 'member';
+    const asDate = (v) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}/.test(v) ? v.slice(0, 10) : null);
 
-    if (owner !== 'all') {
-      const want = owner === 'me' ? 'user' : owner;
-      items = items.filter(i => i.owner_kind === want);
-    }
-    if (status !== 'all') items = items.filter(i => i.status === status);
-    if (due === 'today' || due === 'week') {
-      // due_at is a CIVIL date (YYYY-MM-DD), so compare it as one. Running it
-      // through `new Date()` reads it as UTC midnight and then measures against
-      // a rolling clock, which quietly pulled tomorrow's items into "today" for
-      // most of the day and shifted the whole window for anyone west of UTC.
-      // ISO dates compare correctly as plain strings, so no parsing is needed.
-      // The horizon is shifted in CIVIL space, not by adding milliseconds to an
-      // instant: across a DST boundary seven days of milliseconds is not seven
-      // calendar days, which quietly shrank the window and dropped items that
-      // were genuinely due inside it.
-      // Same workspace timezone the worker used when WRITING due_at — if the
-      // two sides read different zones, the today/week window goes off-by-one
-      // for any workspace west of the server's zone.
-      const tz = await getWorkspaceTimezone(supabase, workspaceId).catch(() => undefined);
-      const today = isoDateIn(new Date(now), tz);
-      const horizon = today && (due === 'today' ? today : shiftIsoDate(today, 7));
-      // Only compare things that are actually civil dates. A due_at that is a
-      // number or malformed string would otherwise compare lexically — and
-      // "1830297600" sorts below any "2026-..", so it passed every horizon.
-      const asDate = (v) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}/.test(v) ? v.slice(0, 10) : null);
-      if (horizon) items = items.filter(i => { const d = asDate(i.due_at); return d && d <= horizon; });
+    let items = [];
+    let hitScanCap = false;
+    for (let from = 0; from < MAX_SCAN && items.length <= limit; from += PAGE) {
+      let q = supabase.from('claims')
+        .select('id, entity_id, property, value, computed_at, supporting_observation_ids')
+        .eq('workspace_id', workspaceId)
+        .like('property', 'action_item.%')
+        .is('invalid_at', null)
+        .order('computed_at', { ascending: false })
+        .order('id', { ascending: false });
+      if (focusEntityId) q = q.eq('entity_id', focusEntityId);
+      if (status === 'done') q = q.eq('value->>status', 'done');
+      else if (status === 'open') q = q.or('value->>status.is.null,value->>status.eq.open');
+      const { data: pageRows, error } = await (typeof q.range === 'function' ? q.range(from, from + PAGE - 1) : q.limit(PAGE));
+      if (error) throw error;
+      const batch = pageRows || [];
+      if (!batch.length) break;
+
+      const [openable, seats] = await Promise.all([
+        openableIds(supabase, workspaceId, req, batch.map((r) => r.entity_id)),
+        seatsByEmail(supabase, workspaceId, batch.map((r) => r.value?.owner_email)).catch(() => new Map()),
+      ]);
+      const scopedRows = batch.filter((r) => canAccessTaskRow(r, {
+        viewerUserId, viewerScope, book: openable, hidden, seats, inBookFn: (set, id) => set.has(id),
+      }));
+      const visibleRows = await filterDerivedForViewer(supabase, workspaceId, scopedRows, viewer);
+
+      for (const r of visibleRows) {
+        const v = r.value || {};
+        if (!v.title) continue;
+        const ownerKind = v.owner_kind || 'user';
+        if (owner !== 'all' && ownerKind !== (owner === 'me' ? 'user' : owner)) continue;
+        const rowStatus = v.status || 'open';
+        if (status !== 'all' && rowStatus !== status) continue;
+        const internal = isInternalTask(r);
+        if (scope === 'internal' && !internal) continue;
+        if (scope === 'external' && internal) continue;
+        const linearIssues = linearIssuesOf(v);
+        if (linearIssue && !linearIssues.includes(linearIssue)) continue;
+        if (horizon) {
+          const d = asDate(v.due_at);
+          if (!d || d > horizon) continue;
+        }
+        const closedOn = rowStatus === 'done'
+          ? taskEvidenceForViewer(
+              v.completed_evidence && typeof v.completed_evidence === 'object' ? v.completed_evidence : null,
+              v.completed_reason || null,
+              viewer,
+            )
+          : null;
+        items.push({
+          id:          r.property,
+          task_id:     taskIdOf(r.entity_id, r.property),
+          entity_id:   r.entity_id,
+          title:       v.title || null,
+          owner_kind:  ownerKind,
+          owner_name:  v.owner_name || null,
+          status:      rowStatus,
+          due_at:      v.due_at || null,
+          due_phrase:  v.due_phrase || null,
+          source_type: v.source_type || null,
+          source_id:   v.source_id || null,
+          source_title: typeof v.source_title === 'string' && v.source_title.trim() ? v.source_title.trim() : null,
+          source_url:  typeof v.source_url === 'string' && v.source_url.trim() ? v.source_url.trim() : null,
+          internal,
+          linear_issues: linearIssues,
+          progress_note: progressNoteOf(v),
+          progress_updated_at: v.progress_updated_at || null,
+          recorded_at: r.computed_at,
+          ...(rowStatus === 'done' ? { completed_at: v.completed_at || null, completed_reason: closedOn?.reason ?? null } : {}),
+        });
+        if (items.length > limit) break;
+      }
+      if (batch.length < PAGE || typeof q.range !== 'function') break;
+      if (from + PAGE >= MAX_SCAN && items.length <= limit) hitScanCap = true;
     }
 
     const ids = [...new Set(items.map(i => i.entity_id).filter(Boolean))];
@@ -133,8 +167,8 @@ actionItemsV2Router.get('/', async (req, res) => {
       }
     }
     items.sort((a, b) => new Date(b.recorded_at).getTime() - new Date(a.recorded_at).getTime());
-    const truncated = items.length > limit;
-    if (truncated) items = items.slice(0, limit);
+    const truncated = items.length > limit || hitScanCap;
+    if (items.length > limit) items = items.slice(0, limit);
     return res.json({ items, count: items.length, truncated });
   } catch (err) {
     console.error('[GET /v2/action-items]', err);
@@ -153,17 +187,26 @@ actionItemsV2Router.post('/status', async (req, res) => {
     if (unique.length > STATUS_MAX) return res.status(400).json({ error: 'too_many_ids', max: STATUS_MAX });
     const asked = unique.map((id) => ({ id, parsed: parseTaskId(id) }));
 
-    // Only tasks that exist can be closed. A commitment read out of a private message is the team's
-    // (GET-985), so any member may close it; only its quote stays with the message. Unseen = not found.
+    // Only tasks that exist and are within the caller's book/scope can be closed (GET-985, GET-1943).
     const rows = await readTaskClaims(supabase, workspaceId, asked.filter((a) => a.parsed).map((a) => a.parsed),
       'id, entity_id, property, value, supporting_observation_ids');
-    const visible = await filterDerivedForViewer(supabase, workspaceId, rows,
+    const [openable, hidden, seats] = await Promise.all([
+      openableIds(supabase, workspaceId, req, rows.map((r) => r.entity_id)),
+      requestHidden(supabase, workspaceId, req),
+      seatsByEmail(supabase, workspaceId, rows.map((r) => r.value?.owner_email)).catch(() => new Map()),
+    ]);
+    const allowedRows = rows.filter((r) => canAccessTaskRow(r, {
+      viewerUserId: requestViewer(req),
+      viewerScope: req.viewerScope ?? 'member',
+      book: openable, hidden, seats, inBookFn: (set, id) => set.has(id),
+    }));
+    const visible = await filterDerivedForViewer(supabase, workspaceId, allowedRows,
       await derivedViewerForContext(supabase, readContextFromReq(req)));
 
     const results = await applyBulkStatus(supabase, workspaceId, asked, status, {
       // The write starts from the stored rows, never the viewer's copy: that copy has the quote
       // stripped, and writing it back would erase the owner's quote for good (GET-985).
-      claimRows: rows,
+      claimRows: allowedRows,
       reason: typeof reason === 'string' ? reason : null,
       // A task Root created in HubSpot follows its close there, as from the Tasks page. Never fatal.
       onWritten: async ({ entityId, property, prev }) => {
@@ -178,6 +221,70 @@ actionItemsV2Router.post('/status', async (req, res) => {
     return res.json({ status, results: out, counts: { ok, failed: out.length - ok } });
   } catch (err) {
     console.error('[POST /v2/action-items/status]', err);
+    return res.status(500).json({ error: 'internal_error' });
+  }
+});
+
+// POST /v2/action-items/progress — link Linear issues, update progress note, and/or close/reopen
+// one commitment by task_id (GET-1943). Used by the MCP `tasks` tool (`action: 'update'`).
+actionItemsV2Router.post('/progress', async (req, res) => {
+  try {
+    const supabase = getSupabaseClient();
+    const workspaceId = req.workspaceId;
+    const rawId = typeof req.body?.id === 'string' ? req.body.id.trim() : '';
+    const parsedId = parseTaskId(rawId);
+    if (!parsedId) return res.status(400).json({ error: 'invalid_id', detail: "Pass `id` as '<entity_id>:action_item.…'" });
+    const parsed = parseTaskProgressPatch(req.body);
+    if (parsed.error) return res.status(400).json(parsed);
+
+    const rows = await readTaskClaims(supabase, workspaceId, [parsedId],
+      'id, entity_id, property, value, supporting_observation_ids');
+    const row = rows.find((r) => r.entity_id === parsedId.entityId && r.property === parsedId.property);
+    if (!row) return res.status(404).json({ error: 'not_found' });
+
+    const [openable, hidden, seats] = await Promise.all([
+      openableIds(supabase, workspaceId, req, [row.entity_id]),
+      requestHidden(supabase, workspaceId, req),
+      seatsByEmail(supabase, workspaceId, [row.value?.owner_email]).catch(() => new Map()),
+    ]);
+    if (!canAccessTaskRow(row, {
+      viewerUserId: requestViewer(req),
+      viewerScope: req.viewerScope ?? 'member',
+      book: openable, hidden, seats, inBookFn: (set, id) => set.has(id),
+    })) {
+      return res.status(404).json({ error: 'not_found' });
+    }
+
+    const out = await applyTaskProgress(supabase, workspaceId, row, parsed.patch, {
+      onWritten: async ({ entityId, property, prev, value }) => {
+        if ((prev.status ?? 'open') === (value.status ?? 'open')) return;
+        const hubspotTaskId = await hubspotTaskIdOf(supabase, workspaceId, entityId, property, prev);
+        if (hubspotTaskId) await syncTaskStatusToHubspot({ supabase, workspaceId, hubspotTaskId, done: value.status === 'done' });
+      },
+    });
+    if (!out.ok) {
+      const code = out.error === 'too_many_linear_issues' ? 400 : out.error === 'not_found' ? 404 : out.error === 'conflict' ? 409 : 500;
+      return res.status(code).json({ error: out.error, ...(out.max ? { max: out.max } : {}) });
+    }
+    const viewer = await derivedViewerForContext(supabase, readContextFromReq(req));
+    const closedOn = taskEvidenceForViewer(
+      out.value.completed_evidence && typeof out.value.completed_evidence === 'object' ? out.value.completed_evidence : null,
+      out.value.completed_reason || null,
+      viewer,
+    );
+    return res.json({
+      ok: true,
+      id: out.id,
+      title: out.value.title || null,
+      status: out.value.status || 'open',
+      linear_issues: linearIssuesOf(out.value),
+      progress_note: progressNoteOf(out.value),
+      progress_updated_at: out.value.progress_updated_at || null,
+      completed_at: out.value.completed_at || null,
+      completed_reason: closedOn.reason,
+    });
+  } catch (err) {
+    console.error('[POST /v2/action-items/progress]', err);
     return res.status(500).json({ error: 'internal_error' });
   }
 });

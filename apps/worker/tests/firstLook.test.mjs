@@ -10,7 +10,7 @@ function db({ page = null, conns = [] } = {}) {
   const inserts = [];
   const from = (t) => {
     const c = {
-      select: () => c, eq: () => c, in: () => c, contains: () => c, order: () => c,
+      maybeSingle: async () => ({ data: null }), select: () => c, eq: () => c, in: () => c, contains: () => c, order: () => c,
       limit: async () => ({ data: t === 'workspace_context_files' ? (page ? [page] : []) : t === 'users' ? [{ name: 'Ada Brook', email: 'ada@fernpoint.example' }] : [], error: null }),
       then: (r) => r({ data: t === 'workflow_provider_connections' ? conns : [], error: null }),
       insert: (v) => { inserts.push([t, v]); return { select: () => ({ single: async () => ({ data: { id: 'f1', ...v }, error: null }) }) }; },

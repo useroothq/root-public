@@ -170,12 +170,11 @@ export async function advancePipelineStage(
   return moveToStage(supabase, workspaceId, contactId, targetStage, opts);
 }
 
-// What a call was, once it has been read (GET-1028). A demo is the demo rung, which nothing else
-// ever reached: a deal that had its demo read "discovery" in every view built from activity. A
-// proposal call is negotiation. Onboarding, training and a business review only happen with a
-// customer, so they mean the deal was won; until now a customer being onboarded still read "demo".
+// What a call was, once it has been read (GET-1028). A demo is the demo rung and a proposal call
+// is negotiation. Never auto-promote to `closed_won` (Client) from call classification alone —
+// marking someone a Client requires a verified CRM deal, billing/contract record, or explicit user action.
 const CALL_TYPE_STAGE: Record<string, string> = {
-  demo: 'demo', proposal: 'negotiation', onboarding: 'closed_won', training: 'closed_won', business_review: 'closed_won',
+  demo: 'demo', proposal: 'negotiation',
 };
 export function stageForCallType(callType: string | null | undefined): string | null {
   return (callType && CALL_TYPE_STAGE[callType]) || null;

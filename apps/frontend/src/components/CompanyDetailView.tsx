@@ -22,6 +22,9 @@
 // page as the Cloud API plan. What only Cloud serves (tasks, follow-ups) is off on self-host.
 import { RecordTasks } from "@/components/record/RecordTasks";
 import { useEffect, useMemo, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { toast } from "@/components/ui/sonner";
+import { RelationshipPill, RELATIONSHIP_BY_KIND, normalizeRelationshipKind, type PersonRelationshipKind } from "@/components/RowMenu";
 import { RecordHeader, RecordMenu } from "@/components/record/RecordHeader";
 import { EditCompanyDialog } from "@/components/record/EditRecordDialog";
 import { DealsCard, PeopleCard } from "@/components/record/RecordLinks";
@@ -274,6 +277,39 @@ export default function CompanyDetailView({
     { id: "orgchart", label: tr("recordPage.company.orgChart") },
   ];
 
+  const queryClient = useQueryClient();
+  const [relOverride, setRelOverride] = useState<PersonRelationshipKind | null>(null);
+  const currentRelationship: PersonRelationshipKind =
+    relOverride
+    ?? normalizeRelationshipKind(co.relationship_group)
+    ?? normalizeRelationshipKind(relationship?.group)
+    ?? (network ? "network" : "prospect");
+  const handleRelationshipChange = async (next: PersonRelationshipKind) => {
+    if (!co.id || !token || next === currentRelationship) return;
+    const prev = currentRelationship;
+    setRelOverride(next);
+    try {
+      const r = await fetch(`${apiUrl}/api/companies/${co.id}/relationship?workspaceId=${wsId}`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ relationship: next }),
+      });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      toast.success(`${name} marked as ${RELATIONSHIP_BY_KIND[next].label} — updating brief & syncing people`);
+      await fetch(`${apiUrl}/api/companies/${co.id}/refresh-brief?workspaceId=${wsId}`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      }).catch(() => {});
+      queryClient.invalidateQueries({ queryKey: ["companies-list"] });
+      queryClient.invalidateQueries({ queryKey: ["contacts"] });
+      onRefresh();
+    } catch {
+      setRelOverride(prev);
+      toast.error("Could not update relationship");
+    }
+  };
+
   return (
     <RecordShell narrow>
       {/* One row for who they are (no property column, so the page doesn't read as a CRM). */}
@@ -281,7 +317,14 @@ export default function CompanyDetailView({
         avatar={<AccountLogo name={name} domain={domain} size={40} />}
         name={name}
         onEdit={co.id ? () => setEditing(true) : undefined}
-        tag={relationship ? relationship.label : network ? "Network" : <AccountHealthTag score={health} band={accountHealth?.band ?? null} title={rootTitle} />}
+        tag={
+          <span className="inline-flex items-center gap-2">
+            {co.id && <RelationshipPill current={currentRelationship} onChange={(next) => void handleRelationshipChange(next)} />}
+            {!network && (currentRelationship === "prospect" || currentRelationship === "client") && health != null && (
+              <AccountHealthTag score={health} band={accountHealth?.band ?? null} title={rootTitle} />
+            )}
+          </span>
+        }
         sub={domain && <a href={`https://${domain}`} target="_blank" rel="noreferrer" className="truncate hover:text-foreground">{domain}</a>}
         right={<>
           {/* The people, as faces; each opens their page. */}
@@ -324,6 +367,8 @@ export default function CompanyDetailView({
           // The Overview is the brief (GET-1804): the written briefs, then health, fields, every fact
           // and what was heard about them elsewhere, one click each.
           <RecordBrief object="company" recordId={co.id ?? null} briefs={cd.briefs} links={cd.fact_links} positions={cd.team_positions} facts={intel} nameOf={id => nameById.get(id) ?? null} companyId={co.id ?? null}
+            activityCount={feed.length}
+            relationshipLabel={RELATIONSHIP_BY_KIND[currentRelationship].shortLabel}
             ours={cd.relationship_notes?.ours} aboutUs={cd.relationship_notes?.about_us}
             empty={tr("recordPage.company.nothingLearned")}
             health={network || !(accountHealth || cd.product_usage) ? null : (

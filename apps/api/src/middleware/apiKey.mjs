@@ -157,8 +157,8 @@ async function verify(getClient, req, res, next) {
   const rawClient = (req.headers['x-root-client'] || '').toLowerCase();
   req.clientType = rawClient === 'mcp' ? 'mcp' : rawClient.startsWith('sdk') ? 'sdk' : 'api';
   req.workspaceId ??= keyRow.workspace_id;
-  // A trial that ended stops every key call until they subscribe (GET-1087). That answer comes
-  // first: a stopped workspace is told to subscribe, not that a read failed or takes an admin.
+  // A Free workspace reaching a Team surface (Inbox, Companies, People, the data model, connections)
+  // is told it is part of Team (GET-1869). That answer comes first, not that a read failed.
   return trialEndedGate(req, res, async () => {
     // The dial and the book, for every reader built from this request. An admin reads past them.
     try {

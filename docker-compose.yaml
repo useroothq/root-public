@@ -10,16 +10,9 @@ services:
       - ./root.env
     environment:
       NODE_ENV: production
-      # The sandbox executor drives the host Docker daemon (mounted socket below)
-      # to run a runtime:sandbox skill in a sibling container off this image.
-      ROOT_SANDBOX_IMAGE: root-sandbox:local
       # The worker over the internal network, for synchronous internal calls (the account
       # summary refresh). Not WORKER_URL: that one names the PUBLIC inbound webhook host.
       ROOT_WORKER_URL: http://worker:3001
-    volumes:
-      # Root-equivalent on the host — acceptable for this single-tenant instance,
-      # a hardening item (worker + rootless runtime) before this goes multi-tenant.
-      - /var/run/docker.sock:/var/run/docker.sock
     healthcheck:
       test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:$${PORT:-3000}/health || exit 1"]
       interval: 30s

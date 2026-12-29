@@ -41,6 +41,8 @@ export interface ContactInfo {
   /** Marked personal/network — a friend or connection, not a deal. Stays in the
    *  graph and the list; excluded from pipeline/deal logic. */
   isPersonal: boolean;
+  /** Unified 7-relationship classification ('prospect' | 'client' | 'team' | 'partner' | 'investor' | 'network' | 'vendor'). */
+  relationshipGroup?: string | null;
   isShared: boolean;
   inCrm: boolean;
   /** A CRM is connected and this person has no CRM record linked (GET-788): a meeting note-taker
@@ -263,7 +265,6 @@ export function ActivityIcon({ source, type }: { source: string | null; type: st
   if (s === "granola"         || t.includes("granola"))           return logo("/provider-logos/granola.svg");
   if (s === "wispr"           || t.includes("wispr"))             return logo("/provider-logos/wispr.png");
   if (s === "fellow"          || t.includes("fellow"))            return logo("/provider-logos/fellow.png");
-  if (s === "ringcentral"     || t.includes("ringcentral"))       return logo("/provider-logos/ringcentral.svg");
   if (s === "fathom"          || t.includes("fathom"))            return logo("/provider-logos/fathom.svg");
   if (s === "calendly"        || t.includes("calendly"))          return logo("/provider-logos/calendly.svg");
   if (s === "cal_com"         || s === "cal.com" || t.includes("cal.com")) return logo("/provider-logos/cal_com.svg");
@@ -288,12 +289,10 @@ const LOGO_FALLBACK: Record<string, string> = {
   googlecalendar: "/provider-logos/google-calendar.svg",
   google_calendar: "/provider-logos/google-calendar.svg",
   "google-calendar": "/provider-logos/google-calendar.svg",
-  salesforce: "/provider-logos/salesforce.svg",
   linkedin: "/provider-logos/linkedin.png",
   whatsapp: "/provider-logos/whatsapp.svg",
   hubspot: "/provider-logos/hubspot.svg",
   pipedrive: "/provider-logos/pipedrive.svg",
-  attio: "/provider-logos/attio.svg",
   prospeo: "/provider-logos/prospeo.svg",
   apify: "/provider-logos/apify.svg",
   airtable: "/provider-logos/airtable.svg",
@@ -305,7 +304,6 @@ const LOGO_FALLBACK: Record<string, string> = {
   granola: "/provider-logos/granola.svg",
   wispr: "/provider-logos/wispr.png",
   fellow: "/provider-logos/fellow.png",
-  ringcentral: "/provider-logos/ringcentral.svg",
   posthog: "/provider-logos/posthog.svg",
   calendly: "/provider-logos/calendly.svg",
   cal_com: "/provider-logos/cal_com.svg",
@@ -402,6 +400,7 @@ export function mapContact(c: any): ContactInfo {
     createdAt: c.created_at ?? null,
     isInternal: c.is_internal === true,
     isPersonal: c.is_personal === true,
+    relationshipGroup: c.relationship_group ?? null,
     isShared: c.is_shared === true,
     inCrm: c.in_crm === true,
     notInCrm: c.in_crm === false,

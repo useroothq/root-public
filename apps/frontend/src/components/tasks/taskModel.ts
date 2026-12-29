@@ -66,6 +66,11 @@ export type TaskRecord = {
   completed_reason?: string | null;
   completed_by?: string | null;
   completed_evidence?: TaskEvidence | null;
+  /** Linked Linear issue keys (GET-1943), e.g. ["GET-1941", "GET-1942"]. */
+  linear_issues?: string[];
+  /** Latest progress or loop-closure note on this commitment (GET-1943). */
+  progress_note?: string | null;
+  progress_updated_at?: string | null;
   /** An email that probably did it, for a person to confirm: "Looks done — close?" (GET-904). */
   suggested_done?: { reason: string | null; evidence: TaskEvidence | null } | null;
 };
@@ -222,7 +227,7 @@ export const SOURCE_DOMAIN: Record<string, string> = {
   fellow: "fellow.app", fireflies: "fireflies.ai", granola: "granola.ai", wispr: "wisprflow.ai",
   fathom: "fathom.video", otter: "otter.ai", zoom: "zoom.us",
   gmail: "mail.google.com", gmail_oauth: "mail.google.com", email: "mail.google.com",
-  instantly: "instantly.ai", hubspot: "hubspot.com", salesforce: "salesforce.com",
+  instantly: "instantly.ai", hubspot: "hubspot.com",
   linkedin: "linkedin.com", slack: "slack.com",
 };
 export const SOURCE_LABEL: Record<string, string> = {

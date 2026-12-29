@@ -7,7 +7,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { propose, decideProposal, listProposals, migrateBrain, prepareBrain, getFile, writeFile, applySetup, acceptSetupProposals, suggestedFile, listTree, SETUP_NOTE } from '../dist/brain/index.mjs';
+import { propose, decideProposal, listProposals, migrateBrain, prepareBrain, getFile, writeFile, applySetup, acceptSetupProposals, suggestedFile, listTree, SETUP_NOTE, GOVERNANCE_PATH, renderApprovalPolicy } from '../dist/brain/index.mjs';
 import { memDb } from './helpers/memDb.mjs';
 
 const WS = 'ws1';
@@ -85,7 +85,7 @@ test('setup research is written into the file, a version noted "From setup resea
   assert.equal(s.proposal.origin, 'setup');
 });
 
-test('open setup suggestions are accepted once on a read; learning-loop ones stay suggestions', async () => {
+test('open setup suggestions stay pending by default (GET-1978), and opt-in auto_accept_setup accepts once while learning-loop ones stay suggestions', async () => {
   const db = memDb(seats());
   await migrateBrain(db, WS);
   const setup = (x) => propose(db, WS, { ...x, evidence: SRC }, AGENT, { origin: 'setup', reason: 'From the site' });
@@ -93,6 +93,10 @@ test('open setup suggestions are accepted once on a read; learning-loop ones sta
   await setup({ section: 'competitors', title: 'Tallyline' });
   await setup({ path: 'brain/icp/core.md', title: 'Ideal customer profile', body: 'Fleets.' });
   await propose(db, WS, { section: 'objections', title: 'Price', evidence: { counts: { calls: 3 } } }, AGENT, { origin: 'memory' });
+  // Default policy (auto_accept_setup: false): nothing is auto-accepted without a person.
+  assert.deepEqual(await acceptSetupProposals(db, WS), [], 'default policy keeps setup suggestions pending');
+  // Opt into auto_accept_setup: true in brain/GOVERNANCE.md.
+  await writeFile(db, WS, { path: GOVERNANCE_PATH, text: renderApprovalPolicy({ auto_accept_setup: true }) }, ME);
   // Without the ICP's writer (the worker) the ICP waits; the rest is accepted.
   const first = await acceptSetupProposals(db, WS);
   assert.deepEqual(first.map(x => x.path).sort(), ['brain/VALUE-PROP.md', 'brain/competitors/tallyline.md']);
@@ -122,4 +126,18 @@ test('a file that is only a suggestion opens: pending, no text, its suggestion; 
   assert.equal(comp.count, 0, 'count is the files that exist');
   assert.deepEqual(comp.files.map(x => [x.path, x.id, x.pending, x.proposed]), [['brain/competitors/tallyline.md', null, true, 1]]);
   assert.equal(tree.files.find(x => x.path === 'brain/VOICE.md').pending, true);
+});
+
+// GET-1675: how they sell, from what the user said in the chat, lands as sections of HOW-WE-SELL.md.
+test('how you sell lands as sections of HOW-WE-SELL.md, with the user\'s words as the source', async () => {
+  const db = memDb(seats());
+  await migrateBrain(db, WS);
+  const said = { quotes: [{ text: 'Mostly inbound from the site, then a demo, about six weeks to sign.', label: 'Dana Whitlow, in chat, 9 Dec' }] };
+  const m = await applySetup(db, WS, { section: 'how-we-sell', title: 'Motion', body: '- Inbound first: demo requests from the site\n- Outbound to fleets the team already knows', evidence: said }, AGENT, { reason: 'The user, in chat' });
+  assert.deepEqual([m.applied, m.path], [true, 'brain/HOW-WE-SELL.md']);
+  const s = await applySetup(db, WS, { section: 'how-we-sell', title: 'Deal stages', body: '1. Demo booked\n2. Trial\n3. Signed\n\nAbout six weeks from first call to signed.', evidence: said }, AGENT);
+  assert.equal(s.path, 'brain/HOW-WE-SELL.md');
+  const f = await getFile(db, WS, 'brain/HOW-WE-SELL.md');
+  assert.match(f.body, /## Motion[\s\S]*Inbound first/);
+  assert.match(f.body, /## Deal stages[\s\S]*1\. Demo booked/);
 });

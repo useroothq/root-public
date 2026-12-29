@@ -81,6 +81,26 @@ test('the card: ref, tool, people by side, account, type, route, summary, facets
   assert.ok(c.topics.includes('pricing'));
 });
 
+test('unresolved diarizer ghost speakers (Speaker 3, Speaker 4) are stripped when real speakers are identified', () => {
+  const c = cardFromRun({
+    ...RUN,
+    output: {
+      ...RUN.output,
+      frame: { type: 'partner_planning', about: 'Avery and Jordan align positioning.' },
+      roster: [
+        { id: 'u-avery', ref: 'u1', name: 'Avery', side: 'us' },
+        { id: 'u-jordan', ref: 'u2', name: 'Jordan', side: 'us' },
+        { ref: 's1', name: 'Speaker 3', side: 'unknown', identified: false },
+        { ref: 's2', name: 'Speaker 4', side: 'unknown', identified: false },
+      ],
+    },
+  });
+  assert.deepEqual(c.participants, [
+    { entity_id: 'u-avery', name: 'Avery', side: 'us' },
+    { entity_id: 'u-jordan', name: 'Jordan', side: 'us' },
+  ]);
+});
+
 test('a topic resolves to its tag, through an alias, else stays itself', () => {
   const vocab = [
     { tag: 'pricing', status: 'active', aliases: ['price-talk', 'price'] },

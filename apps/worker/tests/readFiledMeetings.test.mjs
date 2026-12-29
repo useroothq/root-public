@@ -2,7 +2,7 @@
 // fetches only the words the sync did not keep.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFiledMeetings, meetingIsTheirs, meetingText, transcriptOf, actionItemsOf } from '../src/workers/readFiledMeetings.mjs';
+import { readFiledMeetings, meetingIsTheirs, meetingText, transcriptOf, actionItemsOf, groupAccountLanes, backfillReadConcurrency } from '../src/workers/readFiledMeetings.mjs';
 import { fillMissingBodies, bodySourceOf } from '../src/noema/missingBodies.mjs';
 import { plainTextPart } from '../src/webhooks/handlers/gmailBody.mjs';
 import { runOwnBackfill } from '../src/ownBackfillRun.mjs';
@@ -170,4 +170,47 @@ test("the hosted read leaves out the calls of the people reading on their own pl
   assert.equal(counted.total, 1, "only v's call");
   const all = await readFiledMeetings(docDb(TRANSCRIPT), 'w', { dryRun: true, deps: reader({ rows }) });
   assert.equal(all.total, 2);
+});
+
+test('per-account lanes run different accounts in parallel while keeping one account sequential oldest-first', async () => {
+  assert.equal(backfillReadConcurrency('8'), 8);
+  assert.equal(backfillReadConcurrency('99'), 16);
+  const rows = [
+    row({ id: 'a2', entity_id: 'ea1', external_id: `ff_A2_${C}`, observed_at: '2026-10-10T10:00:00Z' }),
+    row({ id: 'a1', entity_id: 'ea2', external_id: `ff_A1_${C}`, observed_at: '2026-10-01T10:00:00Z' }),
+    row({ id: 'b1', entity_id: 'eb1', external_id: `ff_B1_${C}`, observed_at: '2026-10-05T10:00:00Z' }),
+  ];
+  const companyByEntity = new Map([['ea1', 'coA'], ['ea2', 'coA'], ['eb1', 'coB']]);
+  const lanes = groupAccountLanes(
+    [['source://fireflies/A2', [rows[0]]], ['source://fireflies/A1', [rows[1]]], ['source://fireflies/B1', [rows[2]]]],
+    companyByEntity,
+  );
+  assert.equal(lanes.length, 2);
+  assert.deepEqual(lanes[0].items.map(([r]) => r), ['source://fireflies/A1', 'source://fireflies/A2'], 'oldest first inside coA');
+
+  const activeByCo = { coA: 0, coB: 0 };
+  let maxConcurrent = 0;
+  let current = 0;
+  const orderA = [];
+  await readFiledMeetings(docDb(TRANSCRIPT), 'w', {
+    concurrency: 4,
+    deps: reader({
+      rows,
+      loadCompanyByEntity: async () => companyByEntity,
+      extract: async ({ sourceRef }) => {
+        const co = sourceRef.includes('/A') ? 'coA' : 'coB';
+        activeByCo[co]++;
+        assert.equal(activeByCo[co], 1, `never overlap calls for ${co}`);
+        current++;
+        if (current > maxConcurrent) maxConcurrent = current;
+        if (co === 'coA') orderA.push(sourceRef);
+        await new Promise((r) => setTimeout(r, 20));
+        current--;
+        activeByCo[co]--;
+        return [];
+      },
+    }),
+  });
+  assert.deepEqual(orderA, ['source://fireflies/A1', 'source://fireflies/A2']);
+  assert.equal(maxConcurrent, 2, 'independent accounts ran concurrently');
 });

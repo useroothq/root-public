@@ -17,10 +17,10 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const view = (r) => ({ id: r.id, job_id: r.job_id, created_at: r.created_at, written_by: r.written_by, seen_at: r.seen_at ?? null, report: r.data });
 
 function guarded(handler) {
-  return async (req, res) => {
+  return async (req, res, next) => {
     try {
       if (!req.workspaceId || !req.internalUserId) return res.status(400).json({ error: 'workspaceId_required' });
-      return await handler(req, res, getSupabaseClient());
+      return await handler(req, res, getSupabaseClient(), next);
     } catch (err) {
       console.error(`[${req.method} /api/reports${req.path}]`, err);
       return res.status(500).json({ error: 'internal_error' });
@@ -35,8 +35,8 @@ reportsRouter.get('/latest', guarded(async (req, res, supabase) => {
   return res.json(view(r));
 }));
 
-reportsRouter.get('/:id', guarded(async (req, res, supabase) => {
-  if (!UUID.test(req.params.id)) return res.status(404).json({ error: 'not_found' });
+reportsRouter.get('/:id', guarded(async (req, res, supabase, next) => {
+  if (!UUID.test(req.params.id)) return next();
   let r = await getReport(supabase, req.workspaceId, req.internalUserId, req.params.id);
   if (!r) return res.status(404).json({ error: 'not_found' });
   // Written before the report's wording changed: built again in the current shape.

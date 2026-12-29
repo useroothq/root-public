@@ -11,9 +11,13 @@ import crypto from 'crypto';
 // Byte-for-byte the derivation the route file has always used. It is hex, not utf8 —
 // changing it would silently make every credential already in the database
 // undecryptable, and the failure would look like "all my integrations broke".
-const ENCRYPTION_KEY = process.env.ENCRYPTION_KEY
-  ? Buffer.from(process.env.ENCRYPTION_KEY.slice(0, 64).padEnd(64, '0'), 'hex')
-  : null;
+function parseEncryptionKey(raw) {
+  if (!raw) return null;
+  if (!/^[0-9a-f]+$/i.test(raw)) return null;
+  const buf = Buffer.from(raw.slice(0, 64).padEnd(64, '0'), 'hex');
+  return buf.length === 32 ? buf : null;
+}
+const ENCRYPTION_KEY = parseEncryptionKey(process.env.ENCRYPTION_KEY || '');
 
 /** Encrypt one value with authenticated AES-256-GCM (iv:data:tag). Fails CLOSED
  *  when no key is configured — never stores plaintext. The 16-byte IV keeps the
@@ -21,7 +25,11 @@ const ENCRYPTION_KEY = process.env.ENCRYPTION_KEY
  *  CBC rows still decrypt, so this is backward-compatible with no re-encryption. */
 export function encryptValue(value) {
   if (value == null) return value;
-  if (!ENCRYPTION_KEY) throw new Error('ENCRYPTION_KEY is not configured — refusing to store a credential unencrypted');
+  if (!ENCRYPTION_KEY) {
+    throw new Error(process.env.ENCRYPTION_KEY
+      ? 'ENCRYPTION_KEY must be a 64-character hex string (32 bytes)'
+      : 'ENCRYPTION_KEY is not configured — refusing to store a credential unencrypted');
+  }
   const iv = crypto.randomBytes(16);
   const cipher = crypto.createCipheriv('aes-256-gcm', ENCRYPTION_KEY, iv);
   const enc = cipher.update(String(value), 'utf8', 'hex') + cipher.final('hex');

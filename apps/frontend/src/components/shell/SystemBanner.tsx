@@ -83,7 +83,7 @@ export function SystemBanner() {
     },
   });
 
-  const toSources = () => navigate("/settings?section=company-sources");
+  const toSources = () => navigate("/settings?section=integrations");
   const logo = toolLogo(crm.provider);
   const lead = logo ? <ListTile><img src={logo} alt="" className="h-3.5 w-3.5 object-contain" /></ListTile> : undefined;
   const config = sync.data;

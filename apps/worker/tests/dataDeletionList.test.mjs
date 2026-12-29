@@ -1,4 +1,5 @@
-// The list-only data deletion pass (GET-1455): it names the teams due, and deletes nothing.
+// The list-only data deletion pass (GET-1455). Since GET-1869 an ended trial or plan drops to Free and
+// keeps its data, so nothing is ever due.
 // Run: cd apps/worker && node --test tests/dataDeletionList.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -9,7 +10,7 @@ const DAY = 86_400_000;
 const now = Date.parse('2027-01-20T00:00:00Z');
 const iso = (ms) => new Date(ms).toISOString();
 
-test('lists blocked teams 30 days after the block; leaves paying, recent and in-grace teams alone', async () => {
+test('nothing is due: ended trials and plans are on Free and keep their data (GET-1869)', async () => {
   const db = memDb({
     subscriptions: [
       { team_id: 't-old-cancel', status: 'canceled', plan_id: 'level_1', current_period_end: iso(now - 40 * DAY) },
@@ -22,8 +23,6 @@ test('lists blocked teams 30 days after the block; leaves paying, recent and in-
     workspaces: [{ id: 'w1', name: 'Harborline', team_id: 't-old-cancel' }, { id: 'w2', name: 'Tallyline', team_id: 't-old-trial' }],
   });
   const due = await listDueForDeletion(db, now);
-  assert.deepEqual(due.map((d) => d.teamId).sort(), ['t-old-cancel', 't-old-trial']);
-  assert.equal(due.find((d) => d.teamId === 't-old-cancel').reason, 'plan_ended');
-  assert.deepEqual(due.find((d) => d.teamId === 't-old-trial').workspaces.map((w) => w.name), ['Tallyline']);
+  assert.deepEqual(due, []);
   assert.equal(db.tables.workspaces.length, 2, 'nothing deleted');
 });

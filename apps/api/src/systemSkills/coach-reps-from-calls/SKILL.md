@@ -1,5 +1,6 @@
 ---
 name: Coach reps from their calls
+domain: pipeline
 order: 6
 match: [coach, coaching, coach my reps, call review, review my calls, rep feedback, call feedback, how did the team sell, how are my reps]
 description: Coach each rep from their own recorded calls over a period, usually the past week. Finds two things they did well and one thing to change, each with a short quote and a link to the call, and lists the objections they met, how they answered and whether it worked. One short readout per rep, or one team readout with a section per rep, written in your own host. Use for "coach my reps", "weekly coaching for Dana", "how did the team sell this week", "what should Tom work on", "review my calls from last week", "coaching report", "how are my reps handling pricing objections". Needs recorded calls: without them it cannot run. Do NOT use for preparing answers to an objection before a meeting (use Objections or Pre-meeting brief) or for why deals were won or lost (use Win/loss).
@@ -19,7 +20,7 @@ from their own words, one thing at a time, and managers rarely have the hours to
   material. Emails, notes and CRM fields are not.
 - The reps' accounts and deals (owner, stage), to find their calls and see what happened after an
   answer. From Root's synced CRM, or from your own CRM connector (HubSpot or Salesforce) when Root has none.
-- The GTM Brain: the team's call rubric and its Objections (brain/objections/).
+- The GTM Brain: the team's call rubric, its Objections (brain/objections/), and Pipeline domain memory (`brain { action: "domain", domain: "pipeline" }`) for recurring themes and decisions.
 
 **Root tools:** `whoami`, `find`, `conversations`, `brief`, `search`, `brain`, `skills`.
 
@@ -160,3 +161,9 @@ whether the one change from last week shows up in this week's calls.
 - Explain why deals were won or lost: use Win/loss.
 - Score calls or change the rubric: Root scores every call; the rubric is the team's.
 - Rank or rate reps against each other: the readout coaches one person, it is not a performance review.
+
+## Show it
+
+Draw the result in your host (an artifact or canvas) when it can, from Root's numbers only. Per rep, the
+scored moments as a row of red, yellow and green marks with one example quote each; the team's pattern as
+a short ranked list. Keep each rep's view to that rep. Where your host cannot draw, use a table.

@@ -64,9 +64,10 @@ test('twice a day: the full scope, last_synced_at moves (a few minutes back for 
   const before = Date.now();
   const hs = await withHubspot(() => _syncOneConfig(db, db.tables.crm_sync_configs[0], { tier: 'full' }));
   assert.ok(hs.log.some(l => l.path === '/crm/v3/objects/contacts/search'), 'contact refresh runs');
-  for (const o of ['calls', 'emails', 'meetings', 'notes']) {
+  for (const o of ['calls', 'emails', 'meetings']) {
     assert.equal(hs.log.filter(l => l.path === `/crm/v3/objects/${o}/search`).length, 0, `${o} not read`);
   }
+  assert.equal(hs.log.filter(l => l.path === '/crm/v3/objects/notes/search').length, 1, 'rep notes always sync on full runs');
   const update = db.writes.find(w => w.table === 'crm_sync_configs' && w.op === 'update');
   assert.ok(Date.parse(update.set.last_synced_at) < before, 'starts behind the run, for HubSpot\'s index lag');
   assert.equal(update.set.deals_synced_at, undefined);

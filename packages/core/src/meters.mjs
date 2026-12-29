@@ -36,7 +36,7 @@ export const ROLLOVER_MONTHS = 1;
  * $0.01 a unit is $0.02 a thread at list price. An ESTIMATE until real cost per call and per thread
  * comes from the reading logs; what a run spends is metered as it reads.
  */
-export const BACKFILL_USAGE_USD_PER_UNIT = 0.01;
+export const BACKFILL_USAGE_USD_PER_UNIT = 0.0015;
 
 /** What a data lookup costs, in credits (about 3x provider cost). */
 export const CREDIT_COSTS = Object.freeze({

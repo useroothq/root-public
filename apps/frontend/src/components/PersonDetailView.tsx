@@ -9,6 +9,8 @@
 // activities, memories, signals}).
 import { RecordTasks } from "@/components/record/RecordTasks";
 import { useEffect, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { RelationshipPill, RELATIONSHIP_BY_KIND, normalizeRelationshipKind, type PersonRelationshipKind } from "@/components/RowMenu";
 import { EntityAvatar } from "./EntityAvatar";
 import { FileText } from "lucide-react";
 import { relTime } from "@/components/mind/shared";
@@ -132,6 +134,38 @@ export default function PersonDetailView({
     ? c.relationship : null;
   const relFacts = isTeammate ? [...facts, ...((c.teammate_mentions ?? []) as any[])] : facts;
   const teammateSummary: { text: string; at: string | null } | null = isTeammate ? (c.teammate_summary ?? null) : null;
+  const queryClient = useQueryClient();
+  const [relOverride, setRelOverride] = useState<PersonRelationshipKind | null>(null);
+  const currentRelationship: PersonRelationshipKind =
+    relOverride
+    ?? normalizeRelationshipKind(c.relationship_group)
+    ?? normalizeRelationshipKind(c.relationship?.group)
+    ?? (c.is_internal ? "team" : c.is_personal ? "network" : normalizeStage(c.pipeline_stage) === "closed_won" ? "client" : "prospect");
+  const handleRelationshipChange = async (next: PersonRelationshipKind) => {
+    if (!c.id || !token || next === currentRelationship) return;
+    const prev = currentRelationship;
+    setRelOverride(next);
+    try {
+      const r = await fetch(`${apiUrl}/api/contacts/${c.id}/relationship`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ relationship: next }),
+      });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      toast.success(`${name} marked as ${RELATIONSHIP_BY_KIND[next].label} — updating brief & syncing company`);
+      await fetch(`${apiUrl}/api/contacts/${c.id}/refresh-brief`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      }).catch(() => {});
+      queryClient.invalidateQueries({ queryKey: ["contact", c.id] });
+      queryClient.invalidateQueries({ queryKey: ["contacts"] });
+      queryClient.invalidateQueries({ queryKey: ["companies-list"] });
+    } catch {
+      setRelOverride(prev);
+      toast.error("Could not update relationship");
+    }
+  };
 
   // Tasks owed on THIS person. Fetched on mount (not just when the tab opens) so the
   // tab can show a count, the way Activity does.
@@ -241,7 +275,7 @@ export default function PersonDetailView({
           className="h-10 w-10 flex-shrink-0 rounded-full" textClassName="text-[13px] font-semibold text-muted-foreground" />}
         name={name}
         onEdit={c.id ? () => setEditing(true) : undefined}
-        tag={rel?.label}
+        tag={c.id ? <RelationshipPill current={currentRelationship} onChange={(next) => void handleRelationshipChange(next)} /> : rel?.label}
         sub={<>
           {title && <span className="truncate">{title}</span>}
           {title && company?.name && <span aria-hidden className="text-border">·</span>}
@@ -284,10 +318,12 @@ export default function PersonDetailView({
       <RecordTabs<Tab> tabs={TABS} value={tab} onChange={setTab} label={tr("recordPage.person.tabs")} />
       <TabBody>
         {tab === "activity" ? <ActivityFeed acts={acts} />
-          // The Overview is the brief (GET-1804): what we know about them, each sentence opening the
-          // words it rests on, then every fact by kind and what was heard about them elsewhere.
-          : <RecordBrief object="person" recordId={c.id} briefs={rel ? null : data?.briefs} links={rel ? null : data?.fact_links} facts={rel ? relFacts : facts} nameOf={id => (id === c.id ? name : null)}
+          // The Overview is the brief (GET-1804): relationship-aware written brief for every person
+          // (Prospect, Client, Network, Partner, Investor, Team, Vendor), followed by facts & mentions.
+          : <RecordBrief object="person" recordId={c.id} briefs={data?.briefs} links={data?.fact_links} facts={rel ? relFacts : facts} nameOf={id => (id === c.id ? name : null)}
               companyId={c.company_id ?? null}
+              activityCount={acts.length}
+              relationshipLabel={RELATIONSHIP_BY_KIND[currentRelationship].shortLabel}
               ours={c.relationship_notes?.ours} aboutUs={c.relationship_notes?.about_us} empty={tr("recordPage.person.nothingLearned")} />}
       </TabBody>
     </RecordShell>

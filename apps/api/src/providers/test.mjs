@@ -14,14 +14,14 @@
 
 import { fellowApiBase } from './webhooks.mjs';
 import { normalizeCredentials } from './credentials.mjs';
-import { ringCentralAuth, ringCentralToken, ringCentralGet, RingCentralError, posthogSettings, posthogRequest } from '@useroothq/core';
+import { posthogSettings, posthogRequest } from '@useroothq/core';
 import { assertPublicUrl } from '../lib/ssrf.mjs';
 
 // Cal.com's v2 API requires a dated cal-api-version header on every request.
 const CAL_COM_API_VERSION = '2026-05-01';
 
 // A key-based provider we can verify with a live call.
-export const TESTABLE_PROVIDERS = ['anthropic', 'openai', 'apollo', 'prospeo', 'findymail', 'hubspot', 'pipedrive', 'attio', 'calendly', 'fireflies', 'fathom', 'cal_com', 'granola'];
+export const TESTABLE_PROVIDERS = ['anthropic', 'openai', 'apollo', 'prospeo', 'findymail', 'hubspot', 'pipedrive', 'calendly', 'fireflies', 'fathom', 'cal_com', 'granola'];
 
 export async function testProviderCredentials(provider, rawCredentials) {
   // A pasted key often carries a trailing newline or a zero-width character. Strip it before
@@ -50,7 +50,6 @@ export async function testProviderCredentials(provider, rawCredentials) {
       if (r.status === 404) return { verified: false, message: `No Fellow workspace answered at ${new URL(base).host} — check the subdomain` };
       return { verified: false, message: `Fellow returned ${r.status} — check your API key and subdomain` };
     }
-    if (p === 'ringcentral') return await testRingCentral(credentials);
     if (p === 'posthog') return await testPostHog(credentials);
     // Your own model (GET-528): listing the models is the lightest call that proves the key.
     if (p === 'anthropic' || p === 'openai') {
@@ -86,13 +85,6 @@ export async function testProviderCredentials(provider, rawCredentials) {
       if (r.ok) return { verified: true, message: 'Connected to Pipedrive' };
       return { verified: false, message: `Pipedrive returned ${r.status}` };
     }
-    if (p === 'attio') {
-      if (!token) return { verified: false, message: 'No credentials provided' };
-      const r = await fetch('https://api.attio.com/v2/self', { headers: { Authorization: `Bearer ${token}` } });
-      if (r.ok) return { verified: true, message: 'Connected to Attio' };
-      const e = await r.json().catch(() => ({}));
-      return { verified: false, message: e.message || `Attio returned ${r.status}` };
-    }
     if (p === 'fireflies') {
       if (!token) return { verified: false, message: 'No credentials provided' };
       const r = await fetch('https://api.fireflies.ai/graphql', {
@@ -112,17 +104,6 @@ export async function testProviderCredentials(provider, rawCredentials) {
       });
       if (r.ok) return { verified: true, message: 'Connected to Fathom' };
       return { verified: false, message: `Fathom returned ${r.status} — check your API key` };
-    }
-    if (p === 'salesforce') {
-      const access = credentials.access_token;
-      const instance = credentials.instance_url;
-      if (!access || !instance) return { verified: false, message: 'Salesforce token or instance URL missing — reconnect via OAuth' };
-      const r = await fetch(`${instance.replace(/\/$/, '')}/services/data/v59.0/sobjects/`, {
-        headers: { Authorization: `Bearer ${access}` },
-      });
-      if (r.ok) return { verified: true, message: `Connected to Salesforce (${new URL(instance).host})` };
-      if (r.status === 401) return { verified: false, message: 'Salesforce token expired — reconnect via OAuth' };
-      return { verified: false, message: `Salesforce returned ${r.status}` };
     }
     if (p === 'calendly') {
       if (!token) return { verified: false, message: 'No credentials provided' };
@@ -266,15 +247,6 @@ export async function testNamedProvider(name, apiKey) {
     return { verified: false, message: `Pipedrive returned ${r.status} — check your API token` };
   }
 
-  if (name === 'attio') {
-    const r = await fetch('https://api.attio.com/v2/self', {
-      headers: { Authorization: `Bearer ${apiKey}` },
-    });
-    if (r.ok) return { verified: true, message: 'Connected to Attio' };
-    const e = await r.json().catch(() => ({}));
-    return { verified: false, message: e.message || `Attio returned ${r.status} — check your API key` };
-  }
-
   if (name === 'calendly') {
     const r = await fetch('https://api.calendly.com/users/me', {
       headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
@@ -337,46 +309,6 @@ export async function testNamedProvider(name, apiKey) {
   return { verified: false, message: 'Unknown provider' };
 }
 
-/**
- * RingCentral (GET-289): three questions, in the order a customer can act on the answers.
- *   1. Does the JWT exchange? (wrong paste, revoked, or restricted to a different app)
- *   2. Whose is it? (/extension/~ names the service user, so they see WHAT they connected)
- *   3. Can it read the COMPANY call log? A JWT for an ordinary user exchanges fine and reads only
- *      that user's calls — saved, it would show green and ingest one person's phone. So a 403 here
- *      fails the connect and says which permission is missing.
- */
-async function testRingCentral(credentials) {
-  if (!String(credentials.jwt || '').trim()) return { verified: false, message: 'Paste the JWT credential from the RingCentral Developer Console.' };
-  if (credentials.client_id && !credentials.client_secret) return { verified: false, message: 'You entered a client ID — add its client secret too, or leave both empty to connect through the Root app.' };
-  const auth = ringCentralAuth(credentials);
-  if (!auth) return { verified: false, message: 'RingCentral is not set up on this server yet (no RingCentral app configured). Enter your own app\'s client ID and secret, or ask us to enable it.' };
-
-  try {
-    await ringCentralToken(auth, { fresh: true });
-  } catch (e) {
-    const code = e instanceof RingCentralError ? e.code : null;
-    if (code === 'invalid_client') return { verified: false, message: 'RingCentral rejected the app credentials. Check the client ID and secret, or leave both empty to connect through the Root app.' };
-    if (code === 'unauthorized_client') return { verified: false, message: 'This JWT is not allowed for this app. When creating the JWT, restrict it to the Root app (or to your own app, if you entered its client ID) — or allow all apps in your organization.' };
-    return { verified: false, message: `RingCentral rejected this JWT (${e.message}). Check it was copied whole and has not expired or been revoked.` };
-  }
-
-  const me = await ringCentralGet(auth, '/restapi/v1.0/account/~/extension/~');
-  if (!me.ok) return { verified: false, message: `RingCentral accepted the JWT but would not say whose it is (${me.status}: ${me.message}).` };
-  const who = me.data?.contact?.email || me.data?.name || 'RingCentral user';
-
-  const log = await ringCentralGet(auth, '/restapi/v1.0/account/~/call-log', {
-    perPage: 1, dateFrom: new Date(Date.now() - 86400000).toISOString(),
-  });
-  if (!log.ok && (log.status === 403 || log.status === 401)) {
-    return { verified: false, message: `${who} cannot read the company call log. Create the JWT as a Super Admin (or a role with Full Company Call Log and company recordings access), so every rep's calls come in — not just one person's.` };
-  }
-  if (!log.ok && log.rateLimited) return { verified: false, message: 'RingCentral is rate limiting this app right now. Wait a minute and connect again.' };
-  if (!log.ok) return { verified: false, message: `RingCentral returned ${log.status} reading the call log: ${log.message}` };
-
-  // The address this JWT belongs to is evidence of which domain the WORKSPACE is (GET-291), and
-  // we already have it — returning it costs nothing and saves a second round trip later.
-  return { verified: true, message: `Connected as ${who} — reading your company call log`, accountEmail: me.data?.contact?.email || null };
-}
 
 // PostHog (GET-751): the project itself is the lightest read that proves the key, the project id
 // and the host together, and names the project so the user sees WHICH one they connected.

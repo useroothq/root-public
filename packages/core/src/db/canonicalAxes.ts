@@ -13,7 +13,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 
 // Properties reconciled by source authority instead of recency. A newer low-authority
 // source must not silently overwrite an older authoritative one:
-//   - lifecycle           Stripe (paid) beats a stale Salesforce churn.
+//   - lifecycle           Stripe (paid) beats a stale CRM churn.
 //   - reachability_status a real verifier (neverbounce/millionverifier) beats an
 //                         enrichment provider's guess, even a newer guess.
 //   - job_title           LinkedIn beats a stale CRM title — but freshness decay lets a
@@ -46,7 +46,7 @@ export const CONFLICT_AXES = new Set<string>([
   // perfectly on a set of questions nobody was asking.
   //
   // What sources DO disagree about, counted: company (the most), then job_title, then
-  // seniority. Those are the "Salesforce says Director, HubSpot says VP" cases — the
+  // seniority. Those are the "HubSpot says Director, a call says VP" cases — the
   // disagreements an operator actually wants to see.
   //
   // ⚠️ `pipeline_stage` is deliberately NOT here, despite hundreds of entities where two sources

@@ -1,9 +1,13 @@
+import { RecordSidebar } from "@/components/table/RecordSidebar";
+import { ProposedEntitiesPanel, useProposedEntities } from "@/components/table/ProposedEntitiesPanel";
+import { DuplicatesPanel, useDuplicateCount } from "@/components/table/DuplicatesPanel";
 import { toast } from "sonner";
 import { useState, useEffect, useMemo, useCallback } from "react";
 import { useQuery, useInfiniteQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
-import { useParams, useNavigate, useLocation } from "react-router-dom";
+import { useParams, useNavigate, useLocation, useSearchParams } from "react-router-dom";
 import { ArrowLeft, Check, Linkedin, Trash2, RefreshCw, Search, Download, Upload, FileText, Filter, X, Users } from "lucide-react";
-import { RowMenu } from "@/components/RowMenu";
+import { RowMenu, RelationshipPill, RelationshipFilterButton, RELATIONSHIP_BY_KIND, normalizeRelationshipKind, type PersonRelationshipKind } from "@/components/RowMenu";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { DataTable, type Column } from "@/components/ui/data-table";
 import { useFields, useFieldValues } from "@/hooks/useFields";
 import { AddFieldDialog, ColumnPicker, useCustomFieldColumns, useHiddenColumns } from "@/components/table/RecordColumns";
@@ -166,6 +170,10 @@ function PeopleDetail({ contact, token, onBack }: { contact: ContactInfo; token:
       return r.ok ? r.json() : null;
     },
     enabled: !!contact.id && !!token,
+    refetchInterval: (query) => {
+      const briefs = (query.state.data as { briefs?: { status?: string; refreshing?: boolean }[] } | null)?.briefs ?? [];
+      return briefs.some((b) => b.status === "writing" || b.refreshing) ? 3000 : false;
+    },
   });
 
   // Mark this contact personal/network — not a deal. Keeps the record but pulls them
@@ -277,7 +285,7 @@ function PeopleDetail({ contact, token, onBack }: { contact: ContactInfo; token:
     return (
       <RecordShell narrow>
         <RecordHeader
-          avatar={<EntityAvatar kind="person" name={instantName} email={contact.email} photoUrl={contact.photoUrl ?? null} className="h-10 w-10 rounded-full" textClassName="text-[14px] font-semibold" />}
+          avatar={<EntityAvatar kind="person" name={instantName} email={contact.email} photoUrl={contact.photo ?? null} className="h-10 w-10 rounded-full" textClassName="text-[14px] font-semibold" />}
           name={instantName}
         />
         <div className="flex items-center justify-center py-24 text-[13px] text-muted-foreground/50">{tr("records.people.loading")}</div>
@@ -293,7 +301,7 @@ const PERSON_ICON: Record<string, typeof Mail> = {
   name: UserIcon, email: Mail, title: Briefcase, company: Building2, signal: Radio, icp: Gauge, tier: Gauge, activity: Calendar, linkedin: Linkedin,
 };
 
-export default function People({ embedded = false, personal = false, company = false, leadingTab = null, focusId = null, onOpen = null }: {
+export default function People({ embedded = false, personal = false, company = false, leadingTab = null, focusId = null, onOpen = null, hideSidebar = false }: {
   /** Home's list (GET-1137): name, account, signal and activity, without ICP or tiers. */
   personal?: boolean;
   /** Company Brain's list: in the CRM, or shared (GET-1139). */
@@ -306,6 +314,7 @@ export default function People({ embedded = false, personal = false, company = f
   // When the host is running tabs, a row click hands the account UP instead of navigating.
   // Navigating away is what made comparing two accounts impossible.
   onOpen?: ((c: { id: string; name: string }) => void) | null;
+  hideSidebar?: boolean;
 } = {}) {
   const tr = useT();
   const { session, userData } = useAuth();
@@ -316,6 +325,19 @@ export default function People({ embedded = false, personal = false, company = f
   const id = focusId ?? routeId;
   const navigate = useNavigate();
   const location = useLocation();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const showProposed = searchParams.get("tab") === "proposed";
+  const showDuplicates = searchParams.get("tab") === "duplicates";
+  const setPeopleTab = (tab: "all" | "proposed" | "duplicates") => {
+    const next = new URLSearchParams(searchParams);
+    if (tab === "all") next.delete("tab");
+    else next.set("tab", tab);
+    setSearchParams(next, { replace: true });
+  };
+  const setShowProposed = (on: boolean) => setPeopleTab(on ? "proposed" : "all");
+  const { data: proposedPeople } = useProposedEntities("person", workspaceId, token);
+  const proposedCount = proposedPeople?.total ?? 0;
+  const duplicateCount = useDuplicateCount();
 
   // Team members (co-founders / colleagues) are hidden from Accounts by default —
   // they're recognised records, not leads. Toggle to bring them into view.
@@ -492,6 +514,43 @@ export default function People({ embedded = false, personal = false, company = f
     await fetch(`${apiUrl}/api/contacts/${cid}/share`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ shared: on }) });
     queryClient.invalidateQueries({ queryKey: contactsKey });
   };
+  const relationshipOf = (c: ContactInfo): PersonRelationshipKind => {
+    const explicit = normalizeRelationshipKind(c.relationshipGroup);
+    if (explicit) return explicit;
+    if (c.isInternal) return "team";
+    if (c.isPersonal) return "network";
+    if (normalizeStage(c.pipelineStage) === "closed_won") return "client";
+    return "prospect";
+  };
+
+  const setContactRelationshipRow = async (c: ContactInfo, next: PersonRelationshipKind) => {
+    const prev = relationshipOf(c);
+    if (prev === next) return;
+    const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
+    updateLoaded(rows => rows.map(r => r.id === c.id ? {
+      ...r,
+      relationshipGroup: next,
+      isInternal: next === "team",
+      isPersonal: next === "network",
+      pipelineStage: next === "client" ? "closed_won" : (prev === "client" ? "discovery" : r.pipelineStage),
+      isShared: next === "team" ? false : r.isShared,
+    } : r));
+    try {
+      const res = await fetch(`${apiUrl}/api/contacts/${c.id}/relationship`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ relationship: next }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const label = RELATIONSHIP_BY_KIND[next].label;
+      toast.success(`${c.name} marked as ${label} — recent calls queued for re-read`);
+    } catch {
+      toast.error("Could not update relationship");
+    }
+    queryClient.invalidateQueries({ queryKey: contactsKey });
+    queryClient.invalidateQueries({ queryKey: ["companies-list", workspaceId] });
+  };
+
   // Mark as team, or take them back off it (GET-1087). They stay on Home's list either way.
   const markContactTeamRow = async (cid: string, on: boolean) => {
     updateLoaded(rows => rows.map(c => c.id === cid ? { ...c, isInternal: on, isShared: on ? false : c.isShared } : c));
@@ -889,6 +948,19 @@ export default function People({ embedded = false, personal = false, company = f
         </AccountPicker>
       ),
     },
+    {
+      key: "relationship",
+      label: "Relationship",
+      header: <HeaderLabel icon={Users}>Relationship</HeaderLabel>,
+      width: "136px",
+      value: (c) => RELATIONSHIP_BY_KIND[relationshipOf(c)].shortLabel,
+      cell: (c) => (
+        <RelationshipPill
+          current={relationshipOf(c)}
+          onChange={(next) => void setContactRelationshipRow(c, next)}
+        />
+      ),
+    },
     // No ICP score or tier column (GET-1258).
     ...(personal ? [{ key: "signal", label: tr("records.accounts.latestSignal"), header: <HeaderLabel icon={Radio}>{tr("records.accounts.latestSignal")}</HeaderLabel>, width: "38%", className: "max-w-0",
           value: (c: ContactInfo) => (c.companyId ? signals.data?.get(c.companyId)?.kind ?? null : null),
@@ -909,7 +981,13 @@ export default function People({ embedded = false, personal = false, company = f
       key: "menu", label: tr("records.people.actions"), header: <span className="sr-only">{tr("records.people.actions")}</span>, width: "44px", className: "!pr-4 text-right",
       cell: (c) => (
         <span onClick={e => e.stopPropagation()}>
-          {!company && <RowMenu share={personal ? { shared: c.isShared, inCrm: c.inCrm, onChange: (on) => shareContactRow(c.id, on) } : undefined} team={personal ? { isTeam: c.isInternal, onChange: (on) => markContactTeamRow(c.id, on) } : undefined} isPersonal={c.isPersonal} onMarkClient={() => markContactClientRow(c.id)} onMarkPersonal={(on) => markContactPersonalRow(c.id, on)} onDelete={() => deleteContactRow(c.id)} />}
+          {!company && (
+            <RowMenu
+              share={personal ? { shared: c.isShared, inCrm: c.inCrm, onChange: (on) => shareContactRow(c.id, on) } : undefined}
+              relationship={{ current: relationshipOf(c), onChange: (next) => void setContactRelationshipRow(c, next) }}
+              onDelete={() => deleteContactRow(c.id)}
+            />
+          )}
         </span>
       ),
     },
@@ -925,14 +1003,103 @@ export default function People({ embedded = false, personal = false, company = f
     const custom = personFields.find((f) => `field.${f.key}` === c.key);
     return { key: c.key, label: c.label, icon: PERSON_ICON[c.key], type: custom?.type ?? PERSON_FILTER_TYPE[c.key] ?? "text", options: custom?.options, hidden: hiddenPersonCols.has(c.key) };
   });
-  const filteredPeople = applyFilters(shown, personFilters, (key, row) => personColumns.find((c) => c.key === key)?.value?.(row));
+  const [relFilter, setRelFilter] = useState<PersonRelationshipKind | "all">("all");
+  const relCounts = useMemo(() => {
+    const out: Partial<Record<PersonRelationshipKind, number>> = {};
+    for (const row of shown) {
+      const k = relationshipOf(row);
+      out[k] = (out[k] ?? 0) + 1;
+    }
+    return out;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shown]);
+  const filteredPeople = applyFilters(
+    relFilter === "all" ? shown : shown.filter((row) => relationshipOf(row) === relFilter),
+    personFilters,
+    (key, row) => personColumns.find((c) => c.key === key)?.value?.(row),
+  );
+
+  const personTools = (
+    <>
+      <FilterButton fields={personFilterFields} filters={personFilters} onChange={setPersonFilters} />
+      <ColumnPicker columns={personColumns.filter((c) => !LOCKED_PERSON_COLS.has(c.key)).map((c) => ({ key: c.key, label: c.label }))}
+        hidden={hiddenPersonCols} onToggle={togglePersonCol} onAddField={canAddPersonField ? () => setAddingPersonField(true) : undefined} />
+    </>
+  );
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-card">
+    <div className="flex h-full min-h-0 overflow-hidden">
+      {embedded && !hideSidebar && (
+        <RecordSidebar
+          kind="people"
+          label={tr("records.people.allContacts")}
+          count={totalPeople ?? filteredPeople.length}
+          search={q}
+          onSearch={handleSearch}
+          searchPlaceholder={showProposed ? "Search proposed people…" : tr("records.people.searchContacts")}
+          tools={showProposed ? undefined : personTools}
+          filters={personFilters}
+          setFilters={setPersonFilters}
+          views={personViews}
+          proposedActive={showProposed}
+          proposedCount={proposedCount}
+          onSelectProposed={() => setShowProposed(true)}
+          onSelectAll={() => setShowProposed(false)}
+        />
+      )}
+      <div className="flex h-full min-h-0 flex-col bg-card min-w-0 flex-1">
       {showImport && <PeopleImportModal workspaceId={workspaceId} token={token} onClose={()=>setShowImport(false)} onDone={()=>{ setShowImport(false); refetch(); }}/>}
+      {canAddPersonField && <AddFieldDialog object="person" open={addingPersonField} onOpenChange={setAddingPersonField} />}
 
-      <div className="flex flex-shrink-0 flex-wrap items-center gap-2 border-b border-hairline px-4 py-2.5">
-        <ViewPicker icon={UserIcon} allLabel={tr("records.people.allContacts")} count={totalPeople ?? filteredPeople.length} canShare {...personViews} />
+      {(!embedded || hideSidebar) && (
+      <div className="flex flex-shrink-0 flex-wrap items-center gap-2 border-b border-hairline px-3.5 py-1.5">
+        {showProposed || showDuplicates ? (
+          <button
+            type="button"
+            onClick={() => setPeopleTab("all")}
+            className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 text-[12.5px] font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
+          >
+            <UserIcon className="size-3.5" />
+            <span>{tr("records.people.allContacts")}</span>
+            <span className="tabular-nums opacity-70">{totalPeople ?? filteredPeople.length}</span>
+          </button>
+        ) : (
+          <ViewPicker icon={UserIcon} allLabel={tr("records.people.allContacts")} count={totalPeople ?? filteredPeople.length} canShare {...personViews} />
+        )}
+        <button
+          type="button"
+          aria-pressed={showProposed}
+          onClick={() => setPeopleTab(showProposed ? "all" : "proposed")}
+          className={cn(
+            "inline-flex h-7 items-center gap-1.5 rounded-lg border px-2.5 text-[12.5px] font-medium transition-colors",
+            showProposed
+              ? "border-amber-500/35 bg-amber-500/10 text-amber-800 dark:text-amber-300"
+              : "border-border bg-card text-muted-foreground hover:bg-hover hover:text-foreground",
+          )}
+        >
+          <span>Proposed</span>
+          {proposedCount > 0 && <span className="tabular-nums">{proposedCount}</span>}
+        </button>
+        {(duplicateCount > 0 || showDuplicates) && (
+          <button
+            type="button"
+            aria-pressed={showDuplicates}
+            onClick={() => setPeopleTab(showDuplicates ? "all" : "duplicates")}
+            className={cn(
+              "inline-flex h-7 items-center gap-1.5 rounded-lg border px-2.5 text-[12.5px] font-medium transition-colors",
+              showDuplicates
+                ? "border-indigo-500/35 bg-indigo-500/10 text-indigo-800 dark:text-indigo-300"
+                : "border-border bg-card text-muted-foreground hover:bg-hover hover:text-foreground",
+            )}
+          >
+            <span className="size-1.5 rounded-full bg-indigo-500" />
+            <span>Duplicates</span>
+            {duplicateCount > 0 && <span className="tabular-nums">{duplicateCount}</span>}
+          </button>
+        )}
+        {!showProposed && !showDuplicates && (
+          <RelationshipFilterButton value={relFilter} onChange={setRelFilter} counts={relCounts} />
+        )}
         {leadingTab}
         {tiers && (
           <ViewTabs<TierTab>
@@ -961,21 +1128,30 @@ export default function People({ embedded = false, personal = false, company = f
             </button>
           )}
         </label>
-        <FilterButton fields={personFilterFields} filters={personFilters} onChange={setPersonFilters} />
-        {(
-          <ColumnPicker columns={personColumns.filter((c) => !LOCKED_PERSON_COLS.has(c.key)).map((c) => ({ key: c.key, label: c.label }))}
-            hidden={hiddenPersonCols} onToggle={togglePersonCol} onAddField={canAddPersonField ? () => setAddingPersonField(true) : undefined} />
-        )}
-        {canAddPersonField && <AddFieldDialog object="person" open={addingPersonField} onOpenChange={setAddingPersonField} />}
+        {!showProposed && !showDuplicates && personTools}
       </div>
+      )}
 
-      <FilterChips fields={personFilterFields} filters={personFilters} onChange={setPersonFilters} />
-      {!personal && selected.size > 0 && (
+      {!showProposed && !showDuplicates && <FilterChips fields={personFilterFields} filters={personFilters} onChange={setPersonFilters} />}
+      {!showProposed && !showDuplicates && !personal && selected.size > 0 && (
         <SelectedBar count={selected.size} onClear={() => setSelected(new Set())} busy={bulkDeleting}
           takeBack={{ onRun: () => runOnSelection("/api/contacts/share", { shared: false }, "takenBack"), disabledReason: canTakeBack ? null : tr("records.selection.onlyYours") }}
           onDelete={{ onRun: () => runOnSelection("/api/contacts/bulk-delete", {}, "deleted"), disabledReason: canDelete ? null : tr("records.selection.onlyYoursOrAdmin") }} />
       )}
-      {personal && <ShareSelectionBar count={selected.size} busy={bulkSharing} onShare={doBulkShare} onClear={() => setSelected(new Set())} />}
+      {!showProposed && !showDuplicates && personal && <ShareSelectionBar count={selected.size} busy={bulkSharing} onShare={doBulkShare} onClear={() => setSelected(new Set())} />}
+      {showProposed ? (
+        <ProposedEntitiesPanel
+          kind="person"
+          search={q}
+          onOpenEntity={(eid, name) => {
+            if (onOpen) onOpen({ id: eid, name: name || "Person" });
+            else navigate(`/people/${eid}`);
+          }}
+        />
+      ) : showDuplicates ? (
+        <DuplicatesPanel />
+      ) : (
+      <>
       <div className="min-h-0 flex-1 overflow-auto">
         <DataTable<ContactInfo>
           aria-label={tr("records.people.contacts")}
@@ -1017,6 +1193,9 @@ export default function People({ embedded = false, personal = false, company = f
           )}
         </div>
       )}
+      </>
+      )}
+      </div>
     </div>
   );
 }

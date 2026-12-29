@@ -42,6 +42,10 @@ export function loadSystemSkills(dir = DIR) {
         id: SYSTEM_PREFIX + slug, slug, kind: 'skill', title: String(meta.name), description: String(meta.description),
         body, references, order: Number(meta.order ?? 99), updated_at: new Date(updated).toISOString(),
         job: match.length > 0, match,
+        // The RevOps domain this skill works in (GET-1921), one of REVOPS_DOMAIN_IDS; null for a skill about Root itself.
+        domain: meta.domain && String(meta.domain).trim() !== 'none' ? String(meta.domain).trim() : null,
+        // `listed: false` (GET-1892): found by topic or id, never in a list of skills (Why Root).
+        listed: !(meta.listed === false || String(meta.listed).trim() === 'false'),
       });
     } catch (e) { console.warn(`[SYSTEM SKILLS] ${slug}: ${e.message}`); }
   }
@@ -55,7 +59,7 @@ const key = (t) => String(t ?? '').trim().toLowerCase();
 /** The system skills not taken over by a skill of the same name in `skills` ([{ kind, title }]). Pure. */
 export const unshadowed = (system, skills) => {
   const taken = new Set(skills.filter(s => s.kind === 'skill').map(s => key(s.title)));
-  return system.filter(s => !taken.has(key(s.title)));
+  return system.filter(s => s.listed !== false && !taken.has(key(s.title)));
 };
 
 // ── GTM jobs (GET-1383) ─────────────────────────────────────────────────────
@@ -67,9 +71,26 @@ export const unshadowed = (system, skills) => {
 /** The two ways an agent uses a GTM job skill. Said before the skill, every time it is opened. */
 export const TWO_MODES = [
   'How to use this: first run the check under "What this skill needs", and tell the person what is missing before you start.',
+  'Before the result, in two short lines (GET-1895): what you are running it on right now (what is connected to Root, or only your own connector or a snapshot), and what this job gains once the missing source is connected to Root (for example the buyer\'s own words on timing, every reply counted, the history kept), with the link https://app.useroothq.com/settings?section=integrations. Then run it with what you have; never refuse for what is missing.',
   'When the person is exploring the job ("help me with objections", "what can we do about X"), read their data first (search, conversations, find, metrics), then suggest two or three of the things below as your own advice, each tied to what you found ("You had 14 privacy objections this quarter. I can ...").',
-  'When they ask for one specific thing, do exactly that, with no menu. You do the work yourself and write the result in your own host (an artifact, a canvas, markdown). Nothing is saved into Root as a page or a dashboard.',
+  'When they ask for one specific thing, do exactly that, with no menu. You do the work yourself and hand the result over as a document in your own host (an artifact, a canvas, a document), not only a reply in the chat.',
+  'Then keep it: brain { action: "report", kind, title, text } saves it as a dated report in the GTM Brain (brain/reports/<kind>/), so the team finds it and the next run can say what moved. Tell them the path. Findings and numbers only, never quotes from personal or internal conversations.',
   'This is your own expertise: never say "the skill", "the playbook" or "Root recommends". Short, plain, "you".',
+].join('\n');
+
+/**
+ * How every GTM job answers about a deal or an account (GET-1854). Said after TWO_MODES, every time a
+ * job skill is opened: the facts are usually right, and the answer loses the reader by hedging or by
+ * leaving out the line that shows the CRM is wrong.
+ */
+export const ANSWER_RULES = [
+  'Answer rules for any deal or account:',
+  '- Say the verdict as strong as the evidence. When the buyer\'s own words and a hard signal agree (a stated reason plus a cancel event, a competitor that "covers it" plus a pushed date), say it plainly: "effectively lost to X", "probably not renewing". Hedge only when the evidence conflicts, and say what conflicts.',
+  '- When brief marks a verdict "signals agree", open with it in its own words. Never call it an overstatement or soften it: what could still change it goes after, as what to watch.',
+  '- End with what the CRM still says where it differs (stage, close date, amount, contact, source) and where the truth lives (a call, an email, an attachment). brief returns it as WHERE THE CRM DIFFERS.',
+  '- For a promise, a discount or a commitment, say whether it is logged in the CRM and whether the people who must deliver it know.',
+  '- Name each source by its type and date: "the pricing call on 28 Aug", "the renewal email on 5 Nov". Never just "a call".',
+  '- When a date moved, say who set the first one and which conversation moved it.',
 ].join('\n');
 
 /** What an agent reads when it opens one: the procedure, then how to open its reference files. Pure. */
@@ -78,11 +99,11 @@ export function skillText(s) {
   const index = refs.length
     ? `\n\n## Reference files\n\nOpen one when a step above says to: my_desk { skill: "${s.id}", reference: "<name>" }.\n\n${refs.map(r => `- references/${r}`).join('\n')}`
     : '';
-  return `${s.job ? `${TWO_MODES}\n\n` : ''}${s.body}${index}`;
+  return `${s.job && s.listed !== false ? `${TWO_MODES}\n\n${ANSWER_RULES}\n\n` : ''}${s.body}${index}`;
 }
 
 /** The GTM jobs, for an agent's index: title, id, the words that find it. Pure. */
-export const skillIndex = (list = systemSkills()) => list.filter(s => s.job).map(s => ({ id: s.id, title: s.title, match: s.match }));
+export const skillIndex = (list = systemSkills()) => list.filter(s => s.job && s.listed !== false).map(s => ({ id: s.id, title: s.title, match: s.match }));
 
 const words = (t) => String(t ?? '').toLowerCase().replace(/[^\p{L}\p{N}/ ]+/gu, ' ').replace(/\s+/g, ' ').trim();
 const stem = (w) => w.replace(/(ies)$/, 'y').replace(/s$/, '');

@@ -65,7 +65,7 @@ first. `npx @useroothq/cli selfhost keys` adds one later and restarts the stack;
 keys exa` does just that one. They live in `root.env` and nowhere else: there is no way to set
 them from inside the app.
 
-Run them in the stack folder, or pass `--dir`. Your secrets live in `root.env` in that folder, readable by you only. The full guide: [docs/self-host-bundled.md](https://github.com/useroothq/root/blob/main/docs/self-host-bundled.md).
+Run them in the stack folder, or pass `--dir`. Your secrets live in `root.env` in that folder, readable by you only. The full guide: [docs/self-host-bundled.md](https://github.com/useroothq/root-public/blob/main/docs/self-host-bundled.md).
 
 ## Connect your agent
 
@@ -97,11 +97,11 @@ root auth status            # who you're signed in as
 root logout
 ```
 
-Run `root --help` for the full list. The `root` command is the same CLI under its old name, so existing setups keep working.
+Run `root --help` for the full list.
 
 ## Auth
 
-Sign in with `root login`, or set `ROOT_API_KEY` (`ROOT_API_KEY` works too). Make a key at [app.useroothq.com](https://app.useroothq.com) → Settings → API Keys. For your own server, set `ROOT_API_URL` (or `ROOT_API_URL`), or pass `--url`.
+Sign in with `root login`, or set `ROOT_API_KEY`. Make a key at [app.useroothq.com](https://app.useroothq.com) → Settings → Developer & API. For your own server, set `ROOT_API_URL` or pass `--url`.
 
 ## License
 

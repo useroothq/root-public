@@ -1,11 +1,13 @@
 // Types for packages/core/src/planLevels.mjs (GET-1445), the level catalogue the app imports through
 // the `@plan-levels` alias (vite.config.ts, tsconfig). The api and worker read the same file from @useroothq/core.
 declare module '@plan-levels' {
-  export type LevelId = 'level_1' | 'level_2' | 'level_3' | 'level_4' | 'level_5' | 'white_glove';
-  export type PlanId = LevelId | 'enterprise' | 'trial';
+  export type LevelId = 'level_1' | 'team' | 'level_2' | 'level_3' | 'level_4' | 'level_5' | 'white_glove';
+  export type PlanId = 'free' | LevelId | 'enterprise' | 'trial';
+  /** What Team adds to Free (GET-1864). */
+  export type TeamFeature = 'inbox' | 'companies' | 'people' | 'data_model' | 'connections';
 
   export interface Level {
-    readonly id: LevelId | 'enterprise';
+    readonly id: LevelId | 'enterprise' | 'free';
     readonly name: string;
     readonly rank: number;
     /** Monthly price. Not shown to customers until prices go public. null = quoted. */
@@ -35,14 +37,17 @@ declare module '@plan-levels' {
   export type ResolvedPlan =
     | { kind: 'level'; planId: LevelId | 'enterprise'; level: Level }
     | { kind: 'trial'; planId: 'trial'; level: Trial; endsAt: string | null; ended: boolean }
-    | { kind: 'none'; planId: null; level: null };
+    | { kind: 'free'; planId: 'free'; level: Level; trialEndsAt?: string | null };
 
   export const LEVELS: readonly Level[];
   export const ENTERPRISE: Level;
+  export const FREE: Level;
+  export const TEAM_FEATURES: readonly TeamFeature[];
+  export const TEAM_FEATURE_NAMES: Readonly<Record<TeamFeature, string>>;
   export const TRIAL: Trial;
   export const LEVEL_IDS: readonly LevelId[];
   export const PLAN_IDS: readonly PlanId[];
-  export const NO_PLAN: 'none';
+  export const NO_PLAN: 'free';
   export const TOP_LEVEL_ID: 'level_5';
   export const LEGACY_PLAN_IDS: Readonly<Record<string, LevelId>>;
 
@@ -52,6 +57,7 @@ declare module '@plan-levels' {
   export function nextLevel(id: unknown): Level | null;
   export function isTrialRow(sub: unknown): boolean;
   export function resolvePlan(sub: unknown, now?: number): ResolvedPlan;
+  export function planIncludes(resolved: ResolvedPlan | null | undefined, feature: string): boolean;
   export function allowanceOf(resolved: ResolvedPlan | null | undefined): { conversations: number | null; usageUsd: number | null; credits: number | null };
   export function stripePriceIdFor(id: unknown, env?: Record<string, string | undefined>): string | null;
   export function levelIdFromPriceId(priceId: unknown, env?: Record<string, string | undefined>): LevelId | null;

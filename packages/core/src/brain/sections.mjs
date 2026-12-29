@@ -60,6 +60,27 @@ export const SECTIONS = [
     { key: 'dont', label: "Don't", type: 'list' },
     { key: 'phrases', label: 'Phrases', type: 'list' },
   ] },
+  { key: 'pain-points', label: 'Pain points', one: 'Pain point', fields: [
+    { key: 'accounts', label: 'Accounts', type: 'number' },
+    { key: 'mentions', label: 'Mentions', type: 'number' },
+    { key: 'last_seen', label: 'Last seen', type: 'date' },
+    { key: 'phrasings', label: 'How they describe it', type: 'list' },
+  ] },
+  { key: 'product-feedback', label: 'Product feedback', one: 'Feedback', fields: [
+    { key: 'accounts', label: 'Accounts', type: 'number' },
+    { key: 'mentions', label: 'Mentions', type: 'number' },
+    { key: 'last_seen', label: 'Last seen', type: 'date' },
+    { key: 'requests', label: 'What they asked for', type: 'list' },
+  ] },
+  { key: 'customer-language', label: 'Customer language', one: 'Language', fields: [
+    { key: 'phrases', label: 'Verbatim buyer phrases', type: 'list' },
+    { key: 'last_seen', label: 'Last seen', type: 'date' },
+  ] },
+  { key: 'reports', label: 'Reports', one: 'Report', fields: [
+    { key: 'kind', label: 'Kind', type: 'enum', options: ['intelligence', 'win-loss', 'leadership', 'other'] },
+    { key: 'period_start', label: 'Period start', type: 'date' },
+    { key: 'period_end', label: 'Period end', type: 'date' },
+  ] },
 ];
 
 export const SECTION_KEYS = SECTIONS.map(s => s.key);

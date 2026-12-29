@@ -118,7 +118,7 @@ export function monthsBefore(now, months) {
 // ── Quiet deals (GET-1826) ──────────────────────────────────────────────────
 
 export const QUIET_DEAL_DEFINITION = (s) =>
-  `An open deal is quiet when nothing has happened on it for more than ${s.quiet_after_days} days: no call, meeting or email in either direction, on the deal or, when nothing is filed on the deal, its account. A deal with no activity at all counts from the day it opened. ${s.quiet_after_days} days is this workspace's Metrics setting (quiet_after_days).`;
+  `An open deal is quiet when nothing has happened on it for more than ${s.quiet_after_days} days: no call, meeting or email in either direction, on the deal or, when nothing is filed on the deal, its account. A deal with no activity at all counts from the day it opened. At an account with several open deals, a person's activity counts for the deal they are on, and for every deal there only when they are on none. ${s.quiet_after_days} days is this workspace's Metrics setting (quiet_after_days).`;
 
 const DAY_MS = 86_400_000;
 const ms = (v) => { if (v == null || v === '') return NaN; const n = typeof v === 'number' ? v : Date.parse(String(v)); return Number.isFinite(n) ? n : NaN; };
@@ -139,12 +139,15 @@ export function isQuietDeal(deal, settings, now = Date.now()) {
 }
 
 /**
- * The quiet deals among some open deals: `{ count, of, threshold_days, definition, deals }`. `of` is
+ * The quiet deals among some open deals: `{ count, of, without_plan, threshold_days, definition, deals }`. `of` is
  * the deals whose days quiet are known (a last activity or an opened date).
  */
 export function quietDeals(openDeals = [], settings, now = Date.now()) {
   const s = metricSettings(settings);
   const known = openDeals.filter((d) => daysQuiet(d, now) != null);
   const quiet = known.filter((d) => isQuietDeal(d, s, now));
-  return { count: quiet.length, of: known.length, threshold_days: s.quiet_after_days, definition: QUIET_DEAL_DEFINITION(s), deals: quiet };
+  // GET-1852: the quiet deals with no plan (no booked meeting, agreed step or dated note ahead), when
+  // the caller attached each deal's plan. A quiet deal with a plan is paused on purpose.
+  const withoutPlan = quiet.filter((d) => !d.plan).length;
+  return { count: quiet.length, of: known.length, without_plan: withoutPlan, threshold_days: s.quiet_after_days, definition: QUIET_DEAL_DEFINITION(s), deals: quiet };
 }

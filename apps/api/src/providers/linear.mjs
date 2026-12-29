@@ -100,12 +100,13 @@ function credentialsFromTokens(tokens, previous = {}) {
   };
 }
 
-/** A GraphQL caller for one access token. Throws { code: 'linear_graphql' } on Linear errors. */
-export function linearGql(accessToken, { fetchImpl = globalThis.fetch } = {}) {
+/** A GraphQL caller for one access token or personal API key. Throws { code: 'linear_graphql' } on Linear errors. */
+export function linearGql(accessToken, { fetchImpl = globalThis.fetch, authScheme = 'bearer' } = {}) {
   return async (query, variables = {}) => {
+    const authHeader = authScheme === 'raw' ? accessToken : `Bearer ${accessToken}`;
     const res = await fetchImpl(LINEAR_GRAPHQL_URL, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
+      headers: { 'Content-Type': 'application/json', Authorization: authHeader },
       body: JSON.stringify({ query, variables }),
     });
     const body = await res.json().catch(() => ({}));
@@ -172,6 +173,44 @@ export async function completeLinearConnection(supabase, {
   return { id: data.id, workspace_id: workspaceId };
 }
 
+/**
+ * Connect Linear with a personal/workspace API key (`lin_api_...`, GET-1946).
+ * Verifies the key against Linear's GraphQL API first, encrypts it at rest, and saves teams.
+ */
+export async function connectLinearApiKey(supabase, {
+  workspaceId, userId, apiKey, connectionName = 'Linear', fetchImpl = globalThis.fetch,
+}) {
+  const key = trim(apiKey);
+  if (!key || key.length < 16 || key.length > 300) {
+    throw Object.assign(new Error('Enter a valid Linear API key (starts with lin_api_).'), { code: 'invalid_api_key' });
+  }
+  const ws = await linearGql(key, { fetchImpl, authScheme: 'raw' })(Q_WORKSPACE);
+  const teams = (ws?.teams?.nodes ?? []).map((t) => ({ id: t.id, key: t.key, name: t.name }));
+  const { pid, row } = await loadConnection(supabase, workspaceId);
+  const kept = row?.encrypted_credentials?.default_team_id;
+  const defaultTeam = teams.some((t) => t.id === kept) ? kept : teams.length === 1 ? teams[0].id : null;
+  const credentials = {
+    auth_type: 'api_key',
+    api_key: encrypt(key),
+    organization: ws?.organization ? { id: ws.organization.id, name: ws.organization.name, url_key: ws.organization.urlKey } : null,
+    teams,
+    default_team_id: defaultTeam,
+  };
+  const now = new Date().toISOString();
+  if (row) {
+    const { error } = await supabase.from('workflow_provider_connections')
+      .update({ encrypted_credentials: credentials, is_verified: true, last_test_at: now }).eq('id', row.id);
+    if (error) throw new Error(error.message);
+    return { id: row.id, workspace_id: workspaceId, organization: credentials.organization, teams };
+  }
+  const { data, error } = await supabase.from('workflow_provider_connections').insert({
+    workspace_id: workspaceId, provider_id: pid, name: connectionName || 'Linear',
+    encrypted_credentials: credentials, created_by: userId ?? null, is_verified: true, last_test_at: now,
+  }).select('id').single();
+  if (error) throw new Error(error.message);
+  return { id: data.id, workspace_id: workspaceId, organization: credentials.organization, teams };
+}
+
 /** The team new issues go to. Must be one of the connected workspace's teams. */
 export async function setLinearDefaultTeam(supabase, { workspaceId, teamId }) {
   const { row } = await loadConnection(supabase, workspaceId);
@@ -192,6 +231,11 @@ export async function getLinearClient(supabase, workspaceId, { env = env0(), fet
   const { row } = await loadConnection(supabase, workspaceId);
   if (!row) throw Object.assign(new Error('Linear is not connected for this workspace'), { code: 'linear_not_connected' });
   let c = row.encrypted_credentials || {};
+  if (c.auth_type === 'api_key') {
+    const apiKey = decrypt(c.api_key);
+    if (!apiKey) throw Object.assign(new Error('Linear needs to be reconnected'), { code: 'linear_reconnect_required' });
+    return { gql: linearGql(apiKey, { fetchImpl, authScheme: 'raw' }), connectionId: row.id, defaultTeamId: c.default_team_id ?? null, teams: c.teams ?? [] };
+  }
   let access = decrypt(c.access_token);
   const expiring = !c.expires_at || Date.parse(c.expires_at) - Date.now() < REFRESH_MARGIN_MS;
   if (!access || expiring) {

@@ -17,13 +17,13 @@ const obs = (id, property, value, ageDays, source = 'crm') => ({
 const HISTORY = [
   obs('a', 'department', 'Sales', 40),
   obs('b', 'department', 'RevOps', 5),
-  obs('c', 'lifecycle', 'churned', 60, 'salesforce'),
+  obs('c', 'lifecycle', 'churned', 60, 'hubspot'),
   obs('d', 'lifecycle', 'customer', 1, 'stripe'),
 ];
 const AUTH = {
   lifecycle: {
     stripe: { authority: 0.95, eventGroundTruth: true },
-    salesforce: { authority: 0.5, eventGroundTruth: false },
+    hubspot: { authority: 0.5, eventGroundTruth: false },
   },
 };
 
@@ -39,7 +39,7 @@ test('the current belief reflects the latest observations', () => {
 test('as-of 30 days ago reconstructs the belief as it stood then', () => {
   const d = deriveClaimsFromObservations(asOf(HISTORY, daysAgo(30)), AUTH);
   assert.equal(valueOf(d, 'department'), 'Sales');    // RevOps not yet observed at that point
-  assert.equal(valueOf(d, 'lifecycle'), 'churned');   // only the Salesforce churn existed then
+  assert.equal(valueOf(d, 'lifecycle'), 'churned');   // only the HubSpot churn existed then
 });
 
 test('as-of before any observation yields nothing', () => {

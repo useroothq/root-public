@@ -31,7 +31,6 @@
 import { Composio } from '@composio/core';
 import { getSupabaseClient, withGoogleSuper, composioToolkitOf, rememberComposioToolkit, GOOGLE_SUPER } from '@useroothq/core';
 import { decrypt } from './crypto.mjs';
-import { workerBaseUrl } from './webhooks.mjs';
 import { ingestOnConnect } from '../lib/connectIngest.mjs';
 import { auditLog } from '../lib/audit.mjs';
 
@@ -270,19 +269,7 @@ export async function finalizeComposioConnection({ supabase, workspaceId, member
   // the ids on the row belonged to the account it replaced.
   if (!toolkit) await reconcileComposioTriggers({ supabase, composio, connection: { ...connection, owner_user_id: memberUserId, composio_connection_id: connectionRequestId }, provider });
 
-  // Backfill recent history so a member's EXISTING inbox/calendar flows in on connect, not
-  // just new events. The Composio fetch → logActivity path lives in the worker (it holds the
-  // Composio client + ingest), so we fire the worker's internal backfill endpoint.
-  // Fire-and-forget; never slow or fail the connect. Dormant unless WORKER_SECRET is set.
-  if (process.env.WORKER_SECRET) {
-    fetch(`${workerBaseUrl()}/internal/composio/backfill`, {
-      method: 'POST',
-      headers: { 'x-worker-secret': process.env.WORKER_SECRET, 'content-type': 'application/json' },
-      body: JSON.stringify({ connectionId: connection.id }),
-    }).catch((err) => console.warn('[COMPOSIO/finalize backfill]', err?.message || err));
-  }
-  // Also run the legacy native-source history backfill (no-op for Composio-only sources).
-  // Same rule as the key-based connect path: connecting a source means pulling it in now.
+  // Historical reads require an approved estimate in Import history.
   ingestOnConnect(workspaceId, provider, { supabase, userId: memberUserId ?? userId })
     .catch(e => console.error('[COMPOSIO] ingest failed:', e?.message || e));
 

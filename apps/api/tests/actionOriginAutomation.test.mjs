@@ -19,7 +19,7 @@ test('a detector draft still resolves through its ledger row first', () => {
   assert.equal(o.source, 'rec');
 });
 
-import { workspaceAutomationLimit } from '../src/routes/api/automations.mjs';
+import { workspaceAutomationLimit } from '../src/lib/whoamiSetup.mjs';
 
 test('a workspace on the unlimited list has no automation limit; every other keeps its plan\'s', () => {
   assert.equal(workspaceAutomationLimit('ws-ours', 'free', 'ws-other, ws-ours'), null);

@@ -17,6 +17,7 @@ import { syncGmailConnection } from './gmailSync.mjs';
 import { syncCalendarConnection } from './calendarSync.mjs';
 import { isNativeGoogle } from '../utils/googleNative.mjs';
 import { nativeConnections } from '../utils/googleClient.mjs';
+import { importPolicy, approvedStart, historyStart, allowedConnections } from './importPolicy.mjs';
 import { logActivity as coreLogActivity, replySignalToSentiment, isSyncOnly, syncOnlyStore, normalizeLevelPlanId, backfillDaysForSubscription, DEFAULT_BACKFILL_DAYS } from '@useroothq/core';
 import { classifyReplySignal } from '../signals/replySentiment.mjs';
 import { extractAfterActivity } from '../signals/index.mjs';
@@ -261,11 +262,11 @@ async function scanGmailComposio(supabase, gmailConn, contacts = [], onProgress 
   const days = cutoffMs() ? Math.max(1, Math.ceil((Date.now() - cutoffMs()) / 86_400_000)) : 90;
   // Only the people being backfilled (GET-557). With nobody to look for there is nothing to file,
   // except on a sync, which finds the people in the mailbox's own conversations (GET-1087).
-  const discover = isSyncOnly();
+  const discover = isSyncOnly() || !!runState().approved;
   // Whoever the calendar just found is searched for too: their mail is why they matter.
   const addresses = [...new Set([...contacts.map(c => c.email).filter(Boolean), ...(syncOnlyStore()?.discovered.keys() ?? [])])];
   if (!addresses.length && !discover) { const none = new Map(); none.unattributed = 0; return none; }
-  const r = await syncGmailConnection(supabase, gmailConn, { days, addresses, discover, onProgress });
+  const r = await syncGmailConnection(supabase, gmailConn, { days, addresses, discover, onProgress, until: runState().approved?.end, sinceMs: cutoffMs() });
   if (!r?.ok) throw new Error(`composio gmail read failed: ${r?.error || 'unknown'}`);
   console.log(`[ENRICH_GMAIL_COMPOSIO] connection=${gmailConn.id} ${days}d: ${r.fetched} messages, ${r.logged} filed`);
   const counts = new Map();
@@ -480,6 +481,9 @@ async function loadMemberIds(supabase, workspaceId) {
   return new Set((data ?? []).filter(m => !['founder', 'owner'].includes(m.role)).map(m => m.user_id));
 }
 function connectionInScope(conn) {
+  const approved = runState().approved;
+  if (approved) return approved.ids.includes(conn.id) &&
+    (conn.owner_user_id === runState().ownerUserId || (approved.admin && !conn.owner_user_id));
   if (runState().ownerUserId) return conn.owner_user_id === runState().ownerUserId;
   return !conn.owner_user_id || !runState().memberIds.has(conn.owner_user_id);
 }
@@ -500,9 +504,10 @@ async function scanGoogleCalendarBulk(supabase, workspaceId, calendarConns, onPr
   // The reconcile logs per person itself; the enrichment job's per-contact tally stays empty.
   for (const [i, conn] of calendarConns.entries()) {
     const r = await syncCalendarConnection(supabase, conn, {
-      lookbackDays: calendarLookbackDays(cutoffMs(), { syncOnly: isSyncOnly() }),
+      sinceMs: cutoffMs(), until: runState().approved?.end, lookbackDays: calendarLookbackDays(cutoffMs(), { syncOnly: isSyncOnly() }),
       onProgress: onProgress && ((p) => onProgress({ ...p, part: i, parts: calendarConns.length })),
     });
+    if (!r.ok) throw Error(r.error || 'Calendar sync failed');
     console.log(`[ENRICH_GOOGLE_CALENDAR_BULK] connection=${conn.id} ok=${r.ok} logged=${r.logged ?? 0}${r.error ? ` err=${r.error}` : ''}`);
   }
   return new Map();
@@ -549,7 +554,7 @@ async function getWorkspaceConnections(supabase, workspaceId) {
     .order('connected_at', { ascending: false })
     .limit(1)
     .maybeSingle();
-  if (liConn?.unipile_account_id) map.linkedin = { account_id: liConn.unipile_account_id };
+  if (!runState().approved && liConn?.unipile_account_id) map.linkedin = { account_id: liConn.unipile_account_id };
 
   return map;
 }
@@ -827,7 +832,7 @@ async function scanImapBulk(supabase, workspaceId, contacts, smtpConn) {
           const or = [];
           for (const e of group) { or.push({ from: e }); or.push({ to: e }); }
           try {
-            const uids = await client.search({ or }, { uid: true });
+            const uids = await client.search({ or, ...(cutoffMs() ? { since: new Date(cutoffMs()) } : {}) }, { uid: true });
             for (const u of uids || []) uidSet.add(u);
           } catch (e) { console.warn('[ENRICH_IMAP_BULK] search:', e.message); }
         }
@@ -1263,6 +1268,8 @@ async function scanCalendly(supabase, workspaceId, contact, pat, userUri) {
   try {
     const url = new URL('https://api.calendly.com/scheduled_events');
     url.searchParams.set('invitee_email', contact.email);
+    if (cutoffMs()) url.searchParams.set('min_start_time', new Date(cutoffMs()).toISOString());
+    if (runState().approved) url.searchParams.set('max_start_time', runState().approved.end);
     url.searchParams.set('user', userUri);
     url.searchParams.set('count', '100');
     // No status filter — fetch both active and canceled so dedup mirrors webhook.
@@ -1317,6 +1324,8 @@ async function scanCalCom(supabase, workspaceId, contact, pat) {
   try {
     const url = new URL('https://api.cal.com/v2/bookings');
     url.searchParams.set('attendeeEmail', contact.email);
+    if (cutoffMs()) url.searchParams.set('afterStart', new Date(cutoffMs()).toISOString());
+    if (runState().approved) url.searchParams.set('beforeEnd', runState().approved.end);
     url.searchParams.set('limit', '100');
 
     const res = await fetch(url.toString(), {
@@ -1471,16 +1480,25 @@ async function enrichOneRun(supabase, workspaceId, input, jobId, opts) {
   //                    spending into the red. A no-op on non-wallet plans.
   const { windowDays = null, creditGuard = null, ownerUserId = null, paidWindow = false, ownPlan = false, deepen = false } = opts;
   runState().ownerUserId = ownerUserId;
+  runState().approved = opts.approved ?? null;
   runState().memberIds = ownerUserId ? new Set() : await loadMemberIds(supabase, workspaceId).catch(() => new Set());
   const guard = creditGuard ? (phase) => creditGuard(phase) : async () => {};
 
   // Resolve this workspace's plan → history backfill cutoff for the whole run. Every
   // provider below gates against it (server-side date filters where the API supports one,
   // the logActivity backstop everywhere else).
-  // A sync takes the full twelve months whatever the plan or the watermark says (GET-1087).
-  runState().cutoffMs = syncOnly
-    ? Date.now() - SYNC_WINDOW_DAYS * 86_400_000
-    : await resolveBackfillCutoffMs(supabase, workspaceId, windowDays, ownerUserId, { paidWindow, ownPlan, deepen });
+  const policy = await importPolicy(supabase, workspaceId);
+  if (opts.approved) {
+    const {data:member,error} = await supabase.from('workspace_members').select('role')
+      .eq('workspace_id',workspaceId).eq('user_id',ownerUserId).maybeSingle();
+    if (error || !member || (opts.approved.admin && !['owner','admin'].includes(member.role))) throw Error('Import permissions changed');
+    runState().cutoffMs = approvedStart(policy, opts.approved);
+  } else {
+    runState().cutoffMs = syncOnly
+      ? Date.now() - SYNC_WINDOW_DAYS * 86_400_000
+      : await resolveBackfillCutoffMs(supabase, workspaceId, windowDays, ownerUserId, { paidWindow, ownPlan, deepen });
+    if (!paidWindow && !deepen) runState().cutoffMs = Math.max(cutoffMs() ?? 0, historyStart(policy));
+  }
   if (cutoffMs() != null) {
     console.log(`[BACKFILL_WINDOW] ws=${workspaceId} cutoff=${new Date(cutoffMs()).toISOString().slice(0, 10)}`);
   }
@@ -1534,12 +1552,21 @@ async function enrichOneRun(supabase, workspaceId, input, jobId, opts) {
   if (!contacts.length && !allowEmpty) return { enriched: 0, activitiesLogged: 0 };
 
   const onlyProvider = syncOnlyStore()?.onlyProvider ?? null;
-  const connections = connectionsForSync(await getWorkspaceConnections(supabase, workspaceId), onlyProvider);
+  const connections = allowedConnections(connectionsForSync(await getWorkspaceConnections(supabase, workspaceId), onlyProvider), policy);
+
+  const calendarConns  = policy.calendar === false || onlyProvider && onlyProvider !== 'google_calendar' ? [] : await calendarConnections(supabase, workspaceId);
+  // A revoked or disabled connection must remain eligible for a later retry.
+  if (opts.approved) {
+    const available = new Set(Object.values(connections).flat().map(c => c.id));
+    available.delete(connections.google_calendar?.id);
+    for (const c of calendarConns) available.add(c.id);
+    if (policy.communication === false) available.delete(connections.slack_personal?.id);
+    if (opts.approved.ids.some(id => !available.has(id))) throw Error('Import connections changed');
+  }
 
   // Resolve credentials once
   const gmailConn      = connections.gmail_oauth || null;
   const gmailConns     = connections.gmail_mailboxes ?? [];
-  const calendarConns  = onlyProvider && onlyProvider !== 'google_calendar' ? [] : await calendarConnections(supabase, workspaceId);
   const smtpConn       = connections.smtp        || null;
   const firefliesKey   = connections.fireflies?.encrypted_credentials?.api_key
     ? decrypt(connections.fireflies.encrypted_credentials.api_key) : null;
@@ -1685,6 +1712,11 @@ async function enrichOneRun(supabase, workspaceId, input, jobId, opts) {
     // create-missing + transcript docs + claim extraction → intent), not a bulk map —
     // reprocessFathom resolves contacts itself, so there's no per-contact count up front.
     await guard('gmail_smtp_calendar');
+    if (opts.approved && policy.communication !== false && connections.slack_personal) {
+      const { dmHistory } = await import('../workers/slackPersonalDms.mjs');
+      await dmHistory(supabase,connections.slack_personal,new Date(cutoffMs()).toISOString(),opts.approved.end,
+        {store:true, approvedSources:opts.approved.estimate.slackSources});
+    }
 
     if (fathomKey) {
       for (const c of contacts) setSource(c.id, 'fathom', 'scanning');
@@ -1731,9 +1763,9 @@ async function enrichOneRun(supabase, workspaceId, input, jobId, opts) {
       for (const c of contacts) setSource(c.id, 'granola', 'scanning');
       progress.start('granola');
       await persist();
-      // A sync passes no window: it takes its twelve months, like every other source (GET-1087).
-      const sinceIso = syncOnly ? new Date(cutoffMs()).toISOString() : new Date(Date.now() - (windowDays ?? 90) * 86400000).toISOString();
-      const touched = await replayGranolaHistory(supabase, workspaceId, { sinceIso, guard });
+      // Respect the same workspace cutoff as the other sources.
+      const sinceIso = new Date(cutoffMs() ?? Date.now() - (windowDays ?? 90) * 86400000).toISOString();
+      const touched = await replayGranolaHistory(supabase, workspaceId, { sinceIso, guard, ids: opts.approved?.ids });
       for (const c of contacts) setSource(c.id, 'granola', 'done', 0);
       progress.finish('granola');
       totalActivities += touched;
@@ -1746,8 +1778,8 @@ async function enrichOneRun(supabase, workspaceId, input, jobId, opts) {
       for (const c of contacts) setSource(c.id, 'wispr', 'scanning');
       progress.start('wispr');
       await persist();
-      const sinceIso = syncOnly ? new Date(cutoffMs()).toISOString() : new Date(Date.now() - (windowDays ?? 90) * 86400000).toISOString();
-      const touched = await replayWisprHistory(supabase, workspaceId, { sinceIso, guard,
+      const sinceIso = new Date(cutoffMs() ?? Date.now() - (windowDays ?? 90) * 86400000).toISOString();
+      const touched = await replayWisprHistory(supabase, workspaceId, { sinceIso, guard, ids: opts.approved?.ids,
         onProgress: (p) => progress.step('wispr', { ...p, unit: 'meetings' }) });
       for (const c of contacts) setSource(c.id, 'wispr', 'done', 0);
       progress.finish('wispr');
@@ -1756,6 +1788,14 @@ async function enrichOneRun(supabase, workspaceId, input, jobId, opts) {
     }
 
     await guard('wispr');
+    if (opts.approved && connections.fellow && policy.meetings !== false) {
+      const { getFellowConnections } = await import('../webhooks/handlers/fellow.mjs');
+      const { pollConnection } = await import('../pollers/fellow.mjs');
+      for (const conn of await getFellowConnections(supabase,workspaceId)) {
+        if (conn.isVerified && opts.approved.ids.includes(conn.id))
+          await pollConnection(supabase,conn,new Date(cutoffMs()).toISOString());
+      }
+    }
     // The URL lookup is a paid enrichment with a model behind it: never on a sync (GET-1087).
     if (connections.linkedin?.account_id && !syncOnly) {
       const needUrl = contacts.filter(c => c.email && !c.linkedin_url && !c.linkedin_member_id);

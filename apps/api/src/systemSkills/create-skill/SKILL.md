@@ -1,5 +1,6 @@
 ---
 name: Create skill
+domain: none
 order: 1
 description: Create new skills, change and improve existing ones, and test that they work. Skills run in the person's own agent on Root's small, fixed tool set; a skill never needs a tool of its own. Use when someone wants to make a skill from scratch, edit or tighten a skill, run test cases on one, or iterate on how well it performs. Also use when they say "save this prompt", "turn this into a skill", "automate this workflow", "I do this every week, can Root learn it", "make this repeatable", "write a playbook for the agent", or "share this with the team". Also use when the person corrects, disputes or pushes back on a result you produced by following a workspace or personal skill, even if they don't mention the skill.
 ---

@@ -137,3 +137,31 @@ test('GraphQL errors surface as linear_graphql with Linear\'s message', async ()
   const client = await L.getLinearClient(db, WS, { env: ENV, fetchImpl: fakeLinearHttp({ gqlErrors: [{ message: 'Entity not found' }] }).impl });
   await assert.rejects(client.gql('query X { viewer { id } }'), (e) => e.code === 'linear_graphql' && /Entity not found/.test(e.message));
 });
+
+test('connectLinearApiKey verifies key with raw Authorization header, encrypts at rest, and skips OAuth refresh (GET-1946)', async () => {
+  const db = fakeDb(seed());
+  const http = fakeLinearHttp({ teams: [{ id: 't1', key: 'GET', name: 'Product' }] });
+  await assert.rejects(
+    L.connectLinearApiKey(db, { workspaceId: WS, userId: ADMIN, apiKey: 'short', fetchImpl: http.impl }),
+    (e) => e.code === 'invalid_api_key',
+  );
+  const fakeKey = 'lin_api_' + '0'.repeat(24);
+  const conn = await L.connectLinearApiKey(db, {
+    workspaceId: WS,
+    userId: ADMIN,
+    apiKey: fakeKey,
+    fetchImpl: http.impl,
+  });
+  assert.ok(conn.id);
+  assert.equal(conn.teams.length, 1);
+  const stored = db.tables.workflow_provider_connections[0].encrypted_credentials;
+  assert.equal(stored.auth_type, 'api_key');
+  assert.notEqual(stored.api_key, fakeKey);
+  assert.equal(decrypt(stored.api_key), fakeKey);
+  assert.equal(http.calls[0].auth, fakeKey);
+
+  const client = await L.getLinearClient(db, WS, { env: ENV, fetchImpl: http.impl });
+  assert.equal(client.defaultTeamId, 't1');
+  await client.gql('query Viewer { viewer { id } }');
+  assert.equal(http.calls[1].auth, fakeKey);
+});

@@ -35,7 +35,7 @@ import { useT } from '@/i18n';
  * The workspace's company logo (GET-1206): the favicon of the website it was set up with, from the
  * same source as the logos on accounts. The letter tile when there is no website or the logo fails.
  */
-function WorkspaceLogo({ name, website, icon, size = 20 }: { name: string; website?: string | null; icon?: string | null; size?: 18 | 20 | 32 }) {
+export function WorkspaceLogo({ name, website, icon, size = 20 }: { name: string; website?: string | null; icon?: string | null; size?: 18 | 20 | 32 }) {
   // The workspace's own app icon (Branding, GET-1231) wins; then the website's favicon; then the letter.
   const src = icon || (website ? faviconUrl(cleanDomain(website), 128) : null);
   const [broken, setBroken] = useState<string | null>(null);
@@ -47,8 +47,15 @@ function WorkspaceLogo({ name, website, icon, size = 20 }: { name: string; websi
     );
   }
   return (
-    <span aria-hidden className={`${box} flex flex-shrink-0 items-center justify-center bg-brand font-medium text-brand-foreground`}>
-      {(name || 'N').trim().charAt(0).toUpperCase()}
+    <span aria-hidden className={`${box} flex flex-shrink-0 items-center justify-center bg-[#066B39] p-[3px] text-white`}>
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="currentColor" className="h-full w-full">
+        <rect x="5" y="5" width="14" height="14" rx="7" />
+        <rect x="25" y="5" width="14" height="14" rx="7" />
+        <rect x="45" y="5" width="14" height="14" rx="7" />
+        <rect x="5" y="25" width="14" height="34" rx="7" />
+        <rect x="25" y="25" width="14" height="14" rx="7" />
+        <rect x="45" y="45" width="14" height="14" rx="7" />
+      </svg>
     </span>
   );
 }
@@ -98,11 +105,23 @@ export function SidebarWorkspaceSelector({ collapsed = false, picker = true }: S
   const [renaming, setRenaming] = useState(false);
 
   const currentWorkspace = userData?.workspace;
+  // Creating additional workspaces from the top-left switcher is hidden for now.
+  const ALLOW_NEW_WORKSPACE = false;
   // The rail names the WORKSPACE (teams.name — "theo's Team"), not the company.
   // workspaces.name is the COMPANY ("Root"), which the Spaces row below already
   // carries; showing it twice made the rail say the same word in both places and left
   // the workspace you're actually in unnamed anywhere.
   const railName = activeTeam(userData)?.name || currentWorkspace?.name || t('shell.workspace.fallbackName');
+  // Always include the active workspace even before /api/workspaces resolves or when empty.
+  const displayWorkspaces = workspaces.length > 0
+    ? workspaces
+    : currentWorkspace
+      ? [{
+          ...currentWorkspace,
+          team_id: (currentWorkspace as { team_id?: string }).team_id ?? activeTeam(userData)?.id,
+          team_name: activeTeam(userData)?.name ?? currentWorkspace.name,
+        }]
+      : [];
   // Self-host is single-workspace: no switcher, no "New workspace" — just the name.
   const selfHosted = (userData as { self_hosted?: boolean })?.self_hosted === true;
 
@@ -365,8 +384,8 @@ export function SidebarWorkspaceSelector({ collapsed = false, picker = true }: S
       const apiUrl = import.meta.env.VITE_API_URL ?? '';
       // The name shown is the team's (GET-1235), so that is what renaming changes. A workspace
       // without a team falls back to its own name.
-      const target = workspaces.find(w => w.id === renameWorkspaceId);
-      const teamId = target?.team_id;
+      const target = displayWorkspaces.find(w => w.id === renameWorkspaceId);
+      const teamId = target?.team_id ?? (renameWorkspaceId === currentWorkspace?.id ? activeTeam(userData)?.id : undefined);
       const res = await fetch(teamId ? `${apiUrl}/api/teams/${teamId}` : `${apiUrl}/api/workspaces/${renameWorkspaceId}`, {
         method: 'PATCH',
         headers: { 'Authorization': `Bearer ${session?.access_token}`, 'Content-Type': 'application/json' },
@@ -469,9 +488,13 @@ export function SidebarWorkspaceSelector({ collapsed = false, picker = true }: S
   const triggerRef = useRef<HTMLButtonElement>(null);
   const [menuPos, setMenuPos] = useState<{ top: number; left: number }>({ top: 0, left: 0 });
   const toggleDropdown = () => {
-    if (!dropdownOpen && collapsed && triggerRef.current) {
+    if (!dropdownOpen && triggerRef.current) {
       const r = triggerRef.current.getBoundingClientRect();
-      setMenuPos({ top: r.top, left: r.right + 8 });
+      if (collapsed) {
+        setMenuPos({ top: r.top, left: r.right + 8 });
+      } else {
+        setMenuPos({ top: r.bottom + 4, left: r.left });
+      }
     }
     setDropdownOpen(o => !o);
   };
@@ -559,28 +582,27 @@ export function SidebarWorkspaceSelector({ collapsed = false, picker = true }: S
           </button>
         ) : (
           <button
-            onClick={() => setDropdownOpen(o => !o)}
-            className="flex items-center gap-2 w-full px-1.5 py-1 rounded-lg hover:bg-black/[0.03] dark:hover:bg-white/[0.04] transition-colors duration-fast min-w-0"
+            ref={triggerRef}
+            onClick={toggleDropdown}
+            className="flex items-center gap-2 w-full px-2 py-1.5 rounded-lg hover:bg-black/[0.035] dark:hover:bg-white/[0.05] transition-colors duration-fast min-w-0"
             disabled={loading}
           >
             {/* The company's logo in a 20px tile, the way the palette leads a row; its letter without one. */}
-            <WorkspaceLogo name={railName} website={currentWebsite} icon={currentIcon} size={20} />
-            <span className="flex-1 text-[13px] font-medium text-foreground truncate text-left leading-tight">
+            <WorkspaceLogo name={railName} website={currentWebsite} icon={currentIcon} size={18} />
+            <span className="flex-1 text-[13px] font-medium tracking-[-0.01em] text-foreground truncate text-left leading-tight">
               {railName}
             </span>
-            <ChevronsUpDown className="h-3.5 w-3.5 text-muted-foreground/50 flex-shrink-0" />
+            <ChevronsUpDown className="h-3 w-3 text-muted-foreground/45 flex-shrink-0" />
           </button>
         )}
 
-        {/* Popover. Collapsed: fixed + anchored to the trigger so it sits ON TOP of the
-            rail (the rail clips its own overflow, which would otherwise hide it).
-            Expanded: a normal inline dropdown below the trigger. */}
+        {/* Popover: fixed and anchored to trigger so it escapes the sidebar's overflow-hidden and stays wide enough for full titles. */}
         {picker && !selfHosted && dropdownOpen && (
           <div
-            className={`z-[60] overflow-hidden rounded-xl border border-border/70 bg-popover p-1 text-popover-foreground shadow-pop ${collapsed ? "fixed w-56" : "absolute left-0 top-full mt-1 w-full"}`}
-            style={collapsed ? { top: menuPos.top, left: menuPos.left } : undefined}
+            className="fixed z-[60] w-52 overflow-hidden rounded-xl border border-border/60 bg-popover/95 p-1 text-popover-foreground shadow-[0_8px_28px_-6px_rgba(0,0,0,0.12),0_2px_6px_-2px_rgba(0,0,0,0.06)] backdrop-blur-md"
+            style={{ top: menuPos.top, left: menuPos.left }}
           >
-            {workspaces.map((workspace) => {
+            {displayWorkspaces.map((workspace) => {
               const isCurrent = currentWorkspace?.id === workspace.id;
               return (
                 <div
@@ -588,7 +610,11 @@ export function SidebarWorkspaceSelector({ collapsed = false, picker = true }: S
                   className="group flex h-8 cursor-pointer items-center gap-2 rounded-lg px-2 transition-colors duration-fast hover:bg-hover"
                   onMouseEnter={() => setHoveredWorkspaceId(workspace.id)}
                   onMouseLeave={() => setHoveredWorkspaceId(null)}
-                  onClick={() => {
+                  onClick={(e) => {
+                    if (isCurrent) {
+                      handleRenameClick(e, workspace);
+                      return;
+                    }
                     setDropdownOpen(false);
                     switchWorkspace(workspace.id);
                   }}
@@ -623,40 +649,40 @@ export function SidebarWorkspaceSelector({ collapsed = false, picker = true }: S
                 </div>
               );
             })}
-            <div className="-mx-1 my-1 h-px bg-border/70" />
-            {isWorkspaceLimitReached ? (
-              <button
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setDropdownOpen(false);
-                  navigate('/settings?section=billing');
-                }}
-                className="flex h-8 w-full items-center justify-between rounded-lg px-2 text-[13px] text-ink-2 transition-colors duration-fast hover:bg-hover hover:text-foreground"
-                title={t('shell.workspace.limitTitle', { limit: usageData?.usage?.workspaces?.limit ?? 1, plan: usageData?.plan?.name ?? t('shell.workspace.trialEnded') })}
-              >
-                <span className="flex items-center gap-2">
-                  <Lock className="h-3.5 w-3.5" />
-                  {t('shell.workspace.new')}
-                </span>
-                <span className="text-[11.5px] text-muted-foreground">{t('shell.upgrade')}</span>
-              </button>
-            ) : (
-              <button
-                onClick={(e) => { e.stopPropagation(); setDropdownOpen(false); setCreateDialogOpen(true); }}
-                className="flex h-8 w-full items-center gap-2 rounded-lg px-2 text-[13px] text-ink-2 transition-colors duration-fast hover:bg-hover hover:text-foreground"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                {t('shell.workspace.new')}
-              </button>
+            {ALLOW_NEW_WORKSPACE && (
+              <>
+                <div className="-mx-1 my-1 h-px bg-border/70" />
+                {isWorkspaceLimitReached ? (
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setDropdownOpen(false);
+                      navigate('/settings?section=billing');
+                    }}
+                    className="flex h-8 w-full items-center justify-between rounded-lg px-2 text-[13px] text-ink-2 transition-colors duration-fast hover:bg-hover hover:text-foreground"
+                    title={t('shell.workspace.limitTitle', { limit: usageData?.usage?.workspaces?.limit ?? 1, plan: usageData?.plan?.name ?? t('shell.workspace.trialEnded') })}
+                  >
+                    <span className="flex items-center gap-2">
+                      <Lock className="h-3.5 w-3.5" />
+                      {t('shell.workspace.new')}
+                    </span>
+                    <span className="text-[11.5px] text-muted-foreground">{t('shell.upgrade')}</span>
+                  </button>
+                ) : (
+                  <button
+                    onClick={(e) => { e.stopPropagation(); setDropdownOpen(false); setCreateDialogOpen(true); }}
+                    className="flex h-8 w-full items-center gap-2 rounded-lg px-2 text-[13px] text-ink-2 transition-colors duration-fast hover:bg-hover hover:text-foreground"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    {t('shell.workspace.new')}
+                  </button>
+                )}
+              </>
             )}
-            {/* Who's signed in, and the way out (GET-1194). */}
-            <div className="-mx-1 my-1 h-px bg-border/70" />
-            {session?.user?.email && (
-              <div className="truncate px-2 pb-0.5 pt-1 text-[11.5px] text-muted-foreground" title={session.user.email}>{session.user.email}</div>
-            )}
+            <div className="-mx-1 my-1 h-px bg-border/50" />
             <button
               onClick={(e) => { e.stopPropagation(); setDropdownOpen(false); void signOut().then(() => navigate('/')); }}
-              className="flex h-8 w-full items-center gap-2 rounded-lg px-2 text-[13px] text-ink-2 transition-colors duration-fast hover:bg-hover hover:text-foreground"
+              className="flex h-8 w-full items-center gap-2 rounded-lg px-2 text-[12.5px] text-muted-foreground transition-colors duration-fast hover:bg-hover hover:text-foreground"
             >
               <LogOut className="h-3.5 w-3.5" />
               {t('shell.signOut')}

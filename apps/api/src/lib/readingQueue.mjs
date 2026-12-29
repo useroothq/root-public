@@ -21,7 +21,7 @@ export async function readingQueueFor(supabase, workspaceId, { now = Date.now } 
       // Before the GET-1740 migration there is no column: ours.
       supabase.from('workspaces').select('ai_runs_on').eq('id', workspaceId).maybeSingle().then((r) => r, () => ({ data: null })),
     ]);
-    const onCodex = instanceAiRunsOn() === 'codex' || aiRunsOnOf(ws?.data?.ai_runs_on) === 'codex';
+    const onCodex = instanceAiRunsOn() === 'codex' || aiRunsOnOf(ws?.data?.ai_runs_on) !== 'ours';
     const value = { ...counts, on_runner: onCodex || reading.mode === 'own_plan' };
     cache.set(workspaceId, { at: now(), value });
     return value;

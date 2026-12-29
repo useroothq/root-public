@@ -8,6 +8,8 @@
 //
 // Facts never carry interpretation; every interpretation points back to facts or lines.
 
+import { THEME_GRANULARITY } from './themeList.mjs';
+
 const block = (title, body) => (body && String(body).trim() ? `${title}\n${String(body).trim()}\n` : `${title}\n(none)\n`);
 const whoBlock = (aboutUs) => (aboutUs && String(aboutUs).trim()
   ? `WHO WE ARE (our company, and the person who recorded this conversation; use it to know what names mean
@@ -15,20 +17,26 @@ and which of our ventures this conversation is about; never file a fact about us
 ${String(aboutUs).trim()}
 ` : '');
 const RULE = '──────────────────────────────────────────────────────────────────────';
+// Both left out when empty, so a conversation with nothing on file reads exactly as before (GET-1900).
+const promisesBlock = (text) => (text && String(text).trim() ? `PROMISES WE ALREADY MADE TO THIS ACCOUNT (id · what · to whom · by when · made)
+${String(text).trim()}
+Said again here: write no item for it. Changed (a new date, scope or price): a "promise" with change
+{"type": "updates", "of": "<id>"}. Taken back by our side: an "ours" item with change {"type": "withdraws", "of": "<id>"}.
+` : '');
+const knownBlock = (text) => (text && String(text).trim() ? `KNOWN (records we have for names this conversation says; ref · name · kind · who they are)
+${String(text).trim()}
+For an item about one of them, "about" may be their ref (k1). Only when the conversation names them; never a guess.
+` : '');
 
 // ---------------------------------------------------------------------------------------------
 // 1. READ
 
-export function buildReadPrompt({ ourCompany, whatWeSell, sourceType, date, relationshipLine, roster, openItems, accountStory = '', stakeholders = '', criteria = '', part = null, lines, aboutUs = '' }) {
+export function buildReadPrompt({ ourCompany, whatWeSell, sourceType, date, relationshipLine, roster, openItems, accountStory = '', stakeholders = '', criteria = '', part = null, lines, aboutUs = '', promises = '', known = '' }) {
+  // Static workspace-level instructions come FIRST so OpenAI/Anthropic/OpenRouter prefix caching
+  // hits across every call and email in a workspace backfill (#642). Per-conversation context goes last.
   const system = `You read one conversation for ${ourCompany} and write down what is worth remembering about
 the people and companies in it. ${ourCompany} sells: ${whatWeSell || '(not described)'}.
-
-This conversation: ${sourceType} · ${date}. Filed as: ${relationshipLine} (a hint; the conversation decides).
-${whoBlock(aboutUs)}${part ? `This is part ${part.n} of ${part.of}. Items from earlier parts are listed under STILL OPEN; link to them the same way.\n` : ''}
-${block('PEOPLE (use their ref; never guess who someone is)', roster)}
-${block('WHAT WE KNEW BEFORE (the account story, from earlier conversations)', accountStory)}
-${stakeholders ? block('WHO THEY ARE (from earlier conversations)', stakeholders) : ''}
-${block('STILL OPEN ON FILE (newest first)', openItems)}
+${whoBlock(aboutUs)}
 ${RULE}
 FIRST, THE FRAME
 Before anything else, work out from the conversation itself who is on whose side and what it is for.
@@ -37,7 +45,9 @@ sells with us, a contractor, an investor helping us are on OUR side in that conv
 anyone introduced as working WITH us (a partner, reseller, implementation partner), also on a call
 with a buyer: their offers and plans are ours, never the buyer's. Decide:
   type        sale (we sell to them) · customer (they already buy from us) · partner_planning (we and
-              a partner plan together) · internal (only our own people) · personal · other
+              a partner plan together) · internal (only our own people) · investor (fundraising,
+              investor update, board or investor advice) · personal (friend or peer network) ·
+              vendor (someone selling their product or service to us) · other
   same_side   refs of everyone on one team with us in this conversation
   other_side  refs of the people that team is talking to, if any
   discussed   people and companies talked ABOUT but not in the room: leads, customers, competitors,
@@ -67,6 +77,11 @@ WHAT TO WRITE DOWN
 Everything a colleague who was not there would want to remember next week or next month.
 Look hardest at:
   - decisions, and anything that moves toward or away from buying or working together
+  - where the decision stands: when one side asks how the internal review went, what finance said,
+    what the team or the boss thought, the buyer's answer is the verdict, even said in passing
+    ("finance approved two things this quarter, neither was mine", "someone said our spreadsheet
+    works, and it kind of does", "their module covers it", "my last day is Friday"). Write it as
+    its own fact in their words, never folded into another
   - money: budget, price, spend, who pays, how they buy
   - timing: deadlines, start dates, renewals of tools they use now, what blocks the timeline
   - people: who decides, signs, influences, pushes for us, or is against; who was mentioned
@@ -80,12 +95,20 @@ Look hardest at:
   - objections and blockers, and whether each is still open
   - how WE answered their questions and objections, and how they reacted
   - what changed since what is on file
-  - what each side promised to do: every promise with something to deliver or a date ("I'll send
+  - what OUR side promised THEM that our product or company will deliver: a feature, an
+    integration, a fix, a price or discount, a contract term, a date ("we'll have the Jira two-way
+    sync for you before your renewal", "the first two months are free"). Each one is a
+    "promise", even said in passing or as reassurance. These are what get forgotten and cost us later
+  - what each side will do next: every step with something to send or a date ("I'll send
     the DPA by Wednesday", "I'll add your two admins today", "I'll book a review of the pilot
     numbers for the 12th") is a "todo", with who, what and by when
   - for customers: how they use the product, what they want added, what frustrates them
   - personal context worth remembering: plans, moves, time off, intros offered, what they
     care about
+  - where a customer or prospect came from: who introduced them, a partner who sent them, the
+    free trial, an event, our outreach. Said about several companies at once ("three of our last
+    five wins came through my old colleagues: A, B and C"), it is one item per company named,
+    each with its "source"
 Anything else worth remembering counts too. This list is where to look hardest, not a filter.
 ${criteria ? `The team also wants you to listen for:\n${criteria}\n` : ''}
 WHAT NOT TO WRITE DOWN
@@ -102,8 +125,10 @@ ${RULE}
 FIELDS
   id          i1, i2, … in order of appearance.
   kind        learned  — we learned it about someone in the room or their own company
-              question — something the OTHER side asked us (see the frame)
-              response — what our side said to one of their questions or objections
+              question — something the OTHER side asked us (see the frame). "about" is ALWAYS the
+                         speaker who asked it (never who they asked).
+              response — what our side said to one of their questions or objections. "about" is
+                         ALWAYS the speaker on our side who answered (never the buyer).
               ours     — what people in OUR WORKSPACE said, planned, or promised. A partner on our side
                          stating their own plans, goals, views or numbers is "learned" about them.
               mention  — said about someone in "discussed": not in the room
@@ -113,14 +138,23 @@ FIELDS
                          A buyer's reaction to US (praise, an objection, a question, confusion, "the
                          website doesn't do it justice") is ALWAYS "relayed", also when that buyer is
                          in "discussed"; then "from" names them as "discussed" does.
-              todo     — something someone must do, with who and by when
+              promise  — something OUR side promised THEM that our product or company will deliver,
+                         beyond the next step: a feature, an integration, a fix, a price or discount,
+                         a term, a date. "about" is who it was promised to; "speaker" is who on our side
+                         promised it. Never a "todo": if you would write "Promised …", it is a "promise".
+              todo     — a next step someone must take, with who and by when: send a doc, book a call,
+                         check something, ask someone. Work our team does for them in onboarding or
+                         support (fix their templates, run a training, a walkthrough, change a setting)
+                         is a "todo" too. What our PRODUCT will do, or a price or term, is a "promise".
+                         Only for actions still open — never file a decision already settled on the call.
   about       Ref of who it is about: p1, u1, "c:<Company>" for a company in the room, or
               "x:<Name>" for someone or something in "discussed".
               A fact about their COMPANY goes on "c:<Company>", whoever said it: headcount, teams,
               offices and regions, the tools the company runs on, revenue, customers, how the
               company buys. A person's ref only for what is theirs: their role and history, their
               own views, plans and projects, what they personally own or decide.
-  fact        What is true, at most 15 words, fact first. Keep numbers, names, tools, dates.
+  fact        What is true, at most 15 words, fact first. Keep numbers, names, tools, dates, and
+              the exact currency spoken (£/quid, €, $ — never convert to $).
               No subject name when "about" says who. Present tense. Sentence case. English,
               whatever language the conversation is in.
               "Budget is now about $55k", not "Mara said the budget is now about $55k".
@@ -136,7 +170,7 @@ FIELDS
               likely       — "we'll probably", "the plan is", "should", "give or take"
               exploring    — "we're looking at", "thinking about", "considering"
               hypothetical — "if we did…", "would you…", "what if"
-  when        Date it refers to, YYYY-MM-DD, resolved against ${date}. Leave out if none.
+  when        Date it refers to, YYYY-MM-DD, resolved against the conversation date below. Leave out if none.
   change      Only when it touches an item under STILL OPEN:
                 {"type": "updates",     "of": "o3"}  same thing, new value ($40k → $55k)
                 {"type": "resolves",    "of": "o1"}  no longer true or no longer in the way
@@ -152,6 +186,27 @@ FIELDS
               cause and effect on their own; leave it out unless the words give the cause.
   outcome     For kind "response": accepted | pushed_back | unclear — how THEY reacted next.
   title       Only when a role or title is stated for "about".
+  deliverable For kind "promise": what we will deliver, at most 12 words, with the details said
+              ("Jira sync: tickets and status, both ways").
+  by          For kind "promise": the deadline in their words ("before your renewal", "by end of Q2"),
+              "" when none was said. Put the date it means in "when".
+  headcount   Only on a "learned" fact about "c:<Company>" that states how many people work at the
+              whole company: the number (120), or {"min": 100, "max": 150} when a range was said.
+              "About 120 people" is 120. Never one team or department, seats, users, people hired
+              or let go, or people on the call.
+  cs_team     Only on a "learned" fact about "c:<Company>" that states how many people are in their
+              Customer Success team today (CSMs, onboarding and implementation people, with its lead):
+              the number, or {"min": 3, "max": 4}. "Me and two CSMs" from their CS lead is 3; "we're
+              four in CS" is 4. Never the whole company, a past job, a team they plan to hire, or ours.
+  source      Only on an item about "c:<Company>" or "x:<Company>" that says how that company first
+              came to us: {"channel": "...", "via": "..."}. channel is one of founder_network (one of
+              our founders' own contacts: old colleagues, friends, their network), partner (a partner
+              firm sent or introduced them; via is the partner's name), referral (a customer or
+              another contact introduced them; via is who), inbound_trial (they signed up for the
+              free trial), inbound (they found us: search, content, our website), outbound (we
+              cold-reached out first — never a follow-up email or scheduling message on an existing
+              relationship), event. "via" is "" when nobody is named. Never a guess: only what
+              was said or what the email shows (an intro email from a partner is partner).
 
 One item per fact. Never split one fact into several; never say the same thing twice. The same
 objection raised twice in different words is one item (cite both lines). A thin conversation
@@ -194,8 +249,10 @@ HARD CASES
    only a mention.
 
 12. Company facts.  L5 p1: "We're about 90 people between Lyon and Turin, everyone on Callwell."
-   → about "c:<their company>", fact "About 90 people in Lyon and Turin; all on Callwell".
+   → about "c:<their company>", fact "About 90 people in Lyon and Turin; all on Callwell", headcount 90.
    L7 p1: "I came over last spring from a payments company." → about "p1".
+   L9 p1: "It's me and two CSMs right now." → about "c:<their company>", fact "CS team is three: the
+   lead and two CSMs", cs_team 3.
 13. Our own analysis, shown to them.  L3 u1: "By our numbers, $180k of your pipeline sat untouched
    for 30 days." → kind "ours", fact "Presented our analysis: $180k of pipeline untouched for 30
    days". It is our finding, not their pain. Only what THEY confirm, dispute or add is "learned"
@@ -206,22 +263,43 @@ HARD CASES
 15. Our own roadmap.  L4 u2: "Tallyrun shipped a Slack digest; we don't have one yet."
    → a "mention" about "x:Tallyrun" (what they shipped) and "ours" for our gap or plan. A feature
    request only ever comes from a buyer or customer asking US for something.
-16. Feedback about our product.  L2 p1: "Your dashboard takes thirty seconds to load, my managers gave up on it."
+16. A promise, not a to-do.  L25 u1: "Don't worry, the Jira sync will be live before your renewal in
+   March. Tickets and status, both ways." → kind "promise", about the buyer it was made to, speaker
+   "u1", fact "Promised a two-way Jira sync before their March renewal", deliverable "Jira sync:
+   tickets and status, both ways", by "before your renewal in March", when the date it means.
+   L27 u1: "I'll send you the field list tomorrow" → a "todo", not a promise.
+17. Feedback about our product.  L2 p1: "Your dashboard takes thirty seconds to load, my managers gave up on it."
    → learned, about "p1", fact "Managers gave up on the dashboard; it takes 30 seconds to load". It is feedback about us, not
    a problem in their business.
+18. Where customers came from.  L25 u1: "Of our last five wins, three came through people I know,
+   Kestrel and Pinewood and Alder. Fernpoint sent us Marlow, and Tidewell found us on the trial."
+   → one item per company, each a "mention" about "x:<Company>": "x:Kestrel" fact "Came in through
+   our founder's own network", source {"channel": "founder_network", "via": "<the speaker's name>"};
+   the same for Pinewood and Alder; "x:Marlow" source {"channel": "partner", "via": "Fernpoint"};
+   "x:Tidewell" source {"channel": "inbound_trial", "via": ""}. Never one item for the whole tally.
 
 ${RULE}
 HOW TO WORK
 First go through the WHOLE conversation once and list every candidate moment inside
 <scan>…</scan>: line ids and a few words each. Then check each candidate against the rules above
-and write the items. The scan is thrown away; only the JSON is kept.
+and write the items. For each thing our side said we would do, ask: is it our product or our company's
+terms (a feature, an integration, a product fix, a price, a term)? Then it is a "promise". Is it our
+team's own work for them this week (a template fixed, a training run)? Then it is a "todo". The scan is thrown away; only the JSON is kept.
 
 Answer with <scan>…</scan> followed by ONLY this JSON:
 {"frame": {"type": "...", "same_side": ["..."], "other_side": ["..."], "discussed": [...], "about": "...", "venture": "..."},
  "items": [{"id": "...", "kind": "...", "about": "...", "fact": "...", "context": "...",
   "quote": "...", "speaker": "...", "lines": ["L..", "L.."], "certainty": "...", "when": "...",
-  "change": {...}, "answers": "...", "because": ["..."], "outcome": "...", "title": "...", "from": "...", "answer": "..."}]}
-Leave out any field that does not apply.`;
+  "change": {...}, "answers": "...", "because": ["..."], "outcome": "...", "title": "...", "headcount": 120, "cs_team": 3, "source": {"channel": "...", "via": "..."}, "from": "...", "answer": "...", "deliverable": "...", "by": "..."}]}
+Leave out any field that does not apply.
+
+${RULE}
+THIS CONVERSATION
+${sourceType} · ${date}. Filed as: ${relationshipLine} (a hint; the conversation decides).
+${part ? `This is part ${part.n} of ${part.of}. Items from earlier parts are listed under STILL OPEN; link to them the same way.\n` : ''}${block('PEOPLE (use their ref; never guess who someone is)', roster)}
+${block('WHAT WE KNEW BEFORE (the account story, from earlier conversations)', accountStory)}
+${stakeholders ? block('WHO THEY ARE (from earlier conversations)', stakeholders) : ''}
+${block('STILL OPEN ON FILE (newest first)', openItems)}${promisesBlock(promises)}${knownBlock(known)}`;
   return { system, user: lines };
 }
 
@@ -272,7 +350,8 @@ WRITE
    "Let's stay in touch" is not a next step.${sale ? '' : '\n   This is not a sale: momentum, covered and uncovered are null.'}
 
 4. missed — facts the Read step should have caught but did not, in the same item format as the
-   facts above (with quote, speaker and lines). Usually empty.
+   facts above (with quote, speaker and lines). Check specifically for missed concrete
+   numbers/volumes, dates/deadlines, pricing or trial terms, and next-step todos. Usually empty.
 
 ${RULE}
 RULES
@@ -290,11 +369,12 @@ Answer ONLY with JSON:
 // ---------------------------------------------------------------------------------------------
 // 3. SORT
 
-export function buildSortPrompt({ ourCompany, whatWeSell, existingTags = [], items }) {
+export function buildSortPrompt({ ourCompany, whatWeSell, existingTags = [], items, themes = null, competitors = [] }) {
+  const knownCompetitors = [...new Set((competitors ?? []).map(c => String(c ?? '').trim()).filter(Boolean))].slice(0, 60);
   const system = `Sort each fact into one section, add its signal if it is one, and give it a tag. You are not
 deciding whether it matters; that is already decided. Answer for every fact.
 
-${ourCompany} sells: ${whatWeSell || '(not described)'}.
+${ourCompany} sells: ${whatWeSell || '(not described)'}.${knownCompetitors.length ? `\nKnown competitors on file: ${knownCompetitors.join(', ')}.` : ''}
 
 SECTIONS
   situation (how they work today, tools, size) · goals · pains · buying (signals, budget, timing) ·
@@ -312,9 +392,13 @@ SIGNALS (only when the fact is one; otherwise null)
   pain           {impact: "...", quantified: true|false, trigger: "..." | null}
   competitor     {name, stance: evaluating | incumbent | tried_and_failed | mentioned,
                   likes: "..." | null, dislikes: "..." | null, price: "..." | null, renewal: "YYYY-MM-DD" | null}
-                 A competitor does the job ${ourCompany} sells, for the same buyer. Their software,
-                 suppliers, advisers or own build are their situation, not a competitor. A company
-                 that only USES a competitor's product, or that we might partner with, is not one.
+                 A competitor does the job ${ourCompany} sells, for the same buyer. Any fact naming
+                 one of the known competitors above (or another competing vendor/bundled module they
+                 are using, evaluating, comparing, or switching to/from) MUST get section "competition"
+                 and signal "competitor" with that vendor's name — never section "notes" with signal null.
+                 Non-competing software, suppliers, advisers or own build are their situation, not a
+                 competitor. A company that only USES a competitor's product, or that we might partner
+                 with, is not one.
   objection      {status: open | resolved, hardness: hard | soft, answered_by: "<response id>" | null,
                   outcome: accepted | pushed_back | unclear | null}
   blocker        {status: open | resolved}
@@ -345,9 +429,22 @@ TAGS
   1–3 words a colleague understands on its own. Use one from this list when it fits:
   ${existingTags.length ? existingTags.join(' · ') : '(none yet)'}
   Otherwise write "new:<tag>".
-
+${themes == null ? '' : `
+THEMES (GET-1845)
+  Give a theme to every fact you sort as a pain, objection, goal, blocker, risk or stall, feature
+  ask, expansion or competitor, so it can be counted across accounts. Leave it out for every other
+  fact. The catalog below is the workspace's themes, each with what belongs in it: pick the ref
+  whose definition the fact fits, whatever the fact's kind; "new:<name>" only when none fits.
+${THEME_GRANULARITY.split('\n').map(l => `  ${l}`).join('\n')}
+  - Never make a near copy of a theme below; use its ref.
+  - A competitor's theme is the competitor itself: its [competitor] ref, else "new:<its name>". A
+    vague mention ("the module in our CS platform") is the competitor the account is known to use
+    for that, when the facts here or the theme list name it.
+  CATALOG
+  ${String(themes).trim() || '(none yet)'}
+`}
 Answer ONLY with JSON:
-[{"id": "...", "section": "...", "signal": {"type": "...", ...} | null, "tag": "..."}]`;
+[{"id": "...", "section": "...", "signal": {"type": "...", ...} | null, "tag": "..."${themes == null ? '' : ', "theme": "t3" | "new:..."'}}]`;
   return { system, user: items };
 }
 

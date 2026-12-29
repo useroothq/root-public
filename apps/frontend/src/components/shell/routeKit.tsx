@@ -8,6 +8,7 @@
 import React from "react";
 import { Navigate } from "react-router-dom";
 import { FeatureUpgrade } from "@/components/FeatureUpgrade";
+import { TeamUpgrade } from "@/components/TeamUpgrade";
 import { useAuth } from "@/contexts/AuthContext";
 import { usePlan } from "@/hooks/usePlan";
 import { roleOf, type ViewerRole } from "@/lib/roles";
@@ -71,6 +72,18 @@ export function RequiresFeature({
   const state = access(feature);
   if (state === "hidden") return <Navigate to="/companies" replace />;
   if (state === "locked") return <FeatureUpgrade feature={feature} />;
+  return <>{children}</>;
+}
+
+/**
+ * Team routes (GET-1864): the Inbox, Companies, People and the data model. On Free they show the
+ * Team panel; the api answers their calls with 402 team_required anyway. Waits for the plan, so a
+ * paying customer never sees the panel flash on a cold load.
+ */
+export function RequiresTeam({ name, children }: { name: string; children: React.ReactNode }) {
+  const { onFree, loading } = usePlan();
+  if (loading) return <MinimalLoader />;
+  if (onFree) return <TeamUpgrade name={name} />;
   return <>{children}</>;
 }
 

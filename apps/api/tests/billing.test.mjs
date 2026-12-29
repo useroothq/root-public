@@ -25,21 +25,23 @@ test('requireFeature: self-host has every feature, nothing answers cloud_only_fe
   }
 });
 
-// One plan at levels (GET-1445): every workspace is on a level, the trial, or none.
-test('getPlanFromSubscription: nothing or dead is no plan; a level is itself; custom is level 5', async () => {
+// Every workspace is on a level, the Team trial, or Free (GET-1445, GET-1869).
+test('getPlanFromSubscription: nothing or dead is Free; a level is itself; custom is level 5', async () => {
   const { getPlanFromSubscription } = await import('../src/lib/plans.mjs');
-  assert.equal(getPlanFromSubscription(null).id, 'none');
-  assert.equal(getPlanFromSubscription({ plan_id: 'custom', status: 'canceled' }).id, 'none');
+  assert.equal(getPlanFromSubscription(null).id, 'free');
+  assert.equal(getPlanFromSubscription({ plan_id: 'custom', status: 'canceled' }).id, 'free');
   assert.equal(getPlanFromSubscription({ plan_id: 'custom', status: 'past_due' }).id, 'level_5', 'liveness in grace is planIsLive\'s');
   assert.equal(getPlanFromSubscription({ plan_id: 'workspace', status: 'active' }).id, 'level_5');
   assert.equal(getPlanFromSubscription({ plan_id: 'level_3', status: 'active' }).id, 'level_3');
   assert.equal(getPlanFromSubscription({ plan_id: 'white_glove', status: 'active' }).id, 'white_glove');
 });
 
-test('the catalogue: Starter and Team on sale, Managed and Enterprise set up with us (GET-1795)', async () => {
+test('the catalogue: Team on sale, Managed and Enterprise set up with us (GET-1869)', async () => {
   const { PLANS, PLAN_IDS, CREDIT_SIZES } = await import('../src/lib/plans.mjs');
-  assert.deepEqual([...PLAN_IDS], ['level_1', 'level_2', 'level_3', 'level_4', 'level_5', 'white_glove', 'enterprise', 'trial']);
-  assert.deepEqual(CREDIT_SIZES.map((s) => s.id), ['level_1', 'level_2']);
+  assert.deepEqual([...PLAN_IDS], ['free', 'level_1', 'team', 'level_2', 'level_3', 'level_4', 'level_5', 'white_glove', 'enterprise', 'trial']);
+  assert.deepEqual(CREDIT_SIZES.map((s) => s.id), ['team']);
+  assert.equal(PLANS.team.monthlyPriceUsd, 149);
+  assert.equal(PLANS.free.monthlyPriceUsd, 0);
   assert.equal(PLANS.enterprise.monthlyPriceUsd, null, 'Enterprise is quoted');
   assert.equal(PLANS.level_1.memberLimit, null, 'unlimited teammates');
 });
@@ -58,9 +60,10 @@ test('normalizePlanId: every retired id still resolves to what it became', async
   for (const id of ['starter', 'pro', 'scale', 'api']) assert.equal(normalizePlanId(id), 'level_1', id);
   for (const id of ['growth', 'headless', 'workspace', 'custom']) assert.equal(normalizePlanId(id), 'level_5', id);
   assert.equal(normalizePlanId('enterprise'), 'enterprise');
-  assert.equal(normalizePlanId('free'), 'none', 'Free is gone');
-  assert.equal(normalizePlanId('lifetime'), 'none', 'an id we never had is no plan');
-  assert.equal(normalizePlanId(undefined), 'none');
+  assert.equal(normalizePlanId('free'), 'free');
+  assert.equal(normalizePlanId('team'), 'team');
+  assert.equal(normalizePlanId('lifetime'), 'free', 'an id we never had is Free');
+  assert.equal(normalizePlanId(undefined), 'free');
 });
 
 test('periodStartFor: uses a running Stripe period, else start of month', async () => {

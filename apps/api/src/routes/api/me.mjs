@@ -535,10 +535,94 @@ meRouter.patch('/memory', verifySupabaseAuth, async (req, res) => {
   }
 });
 
+const FREE_MAIL_DOMAINS = new Set([
+  'gmail.com', 'googlemail.com', 'outlook.com', 'hotmail.com', 'icloud.com',
+  'yahoo.com', 'proton.me', 'protonmail.com', 'live.com', 'me.com', 'gmx.de', 'gmx.net', 'web.de',
+]);
+
+function cleanHost(raw) {
+  if (!raw) return null;
+  const host = String(raw).trim().toLowerCase()
+    .replace(/^https?:\/\//, '')
+    .replace(/^www\./, '')
+    .split('/')[0]
+    .split(':')[0];
+  return host && host.includes('.') ? host : null;
+}
+
+function domainOfEmail(email) {
+  if (!email || typeof email !== 'string') return null;
+  const at = email.lastIndexOf('@');
+  if (at < 0) return null;
+  return cleanHost(email.slice(at + 1));
+}
+
+function buildCompanyDomains(website, ownDomainRows = []) {
+  const domains = new Set();
+  const wsHost = cleanHost(website);
+  if (wsHost && !FREE_MAIL_DOMAINS.has(wsHost)) domains.add(wsHost);
+  for (const r of ownDomainRows ?? []) {
+    const h = cleanHost(r?.domain);
+    if (h && !FREE_MAIL_DOMAINS.has(h)) domains.add(h);
+  }
+  return domains;
+}
+
+function classifyMailboxKind(email, companyDomains) {
+  const d = domainOfEmail(email);
+  if (!d || FREE_MAIL_DOMAINS.has(d)) return 'private';
+  for (const cd of companyDomains) {
+    if (d === cd || d.endsWith(`.${cd}`)) return 'business';
+  }
+  return 'private';
+}
+
+function connectedMailDetails(conns, me) {
+  const allowed = new Set(mailAccounts(conns, me));
+  const byEmail = new Map();
+  for (const c of conns ?? []) {
+    if (c?.owner_user_id && c.owner_user_id !== me) continue;
+    const email = String(c?.account_email ?? '').trim().toLowerCase();
+    if (!email || !allowed.has(email) || byEmail.has(email)) continue;
+    byEmail.set(email, {
+      email,
+      provider: c?.provider?.name || null,
+    });
+  }
+  for (const email of allowed) {
+    if (!byEmail.has(email)) byEmail.set(email, { email, provider: null });
+  }
+  return [...byEmail.values()];
+}
+
+function resolveMailboxModes(accounts, companyDomains, { privateDefault, businessDefault, overrides = {}, legacyPersonal = new Set() }) {
+  return accounts.map(({ email, provider }) => {
+    const kind = classifyMailboxKind(email, companyDomains);
+    const defaultMode = kind === 'business' ? businessDefault : privateDefault;
+    let mode = defaultMode;
+    let overridden = false;
+    if (overrides[email] === 'private' || overrides[email] === 'share') {
+      mode = overrides[email];
+      overridden = true;
+    } else if (legacyPersonal.has(email)) {
+      mode = 'private';
+      overridden = defaultMode !== 'private';
+    }
+    return {
+      email,
+      provider,
+      kind,
+      mode,
+      personal: mode === 'private',
+      overridden,
+    };
+  });
+}
+
 /**
- * GET/PATCH /api/me/mail?workspaceId= — this person's own inbox settings (GET-1337). Personal
- * addresses: 'track' or 'skip' for their own mail and calendar. Someone who never chose gets the
- * workspace's setting back, marked `chosen: false`.
+ * GET/PATCH /api/me/mail?workspaceId= — this person's own inbox visibility settings (GET-1337).
+ * Business accounts match the workspace's website / own domains and default to Share.
+ * Private accounts default to Private. Each connected account can also be toggled individually.
  */
 meRouter.get('/mail', verifySupabaseAuth, async (req, res) => {
   try {
@@ -547,20 +631,44 @@ meRouter.get('/mail', verifySupabaseAuth, async (req, res) => {
     const me = req.internalUserId;
     if (!me) return res.status(401).json({ error: 'no_member' });
     const supabase = getSupabaseClient();
-    const [{ data: member }, { data: ws }, { data: extra }, { data: conns }] = await Promise.all([
-      supabase.from('workspace_members').select('personal_addresses').eq('workspace_id', workspaceId).eq('user_id', me).maybeSingle(),
-      supabase.from('workspaces').select('personal_addresses').eq('id', workspaceId).maybeSingle(),
-      // Share meetings and personal mailboxes (GET-1390); before their migration, the defaults.
-      supabase.from('workspace_members').select('share_meetings, personal_mailboxes').eq('workspace_id', workspaceId).eq('user_id', me).maybeSingle(),
+    const results = await Promise.all([
+      supabase.from('workspace_members').select('personal_addresses, share_meetings, personal_mailboxes, agent_prefs').eq('workspace_id', workspaceId).eq('user_id', me).maybeSingle(),
+      supabase.from('workspaces').select('personal_addresses, website').eq('id', workspaceId).maybeSingle(),
+      supabase.from('workspace_own_domains').select('domain').eq('workspace_id', workspaceId),
       supabase.from('workflow_provider_connections').select('owner_user_id, account_email, created_at, provider:workflow_providers(name)')
         .eq('workspace_id', workspaceId).eq('owner_user_id', me).order('created_at', { ascending: true }),
     ]);
+    if (results[0].error || results[1].error || results[3].error) throw Error('Unable to load mailbox privacy');
+    const [{ data: member }, { data: ws }, { data: ownDomains }, { data: conns }] = results;
+    if (!member) return res.sendStatus(403);
+
     const own = member?.personal_addresses ?? null;
-    const personal = new Set((extra?.personal_mailboxes ?? []).map(a => String(a).toLowerCase()));
+    const rawPersonal = personalAddressesOf(own ?? ws?.personal_addresses);
+    const privateDefault = rawPersonal === 'share' ? 'share' : 'private';
+    const visPrefs = (member?.agent_prefs && typeof member.agent_prefs === 'object' && member.agent_prefs.email_visibility && typeof member.agent_prefs.email_visibility === 'object')
+      ? member.agent_prefs.email_visibility
+      : {};
+    const businessDefault = visPrefs.business_default === 'private' ? 'private' : 'share';
+    const overrides = (visPrefs.overrides && typeof visPrefs.overrides === 'object') ? visPrefs.overrides : {};
+    const legacyPersonal = new Set((member?.personal_mailboxes ?? []).map(a => String(a).toLowerCase()));
+    const companyDomains = buildCompanyDomains(ws?.website, ownDomains ?? []);
+    const accounts = connectedMailDetails(conns, me);
+    const mailboxes = resolveMailboxModes(accounts, companyDomains, {
+      privateDefault,
+      businessDefault,
+      overrides,
+      legacyPersonal,
+    });
+
     return res.json({
-      personal_addresses: personalAddressesOf(own ?? ws?.personal_addresses), chosen: !!own,
-      share_meetings: extra?.share_meetings === true,
-      mailboxes: mailAccounts(conns, me).map(email => ({ email, personal: personal.has(email) })),
+      personal_addresses: rawPersonal,
+      private_default: privateDefault,
+      business_default: businessDefault,
+      company_domains: [...companyDomains],
+      chosen: !!own,
+      // Shared unless turned off: on for everyone since GET-1935, and no longer a setting.
+      share_meetings: member?.share_meetings !== false,
+      mailboxes,
     });
   } catch (err) {
     console.error('[GET /api/me/mail]', err);
@@ -570,40 +678,107 @@ meRouter.get('/mail', verifySupabaseAuth, async (req, res) => {
 
 meRouter.patch('/mail', verifySupabaseAuth, async (req, res) => {
   try {
-    const { workspaceId, personal_addresses, share_meetings, mailbox, personal } = req.body ?? {};
+    const {
+      workspaceId,
+      personal_addresses,
+      private_default,
+      business_default,
+      share_meetings,
+      mailbox,
+      personal,
+      mode,
+    } = req.body ?? {};
     if (!workspaceId) return res.status(400).json({ error: 'workspaceId_required' });
-    if (personal_addresses !== undefined && !PERSONAL_ADDRESSES.includes(personal_addresses)) return res.status(400).json({ error: 'invalid_personal_addresses' });
-    if (share_meetings !== undefined && typeof share_meetings !== 'boolean') return res.status(400).json({ error: 'invalid_share_meetings' });
-    if (mailbox !== undefined && (typeof mailbox !== 'string' || !mailbox.includes('@') || typeof personal !== 'boolean')) return res.status(400).json({ error: 'invalid_mailbox' });
-    if ([personal_addresses, share_meetings, mailbox].every(v => v === undefined)) return res.status(400).json({ error: 'nothing_to_change' });
+    const nextPrivateDefault = private_default ?? personal_addresses;
+    if (nextPrivateDefault !== undefined && !PERSONAL_ADDRESSES.includes(nextPrivateDefault)) {
+      return res.status(400).json({ error: 'invalid_personal_addresses' });
+    }
+    if (business_default !== undefined && !['share', 'private'].includes(business_default)) {
+      return res.status(400).json({ error: 'invalid_business_default' });
+    }
+    if (share_meetings !== undefined && typeof share_meetings !== 'boolean') {
+      return res.status(400).json({ error: 'invalid_share_meetings' });
+    }
+    const nextMailboxPersonal =
+      mode === 'private' ? true : mode === 'share' ? false : personal;
+    if (mailbox !== undefined && (typeof mailbox !== 'string' || !mailbox.includes('@') || typeof nextMailboxPersonal !== 'boolean')) {
+      return res.status(400).json({ error: 'invalid_mailbox' });
+    }
+    if ([nextPrivateDefault, business_default, share_meetings, mailbox].every(v => v === undefined)) {
+      return res.status(400).json({ error: 'nothing_to_change' });
+    }
     const me = req.internalUserId;
     if (!me) return res.status(401).json({ error: 'no_member' });
     const supabase = getSupabaseClient();
-    const update = {};
-    if (personal_addresses !== undefined) update.personal_addresses = personal_addresses;
-    if (share_meetings !== undefined) update.share_meetings = share_meetings;
+
+    const [{ data: member, error: mErr }, { data: ws }, { data: ownDomains }, { data: conns }] = await Promise.all([
+      supabase.from('workspace_members').select('personal_addresses, personal_mailboxes, agent_prefs').eq('workspace_id', workspaceId).eq('user_id', me).maybeSingle(),
+      supabase.from('workspaces').select('website, personal_addresses').eq('id', workspaceId).maybeSingle(),
+      supabase.from('workspace_own_domains').select('domain').eq('workspace_id', workspaceId),
+      supabase.from('workflow_provider_connections').select('owner_user_id, account_email, created_at, provider:workflow_providers(name)')
+        .eq('workspace_id', workspaceId).eq('owner_user_id', me).order('created_at', { ascending: true }),
+    ]);
+    if (mErr || !member) return res.status(404).json({ error: 'not_a_member' });
+
+    const companyDomains = buildCompanyDomains(ws?.website, ownDomains ?? []);
+    const accounts = connectedMailDetails(conns, me);
+    const prevPrefs = (member.agent_prefs && typeof member.agent_prefs === 'object') ? { ...member.agent_prefs } : {};
+    const prevVis = (prevPrefs.email_visibility && typeof prevPrefs.email_visibility === 'object') ? { ...prevPrefs.email_visibility } : {};
+    const overrides = (prevVis.overrides && typeof prevVis.overrides === 'object') ? { ...prevVis.overrides } : {};
+    const legacyPersonal = new Set((member.personal_mailboxes ?? []).map(a => String(a).toLowerCase()));
+
+    const curPrivate = (nextPrivateDefault ?? personalAddressesOf(member.personal_addresses ?? ws?.personal_addresses)) === 'share' ? 'share' : 'private';
+    const curBusiness = business_default ?? (prevVis.business_default === 'private' ? 'private' : 'share');
+
     if (mailbox !== undefined) {
-      // One of their own mailboxes only.
-      const { data: conns } = await supabase.from('workflow_provider_connections').select('owner_user_id, account_email, provider:workflow_providers(name)')
-        .eq('workspace_id', workspaceId).eq('owner_user_id', me);
       const address = mailbox.trim().toLowerCase();
-      if (!mailAccounts(conns, me).includes(address)) return res.status(404).json({ error: 'not_your_mailbox' });
-      const { data: row } = await supabase.from('workspace_members').select('personal_mailboxes').eq('workspace_id', workspaceId).eq('user_id', me).maybeSingle();
-      const list = new Set((row?.personal_mailboxes ?? []).map(a => String(a).toLowerCase()));
-      if (personal) list.add(address); else list.delete(address);
-      update.personal_mailboxes = [...list];
+      if (!accounts.some(a => a.email === address)) return res.status(404).json({ error: 'not_your_mailbox' });
+      overrides[address] = nextMailboxPersonal ? 'private' : 'share';
     }
+
+    const resolvedMailboxes = resolveMailboxModes(accounts, companyDomains, {
+      privateDefault: curPrivate,
+      businessDefault: curBusiness,
+      overrides,
+      legacyPersonal,
+    });
+
+    // Keep workspace_members.personal_mailboxes 100% in sync with resolved per-mailbox visibility
+    // so messagePrivacy.mjs and remark_memory_visibility enforce it immediately.
+    const nextPersonalMailboxes = resolvedMailboxes.filter(m => m.mode === 'private').map(m => m.email);
+
+    const update = {
+      personal_mailboxes: nextPersonalMailboxes,
+      agent_prefs: {
+        ...prevPrefs,
+        email_visibility: {
+          business_default: curBusiness,
+          overrides,
+        },
+      },
+    };
+    if (nextPrivateDefault !== undefined) update.personal_addresses = nextPrivateDefault;
+    if (share_meetings !== undefined) update.share_meetings = share_meetings;
+
     const { data, error } = await supabase.from('workspace_members').update(update)
       .eq('workspace_id', workspaceId).eq('user_id', me).select('personal_addresses');
     if (error) throw error;
     if (!data?.length) return res.status(404).json({ error: 'not_a_member' });
-    // Who reads whose meetings is cached per viewer for a minute; memory already read follows a mailbox's mark.
-    if (share_meetings !== undefined) forgetMessageViewers(workspaceId);
-    if (mailbox !== undefined) {
+
+    forgetMessageViewers(workspaceId);
+    if (mailbox !== undefined || nextPrivateDefault !== undefined || business_default !== undefined) {
       const { error: remarkError } = await supabase.rpc('remark_memory_visibility', { p_workspace: workspaceId, p_apply: true });
       if (remarkError) console.warn('[me/mail] memory re-mark failed:', remarkError.message);
     }
-    return res.json({ ok: true, ...update, ...(personal_addresses !== undefined ? { chosen: true } : {}) });
+    return res.json({
+      ok: true,
+      private_default: curPrivate,
+      business_default: curBusiness,
+      company_domains: [...companyDomains],
+      mailboxes: resolvedMailboxes,
+      ...update,
+      ...(nextPrivateDefault !== undefined ? { chosen: true } : {}),
+    });
   } catch (err) {
     console.error('[PATCH /api/me/mail]', err);
     return res.status(500).json({ error: 'internal_error' });
@@ -657,5 +832,79 @@ meRouter.post('/memory/overview', verifySupabaseAuth, async (req, res) => {
   } catch (err) {
     console.error('[POST /api/me/memory/overview]', err);
     return res.status(500).json({ error: 'internal_error' });
+  }
+});
+
+// Workspace-wide backfills are administered by owners and admins. Relationship totals
+// belong only to the signed-in member, including when the requester is an admin.
+const historyKeys = ['mail', 'calendar', 'meetings', 'communication', 'scheduling'];
+async function historySettings(req, res) {
+  const db = getSupabaseClient();
+  const ws = req.query.workspaceId;
+  const uid = req.internalUserId;
+  if (!uid || typeof ws !== 'string' || !ws) return res.sendStatus(400);
+  const member = { workspace_id: ws, user_id: uid };
+  const read = async query => {
+    const { data, error } = await query;
+    if (error) throw error;
+    return data;
+  };
+  try {
+    const role = await read(db.from('workspace_members').select('role').match(member).maybeSingle());
+    if (!role) return res.sendStatus(403);
+    const admin = ['admin', 'owner'].includes(role.role);
+    if (req.method === 'PATCH') {
+      const { key, value } = req.body ?? {};
+      if (key === 'relationships' && typeof value === 'boolean') {
+        if (value) await read(db.from('relationship_imports').upsert({...member,status:'selected'}, { ignoreDuplicates: true }));
+        else await read(db.from('relationship_imports').delete().match(member));
+      } else {
+        if (!admin) return res.sendStatus(403);
+        const date = key === 'read_from' && (value === null || (typeof value === 'string' &&
+          /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value)) &&
+          new Date(value).toISOString().startsWith(value) && Date.parse(value) <= Date.now()));
+        if (!date && !(historyKeys.includes(key) && typeof value === 'boolean')) return res.sendStatus(400);
+        await read(db.from('import_history_settings').upsert({ workspace_id: ws, [key]: value }));
+      }
+    }
+    const [settings, relationships, jobs, sources] = await Promise.all([
+      read(db.from('import_history_settings').select('*').eq('workspace_id', ws).maybeSingle()),
+      read(db.from('relationship_imports').select('status,contacts,meetings,updated_at').match(member).maybeSingle()),
+      read(db.from('contact_enrichment_jobs').select('status,created_at,updated_at,reason:state->>reason,owner:state->>owner_user_id,progress:state->progress,failed:state->sync_failed_sources')
+        .eq('workspace_id', ws).order('created_at', { ascending: false }).limit(30)),
+      read(db.from('workflow_provider_connections').select('id,owner_user_id,created_at,account_email,composio_connection_id,provider:workflow_providers(name)')
+        .eq('workspace_id', ws).eq('is_verified', true)),
+    ]);
+    const [{window,selected}, estimateState] = await Promise.all([
+      historySelection(db,ws,uid,admin,settings ?? {},sources),
+      currentEstimateState(db,ws,uid).catch(() => ({ quote: null, estimating: false, estimateError: null, estimateProgress: null })),
+    ]);
+    res.set('Cache-Control', 'no-store').json({ admin, settings: settings ?? {}, relationships,
+      window, pending: selected.map(c => c.provider.name),
+      quote: estimateState.quote, estimating: estimateState.estimating, estimateError: estimateState.estimateError, estimateProgress: estimateState.estimateProgress,
+      google: sources.some(s => s.owner_user_id === uid && ['google_calendar','gmail_oauth'].includes(s.provider?.name)),
+      sources: [...new Set(sources.filter(s => !s.owner_user_id || s.owner_user_id === uid || admin).map(s => s.provider?.name))],
+      jobs: jobs.filter(j => !j.owner || j.owner === uid).slice(0, 5).map(j => ({
+        status: j.failed?.length ? 'partial' : j.status, date: j.updated_at,
+        sources: Object.entries(j.progress?.sources ?? {}).map(([name, p]) => ({
+          name, status: p.status, done: p.done, total: p.total, unit: p.unit,
+        })), source: /^connect:[a-z_]+$/.test(j.reason) ? j.reason.slice(8) : 'workspace',
+      })) });
+  } catch (error) {
+    console.error('[import-history]', error.message);
+    res.status(500).json({ error: 'history_unavailable' });
+  }
+}
+meRouter.get('/import-history', verifySupabaseAuth, historySettings);
+meRouter.patch('/import-history', verifySupabaseAuth, historySettings);
+
+import { currentEstimateState, historyAction, historySelection } from '../../lib/importEstimate.mjs';
+meRouter.post('/import-history', verifySupabaseAuth, async (req,res) => {
+  try {
+    const result = await historyAction(getSupabaseClient(), req.query.workspaceId, req.internalUserId, req.body?.action, req.body?.id);
+    res.set('Cache-Control','no-store').status(result?.status === 'estimating' ? 202 : 200).json(result);
+  } catch (error) {
+    console.error('[import-history POST]', error?.message || error);
+    res.status(error.publicMessage ? error.status : 503).json({message:error.publicMessage || 'Could not verify the import. Check recent imports before retrying.'});
   }
 });

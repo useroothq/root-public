@@ -48,14 +48,12 @@ export function notInCrmLine(d: { people: number; accounts: number } | null | un
 export type StepKey = "crm" | "tools" | "backfill" | "agent" | "email" | "notes";
 export type SetupStep = { key: StepKey; title: string; done: boolean };
 
-// Salesforce is not offered as a Root integration (GET-1728); its name stays in TOOL_NAME for
-// workspaces that connected it before.
-export const CRMS = [["hubspot", "HubSpot"], ["attio", "Attio"]] as const;
+export const CRMS = [["hubspot", "HubSpot"]] as const;
 export const MAIL = [["gmail_oauth", "Gmail"]] as const;
 export const NOTES = [["fireflies", "Fireflies"], ["granola", "Granola"], ["fathom", "Fathom"], ["wispr", "Wispr Flow"]] as const;
 export const CALENDAR = [["google_calendar", "Google Calendar"]] as const;
 export const TOOL_NAME: Record<string, string> = Object.fromEntries([
-  ...CRMS, ...MAIL, ...NOTES, ...CALENDAR, ["salesforce", "Salesforce"], ["gmail", "Gmail"], ["otter", "Otter"], ["zoom", "Zoom"],
+  ...CRMS, ...MAIL, ...NOTES, ...CALENDAR, ["gmail", "Gmail"], ["otter", "Otter"], ["zoom", "Zoom"],
   ["cal_com", "Cal.com"], ["calendly", "Calendly"], ["slack", "Slack"], ["slack_personal", "Slack"], ["smtp", "Email"], ["fellow", "Fellow"],
 ]);
 /** A tool's name from its id. An id we have no name for reads as words, never "google_calendar". Pure. */
@@ -249,14 +247,18 @@ export function etaLabel(seconds: number | null | undefined): string | null {
 /** A's command: works for anyone, signed in or not, with nothing installed (GET-1087). */
 export const BACKFILL_COMMAND = "npx @useroothq/cli@latest backfill";
 
-/** The CLI talks to Root Cloud unless told otherwise, so on a self-host every command the app
- *  hands out must carry `--url <this install>` or it signs in to the wrong place (GET-1727).
- *  `apiBase` is the app's API origin (agentEndpoints' apiBaseUrl()); on Cloud the flag is left off. */
+/** Root Cloud's API, the CLI's default. */
+export const CLOUD_API_URL = "https://api.useroothq.com";
+
+/** Every command the app hands out names its server with `--url` (GET-1727, GET-1896). The CLI
+ *  remembers the last server it signed in to, so a command without it can land on another Root.
+ *  `apiBase` is the app's API origin (agentEndpoints' apiBaseUrl()); on Cloud it's Cloud's API. */
 export function cliUrlFlag(apiBase?: string): string {
   if (!apiBase) return "";
   let host: string;
   try { host = new URL(apiBase).hostname; } catch { return ""; }
-  if (host === "useroothq.com" || host.endsWith(".useroothq.com")) return "";
+  // Root Cloud is named too (GET-1896): a CLI last signed in to a self-host would otherwise go there.
+  if (host === "useroothq.com" || host.endsWith(".useroothq.com")) return ` --url ${CLOUD_API_URL}`;
   return ` --url ${apiBase.replace(/\/+$/, "")}`;
 }
 
@@ -334,7 +336,7 @@ export function stepStatus(key: StepKey, c: OnboardingChecklist, p: BackfillPrev
       return "Granola, Fireflies or Fathom";
     }
     case "crm": {
-      if (!c.crm.done) return "HubSpot or Attio";
+      if (!c.crm.done) return "HubSpot";
       const name = c.crm.provider ? toolName(c.crm.provider) : "CRM";
       return c.crm.imported ? `${name} · ${num(c.crm.accounts)} accounts` : `${name} · importing`;
     }

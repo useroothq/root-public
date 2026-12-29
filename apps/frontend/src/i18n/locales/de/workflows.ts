@@ -8,7 +8,7 @@ export const workflows: Strings<typeof En> = {
     window: "Zeitraum",
     time: "Zeit",
     version: "Version",
-    workflow: "Play",
+    workflow: "Workflow",
     trigger: "Auslöser",
     output: "Ergebnis",
     report: "Bericht",

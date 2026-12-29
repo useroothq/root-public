@@ -28,6 +28,7 @@
 import { brainSegments } from './read.mjs';
 import { itemKey, cleanEvidence } from './sections.mjs';
 import { propose, decideProposal, listProposals, listFiles, itemsOf, prepareBrain } from './files.mjs';
+import { listWorkspaceBrains, classifyBrainForProposal } from './brains.mjs';
 import { targetOf, capabilitiesOf } from './markdown.mjs';
 import { isBusinessFact, shortQuote, quoteLabel } from '../privacy/memoryVisibility.mjs';
 import { buyerVerdict, buyerContext, companiesOf, loadObjectionPoints, groupObjections, objectionPeriod } from '../services/objections.mjs';
@@ -37,11 +38,13 @@ import { computeIcpModel } from '../services/icpModel.mjs';
 import { icpCriteria, icpCallText, ICP_MIN_DEALS } from './icpCriteria.mjs';
 import { readDeals, dealProposals } from './learnDeals.mjs';
 import { readLeadVerdicts, leadRulePrompt, parseLeadRules, leadProposals, LEAD_RULES, LEAD_SECTION } from './learnLeads.mjs';
-import { splitSections, joinSections } from './markdown.mjs';
-import { brainIcpText } from '../services/dataSteps.mjs';
+import { splitSections, joinSections, parseFile } from './markdown.mjs';
+import { brainIcpText } from './read.mjs';
 import { createMessage, messageText } from '../llm/modelDoor.mjs';
 import { matchEntry, candidateEntry, findMatch, judgeFor, phrasingLine, phraseOf } from './match.mjs';
 import { sameClaim } from './markdown.mjs';
+import { revopsDomain, domainsForClaimCategory } from '../revopsDomains.mjs';
+import { domainMemoryPath, domainMemoryTemplate } from './domains.mjs';
 
 const DAY = 86_400_000;
 
@@ -50,7 +53,7 @@ const DAY = 86_400_000;
  * into those files on its own, a version by Root in the changelog. Personas, MARKET.md, the ICP
  * and the value prop stay suggestions: they are the team's call.
  */
-export const LOGGED_SECTIONS = new Set(['objections', 'competitors']);
+export const LOGGED_SECTIONS = new Set(['objections', 'competitors', 'pain-points', 'product-feedback', 'customer-language']);
 export const LOGGED_NOTE = 'From your calls';
 /** Is this proposal one the loop writes itself? Pure. */
 export const isLogged = (p) => LOGGED_SECTIONS.has(p?.section) && (p?.origin ?? 'memory') === 'memory' && !p?.fields?.merge;
@@ -61,7 +64,7 @@ export async function writeLogged(db, ws) {
   const open = await listProposals(db, ws, { status: 'proposed', limit: 500 }).catch(() => []);
   let n = 0;
   for (const p of open.filter(isLogged)) {
-    try { await decideProposal(db, ws, p.id, 'accept', { kind: 'system', userId: null }, { note: loggedNote(p.reason) }); n++; }
+    try { await decideProposal(db, ws, p.id, 'accept', { kind: 'system', userId: null }, { note: loggedNote(p.reason), systemAutoAccept: true }); n++; }
     catch (e) { console.warn(`[brain-learn] ${ws} could not write ${p.path}: ${e?.message ?? e}`); }
   }
   return n;
@@ -395,9 +398,401 @@ export function relatedLinks(proposals, { mentions = [], objFacts = [], themeOf 
   return proposals;
 }
 
+// ── Pain points, Product feedback & Customer language ───────────────────────
+
+const PAIN_CATS = new Set(['pain', 'pains', 'need', 'needs', 'risk', 'risk_signal', 'challenge', 'problem']);
+const FEEDBACK_CATS = new Set(['product_feedback', 'feature_request', 'feedback', 'request', 'gap', 'requirement', 'preference']);
+const FEEDBACK_TEXT = /\b(wish|would love|feature request|missing|should support|need(s)? (an? )?(integration|export|api|dashboard|sync|webhook|alert)|would be (great|nice|helpful) if|can it|does it support)\b/i;
+
+function groupFactsByTopic(facts = [], accountOf = () => null) {
+  const groups = [];
+  for (const f of facts) {
+    const label = clip(f.label || f.text, 100);
+    if (!label || label.length < 6) continue;
+    const acct = accountOf(f) || f.entity_id || 'unknown';
+    const ref = f.source_ref || f.id;
+    let g = groups.find(x => itemKey(x.title) === itemKey(label) || overlap(x.title, label) >= 0.55 || overlap(label, x.title) >= 0.55);
+    if (!g) {
+      g = { title: label, facts: [], accounts: new Set(), refs: new Set(), phrasings: new Set() };
+      groups.push(g);
+    }
+    g.facts.push(f);
+    if (acct) g.accounts.add(acct);
+    if (ref) g.refs.add(ref);
+    if (f.text && f.text !== g.title) g.phrasings.add(clip(f.text, 160));
+  }
+  return groups.sort((a, b) => (b.accounts.size - a.accounts.size) || (b.facts.length - a.facts.length));
+}
+
+function mergeGroupInto(target, src) {
+  target.facts.push(...src.facts);
+  for (const a of src.accounts) target.accounts.add(a);
+  for (const r of src.refs) target.refs.add(r);
+  if (src.title && src.title !== target.title) target.phrasings.add(clip(src.title, 160));
+  for (const p of src.phrasings) target.phrasings.add(p);
+  return target;
+}
+
+function groupToCandidate(g, folder) {
+  const quotes = g.facts.filter(f => f.quote).slice(0, 3).map(f => ({ text: shortQuote(f.quote) })).filter(q => q.text);
+  const body = [...g.phrasings].slice(0, 3).join(' ');
+  return candidateEntry({ title: g.title, body, evidence: { quotes } }, `brain/${folder}/${itemKey(g.title) || 'x'}.md`);
+}
+
+/**
+ * Semantically cluster topic groups using the Brain's LLM matcher (`findMatch`):
+ *  1) Match each group against existing Brain files in `folder` so differently worded pains/feedback
+ *     update the canonical file instead of creating duplicates.
+ *  2) Cluster remaining new groups against each other so e.g. "CRM data is messy" and "HubSpot fields
+ *     go stale" merge into one canonical group with combined independent-account counts.
+ */
+export async function mergeSemanticGroups(groups = [], {
+  folder = 'pain-points',
+  existingItems = [],
+  existingEntries = [],
+  judge = null,
+  matcher = findMatch,
+  maxChecks = 20,
+} = {}) {
+  if (!groups.length || typeof judge !== 'function') {
+    return { groups, matchMap: new Map() };
+  }
+  const matchMap = new Map();
+  const byExisting = new Map();
+  const unmatched = [];
+  let checks = 0;
+
+  // Pass 1: match against existing Brain files
+  for (const g of groups) {
+    const direct = existingItems.find(i => i.key === itemKey(g.title) || overlap(g.title, i.title) >= 0.55 || overlap(i.title, g.title) >= 0.55) ?? null;
+    let item = direct;
+    if (!item && existingEntries.length && checks < maxChecks) {
+      checks++;
+      const m = await matcher(groupToCandidate(g, folder), existingEntries, { judge }).catch(() => null);
+      if (m) item = existingItems.find(i => i.path === m.entry.path) ?? null;
+    }
+    if (item) {
+      const key = item.path ?? item.id ?? item.title;
+      if (byExisting.has(key)) {
+        mergeGroupInto(byExisting.get(key), g);
+      } else {
+        const clone = { title: g.title, facts: [...g.facts], accounts: new Set(g.accounts), refs: new Set(g.refs), phrasings: new Set(g.phrasings) };
+        byExisting.set(key, clone);
+        matchMap.set(clone.title, item);
+      }
+    } else {
+      unmatched.push({ title: g.title, facts: [...g.facts], accounts: new Set(g.accounts), refs: new Set(g.refs), phrasings: new Set(g.phrasings) });
+    }
+  }
+
+  // Pass 2: semantically cluster new groups against each other
+  const canonical = [];
+  const canonicalEntries = [];
+  for (const g of unmatched) {
+    let merged = false;
+    if (canonicalEntries.length && checks < maxChecks) {
+      checks++;
+      const m = await matcher(groupToCandidate(g, folder), canonicalEntries, { judge }).catch(() => null);
+      if (m) {
+        const target = canonical.find(c => `brain/${folder}/${itemKey(c.title) || 'x'}.md` === m.entry.path);
+        if (target) {
+          mergeGroupInto(target, g);
+          merged = true;
+        }
+      }
+    }
+    if (!merged) {
+      canonical.push(g);
+      canonicalEntries.push(groupToCandidate(g, folder));
+    }
+  }
+
+  const combined = [...byExisting.values(), ...canonical]
+    .sort((a, b) => (b.accounts.size - a.accounts.size) || (b.facts.length - a.facts.length));
+  return { groups: combined, matchMap };
+}
+
+export function painFactsOf(facts = []) {
+  return facts.filter(f => PAIN_CATS.has(f.category));
+}
+
+export function feedbackFactsOf(facts = []) {
+  return facts.filter(f =>
+    FEEDBACK_CATS.has(f.category)
+    || ((f.category === 'objection' || f.category === 'objections') && f.frame_type === 'customer')
+    || FEEDBACK_TEXT.test(`${f.text ?? ''} ${f.quote ?? ''}`),
+  );
+}
+
+/** Grouped recurring pain points from calls/emails -> brain/pain-points/<theme>.md. Pure. */
+export function painPointProposals({ facts = [], groups = null, items = [], accountOf = () => null, matchOf = () => null, minAccounts = 2 } = {}) {
+  const list = groups ?? groupFactsByTopic(painFactsOf(facts), accountOf);
+  if (!list.length) return [];
+  const out = [];
+  for (const g of list.slice(0, 12)) {
+    const item = items.find(i => i.key === itemKey(g.title) || overlap(g.title, i.title) >= 0.55 || overlap(i.title, g.title) >= 0.55) ?? matchOf(g.title) ?? null;
+    if (item && item.status !== 'live') continue;
+    if (!item && g.accounts.size < minAccounts && g.refs.size < 2) continue;
+    const lastSeen = g.facts.map(f => f.said_at).filter(Boolean).sort().at(-1)?.slice(0, 10) ?? null;
+    const quotes = best(g.facts, 4, accountOf);
+    const evidence = cleanEvidence({ quotes, counts: { mentions: g.facts.length, accounts: g.accounts.size } });
+    const phrasings = [...g.phrasings].slice(0, 6);
+    if (item) {
+      const had = Number(item.fields?.mentions ?? 0);
+      if (g.facts.length < had + 2 && !phrasings.length) continue;
+      out.push({
+        section: 'pain-points', title: item.title, item_id: item.id, path: item.path ?? null,
+        fields: { accounts: g.accounts.size, mentions: Math.max(g.facts.length, had + 1), ...(lastSeen ? { last_seen: lastSeen } : {}), ...(phrasings.length ? { phrasings } : {}) },
+        evidence,
+        reason: `Pain point raised ${plural(g.facts.length, 'time')} across ${plural(g.accounts.size, 'account')}`,
+      });
+    } else {
+      out.push({
+        section: 'pain-points', title: g.title,
+        body: `Recurring problem surfaced across ${plural(g.accounts.size, 'independent account')} (${plural(g.refs.size, 'conversation')}).`,
+        fields: { accounts: g.accounts.size, mentions: g.facts.length, ...(lastSeen ? { last_seen: lastSeen } : {}), ...(phrasings.length ? { phrasings } : {}) },
+        evidence,
+        reason: `New pain point: ${plural(g.facts.length, 'mention')} across ${plural(g.accounts.size, 'account')}`,
+      });
+    }
+  }
+  return out;
+}
+
+/** Grouped product feedback & feature requests -> brain/product-feedback/<theme>.md. Pure. */
+export function productFeedbackProposals({ facts = [], groups = null, items = [], accountOf = () => null, matchOf = () => null } = {}) {
+  const list = groups ?? groupFactsByTopic(feedbackFactsOf(facts), accountOf);
+  if (!list.length) return [];
+  const out = [];
+  for (const g of list.slice(0, 10)) {
+    const item = items.find(i => i.key === itemKey(g.title) || overlap(g.title, i.title) >= 0.55 || overlap(i.title, g.title) >= 0.55) ?? matchOf(g.title) ?? null;
+    if (item && item.status !== 'live') continue;
+    const lastSeen = g.facts.map(f => f.said_at).filter(Boolean).sort().at(-1)?.slice(0, 10) ?? null;
+    const quotes = best(g.facts, 4, accountOf);
+    const evidence = cleanEvidence({ quotes, counts: { mentions: g.facts.length, accounts: g.accounts.size } });
+    const requests = [...g.phrasings].slice(0, 6);
+    if (item) {
+      const had = Number(item.fields?.mentions ?? 0);
+      if (g.facts.length < had + 2 && !requests.length) continue;
+      out.push({
+        section: 'product-feedback', title: item.title, item_id: item.id, path: item.path ?? null,
+        fields: { accounts: g.accounts.size, mentions: Math.max(g.facts.length, had + 1), ...(lastSeen ? { last_seen: lastSeen } : {}), ...(requests.length ? { requests } : {}) },
+        evidence,
+        reason: `Product feedback raised ${plural(g.facts.length, 'time')} across ${plural(g.accounts.size, 'account')}`,
+      });
+    } else {
+      out.push({
+        section: 'product-feedback', title: g.title,
+        body: `Capability or product feedback raised across ${plural(g.accounts.size, 'account')} (${plural(g.refs.size, 'conversation')}).`,
+        fields: { accounts: g.accounts.size, mentions: g.facts.length, ...(lastSeen ? { last_seen: lastSeen } : {}), ...(requests.length ? { requests } : {}) },
+        evidence,
+        reason: `Product feedback: ${plural(g.facts.length, 'mention')} across ${plural(g.accounts.size, 'account')}`,
+      });
+    }
+  }
+  return out;
+}
+
+/** Verbatim buyer language -> brain/customer-language/buyer-phrases.md. Pure. */
+export function customerLanguageProposals({ facts = [], items = [], accountOf = () => null } = {}) {
+  const quoted = facts
+    .filter(f => f.quote && String(f.quote).trim().length >= 24 && (PAIN_CATS.has(f.category) || f.category === 'objection' || f.category === 'objections' || f.category === 'goal' || FEEDBACK_CATS.has(f.category)))
+    .sort((a, b) => String(b.said_at ?? '').localeCompare(String(a.said_at ?? '')));
+  if (quoted.length < 2) return [];
+  const item = items.find(i => i.key === 'buyer-phrases' || i.status === 'live') ?? null;
+  if (item && item.status !== 'live') return [];
+  const have = new Set((item?.fields?.phrases ?? []).map(p => String(p).toLowerCase().slice(0, 40)));
+  const fresh = [];
+  for (const f of quoted) {
+    const q = shortQuote(f.quote);
+    if (!q || have.has(q.toLowerCase().slice(0, 40))) continue;
+    have.add(q.toLowerCase().slice(0, 40));
+    const acct = accountOf(f);
+    const who = f.speaker || acct || 'Buyer';
+    const dt = f.said_at ? String(f.said_at).slice(0, 10) : '';
+    fresh.push(`"${q}" — ${who}${acct && who !== acct ? ` (${acct})` : ''}${dt ? `, ${dt}` : ''}`);
+    if (fresh.length >= 12) break;
+  }
+  if (!fresh.length) return [];
+  const lastSeen = quoted[0]?.said_at?.slice(0, 10) ?? null;
+  const evidence = cleanEvidence({ quotes: best(quoted, 4, accountOf), counts: { mentions: quoted.length } });
+  return [{
+    section: 'customer-language',
+    title: item?.title ?? 'Buyer phrases',
+    ...(item ? { item_id: item.id, path: item.path ?? null } : {}),
+    body: item ? undefined : 'Exact language buyers and prospects use on calls and in emails — useful for positioning, website copy, and AEO.',
+    fields: { phrases: fresh, ...(lastSeen ? { last_seen: lastSeen } : {}) },
+    evidence,
+    reason: `${plural(fresh.length, 'verbatim buyer phrase')} captured from conversations`,
+  }];
+}
+
+/** Whether a RevOps domain accepts evidence from 'buyers' or 'own_company' according to fed_by. Pure. */
+export function domainAcceptsSource(domainId, sourceKind) {
+  const d = revopsDomain(domainId);
+  if (!d) return false;
+  return d.fed_by === 'both' || d.fed_by === sourceKind;
+}
+
+// Competitor mentions already have their own auto-logged brain/competitors/<name>.md files;
+// 'general' is a catch-all bucket from unrecognized note categories. Skip both here to avoid spam.
+const DOMAIN_HEARING_SKIP_CATS = new Set(['competitor', 'general']);
+
+/**
+ * Route recurring conversation claims into brain/domains/<id>/hearing.md via CLAIM_CATEGORY_DOMAINS,
+ * strictly enforcing each domain's `fed_by` rule (buyer claims never enter own_company domains;
+ * internal claims never enter buyers-only domains). Uses additive `section_append` so concurrent
+ * edits to `hearing.md` are preserved when accepted. Pure.
+ */
+export function domainHearingProposals({ buyer = [], ours = [], existingTextByPath = new Map(), accountOf = () => null, minAccounts = 2 } = {}) {
+  const byDomain = new Map();
+  const push = (fact, sourceKind) => {
+    if (DOMAIN_HEARING_SKIP_CATS.has(fact?.category)) return;
+    for (const domainId of domainsForClaimCategory(fact?.category)) {
+      if (!domainAcceptsSource(domainId, sourceKind)) continue;
+      if (!byDomain.has(domainId)) byDomain.set(domainId, []);
+      byDomain.get(domainId).push({ ...fact, _source: sourceKind });
+    }
+  };
+  for (const f of buyer) push(f, 'buyers');
+  for (const f of ours) push(f, 'own_company');
+
+  const out = [];
+  for (const [domainId, facts] of byDomain.entries()) {
+    const domain = revopsDomain(domainId);
+    const path = domainMemoryPath(domainId, 'hearing');
+    if (!domain || !path) continue;
+    const existing = String(existingTextByPath instanceof Map ? (existingTextByPath.get(path) ?? '') : (existingTextByPath?.[path] ?? ''));
+    const parsed = existing.trim() ? parseFile(existing) : { meta: {}, body: '' };
+    if (parsed.meta?.status === 'archived') continue;
+
+    // Deduplicate only against existing bullets inside ## Themes, comparing against the bullet's
+    // bolded theme title when present so short unrelated bullets never suppress new themes.
+    const themesSec = splitSections(parsed.body).sections.find(s => s.heading.trim().toLowerCase() === 'themes');
+    const existingThemes = (themesSec?.text ?? '')
+      .split(/\r?\n/)
+      .map(l => l.trim())
+      .filter(l => l.startsWith('- '))
+      .map(l => (/^- \*\*([^*]+)\*\*/.exec(l)?.[1] ?? l.slice(2)).trim());
+
+    const alreadyCovered = (title) => existingThemes.some((prev) => {
+      if (overlap(title, prev) >= 0.55) return true;
+      return words(prev).size >= 3 && overlap(prev, title) >= 0.55;
+    });
+
+    const groups = groupFactsByTopic(facts, accountOf)
+      .filter(g => g.accounts.size >= minAccounts || g.refs.size >= 2)
+      .filter(g => !alreadyCovered(g.title))
+      .slice(0, 6);
+    if (!groups.length) continue;
+
+    const lines = groups.map((g) => {
+      const topQuote = best(g.facts, 1, accountOf)[0] ?? null;
+      const lastSeen = g.facts.map(f => f.said_at).filter(Boolean).sort().at(-1)?.slice(0, 10) ?? null;
+      const srcTag = [...new Set(g.facts.map(f => (f._source === 'own_company' ? 'internal' : 'buyer')))].join('/');
+      const namedAccounts = new Set(g.facts.map(accountOf).filter(Boolean));
+      const meta = [
+        plural(g.facts.length, 'mention'),
+        namedAccounts.size ? plural(namedAccounts.size, 'account') : null,
+        lastSeen ? `latest ${lastSeen}` : null,
+        `source: ${srcTag}`,
+      ].filter(Boolean).join(', ');
+      const quoteSuffix = topQuote ? `: "${topQuote.text}" (${topQuote.label})` : '';
+      return `- **${g.title}** (${meta})${quoteSuffix}`;
+    });
+
+    const allFacts = groups.flatMap(g => g.facts);
+    // Only resolved company names go into evidence.accounts, never raw entity_id UUIDs.
+    const allNamedAccounts = new Set(allFacts.map(accountOf).filter(Boolean));
+    const evidence = cleanEvidence({
+      quotes: best(allFacts, 4, accountOf),
+      accounts: [...allNamedAccounts],
+      counts: { mentions: allFacts.length, ...(allNamedAccounts.size ? { accounts: allNamedAccounts.size } : {}) },
+      note: `Routed from ${plural(groups.length, 'recurring theme')} via CLAIM_CATEGORY_DOMAINS`,
+    });
+
+    out.push({
+      section: 'domains',
+      path,
+      title: `${domain.name}: What we're hearing`,
+      template: domainMemoryTemplate(domainId, 'hearing'),
+      section_append: { heading: 'Themes', lines },
+      evidence,
+      reason: `Recurring ${domain.name.toLowerCase()} themes: ${groups.map(g => g.title).slice(0, 3).join('; ')}`,
+    });
+  }
+  return out;
+}
+
+const DECISIONS_PATH = 'brain/DECISIONS.md';
+
+const TEAM_DECISION_CATS = new Set(['our_decision', 'our_plan']);
+
+/**
+ * Co-founder & internal strategy proposals from clear team decisions (`our_decision`, `our_plan`)
+ * filed on internal or `partner_planning` calls. Clear decisions go straight into pending
+ * `brain/DECISIONS.md` proposals (while internal observations `our_view` remain in Voice / Internal
+ * Insights until validated). Pure.
+ */
+export function teamStrategyProposals({ ours = [], files = [], openProposals = [], archivedClaimIds = new Set(), accountOf = () => null } = {}) {
+  const candidates = (ours ?? []).filter((f) =>
+    TEAM_DECISION_CATS.has(f?.category)
+    && (f?.metadata?.team_position === true || ['internal', 'partner_planning'].includes(f?.frame_type))
+    && !archivedClaimIds.has(f?.id)
+    && f?.text
+    && f?.quote,
+  );
+  if (!candidates.length) return [];
+
+  let existing = '';
+  for (const f of files ?? []) if (f?.path === DECISIONS_PATH) existing += `${f.body ?? ''}\n`;
+  for (const p of openProposals ?? []) if (p?.path === DECISIONS_PATH && p?.body) existing += `${p.body}\n`;
+  const existingLines = existing.split(/\r?\n/).map((l) => l.trim()).filter((l) => l.length > 15);
+
+  const picked = [];
+  for (const f of candidates.sort((a, b) => String(b.said_at ?? '').localeCompare(String(a.said_at ?? '')))) {
+    const covered = existingLines.some((l) => overlap(f.text, l) >= 0.55 || (words(l).size >= 4 && overlap(l, f.text) >= 0.55));
+    if (covered) continue;
+    if (picked.some((prev) => overlap(f.text, prev.text) >= 0.6)) continue;
+    picked.push(f);
+    if (picked.length >= 6) break;
+  }
+  if (!picked.length) return [];
+
+  const lines = picked.map((f) => {
+    const day = f.said_at ? String(f.said_at).slice(0, 10) : null;
+    const who = f.speaker ? `${f.speaker}` : 'Team';
+    const src = [who, day].filter(Boolean).join(', ');
+    return `- ${clip(f.text, 220)} (${src})`;
+  });
+  const evidence = cleanEvidence({
+    quotes: best(picked, 4, accountOf),
+    counts: { decisions: picked.length, calls: new Set(picked.map((f) => f.source_ref).filter(Boolean)).size },
+    note: 'Unarchived team decisions from internal / partner planning calls (captured in Insights first)',
+  });
+  return [{
+    section: 'company',
+    path: DECISIONS_PATH,
+    title: 'Decisions',
+    template: '# Decisions\n\nApproved product, service, and GTM decisions logged from team calls.\n\n## Decisions from recent calls\n',
+    section_append: { heading: 'Decisions from recent calls', lines },
+    evidence,
+    reason: `${plural(picked.length, 'new team decision')} from recent planning calls`,
+  }];
+}
+
 // ── The loader ──────────────────────────────────────────────────────────────
 
-const CATEGORIES = ['competitor', 'objection', 'objections', 'pain', 'goal', 'budget', 'general', 'status_quo', 'our_reply'];
+const CATEGORIES = [
+  'competitor', 'objection', 'objections', 'pain', 'pains', 'need', 'needs', 'risk', 'risk_signal',
+  'goal', 'budget', 'timeline', 'authority', 'blocker', 'adoption', 'proficiency', 'general',
+  'status_quo', 'discovery', 'relationship', 'seasonality', 'staff_change', 'firmographic',
+  'performance', 'tech_stack', 'pitch_line', 'our_reply', 'our_commitment', 'our_decision',
+  'our_plan', 'our_view', 'product_feedback', 'feature_request', 'feedback', 'requirement',
+  'preference', 'buying_signal', 'expansion_signal', 'opportunity',
+];
+
+const TEAM_POSITION_CATS = new Set(['our_decision', 'our_plan', 'our_view', 'our_commitment']);
 
 /**
  * The facts the brain may learn from: shared (team reader), business, said by a buyer, and our side's
@@ -405,7 +800,7 @@ const CATEGORIES = ['competitor', 'objection', 'objections', 'pain', 'goal', 'bu
  * carry no conversation class or frame of their own (ourSide.mjs ourSideMetadata), so they are kept when
  * the same conversation (source_ref) gave a shared buyer fact: the conversation was business, with a buyer.
  */
-export async function sharedBuyerFacts(db, ws, { from, limit = 4000, categories = CATEGORIES, columns = '', verdict = buyerVerdict, oursByConversation = false }) {
+export async function sharedBuyerFacts(db, ws, { from, limit = 4000, categories = CATEGORIES, columns = '', verdict = buyerVerdict, oursByConversation = false, includeTeamPositions = false }) {
   const rules = await workflowReadRules(db, ws);
   const rows = [];
   for (let at = 0; at < limit; at += 1000) {
@@ -417,17 +812,40 @@ export async function sharedBuyerFacts(db, ws, { from, limit = 4000, categories 
   }
   const read = rows.filter(r => !(Date.parse(r.computed_at) < Date.parse(from)))
     .map(r => (columns ? { ...memoryFact(r), row: r } : memoryFact(r))).filter(f => !rules || rules.factOk(f.entity_id, f.metadata));
-  const isOurs = (f) => f.category === 'our_reply' || f.side === 'ours';
-  const facts = read.filter(f => isBusinessFact(f.metadata));
+  const isOurs = (f) => String(f.category ?? '').startsWith('our_') || f.side === 'ours';
+  let facts = read.filter(f => isBusinessFact(f.metadata));
+  // Solo / pre-CRM founder workspaces often have partner_planning / discovery / network calls tagged
+  // `visibility: 'personal'` simply because no CRM deal exists yet. When no shared business facts
+  // exist, fall back to non-personal commercial frames (excluding frame_type='personal' and between_us).
+  const COMMERCIAL_FRAMES = /^(sale|customer|partner|discovery|network|founder|advisory|feedback)/;
+  const COMMERCIAL_CATS = new Set(['competitor', 'objection', 'objections', 'pain', 'pains', 'need', 'needs', 'risk', 'risk_signal', 'goal', 'product_feedback', 'feature_request', 'feedback', 'requirement', 'preference', 'buying_signal', 'expansion_signal', 'opportunity']);
+  let founderFallback = false;
+  if (!facts.length && read.length) {
+    facts = read.filter(f =>
+      f.frame_type !== 'personal'
+      && !f.metadata?.between_us
+      && (COMMERCIAL_FRAMES.test(String(f.frame_type ?? '')) || (!f.frame_type && COMMERCIAL_CATS.has(f.category))),
+    );
+    founderFallback = facts.length > 0;
+  }
   const pending = oursByConversation ? read.filter(f => isOurs(f) && !isBusinessFact(f.metadata) && f.source_ref && f.metadata?.visibility !== 'personal' && !f.metadata?.between_us) : [];
+  const teamPositions = includeTeamPositions
+    ? read.filter(f => isOurs(f) && TEAM_POSITION_CATS.has(f.category) && !isBusinessFact(f.metadata) && f.metadata?.visibility !== 'personal')
+    : [];
   const ctx = await buyerContext(db, ws, facts);
   const buyer = [], ours = [];
+  const seenOurs = new Set();
   for (const f of facts) {
-    if (f.category === 'our_reply' || f.side === 'ours') { ours.push(f); continue; }
+    if (isOurs(f)) { ours.push(f); seenOurs.add(f.id); continue; }
     const v = verdict(f, { ...ctx, conv: ctx.convOf.get(f.source_ref) ?? null, call: ctx.callOf.get(f.source_ref) ?? null });
-    if (v === true || (v === null && /^(sale|customer)/.test(String(f.frame_type ?? '')))) buyer.push(f);
+    const commercialNetwork = (founderFallback || v !== false) && COMMERCIAL_FRAMES.test(String(f.frame_type ?? '')) && COMMERCIAL_CATS.has(f.category);
+    if (v === true || (v === null && /^(sale|customer)/.test(String(f.frame_type ?? ''))) || commercialNetwork || (founderFallback && COMMERCIAL_CATS.has(f.category))) buyer.push(f);
   }
-  if (pending.length) { const convs = new Set(buyer.map(f => f.source_ref).filter(Boolean)); ours.push(...pending.filter(f => convs.has(f.source_ref))); }
+  if (pending.length) {
+    const convs = new Set(buyer.map(f => f.source_ref).filter(Boolean));
+    for (const f of pending) if (convs.has(f.source_ref) && !seenOurs.has(f.id)) { ours.push(f); seenOurs.add(f.id); }
+  }
+  for (const f of teamPositions) if (!seenOurs.has(f.id)) { ours.push(f); seenOurs.add(f.id); }
   return { buyer, ours };
 }
 
@@ -492,8 +910,8 @@ export async function learnFromMemory(db, ws, { now = Date.now(), days = 120, ic
 
 async function learnAsTeam(db, ws, { now, days, icpModel, deals: withDeals, leadLearner }) {
   const from = new Date(now - days * DAY).toISOString();
-  const { buyer, ours } = await sharedBuyerFacts(db, ws, { from });
-  const company = await companiesOf(db, ws, buyer.map(f => f.entity_id));
+  const { buyer, ours } = await sharedBuyerFacts(db, ws, { from, oursByConversation: true, includeTeamPositions: true });
+  const company = await companiesOf(db, ws, [...buyer, ...ours].map(f => f.entity_id));
   const ids = [...new Set([...company.values()])];
   const names = new Map();
   for (let i = 0; i < ids.length; i += 200) {
@@ -562,6 +980,24 @@ async function learnAsTeam(db, ws, { now, days, icpModel, deals: withDeals, lead
   }
   out.push(...objectionProposals({ groups, items: objItems, replies, won, matchOf: (t) => sameAs.get(t) ?? null }));
 
+  // Pain points & Product feedback: semantically clustered via findMatch (gpt-6-luna) against both
+  // existing Brain files and sibling groups in this batch, then Customer language.
+  const painItems = of('pain-points');
+  const painRaw = groupFactsByTopic(painFactsOf(buyer), accountOf);
+  const { groups: painGroups, matchMap: painMatch } = await mergeSemanticGroups(painRaw, {
+    folder: 'pain-points', existingItems: painItems, existingEntries: entriesOf('pain-points'), judge,
+  });
+  out.push(...painPointProposals({ groups: painGroups, items: painItems, accountOf, matchOf: (t) => painMatch.get(t) ?? null }));
+
+  const fbItems = of('product-feedback');
+  const fbRaw = groupFactsByTopic(feedbackFactsOf(buyer), accountOf);
+  const { groups: fbGroups, matchMap: fbMatch } = await mergeSemanticGroups(fbRaw, {
+    folder: 'product-feedback', existingItems: fbItems, existingEntries: entriesOf('product-feedback'), judge,
+  });
+  out.push(...productFeedbackProposals({ groups: fbGroups, items: fbItems, accountOf, matchOf: (t) => fbMatch.get(t) ?? null }));
+
+  out.push(...customerLanguageProposals({ facts: buyer, items: of('customer-language'), accountOf }));
+
   // Personas: buyers' titles from their records.
   const people = [...new Set(buyer.map(f => f.voiced_by ?? f.entity_id).filter(Boolean))];
   const titles = new Map();
@@ -577,8 +1013,29 @@ async function learnAsTeam(db, ws, { now, days, icpModel, deals: withDeals, lead
   // Market: what's shifting.
   out.push(...marketProposals({ facts: buyer, overview: of('market').find(i => i.key === 'overview' && i.status === 'live') ?? null, accountOf }));
 
-  // Closed deals (GET-1414): win/loss into the ICP, the value prop's proof points, competitors and objections.
+  // RevOps domain memory (GET-1921 / GET-1923): route recurring claims into brain/domains/<id>/hearing.md
+  // via CLAIM_CATEGORY_DOMAINS, strictly enforcing each domain's fed_by rule.
   const openNow = await listProposals(db, ws, { status: 'proposed', limit: 500 });
+  const existingDomainText = new Map(files.filter(f => String(f.path ?? '').startsWith('brain/domains/')).map(f => [f.path, f.body]));
+  for (const p of openNow) if (String(p.path ?? '').startsWith('brain/domains/')) existingDomainText.set(p.path, p.body);
+  out.push(...domainHearingProposals({ buyer, ours, existingTextByPath: existingDomainText, accountOf }));
+
+  // Exclude facts attached to Archived themes so hiding an insight silences Brain proposals while
+  // preserving 100% of underlying facts in Customer Memory.
+  const archivedClaimIds = new Set();
+  try {
+    const { data: archivedThemes } = await db.from('fact_themes').select('id').eq('workspace_id', ws).eq('status', 'Archived').limit(500);
+    const archivedIds = (archivedThemes ?? []).map((t) => t.id).filter(Boolean);
+    if (archivedIds.length) {
+      const { data: links } = await db.from('claim_themes').select('claim_id').eq('workspace_id', ws).in('theme_id', archivedIds).limit(5000);
+      for (const l of links ?? []) if (l.claim_id) archivedClaimIds.add(l.claim_id);
+    }
+  } catch { /* best-effort on older schemas */ }
+
+  // Co-founder / internal strategy decisions → human-reviewed updates to brain/DECISIONS.md (Insights first).
+  out.push(...teamStrategyProposals({ ours, files, openProposals: openNow, archivedClaimIds, accountOf }));
+
+  // Closed deals (GET-1414): win/loss into the ICP, the value prop's proof points, competitors and objections.
   if (withDeals) {
     try {
       const rules = await workflowReadRules(db, ws);
@@ -600,7 +1057,28 @@ async function learnAsTeam(db, ws, { now, days, icpModel, deals: withDeals, lead
   }
 
   const dismissed = await listProposals(db, ws, { status: 'dismissed', limit: 500 });
-  const by = { competitors: 0, objections: 0, personas: 0, market: 0, icp: 0, company: 0 };
+  const workspaceBrains = await listWorkspaceBrains(db, ws).catch(() => []);
+  const multiBrain = workspaceBrains.length > 1;
+  const classifyBrainFn = multiBrain
+    ? async (prompt) => {
+        try {
+          const msg = await createMessage({
+            supabase: db,
+            workspaceId: ws,
+            feature: 'brain-learn-routing',
+            meter: { workspaceId: ws, feature: 'brain-learn-routing' },
+            tier: 'fast',
+            maxTokens: 80,
+            messages: [{ role: 'user', content: prompt }],
+          });
+          return messageText(msg);
+        } catch {
+          return null;
+        }
+      }
+    : null;
+  const by = { competitors: 0, objections: 0, 'pain-points': 0, 'product-feedback': 0, 'customer-language': 0, personas: 0, market: 0, icp: 0, company: 0, domains: 0 };
+  const byBrain = {};
   // Thumbs on Play leads (GET-1519). Only when someone judged a lead since yesterday's pass, so a
   // workspace nobody is judging leads in never pays for the model.
   const leads = typeof leadLearner === 'function' ? await leadLearner(db, ws, { now, since: now - DAY }) : null;
@@ -608,12 +1086,17 @@ async function learnAsTeam(db, ws, { now, days, icpModel, deals: withDeals, lead
   for (const p of out) {
     if (dismissedLately(p, dismissed, { now })) { skipped++; continue; }
     try {
-      const r = await propose(db, ws, p, { kind: 'system' }, { origin: 'memory', reason: p.reason, at: new Date(now), judge });
+      const targetBrain = multiBrain
+        ? await classifyBrainForProposal(p, workspaceBrains, { classifyFn: classifyBrainFn })
+        : (workspaceBrains[0] ?? null);
+      const bOpts = targetBrain ? { brainId: targetBrain.id, isDefaultBrain: targetBrain.is_default } : {};
+      const r = await propose(db, ws, p, { kind: 'system' }, { origin: 'memory', reason: p.reason, at: new Date(now), judge, ...bOpts });
       if (r.skipped) { skipped++; continue; }
       if (r.merged) merged++; else proposed++;
       by[p.section] = (by[p.section] ?? 0) + 1;
+      if (targetBrain?.slug) byBrain[targetBrain.slug] = (byBrain[targetBrain.slug] ?? 0) + 1;
     } catch (e) { skipped++; if (e?.code !== 'evidence_required') console.warn(`[brain-learn] ${ws} ${p.section}/${p.title}: ${e?.message ?? e}`); }
   }
   const logged = await writeLogged(db, ws);
-  return { proposed, merged, skipped, by, logged, read: buyer.length, ...(leads ? { leads } : {}) };
+  return { proposed, merged, skipped, by, ...(Object.keys(byBrain).length ? { by_brain: byBrain } : {}), logged, read: buyer.length, ...(leads ? { leads } : {}) };
 }

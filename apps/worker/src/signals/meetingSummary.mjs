@@ -9,6 +9,7 @@ import { buildInternalMeetingSummaryPrompt, parseInternalMeetingSummary, saveInt
 import { read } from '../noema/read.mjs';
 import { writeMeetingMentions } from '../memory/meetingMentions.mjs';
 import { fileTeamPositions } from './teamPositions.mjs';
+import { notifyCallEndedWorkflows } from '../lib/callEndedNotify.mjs';
 
 /**
  * @param {object} a
@@ -25,7 +26,7 @@ import { fileTeamPositions } from './teamPositions.mjs';
  * @param {string[]=} a.participantIds the attendees' records (our team): kept out of memory resolution
  * @returns {Promise<boolean>} whether a summary was saved
  */
-export async function summarizeInternalMeeting({ supabase, workspaceId, transcript, title, occurredAt, sourceRef, sourceSystem, subjectEntityId, participants = [], ownerUserId = null, participantIds = [] }) {
+export async function summarizeInternalMeeting({ supabase, workspaceId, transcript, title, occurredAt, sourceRef, sourceSystem, subjectEntityId, participants = [], ownerUserId = null, participantIds = [], dispatch = false }) {
   if (isSyncOnly()) return false;   // summarized by the backfill that replays it (GET-1087)
   try {
     if (!transcript || transcript.length < 200 || !subjectEntityId || !sourceRef) return false;
@@ -63,14 +64,18 @@ export async function summarizeInternalMeeting({ supabase, workspaceId, transcri
       sourceRef, title: title || 'Internal meeting', occurredAt: occurredAt ?? null,
       subjectEntityId, summary: result.value, system: sourceSystem,
     });
-    // Whose call it is when the caller could not say (GET-1806): Fireflies, Fathom, Fellow,
-    // RingCentral and Recall pass no owner, and a mention with no owner is read by nobody. The
+    // Whose call it is when the caller could not say (GET-1806): Fireflies, Fathom, Fellow
+    // and Recall pass no owner, and a mention with no owner is read by nobody. The
     // teammates on the call are members; the first one on record is whose memory it lands in.
+    const participantEntities = [...new Set([subjectEntityId, ...participantIds].filter(Boolean))];
+    const byEntity = participantEntities.length
+      ? await teamUserIdsForEntities(supabase, workspaceId, participantEntities).catch(() => new Map())
+      : new Map();
     if (!ownerUserId) {
-      const team = [...new Set([subjectEntityId, ...participantIds].filter(Boolean))];
-      const byEntity = await teamUserIdsForEntities(supabase, workspaceId, team).catch(() => new Map());
-      ownerUserId = team.map(id => byEntity.get(id)).find(Boolean) ?? null;
+      ownerUserId = participantEntities.map(id => byEntity.get(id)).find(Boolean) ?? null;
     }
+    // Verified attendee user IDs ONLY (never include a non-attending recorder account owner, GET-1942).
+    const verifiedAttendeeUserIds = [...new Set([...byEntity.values()].filter(Boolean))];
     // Everyone and every company the call named, asides included, onto their records' Memory (GET-1152).
     const heard = await writeMeetingMentions({ supabase, workspaceId, summary: result.value, transcript, title: title || 'Internal meeting',
       occurredAt: occurredAt ?? null, sourceRef, documentId: doc.id, ownerUserId,
@@ -90,6 +95,24 @@ export async function summarizeInternalMeeting({ supabase, workspaceId, transcri
       .catch(err => console.warn('[INSIGHT_SYNTHESIS_ERROR]', err?.message ?? err));
     await fileMeetingTasks(supabase, workspaceId, { sections: doc.sections, sourceRef, title: title || 'Internal meeting', occurredAt, subjectEntityId })
       .catch(err => console.warn('[MEETING_TASKS_ERROR]', err?.message ?? err));
+    // Dispatch live call_ended operational workflows ONLY for live, recent calls (never history backfills, GET-1942).
+    const callTs = occurredAt ? Date.parse(occurredAt) : Date.now();
+    const isRecent = !Number.isFinite(callTs) || (Date.now() - callTs) <= 48 * 3600_000;
+    if (dispatch && isRecent && verifiedAttendeeUserIds.length) {
+      void notifyCallEndedWorkflows(workspaceId, {
+        meetingId: sourceRef || `internal:${occurredAt || Date.now()}`,
+        sourceRef: sourceRef ?? null,
+        title: title || 'Internal meeting',
+        occurredAt: occurredAt ?? new Date().toISOString(),
+        source: sourceSystem || 'internal',
+        callType: 'internal',
+        isInternal: true,
+        participantUserIds: verifiedAttendeeUserIds,
+        attendees: Array.isArray(participants) ? participants.slice(0, 20) : [],
+        summary: doc.body_md || '',
+        transcript: String(transcript ?? '').slice(0, 14000),
+      });
+    }
     return true;
   } catch (err) {
     console.warn('[MEETING_SUMMARY_ERROR]', err?.message ?? err);

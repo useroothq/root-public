@@ -7,9 +7,10 @@
 
 import { Router } from 'express';
 import {
-  getSupabaseClient, readContextFromReq, listBrains, getBrain, updateBrain, brainTree, readBrainPage, writeBrainPage,
-  isWritablePath, playbookSectionFor, ensureGtmBrain, proposalPath, proposalParts, closeProposal, searchBrain,
+  getSupabaseClient, readContextFromReq, listBrains, getBrain, brainTree, readBrainPage, writeBrainPage,
+  isWritablePath, playbookSectionFor, ensureGtmBrain, proposalPath, proposalParts, closeProposal, searchBrain, gtmBrain,
 } from '@useroothq/core';
+import { sendBrainError } from '../../lib/gtmBrain.mjs';
 import { verifySupabaseAuth } from '../../middleware/supabaseAuth.mjs';
 import { getVisibilityScope } from '../../lib/visibility.mjs';
 import { writeWorkspaceFact } from '../v2/workspaceFacts.mjs';
@@ -48,10 +49,32 @@ async function loadBrain(supabase, req, res) {
   return brain;
 }
 
-// GET /api/brains — the sidebar list.
+// GET /api/brains — list all active brains in the workspace (with kind, is_default, proposed counts).
 brainsRouter.get('/', verifySupabaseAuth, withWorkspace(async (req, res, supabase) => {
-  const brains = await listBrains(supabase, req.workspaceId);
+  const brains = await gtmBrain.listWorkspaceBrains(supabase, req.workspaceId)
+    .catch(() => listBrains(supabase, req.workspaceId));
   return res.json({ brains, can_edit: isAdmin(req) });
+}));
+
+// POST /api/brains — create a new secondary brain in the workspace (admins only).
+brainsRouter.post('/', verifySupabaseAuth, withWorkspace(async (req, res, supabase) => {
+  if (!isAdmin(req)) return res.status(403).json({ error: 'forbidden' });
+  const b = req.body ?? {};
+  try {
+    const brain = await gtmBrain.createWorkspaceBrain(supabase, req.workspaceId, {
+      name: b.name,
+      slug: b.slug ?? null,
+      kind: b.kind ?? 'product',
+      github_repo: b.github_repo ?? null,
+      scope_summary: b.scope_summary ?? '',
+      share_icp: Boolean(b.share_icp),
+      charter: b.charter ?? '',
+      createdBy: req.internalUserId ?? null,
+    });
+    return res.status(201).json({ brain });
+  } catch (err) {
+    return sendBrainError(res, err, 'POST /api/brains');
+  }
 }));
 
 // GET /api/brains/:slug — the brain and its tree.
@@ -62,13 +85,33 @@ brainsRouter.get('/:slug', verifySupabaseAuth, withWorkspace(async (req, res, su
   return res.json({ brain, tree, can_edit: isAdmin(req) });
 }));
 
-// PATCH /api/brains/:slug { name?, charter? } — Settings › Brains.
+// PATCH /api/brains/:slug { name?, kind?, scope_summary?, charter?, github_repo? } — rename or edit a brain (admins only).
 brainsRouter.patch('/:slug', verifySupabaseAuth, withWorkspace(async (req, res, supabase) => {
   if (!isAdmin(req)) return res.status(403).json({ error: 'forbidden' });
-  const brain = await loadBrain(supabase, req, res);
-  if (!brain) return;
-  const updated = await updateBrain(supabase, req.workspaceId, brain.slug, { name: req.body?.name, charter: req.body?.charter });
-  return res.json({ brain: updated });
+  const b = req.body ?? {};
+  try {
+    const updated = await gtmBrain.updateWorkspaceBrain(supabase, req.workspaceId, req.params.slug, {
+      ...(b.name !== undefined ? { name: b.name } : {}),
+      ...(b.kind !== undefined ? { kind: b.kind } : {}),
+      ...(b.scope_summary !== undefined ? { scope_summary: b.scope_summary } : {}),
+      ...(b.charter !== undefined ? { charter: b.charter } : {}),
+      ...(b.github_repo !== undefined ? { github_repo: b.github_repo } : {}),
+    });
+    return res.json({ brain: updated });
+  } catch (err) {
+    return sendBrainError(res, err, 'PATCH /api/brains/:slug');
+  }
+}));
+
+// DELETE /api/brains/:slug — delete a secondary brain (admins only; primary brain cannot be deleted).
+brainsRouter.delete('/:slug', verifySupabaseAuth, withWorkspace(async (req, res, supabase) => {
+  if (!isAdmin(req)) return res.status(403).json({ error: 'forbidden' });
+  try {
+    const result = await gtmBrain.deleteWorkspaceBrain(supabase, req.workspaceId, req.params.slug);
+    return res.json(result);
+  } catch (err) {
+    return sendBrainError(res, err, 'DELETE /api/brains/:slug');
+  }
 }));
 
 // GET /api/brains/:slug/page?path= — one page, as markdown, with its links.

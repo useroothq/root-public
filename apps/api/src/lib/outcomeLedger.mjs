@@ -399,9 +399,9 @@ export async function buildOutcomeLedger(workspaceId, { supabase = getSupabaseCl
       //
       // `crmDealState` takes the explicit status where a provider ships one (HubSpot's
       // derived verdict, Pipedrive's open|won|lost) and otherwise matches the stage LABEL,
-      // which is the only signal Attio gives — its deals object has no status field at all.
-      // Demanding a literal `status` claim meant every Attio deal was invisible to the
-      // ledger no matter how clearly its stage read "Won".
+      // for a CRM whose deals object has no status field at all. Demanding a literal `status`
+      // claim meant every such deal was invisible to the ledger no matter how clearly its stage
+      // read "Won".
       const state = crmDealState({ status: f.status ?? null, stage: f.stage ?? null });
       // 'open' is not an outcome. Only decided deals become ledger rows.
       const outcome = state === 'won' ? 'won' : state === 'lost' ? 'lost' : null;
@@ -409,8 +409,7 @@ export async function buildOutcomeLedger(workspaceId, { supabase = getSupabaseCl
 
       // A decided deal with no date at all cannot be placed in a window, so it is skipped
       // rather than stamped with today. The provider adapters are responsible for supplying
-      // one: HubSpot and Pipedrive have a real close date, and Attio falls back to the
-      // moment the record entered its current (terminal) stage.
+      // one: HubSpot and Pipedrive have a real close date.
       const rawClose = f.close_date ?? null;
       const closedAt = rawClose && !Number.isNaN(Date.parse(rawClose))
         ? new Date(rawClose).toISOString()

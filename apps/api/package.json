@@ -24,7 +24,6 @@
     "jose": "^6.2.3",
     "nodemailer": "^8.0.7",
     "openai": "^4.0.0",
-    "quickjs-emscripten": "0.31.0",
     "stripe": "^17.7.0",
     "useleak": "^0.4.0",
     "yaml": "^2.5.0"

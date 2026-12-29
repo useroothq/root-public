@@ -63,33 +63,59 @@ const PRIVATE_WORDS = new Set(['personal', 'private']);
 
 /**
  * The output with everything the owner cannot share taken out: any object that points at a
- * conversation not in `shareable`, or is marked personal or private. Pure; never mutates.
+ * conversation not in `shareable`, or (for workspace workflows) marked personal or private.
+ * Personal workflows (`allowPersonal: true` with `personalOwnerId`) keep personal facts belonging
+ * to `personalOwnerId` while still dropping private objects owned by another user (GET-1941).
+ * Pure; never mutates.
  */
-export function pruneUnshareable(value, shareable) {
-  if (Array.isArray(value)) return value.map((v) => pruneUnshareable(v, shareable)).filter((v) => v !== DROP);
+export function pruneUnshareable(value, shareable, { allowPersonal = false, personalOwnerId = null } = {}) {
+  if (Array.isArray(value)) return value.map((v) => pruneUnshareable(v, shareable, { allowPersonal, personalOwnerId })).filter((v) => v !== DROP);
   if (!value || typeof value !== 'object') return value;
+  const allowOwnedPersonal = allowPersonal && Boolean(personalOwnerId);
+  const objectOwner = value.owner_user_id ?? value.author_user_id ?? value.user_id ?? null;
+  let isPrivateObj = false;
+  let hasVerifiedRef = false;
   for (const [k, v] of Object.entries(value)) {
-    if (typeof v === 'string' && SOURCE.test(v) && !shareable.has(v)) return DROP;
-    if ((k === 'visibility' || k === 'memory_visibility') && PRIVATE_WORDS.has(String(v))) return DROP;
-    if (k === 'private' && v === true) return DROP;
+    if (typeof v === 'string' && SOURCE.test(v)) {
+      if (!shareable.has(v)) return DROP;
+      hasVerifiedRef = true;
+    }
+    if ((k === 'visibility' || k === 'memory_visibility') && PRIVATE_WORDS.has(String(v))) isPrivateObj = true;
+    if (k === 'private' && v === true) isPrivateObj = true;
+  }
+  if (isPrivateObj) {
+    if (!allowOwnedPersonal) return DROP;
+    // Fail-closed: a private object must either carry a verified shareable ref owned by/open to the
+    // workflow owner or explicitly name personalOwnerId as its owner (GET-1941).
+    if (objectOwner ? objectOwner !== personalOwnerId : !hasVerifiedRef) return DROP;
   }
   const out = {};
   for (const [k, v] of Object.entries(value)) {
-    if (k === 'personal_md' || k === 'personal') continue;   // the owner's own brain file
-    const p = pruneUnshareable(v, shareable);
+    if (!allowOwnedPersonal && (k === 'personal_md' || k === 'personal')) continue;   // the owner's own brain file
+    const p = pruneUnshareable(v, shareable, { allowPersonal, personalOwnerId });
     if (p !== DROP) out[k] = p;
   }
   return out;
 }
 const DROP = Symbol('drop');
 
-/** Which of these refs are the workspace's to share. Pure over the loaded cards and metas. */
-export function shareableOf(refs, { cards, metas, partnerIsBusiness = false }) {
+/**
+ * Which of these refs the workflow may read. Pure over the loaded cards and metas.
+ * - Workspace workflow (`personalOwnerId == null`): strictly workspace-shareable conversations only.
+ * - Personal workflow (`personalOwnerId` set, GET-1941): workspace-shareable conversations PLUS
+ *   the owner's own conversations (`card.owner_user_id === personalOwnerId`, e.g. internal calls),
+ *   while still never exposing another member's private or internal calls.
+ */
+export function shareableOf(refs, { cards, metas, partnerIsBusiness = false, personalOwnerId = null }) {
   const out = new Set();
   for (const ref of refs) {
     const card = cards.get(ref);
     if (!card) continue;   // nothing to class it by: not shared
-    if (memoryVisibility.openToWorkspace(card, metas.get(ref) ?? null, { partnerIsBusiness })) out.add(ref);
+    if (memoryVisibility.openToWorkspace(card, metas.get(ref) ?? null, { partnerIsBusiness })) {
+      out.add(ref);
+    } else if (personalOwnerId && card.owner_user_id === personalOwnerId) {
+      out.add(ref);
+    }
   }
   return out;
 }
@@ -147,6 +173,8 @@ export async function teamToolsFor(supabase, routine) {
   const srv = await loopback();
   const base = `http://127.0.0.1:${srv.address().port}`;
 
+  const personalOwnerId = routine?.visibility === 'personal' ? routine.user_id ?? null : null;
+
   async function shareable(refs) {
     if (!refs.size) return new Set();
     const list = [...refs];
@@ -154,7 +182,7 @@ export async function teamToolsFor(supabase, routine) {
       .eq('workspace_id', routine.workspace_id).in('ref', list);
     if (e) throw e;
     const metas = await conversationMeta(supabase, routine.workspace_id, list);
-    return shareableOf(list, { cards: new Map((cards ?? []).map((c) => [c.ref, c])), metas, partnerIsBusiness });
+    return shareableOf(list, { cards: new Map((cards ?? []).map((c) => [c.ref, c])), metas, partnerIsBusiness, personalOwnerId });
   }
 
   return {
@@ -164,14 +192,14 @@ export async function teamToolsFor(supabase, routine) {
       if (!tool) return { error: 'unknown_tool' };
       if (name === 'read_conversation') {
         const ok = await shareable(new Set([String(input.ref ?? '')]));
-        if (!ok.size) return { error: 'not_shareable', message: 'This conversation is not the workspace\'s to share, so a workflow cannot read it.' };
+        if (!ok.size) return { error: 'not_shareable', message: personalOwnerId ? 'This conversation is not readable by this personal workflow.' : 'This conversation is not the workspace\'s to share, so a workflow cannot read it.' };
       }
       const qs = new URLSearchParams();
       for (const [k, v] of Object.entries(tool.query(input))) if (v != null && v !== '') qs.set(k, String(v));
       const res = await fetch(`${base}${tool.path(input)}${qs.size ? `?${qs}` : ''}`, { headers: { 'x-workflow-run': token } });
       const body = await res.json().catch(() => ({ error: `status_${res.status}` }));
       if (!res.ok) return { error: body?.error ?? `status_${res.status}` };
-      const clean = pruneUnshareable(body, await shareable(collectRefs(body)));
+      const clean = pruneUnshareable(body, await shareable(collectRefs(body)), { allowPersonal: Boolean(personalOwnerId), personalOwnerId });
       const text = JSON.stringify(clean ?? {});
       return text.length > CLIP ? { truncated: true, text: clip(text) } : clean ?? {};
     },

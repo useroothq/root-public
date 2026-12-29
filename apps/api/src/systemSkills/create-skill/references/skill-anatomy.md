@@ -37,8 +37,8 @@ Sections in this order. Leave out any that don't apply; don't add empty ones.
    Say how much is enough ("the 20 most recent", "until you have three examples").
 6. **Output.** Exactly what the person gets: a message or document written in the agent's own host (an
    artifact, a canvas, markdown), a file proposed into `brain`, a fact logged with `record`, scores with
-   `score`. Give the sections, their order and the length. Nothing is saved into Root as a page or a
-   dashboard.
+   `score`. Give the sections, their order and the length. A finished report can be kept in
+   the GTM Brain with `brain { action: "report", kind, title, text }`; nothing else is saved as a page.
 7. **After the run.** What to tell the person: what changed, the gaps found, the one or two next moves.
 8. **What this skill does not do.** The near-misses and which skill handles them.
 

@@ -58,13 +58,13 @@ export function claimText(v: unknown): string {
 // The providers a fact or an activity can be traced to, as ActivityIcon names them. Anything
 // else (signal_extraction, manual, agent) is how it was written, not where it came from.
 const PROVIDERS = [
-  "hubspot", "salesforce", "pipedrive", "attio", "gmail", "outlook", "google_calendar", "calendar",
-  "linkedin", "fireflies", "fellow", "granola", "wispr", "fathom", "gong", "ringcentral", "slack",
+  "hubspot", "pipedrive", "gmail", "outlook", "google_calendar", "calendar",
+  "linkedin", "fireflies", "fellow", "granola", "wispr", "fathom", "gong", "slack",
   "instantly", "smartlead", "lemlist", "heyreach", "emailbison", "stripe", "apollo", "posthog",
 ];
 const PROVIDER_NAME: Record<string, string> = {
   hubspot: "HubSpot", gmail: "Gmail", google_calendar: "Calendar", calendar: "Calendar", linkedin: "LinkedIn",
-  ringcentral: "RingCentral", heyreach: "HeyReach", emailbison: "EmailBison", posthog: "PostHog",
+  heyreach: "HeyReach", emailbison: "EmailBison", posthog: "PostHog",
 };
 export const providerName = (p: string) => PROVIDER_NAME[p] ?? p.charAt(0).toUpperCase() + p.slice(1);
 

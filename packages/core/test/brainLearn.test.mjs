@@ -8,7 +8,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { competitorProposals, objectionProposals, personaProposals, personaFor, marketProposals, icpProposals, icpCriteria, dismissedLately, overlap,
-  learnFromMemory, listProposals, saveItem, proposalOut } from '../dist/brain/index.mjs';
+  learnFromMemory, listProposals, saveItem, proposalOut, teamStrategyProposals } from '../dist/brain/index.mjs';
 import { memDb } from './helpers/memDb.mjs';
 
 const WS = 'ws1';
@@ -197,4 +197,46 @@ test('the loop updates what the brain already has, and skips what it already say
   assert.ok(added.includes('- Board wants pipeline numbers every Monday (calls, Nov 18 2026)'), added.join('\n'));
   assert.ok(added.includes('- Forecast lives in a spreadsheet (calls, Nov 18 2026)'));
   assert.ok(!added.some(l => l.includes('Reps do not log calls')), 'what the file says stays as it is');
+});
+
+test('teamStrategyProposals routes unarchived co-founder decisions to brain/DECISIONS.md without touching COMPANY.md', () => {
+  const ours = [
+    {
+      id: 'f1', category: 'our_decision', frame_type: 'partner_planning',
+      text: 'Lead with the high-ticket implementation service first and use the open-source product for trust.',
+      quote: 'The high-ticket offer comes first; the open-source repo is our trust channel.',
+      speaker: 'Avery', said_at: '2026-12-28T10:00:00Z', source_ref: 'source://wispr/call-99',
+      metadata: { team_position: true, source_ref: 'source://wispr/call-99' },
+    },
+    {
+      id: 'f2', category: 'our_decision', frame_type: 'partner_planning',
+      text: 'Stick to one core website with dedicated offer landing pages instead of maintaining two sites.',
+      quote: 'Keep one main website up to date rather than two separate sites.',
+      speaker: 'Jordan', said_at: '2026-12-28T10:05:00Z', source_ref: 'source://wispr/call-99',
+      metadata: { team_position: true, source_ref: 'source://wispr/call-99' },
+    },
+    {
+      id: 'f3', category: 'our_plan', frame_type: 'partner_planning',
+      text: 'This low-priority brainstorm was archived in Insights and should stay silent.',
+      quote: 'Maybe we should try billboards next year.',
+      speaker: 'Avery', said_at: '2026-12-28T10:10:00Z', source_ref: 'source://wispr/call-99',
+      metadata: { team_position: true, source_ref: 'source://wispr/call-99' },
+    },
+  ];
+  const proposals = teamStrategyProposals({
+    ours,
+    files: [{ path: 'brain/DECISIONS.md', body: '# Decisions\n' }],
+    archivedClaimIds: new Set(['f3']),
+  });
+  assert.equal(proposals.length, 1);
+  assert.equal(proposals[0].path, 'brain/DECISIONS.md');
+  assert.equal(proposals[0].section_append.heading, 'Decisions from recent calls');
+  assert.equal(proposals[0].section_append.lines.length, 2);
+  assert.ok(!proposals[0].section_append.lines.some((l) => l.includes('billboards')), 'archived insight fact is excluded');
+  // Already-covered decision is skipped on subsequent passes.
+  const again = teamStrategyProposals({
+    ours: [ours[1]],
+    files: [{ path: 'brain/DECISIONS.md', body: '# Decisions\n\n- Stick to one core website with dedicated offer landing pages instead of maintaining two sites.' }],
+  });
+  assert.equal(again.length, 0);
 });

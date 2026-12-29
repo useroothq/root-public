@@ -1,5 +1,6 @@
 ---
 name: Pre-meeting brief
+domain: pipeline
 order: 9
 match: [pre-meeting brief, premeeting brief, meeting brief, meeting prep, prep for my meeting, prep me, before my meeting, before the call, call prep, brief me, who am i meeting]
 description: Prepare a rep for a meeting from what memory holds about the account: who is attending and what each cares about, where the deal stands, what is still open from earlier conversations, the questions worth asking, and the objections they will likely raise with the answer that worked. One brief for one meeting now, or a brief for each of the day's external meetings from a morning run scheduled in your own agent. Use for "prep me for my call with Harborline", "brief me before tomorrow's meeting", "meeting prep", "what should I know before I talk to them", "set up briefs before my meetings". Do NOT use for the objections themselves across the book (use Objections) or for a review of the whole pipeline (use Pipeline review).
@@ -20,7 +21,7 @@ perfect account plan nobody opens.
 - The account, its people and its deal: from Root's synced CRM, or from your own CRM connector (HubSpot
   or Salesforce) when Root has none.
 - Earlier calls and emails with the account: what was said, what is still open, what they pushed back on.
-- The GTM Brain: personas, objections, competitors, proof points and voice.
+- The GTM Brain: personas, objections, competitors, proof points, voice, and Pipeline domain memory (`brain { action: "domain", domain: "pipeline" }`) for current pipeline decisions and themes.
 
 **Root tools:** `whoami`, `brief`, `conversations`, `search`, `find`, `brain`.
 
@@ -55,6 +56,13 @@ brain/VOICE.md. Each file links to the files related to it. The brain is the sou
 - **Likely objections are the most useful part.** What this account raised before (date and the buyer's
   words) and what similar accounts raise, each with the answer that worked from the GTM Brain's
   Objections. No objections in memory: leave the section out, never fill it.
+- **Where the deal stands, plainly, and what the CRM still says.** Say the verdict as strong as the
+  evidence: a buyer's stated reason plus a hard signal (a cancel, a pushed date) is "effectively lost to
+  X" or "probably not renewing", not "at risk". Then the CRM line from `brief`'s WHERE THE CRM DIFFERS: a
+  departed contact still on the deal, a stage, amount or close date the conversations contradict, each
+  with where the truth lives ("the pricing call on 28 Aug", "the order form attached on 3 Sep").
+- **Open promises, logged or not.** For each promise, discount or commitment from earlier conversations,
+  say whether it is in the CRM and whether the people who must deliver it know.
 - **Common mistakes.** Restating the whole account history. Listing everyone at the company instead of
   who is in the meeting. Questions the rep could have asked last time. Stale facts presented as current.
 
@@ -72,7 +80,7 @@ brain/VOICE.md. Each file links to the files related to it. The brain is the sou
 ## How to build each
 
 You do the work yourself and write the brief in your own host (chat, an artifact or markdown). Nothing
-is saved into Root.
+is saved into Root; a brief is for this one meeting.
 
 ### One brief now
 

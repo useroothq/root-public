@@ -123,7 +123,7 @@ const MAPS: Record<string, AccountHealthMap> = { hubspot: DEFAULT_HUBSPOT_HEALTH
 // list from it, so every process and script that imports core reads the same map. The path is a
 // URL, not a string literal, and the folder is checked first: the open-source build has none.
 const CLOUD_HEALTH_MAP = new URL('../../hosted/accountHealthMap.js', import.meta.url);
-if (existsSync(fileURLToPath(CLOUD_HEALTH_MAP))) {
+if (process.env.SELF_HOSTED !== 'true' && existsSync(fileURLToPath(CLOUD_HEALTH_MAP))) {
   const mod = await import(CLOUD_HEALTH_MAP.href) as { HOSTED_HUBSPOT_HEALTH_MAP?: AccountHealthMap };
   if (mod.HOSTED_HUBSPOT_HEALTH_MAP) MAPS.hubspot = mod.HOSTED_HUBSPOT_HEALTH_MAP;
 }

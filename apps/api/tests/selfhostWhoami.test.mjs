@@ -14,10 +14,10 @@ test('whoami lists the metrics and audit tools on every build', () => {
   for (const t of ['metrics', 'audit_answers', 'brain', 'whoami']) assert.ok(all.includes(t), t);
 });
 
-test('a self-host onboarding starts with the first audit, like Cloud', () => {
+test('a self-host onboarding runs like Cloud: the GTM Brain, then the first audit (GET-1865)', () => {
   const tools = toolsFor(OWNER);
   const fresh = setupSteps({ brain: { setup: 'none' }, website: null, audit_readings: 0 }, { tools, appUrl: 'https://root.acme.example' });
-  assert.equal(fresh[0].id, 'first_audit');
+  assert.deepEqual(fresh.map((s) => s.id), ['gtm_brain', 'first_audit']);
 });
 
 test('connect links use the operator\'s APP_DOMAIN, never Cloud\'s', () => {

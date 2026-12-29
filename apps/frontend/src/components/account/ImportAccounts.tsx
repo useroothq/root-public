@@ -1,4 +1,4 @@
-// Import on the company brain's accounts (GET-1190): bring the CRM in (HubSpot, Salesforce, Attio,
+// Import on the company brain's accounts (GET-1190): bring the CRM in (HubSpot,
 // kept in sync from then on) or upload a CSV of contacts and their companies. The first time an admin
 // opens the list, a short guide points at the button, once.
 //

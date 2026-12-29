@@ -175,7 +175,6 @@ const SOURCE_TOOLS = {
   fathom: { name: 'Fathom', how: 'Fathom API: the call with this id' },
   recall: { name: 'Root', how: 'Root: the meeting_notes document with this source_ref' },
   fellow: { name: 'Fellow', how: 'Fellow: the note with this id' },
-  ringcentral: { name: 'RingCentral', how: 'RingCentral: the recording with this id' },
   gmail: { name: 'Gmail', how: 'Gmail: the thread or message with this id' },
   slack: { name: 'Slack', how: 'Slack: the message with this id' },
   linkedin: { name: 'LinkedIn', how: 'LinkedIn: the conversation with this id' },

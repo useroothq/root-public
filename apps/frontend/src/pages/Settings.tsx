@@ -14,8 +14,7 @@ import { AccountSecurity } from "@/contexts/auth/select";
 import { useAuth } from "@/contexts/AuthContext";
 import { usePlan } from "@/hooks/usePlan";
 import { InstanceSetup } from "@/components/settings/InstanceSetup";
-import { InferenceLogs } from "@/components/settings/InferenceLogs";
-import { AiSettings } from "@/components/settings/AiSettings";
+import { ImportHistory } from "@/components/settings/ImportHistory";
 import { PREVIEW } from "@/lib/preview";
 import { useTheme } from "@/contexts/ThemeContext";
 import { toast } from "@/components/ui/sonner";
@@ -30,6 +29,8 @@ import KeyDetail from "@/pages/KeyDetail";
 import Integrations from "@/pages/Integrations";
 import Webhooks from "@/pages/Webhooks";
 import { RepositoriesPane } from "@/components/settings/RepoPane";
+import { ApprovalsPane } from "@/components/settings/ApprovalsPane";
+import { InsightsPane } from "@/components/settings/InsightsPane";
 import { TeamMember } from "@/components/settings/TeamMember";
 import { activeTeam } from "@/lib/activeTeam";
 import { hosted } from "@/lib/hosted";
@@ -55,8 +56,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { settingsNav, resolveSection, railIdOf, tabsOf, type SettingsGroup as NavGroup, type SettingsNavItem } from "@/components/settings/settingsNav";
 import { faviconUrl } from "@/lib/externalImages";
 import { lazyOr, SectionLoadFailed } from "@/lib/lazyChunk";
-import { SelfPage } from "@/components/settings/SelfPage";
-import { PermissionsSettings, MyMailSettings } from "@/components/settings/PermissionsSettings";
+import { MyMailSettings } from "@/components/settings/MyMailSettings";
 import { APP_LANGUAGES, LANGUAGE_NAMES, applyLanguage, getAppLanguage, resolveLanguage, useT, type AppLanguage, type TFn, type TKey } from "@/i18n";
 import { Trans } from "react-i18next";
 
@@ -131,30 +131,6 @@ const ghostSelectCls =
   "inline-flex h-[26px] max-w-[200px] items-center gap-1 rounded-[7px] px-2 text-[12.5px] text-foreground " +
   "transition-colors duration-fast hover:bg-hover";
 
-// A small picture of the app in each theme, for Preferences › Appearance (GET-1158). System is
-// split down the middle. Fixed colours on purpose: each swatch shows its theme whatever is on.
-function ThemeSwatch({ kind, on }: { kind: "light" | "system" | "dark"; on: boolean }) {
-  const pane = (dark: boolean) => (
-    <div className={cn("flex h-full w-full gap-1.5 p-2", dark ? "bg-[#1b1b1d]" : "bg-[#f6f6f4]")}>
-      <div className={cn("w-[28%] rounded-[5px]", dark ? "bg-[#26262a]" : "bg-[#e9e9e6]")} />
-      <div className={cn("flex flex-1 flex-col gap-1.5 rounded-[5px] p-1.5", dark ? "bg-[#232326]" : "bg-white")}>
-        <div className={cn("h-1.5 w-3/5 rounded-full", dark ? "bg-[#3a3a3f]" : "bg-[#dcdcd8]")} />
-        <div className={cn("h-1.5 w-2/5 rounded-full", dark ? "bg-[#33333a]" : "bg-[#e8e8e4]")} />
-      </div>
-    </div>
-  );
-  return (
-    <div className={cn(
-      "relative aspect-[16/10] w-full overflow-hidden rounded-xl border transition-shadow duration-fast",
-      on ? "border-foreground/70 shadow-[0_0_0_1px_hsl(var(--foreground)/0.7)]" : "border-border/70 group-hover:border-foreground/25",
-    )}>
-      {kind === "system"
-        ? <div className="flex h-full"><div className="w-1/2 overflow-hidden">{pane(false)}</div><div className="w-1/2 overflow-hidden">{pane(true)}</div></div>
-        : pane(kind === "dark")}
-    </div>
-  );
-}
-
 // A section is wrapped in this shell: the settings page kit (GET-625) — a
 // centered ~680px column (the top bar names it). `wide` is for the app pages embedded here (integrations,
 // webhooks, keys), which bring their own lists and need the room.
@@ -211,7 +187,15 @@ const DataModelSettings = lazyOr<{ workspaceId: string }>(
 // Admin group, which made the sidebar carry two kinds of thing: where the company's knowledge
 // is, and where the company is administered. The sidebar is for the first; this is the second.
 // `embedded` + `forceSection` stay so another surface can still mount a single panel.
-export default function Settings({ embedded = false, forceSection }: { embedded?: boolean; forceSection?: SettingsTab } = {}) {
+export default function Settings({
+  embedded = false,
+  forceSection,
+  onNavigateSection,
+}: {
+  embedded?: boolean;
+  forceSection?: SettingsTab;
+  onNavigateSection?: (next: SettingsTab) => void;
+} = {}) {
   const { userData, session, refreshUserData, signOut } = useAuth();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -223,7 +207,7 @@ export default function Settings({ embedded = false, forceSection }: { embedded?
   // /me already reports both, so this is known on first paint (no fetch, no flash).
   const myWsRole = String(userData?.workspace_role ?? "").toLowerCase();
   const isWorkspaceAdmin = !!userData?.is_founder || ["founder", "owner", "admin"].includes(myWsRole);
-  const { mode, setMode, theme } = useTheme();
+  const { theme } = useTheme();
   const t = useT();
   const token = session?.access_token;
   const teamId = activeTeam(userData)?.id;
@@ -258,7 +242,7 @@ export default function Settings({ embedded = false, forceSection }: { embedded?
   const section: SettingsTab = blocked ? ("__blocked" as SettingsTab) : resolved;
   // Root Cloud's own sections (GET-754): Billing, Usage and the operator's Admin.
   const HostedSection = hosted.settings?.sections?.[section];
-  const goto = (id: SettingsTab) => navigate(`${basePath}?section=${id}`);
+  const goto = (id: SettingsTab) => (onNavigateSection ? onNavigateSection(id) : navigate(`${basePath}?section=${id}`));
   const activeItem = resolvedItem;
   // The rail row it lights and the page's tabs (GET-1154): a tab lights its page.
   const railId = railIdOf(resolved, inScope);
@@ -275,11 +259,6 @@ export default function Settings({ embedded = false, forceSection }: { embedded?
     if (embedded || forceSection || !pageHref) return;
     navigate(`${pageHref}${location.search}`, { replace: true });
   }, [embedded, forceSection, pageHref, location.search, navigate]);
-  // A connect link for a tool that lives on the other Sources page: go there and connect it
-  // there, so the new connection appears in the list you are looking at.
-  const forwardSource = (side: "personal" | "company", slug: string) =>
-    navigate(`${basePath}?section=${side === "company" ? "company-sources" : "integrations"}&connect=${encodeURIComponent(slug)}`, { replace: true });
-
   // (ICP model moved to the company surface — components/IcpModel.tsx — its single home.)
 
   // Profile
@@ -445,7 +424,12 @@ export default function Settings({ embedded = false, forceSection }: { embedded?
         fetch(`${apiUrl}/api/teams/${teamId}/members`, { headers: h }),
         fetch(`${apiUrl}/api/teams/${teamId}/invitations`, { headers: h }),
       ]);
-      if (mRes.ok) setMembers((await mRes.json()).members ?? []);
+      let nextMembers: any[] = mRes.ok ? ((await mRes.json()).members ?? []) : [];
+      if (nextMembers.length === 0 && workspaceId) {
+        const wmRes = await fetch(`${apiUrl}/api/workspaces/${workspaceId}/members`, { headers: h }).catch(() => null);
+        if (wmRes?.ok) nextMembers = (await wmRes.json()).members ?? [];
+      }
+      setMembers(nextMembers);
       // Each person's agents and last activity (GET-1120): admins only, and the table reads fine without it.
       if (workspaceId && isWorkspaceAdmin) {
         const aRes = await fetch(`${apiUrl}/api/usage/team?workspaceId=${workspaceId}`, { headers: h });
@@ -788,20 +772,20 @@ export default function Settings({ embedded = false, forceSection }: { embedded?
   ].flat();
 
   return (
-    <div className={embedded ? "flex h-full w-full bg-background text-foreground" : "relative flex h-screen w-full overflow-clip bg-rail text-foreground"}>
-      {/* ─── LEFT — the app sidebar on its Settings tab (GET-1154). ─── */}
+    <div className={embedded ? "flex h-full w-full bg-background text-foreground" : "flex h-full min-h-0 w-full overflow-hidden bg-background text-foreground"}>
+      {/* ─── LEFT — consistent 248px bg-rail Settings sidebar inside the main top-nav shell. ─── */}
       {!embedded && (
-        <AppSidebar
-          settings={({ collapsed, withTip }) => (
-            <SettingsNavList items={inScope} active={railId} onSelect={onRailSelect} collapsed={collapsed} withTip={withTip} />
-          )}
-        />
+        <aside
+          aria-label="Settings"
+          className="flex h-full w-[248px] flex-shrink-0 flex-col overflow-y-auto border-r border-hairline bg-rail px-2 pb-6 pt-2"
+        >
+          <SettingsNavList items={inScope} active={railId} onSelect={onRailSelect} collapsed={false} withTip={(node) => node} />
+        </aside>
       )}
 
       {/* ─── RIGHT — the active section, in the same white panel as every app page ─── */}
       <main className={embedded ? "min-w-0 flex-1 overflow-y-auto" : "flex min-w-0 flex-1 flex-col overflow-hidden"}>
-       <div className={embedded ? "" : "flex min-h-0 flex-1 flex-col overflow-hidden border-l border-hairline bg-background"}>
-        {!embedded && <PageTopBar crumbs={pageCrumbs} />}
+       <div className={embedded ? "" : "flex min-h-0 flex-1 flex-col overflow-hidden bg-background"}>
         {!embedded && tabs.length > 0 && <SettingsTabs tabs={tabs} active={resolved} onSelect={onRailSelect} />}
         <div className={embedded ? "" : "min-h-0 flex-1 overflow-y-auto"}>
           {blocked && (
@@ -817,95 +801,116 @@ export default function Settings({ embedded = false, forceSection }: { embedded?
           {/* ── Profile (GET-1158, after Twenty's): who you are, then your data. Security is its second tab. ── */}
           {section === "profile" && (
             <SectionShell title={t("settings.profile.title")}>
-              <SettingsField title={t("settings.profile.avatar")}>
-                <div className="flex items-center gap-4">
-                  <div className="flex h-[72px] w-[72px] shrink-0 items-center justify-center overflow-hidden rounded-xl border border-border/70 bg-muted/60">
-                    {shownAvatar.kind === "photo"
-                      ? <img src={shownAvatar.src} alt="" className="h-full w-full object-cover" />
-                      : <CharacterFace character={shownCharacter!} seed={avatarSeed} size={60} />}
-                  </div>
-                  <div className="flex flex-col gap-2">
-                    {shownCharacter && <span className="text-[14px] font-medium text-foreground">{characterLabel(shownCharacter)}</span>}
-                    {/* A photo from before (GET-1209): you can go back to a character. */}
-                    {shownAvatar.kind === "photo" && (
-                      <Button variant="ghost" size="sm" className="self-start" onClick={() => saveAvatar(null)} disabled={avatarSaving}>
-                        <Trash2 />{t("settings.profile.removePhoto")}
-                      </Button>
+              {/* One card, in the General page's rows (GET-1935): the avatar on top, then a row per field. */}
+              <SettingsGroup title={t("settings.profile.title")} description={t("settings.profile.hint")}>
+                <div className="flex flex-wrap items-center gap-x-5 gap-y-3 px-5 py-4">
+                  <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-full border border-border/70 bg-muted/60">
+                    {shownAvatar.kind === "photo" ? (
+                      <img src={shownAvatar.src} alt={name || "Profile"} className="h-full w-full object-cover" />
+                    ) : (
+                      <span className="text-[18px] font-semibold text-foreground">
+                        {(name || myEmail || "U").trim().slice(0, 2).toUpperCase()}
+                      </span>
                     )}
                   </div>
-                </div>
-                {/* Your character (GET-1206): a face in your color, each with its name (GET-1209). Picking one replaces a photo. */}
-                <div className="mt-4 flex flex-col gap-2.5">
-                  <div className="flex flex-wrap items-center gap-1" role="group" aria-label={t("settings.profile.face")}>
-                    {FACES.map((face) => {
-                      const color = shownCharacter?.color ?? COLOR_NAMES[0];
-                      const on = shownCharacter?.face === face;
-                      return (
-                        <button key={face} type="button" title={faceName(face)} aria-label={faceName(face)} aria-pressed={on} disabled={avatarSaving && !on}
-                          onClick={() => pickCharacter({ face, color })}
-                          className={cn("rounded-full p-[3px] transition-shadow duration-fast hover:bg-hover", on ? "shadow-[0_0_0_2px_hsl(var(--foreground)/0.75)]" : "")}>
-                          <CharacterFace character={{ face, color }} size={30} />
-                        </button>
-                      );
-                    })}
+                  <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+                    <span className="text-[13.5px] font-medium text-foreground">Profile photo</span>
+                    <span className="text-[12px] text-muted-foreground">
+                      Upload a photo so teammates recognize you in comments, docs, and activity logs.
+                    </span>
+                    <div className="mt-1 flex flex-wrap items-center gap-2">
+                      <label className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-hairline bg-card px-3 text-[12.5px] font-medium text-foreground transition-colors hover:bg-hover">
+                        <Upload className="size-3.5 text-muted-foreground" />
+                        <span>{avatarSaving ? "Saving…" : shownAvatar.kind === "photo" ? "Change photo" : "Upload photo"}</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="sr-only"
+                          disabled={avatarSaving}
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            if (!file) return;
+                            const reader = new FileReader();
+                            reader.onload = () => {
+                              const img = new Image();
+                              img.onload = () => {
+                                const size = 256;
+                                const canvas = document.createElement("canvas");
+                                canvas.width = size;
+                                canvas.height = size;
+                                const ctx = canvas.getContext("2d");
+                                if (!ctx) return;
+                                const side = Math.min(img.width, img.height);
+                                const sx = (img.width - side) / 2;
+                                const sy = (img.height - side) / 2;
+                                ctx.drawImage(img, sx, sy, side, side, 0, 0, size, size);
+                                void saveAvatar(canvas.toDataURL("image/jpeg", 0.85));
+                              };
+                              img.src = String(reader.result || "");
+                            };
+                            reader.readAsDataURL(file);
+                            e.target.value = "";
+                          }}
+                        />
+                      </label>
+                      {shownAvatar.kind === "photo" && (
+                        <Button variant="ghost" size="sm" className="h-8 text-[12.5px]" onClick={() => saveAvatar(null)} disabled={avatarSaving}>
+                          <Trash2 className="mr-1 size-3.5" />
+                          {t("settings.profile.removePhoto")}
+                        </Button>
+                      )}
+                    </div>
                   </div>
-                  <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={t("settings.profile.color")}>
-                    {COLOR_NAMES.map((color) => {
-                      const face = shownCharacter?.face ?? FACES[0];
-                      const on = shownCharacter?.color === color;
-                      return (
-                        <button key={color} type="button" title={colorLabel(color)} aria-label={colorLabel(color)} aria-pressed={on} disabled={avatarSaving && !on}
-                          onClick={() => pickCharacter({ face, color })}
-                          style={{ background: COLORS[color] }}
-                          className={cn("h-5 w-5 rounded-full transition-shadow duration-fast", on ? "shadow-[0_0_0_2px_hsl(var(--background)),0_0_0_4px_hsl(var(--foreground)/0.75)]" : "hover:opacity-80")} />
-                      );
-                    })}
-                    <Button variant="ghost" size="sm" className="ml-1" disabled={avatarSaving}
-                      onClick={() => pickCharacter(shuffleCharacter(shownCharacter))}>
-                      <Shuffle />{t("settings.profile.shuffle")}
-                    </Button>
-                  </div>
                 </div>
-              </SettingsField>
 
-              <SettingsField title={t("settings.profile.name")}>
-                <div className="flex max-w-[520px] gap-2">
-                  <input
-                    id="settings-display-name"
-                    aria-label={t("settings.profile.name")}
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    onKeyDown={(e) => { if (e.key === "Enter" && name.trim()) saveName(); }}
-                    className={wideFieldCls}
-                  />
+                <SettingsRow label={t("settings.profile.name")} htmlFor="settings-display-name">
                   {name.trim() !== (userData?.user?.name ?? "").trim() && (
                     <Button className="h-9" onClick={saveName} disabled={nameSaving || !name.trim()}>{nameSaving ? t("common.saving") : t("common.save")}</Button>
                   )}
-                </div>
-              </SettingsField>
+                  <input
+                    id="settings-display-name"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === "Enter" && name.trim()) saveName(); }}
+                    className={fieldCls}
+                  />
+                </SettingsRow>
 
-              <SettingsField title={t("settings.profile.email")}>
-                <input aria-label={t("settings.profile.email")} value={myEmail} disabled className={cn(wideFieldCls, "max-w-[520px]")} />
-              </SettingsField>
+                <SettingsRow label={t("settings.profile.email")} htmlFor="settings-email">
+                  <input id="settings-email" value={myEmail} disabled className={fieldCls} />
+                </SettingsRow>
 
-              {/* Read-only: the founder sets roles on Members. They decide how the agent briefs
-                  this person, so this is where they find out what it thinks they do. */}
-              <SettingsField title={t("settings.profile.role")} hint={isWorkspaceAdmin ? t("settings.profile.roleSetOnMembers") : t("settings.profile.roleSetByAdmin")}>
-                {myRoles.length ? (
-                  <span className="flex flex-wrap gap-1.5">
-                    {myRoles.map(r => (
-                      <span key={r} className="inline-flex h-6 items-center rounded-md bg-muted px-2 text-[12px] text-ink-2">
-                        {JOB_ROLE_OPTIONS.some(o => o.value === r) ? roleName(t, r) : r.replace(/_/g, " ")}
-                      </span>
-                    ))}
-                  </span>
-                ) : (
-                  <span className="text-[13px] text-muted-foreground/60">{t("settings.profile.notSet")}</span>
-                )}
-              </SettingsField>
+                {/* Read-only: the founder sets roles on Members. They decide how the agent briefs
+                    this person, so this is where they find out what it thinks they do. */}
+                <SettingsRow label={t("settings.profile.role")} hint={isWorkspaceAdmin ? t("settings.profile.roleSetOnMembers") : t("settings.profile.roleSetByAdmin")}>
+                  {myRoles.length ? (
+                    <span className="flex flex-wrap gap-1.5">
+                      {myRoles.map(r => (
+                        <span key={r} className="inline-flex h-6 items-center rounded-md bg-muted px-2 text-[12px] text-ink-2">
+                          {JOB_ROLE_OPTIONS.some(o => o.value === r) ? roleName(t, r) : r.replace(/_/g, " ")}
+                        </span>
+                      ))}
+                    </span>
+                  ) : (
+                    <span className="text-[13px] text-muted-foreground/60">{t("settings.profile.notSet")}</span>
+                  )}
+                </SettingsRow>
 
-              {/* Privacy and data: two actions about this account, at its foot. */}
-              <SettingsGroup title={t("settings.profile.yourData")} description={t("settings.profile.yourDataHint")} className="mt-12">
+                {/* Per person, saved to their profile (GET-1216). On Profile since Preferences went (GET-1935). Each language is named in its own words. */}
+                <SettingsRow label={t("preferences.language")}>
+                  <div className="w-full sm:w-[260px]">
+                    <SettingsSelect
+                      label={t("preferences.language")}
+                      value={language}
+                      onChange={saveLanguage}
+                      disabled={languageSaving}
+                      options={APP_LANGUAGES.map((l) => ({ value: l, label: LANGUAGE_NAMES[l] }))}
+                    />
+                  </div>
+                </SettingsRow>
+              </SettingsGroup>
+
+              <SettingsGroup title={t("settings.profile.yourData")} description={t("settings.profile.yourDataHint")}>
                 <SettingsRow label={t("settings.profile.exportData")} hint={t("settings.profile.exportDataHint")}>
                   <Button variant="outline" onClick={exportMyData}>{t("settings.profile.export")}</Button>
                 </SettingsRow>
@@ -942,44 +947,6 @@ export default function Settings({ embedded = false, forceSection }: { embedded?
                   </AlertDialogFooter>
                 </AlertDialogContent>
               </AlertDialog>
-            </SectionShell>
-          )}
-
-          {/* ── Preferences (GET-1158): how the app looks to you. ── */}
-          {section === "preferences" && (
-            <SectionShell title={t("settings.nav.preferences")}>
-              <SettingsField title={t("preferences.appearance")} hint={mode === "system" ? t("preferences.followingSystem", { theme: t(`preferences.themeLower.${theme}`) }) : undefined}>
-                <div role="radiogroup" aria-label={t("preferences.theme")} className="grid max-w-[560px] grid-cols-3 gap-3">
-                  {([
-                    { value: "light", label: t("preferences.light") },
-                    { value: "system", label: t("preferences.system") },
-                    { value: "dark", label: t("preferences.dark") },
-                  ] as const).map((o) => (
-                    <button
-                      key={o.value}
-                      type="button"
-                      role="radio"
-                      aria-checked={mode === o.value}
-                      onClick={() => setMode(o.value)}
-                      className="group flex flex-col gap-2 text-left"
-                    >
-                      <ThemeSwatch kind={o.value} on={mode === o.value} />
-                      <span className={cn("text-[13px]", mode === o.value ? "font-medium text-foreground" : "text-muted-foreground group-hover:text-foreground")}>{o.label}</span>
-                    </button>
-                  ))}
-                </div>
-              </SettingsField>
-
-              {/* Per person, saved to their profile (GET-1216). Each language is named in its own words. */}
-              <SettingsField title={t("preferences.language")}>
-                <SettingsSelect
-                  label={t("preferences.language")}
-                  value={language}
-                  onChange={saveLanguage}
-                  disabled={languageSaving}
-                  options={APP_LANGUAGES.map((l) => ({ value: l, label: LANGUAGE_NAMES[l] }))}
-                />
-              </SettingsField>
             </SectionShell>
           )}
 
@@ -1021,9 +988,6 @@ export default function Settings({ embedded = false, forceSection }: { embedded?
           {/* ── Security (GET-636, board SettingsSecurity). The auth provider's own account UI
               (GET-577): Clerk's sign-in method + sessions on Cloud, change-password + sign-out on
               self-host Supabase Auth. In the preview there is no provider, so it says so. ── */}
-          {section === "about-you" && (
-            <SelfPage which="person" />
-          )}
           {section === "my-permissions" && (
             <SectionShell title={t("settings.nav.my-permissions" as TKey, { defaultValue: "Permissions" })}>
               <MyMailSettings />
@@ -1109,27 +1073,6 @@ export default function Settings({ embedded = false, forceSection }: { embedded?
             </SectionShell>
           )}
 
-          {/* ── Permissions (GET-1254): General's second tab. Account access and message content. ── */}
-          {section === "permissions" && (
-            <SectionShell title={t("settings.nav.permissions")}>
-              <PermissionsSettings />
-            </SectionShell>
-          )}
-
-          {/* ── AI (GET-1447, was AI subscription GET-1294): who runs the AI, and your own Claude or Codex ── */}
-          {section === "inference" && (
-            <SectionShell title={t("settings.nav.inference")}>
-              <AiSettings />
-            </SectionShell>
-          )}
-
-          {/* ── Inference → Logs (GET-1752): every model run, newest first ── */}
-          {section === "inference-logs" && (
-            <SectionShell title={t("settings.nav.inference-logs")} wide>
-              <InferenceLogs />
-            </SectionShell>
-          )}
-
           {/* ── Instance setup (self-host only, GET-837) ── */}
           {section === "instance" && (
             <SectionShell title={t("settings.instance.title")} description={t("settings.instance.description")}>
@@ -1167,21 +1110,8 @@ export default function Settings({ embedded = false, forceSection }: { embedded?
                         {JOB_ROLE_OPTIONS.map((o) => <SelectItem key={o.value || NONE} value={o.value || NONE}>{roleName(t, o.value)}</SelectItem>)}
                       </SelectContent>
                     </Select>
-                    <Button onClick={generateJoinCommand} disabled={joinGenerating}>{joinGenerating ? t("settings.members.creating") : t("settings.members.createInvite")}</Button>
+                    <Button onClick={handleInvite} disabled={inviting || !inviteEmail.trim()}>{inviting ? t("settings.members.creating") : t("settings.members.createInvite")}</Button>
                   </div>
-                  {joinCmd && (
-                    <div className="px-5 pb-4">
-                      <button
-                        type="button"
-                        onClick={async () => { await navigator.clipboard?.writeText(joinCmd).catch(() => {}); setJoinCopied(true); toast.success(t("settings.members.copied")); }}
-                        className="flex w-full items-center justify-between gap-2 rounded-lg bg-muted px-2.5 py-2 text-left font-mono text-[11.5px] text-foreground transition-colors duration-fast hover:bg-hover"
-                        title={t("settings.members.copy")}
-                      >
-                        <span className="truncate">{joinCmd}</span>
-                        {joinCopied ? <Check className="h-3.5 w-3.5 flex-shrink-0 text-positive" /> : <Copy className="h-3.5 w-3.5 flex-shrink-0 text-muted-foreground" />}
-                      </button>
-                    </div>
-                  )}
                 </SettingsGroup>
               )}
 
@@ -1318,11 +1248,16 @@ export default function Settings({ embedded = false, forceSection }: { embedded?
             </SectionShell>
           )}
 
-          {/* Integrations: one page, Personal and Shared as tabs (GET-1043). Each tab keeps its own
-              ?section= id, so old links and the cross-scope connect forwarding land on the right tab. */}
-          {(section === "integrations" || section === "company-sources") && (
+          {/* Integrations: one page of every tool, personal or shared (GET-1934). Old Shared links
+              (?section=company-sources) resolve here through SECTION_ALIASES, ?connect= included. */}
+          {section === "integrations" && (
             <SectionShell>
-              <Integrations key={section} embedded scope={section === "company-sources" ? "company" : "personal"} onWrongScope={forwardSource} />
+              <Integrations embedded scope="all" />
+            </SectionShell>
+          )}
+          {section === "import-history" && (
+            <SectionShell title="Import history">
+              <ImportHistory />
             </SectionShell>
           )}
           {section === "webhooks"     && <SectionShell><Webhooks embedded /></SectionShell>}
@@ -1331,6 +1266,16 @@ export default function Settings({ embedded = false, forceSection }: { embedded?
             <SectionShell title={t("settings.repository.title")}>
               <RepositoriesPane token={token ?? ""} workspaceId={workspaceId} />
             </SectionShell>
+          )}
+          {/* Approvals (GET-1966): the Company Brain approval policy (brain/GOVERNANCE.md). */}
+          {section === "approvals"    && (
+            <SectionShell title={t("settings.approvals.title")}>
+              <ApprovalsPane token={token ?? ""} workspaceId={workspaceId} />
+            </SectionShell>
+          )}
+          {/* Insights: capture streak heatmap and themes over time across conversations. */}
+          {section === "insights"     && (
+            <InsightsPane onConnectSources={() => goto("integrations")} />
           )}
           {/* Data model (GET-1113): the schema, fields and relationships of every table. Its own tabs and shell. */}
           {section === "data-model"   && <Suspense fallback={null}><DataModelSettings workspaceId={workspaceId} /></Suspense>}

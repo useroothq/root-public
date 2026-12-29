@@ -42,7 +42,7 @@ export async function nativeConnections(supabase, providerName, { workspaceId = 
   if (!nativeGoogleEnabled()) return [];
   let q = supabase
     .from('workflow_provider_connections')
-    .select('id, workspace_id, owner_user_id, account_email, managed_by, composio_connection_id, workflow_providers!inner(name)')
+    .select('id, created_at, workspace_id, owner_user_id, account_email, managed_by, composio_connection_id, workflow_providers!inner(name)')
     .eq('is_verified', true)
     .eq('managed_by', NATIVE_GOOGLE)
     .eq('workflow_providers.name', providerName);

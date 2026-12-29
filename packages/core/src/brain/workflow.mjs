@@ -16,6 +16,7 @@
 
 import { SECTIONS, itemKey, cleanEvidence, cleanFields } from './sections.mjs';
 import { propose, applyDirect, listItems, importObjectionPage, prepareBrain } from './files.mjs';
+import { eligibleReviewers } from './governance.mjs';
 import { brainSection } from './read.mjs';
 import { overlap } from './learn.mjs';
 import { phrasingLine } from './match.mjs';
@@ -156,7 +157,10 @@ export async function brainReady(db, ws) {
  */
 export async function writeWorkflowToBrain(db, ws, { section = 'objections', text, owner = null, workflow = null, dry = false } = {}) {
   const found = section === 'objections' ? parseBrainObjections(text) : [];
-  const admin = await isWorkspaceAdmin(db, ws, owner);
+  // GET-1964: in a multi-reviewer workspace, a scheduled workflow is an agent write and always
+  // routes through proposals rather than overwriting accepted shared Brain content silently.
+  const reviewers = await eligibleReviewers(db, ws);
+  const admin = reviewers.length < 2 && await isWorkspaceAdmin(db, ws, owner);
   const mode = admin ? 'updates' : 'proposals';
   const out = { section, mode, found: found.length, saved: 0, proposed: 0, merged: 0, skipped: 0, items: [] };
   const name = clip(workflow?.name ?? 'a workflow', 80);

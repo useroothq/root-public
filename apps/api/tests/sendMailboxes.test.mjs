@@ -32,7 +32,5 @@ test('a chosen mailbox must be mine; nothing chosen falls back to the default', 
 test('every send path checks the chosen mailbox before sending', async () => {
   const actions = await readFile(new URL('../src/routes/api/actions.mjs', import.meta.url), 'utf8');
   const followUps = await readFile(new URL('../src/routes/api/followUps.mjs', import.meta.url), 'utf8');
-  const automations = await readFile(new URL('../src/routes/api/automations.mjs', import.meta.url), 'utf8');
-  for (const src of [actions, followUps, automations]) assert.match(src, /mailbox_not_yours/);
-  assert.match(automations, /ownMailboxesOnly\(req, decisions\)/);
+  for (const src of [actions, followUps]) assert.match(src, /mailbox_not_yours/);
 });

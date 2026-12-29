@@ -190,3 +190,17 @@ test('close date moves: one count for the audit and crm_coverage, a window that 
   assert.equal(CLOSE_DATE_SLIPPED_MIN_MOVES, 2);
   assert.match(m.definition, /same date again is not one/);
 });
+
+test('close date edits made on one day count as one move (the day\'s last value)', async () => {
+  const { closeDateMoves } = await import('../dist/metrics/index.mjs');
+  const rows = [
+    { close_date: '2026-12-31', changed_at: '2026-11-01T09:00:00Z' },
+    { close_date: '2027-01-15', changed_at: '2026-12-03T10:00:00Z' },
+    { close_date: '2027-01-31', changed_at: '2026-12-03T10:00:01Z' },
+    { close_date: '2027-02-15', changed_at: '2026-12-03T10:00:02Z' },
+  ];
+  assert.equal(closeDateMoves(rows).moves, 1);
+  assert.equal(closeDateMoves(rows).last, '2027-02-15');
+  // an edit undone the same day is no move at all
+  assert.equal(closeDateMoves([rows[0], { close_date: '2027-01-15', changed_at: '2026-12-03T10:00:00Z' }, { close_date: '2026-12-31', changed_at: '2026-12-03T11:00:00Z' }]).moves, 0);
+});

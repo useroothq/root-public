@@ -14,10 +14,49 @@ export type BrainFileRow = { id: string | null; path: string; name: string; titl
 export type BrainFolder = { key: string; label: string; count: number; proposed: number; files: BrainFileRow[] };
 export type BrainLink = { path: string; label: string | null; exists?: boolean };
 export type BrainVersion = { id: string; title: string; body: string; author_kind: string; author_name: string | null; changelog: string | null; created_at: string };
+export type BrainProposalApprovalEntry = {
+  user_id: string;
+  kind?: string;
+  approved_at?: string;
+  revision?: string;
+  reason?: string | null;
+  superseded?: boolean;
+};
+export type BrainProposalGovernance = {
+  rule: string;
+  mode: string;
+  author_user_id: string | null;
+  author_kind: string | null;
+  required_approvals: number;
+  requires_other_than_author?: boolean;
+  owner_exception_eligible?: boolean;
+  reviewer_requirement?: string;
+  revision: string;
+  approvals?: BrainProposalApprovalEntry[];
+};
+export type BrainVersionApproval = {
+  rule: string | null;
+  mode: string | null;
+  revision: string | null;
+  reviewer_id: string | null;
+  reviewer_name: string | null;
+  author_id: string | null;
+  author_name: string | null;
+  author_kind: string | null;
+  reviewers: { user_id: string | null; name: string; approved_at: string | null }[];
+  owner_exception: boolean;
+  actor_kind?: string | null;
+  auto_accepted?: boolean;
+  unreviewed?: boolean;
+};
 export type BrainProposal = {
-  id: string; path: string; section: string; item_id: string | null; kind: "new" | "update"; title: string; body: string | null; base_body: string | null;
+  id: string; path: string; brain_id?: string | null; section: string; item_id: string | null; kind: "new" | "update"; title: string; body: string | null; base_body: string | null;
   diff: DiffLine[]; diff_stat: { added: number; removed: number }; evidence: Evidence; reason: string | null; origin: string;
+  created_by?: string | null; created_by_kind?: string | null;
   created_at: string; updated_at: string; evidence_line: string | null;
+  revision?: string | null;
+  governance?: BrainProposalGovernance | null;
+  approval?: Record<string, unknown> | null;
   /** A suggested merge from Tidy up (GET-1429): these files become one, the others archived. */
   merge?: BrainMerge | null;
   /** A suggestion to archive files (GET-1744): they leave the brain, kept with their versions, restorable. */
@@ -25,15 +64,28 @@ export type BrainProposal = {
 };
 export type BrainArchive = { paths: string[]; titles?: string[] };
 export type BrainMerge = { folder: string; target: string; into: string; sources: string[]; title: string; how: string | null };
+export type BrainKind = "product" | "service" | "brand" | "custom";
+export type BrainSummary = {
+  id: string;
+  slug: string;
+  name: string;
+  kind: BrainKind;
+  is_default: boolean;
+  github_repo?: string | null;
+  scope_summary?: string;
+  proposed: number;
+};
 export type BrainFile = BrainFileRow & {
   folder: string | null; kind: string; body: string; content: string; fields: Record<string, unknown>; evidence: Evidence; evidence_line: string | null;
   updated: string | null; personal: boolean; linked_source: "company_page" | "icp" | "competitor_page" | null;
+  shared?: boolean; shared_source_file_id?: string | null;
   links: BrainLink[]; backlinks: { id: string; path: string; title: string; label: string | null }[]; version: number; versions?: BrainVersion[];
   proposals?: BrainProposal[];
 };
 export type BrainChange = { id: string; file_id: string; path: string; title: string; note: string | null; author_kind: string; author: string; created_at: string };
 export type BrainRights = { read: boolean; propose: boolean; decide: boolean; write: boolean };
 export type BrainOverview = {
+  brain?: BrainSummary | null;
   /** The top files (COMPANY.md, VALUE-PROP.md, HOW-WE-SELL.md, VOICE.md, MARKET.md), GET-1416. */
   files: BrainFileRow[];
   /** icp, personas, competitors, objections. */
@@ -43,19 +95,40 @@ export type BrainOverview = {
   root: string; personal: string | null; proposals: BrainProposal[]; proposed: number; recent: BrainChange[]; rights: BrainRights;
 };
 
-/** What the page shows, from the URL: the Changelog, a file, a folder, a search, or the overview. Pure. */
-export type BrainView = { kind: "file"; path: string } | { kind: "folder"; key: string } | { kind: "search"; q: string } | { kind: "changelog" } | { kind: "overview" };
+/** Append `?brain=<slug>` (or `&brain=<slug>`) to a Brain API or app URL when a brain slug is active. Pure. */
+export function withBrainParam(url: string, brainSlug: string | null | undefined): string {
+  const s = String(brainSlug ?? "").trim();
+  if (!s) return url;
+  const sep = url.includes("?") ? "&" : "?";
+  return `${url}${sep}brain=${encodeURIComponent(s)}`;
+}
+
+/** Normalize a human-entered brain name into a lowercase kebab-case slug. Pure. */
+export function slugifyBrainName(raw: string): string {
+  return String(raw ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 60);
+}
+
+/** What the page shows, from the URL: the Changelog, Skills table, a file, a folder, a search, or the overview. Pure. */
+export type BrainView = { kind: "file"; path: string } | { kind: "folder"; key: string } | { kind: "search"; q: string } | { kind: "changelog" } | { kind: "skills" } | { kind: "overview" };
 /** The Changelog page's address (GET-1423). */
 export const BRAIN_CHANGELOG = "/brain/changelog";
+/** The workspace Skills table address inside Brain (GET-1968, GET-1969). */
+export const BRAIN_SKILLS = "/brain/skills";
 const decodeSeg = (s: string) => { try { return decodeURIComponent(s); } catch { return s; } };
 /**
  * The page from the address. Clean addresses, like Swan's (GET-1425): /brain/VALUE-PROP.md and
- * /brain/personas/gtm-engineer.md open a file, /brain/personas a folder, /brain/changelog the Changelog;
- * ?q= a search. The old ?file= and ?folder= still read (the page then moves to the clean address). Pure.
+ * /brain/personas/gtm-engineer.md open a file, /brain/personas a folder, /brain/changelog the Changelog,
+ * /brain/skills the Skills table; ?q= a search. The old ?file= and ?folder= still read. Pure.
  */
 export function viewOf(params: URLSearchParams, folders: { key: string }[] = [], pathname = "/brain"): BrainView {
   const rest = pathname.replace(/^\/brain\/?/, "").replace(/\/+$/, "");
   if (rest === "changelog") return { kind: "changelog" };
+  if (rest === "skills") return { kind: "skills" };
   if (rest && !rest.split("/").includes("..")) {
     const dec = rest.split("/").map(decodeSeg).join("/");
     if (/\.md$/i.test(dec) && !dec.split("/").includes("..")) return { kind: "file", path: `brain/${dec}` };
@@ -128,7 +201,8 @@ export const fileLabel = (f: { name?: string; path: string; title?: string }) =>
 export const folderOfPath = (path: string) => { const parts = path.split("/"); return parts.length === 3 ? parts[1] : null; };
 
 /** The folders the panel shows a viewer (the personal ones never: they are not in the list). Pure. */
-export const shownFolders = (folders: BrainFolder[]) => folders.filter((f) => f.key !== "people");
+export const shownFolders = (folders: BrainFolder[]) =>
+  folders.filter((f) => f.key !== "people" && f.key !== "product-feedback");
 
 /** Fold state per viewer: the folder keys that are folded. Never throws. */
 export const FOLD_KEY = "root.brain.folded";
@@ -167,6 +241,8 @@ export type BrainLogEntry = BrainChange & {
   added: number; removed: number; created: boolean;
   /** The suggestion it was accepted from: where it came from and its evidence counts. */
   proposal: { origin: string; counts: NonNullable<Evidence["counts"]> } | null;
+  /** Approval provenance from mutual review (GET-1963), when accepted through the approval loop. */
+  approval?: BrainVersionApproval | null;
   /** This version archived the file, and the file is still archived: Restore (GET-1744). */
   archived?: boolean; file_archived?: boolean;
 };
@@ -265,8 +341,87 @@ export function archiveLine(a: BrainArchive): string {
   return n === 1 ? `Archive ${a.paths[0].split("/").pop()}` : `Archive ${n} files`;
 }
 
-/** Files that are never archived: the root, the company file and the ICP (core files/archiveFile). Pure. */
-export const canArchivePath = (path: string) => !["brain/BRAIN.md", "brain/COMPANY.md", "brain/icp/core.md"].includes(path) && !path.startsWith("brain/people/");
+/** Files that are never archived: the root, the company file, governance and the ICP (core files/archiveFile). Pure. */
+export const canArchivePath = (path: string) => !["brain/BRAIN.md", "brain/COMPANY.md", "brain/GOVERNANCE.md", "brain/icp/core.md"].includes(path) && !path.startsWith("brain/people/");
+
+const MODE_BADGE: Record<string, string> = {
+  other_reviewer: "Other reviewer",
+  both_reviewers: "Both reviewers",
+  owner_within_scope: "Skill owner",
+  single_reviewer: "Single reviewer",
+};
+
+/** Summarize governance & approval state on a proposal card (GET-1963, GET-1965). Pure. */
+export function proposalGovernanceSummary(p: Pick<BrainProposal, "revision" | "governance" | "created_by">) {
+  const g = p.governance ?? null;
+  const revision = p.revision ?? g?.revision ?? null;
+  const shortRevision = revision ? revision.replace(/^sha256:/, "").slice(0, 8) : null;
+  if (!g || g.mode === "none") {
+    return { modeLabel: null, required: 1, activeCount: 0, activeReviewerIds: [] as string[], requiresOther: false, shortRevision };
+  }
+  const active = (g.approvals ?? []).filter((a) => !a.superseded && (!revision || a.revision === revision) && a.user_id);
+  const activeReviewerIds = [...new Set(active.map((a) => a.user_id))];
+  const required = Math.max(1, g.required_approvals ?? 1);
+  return {
+    modeLabel: MODE_BADGE[g.mode] ?? g.mode,
+    required,
+    activeCount: activeReviewerIds.length,
+    activeReviewerIds,
+    requiresOther: !!g.requires_other_than_author,
+    shortRevision,
+  };
+}
+
+export type BrainSkill = {
+  id: string | null;
+  path: string;
+  slug: string;
+  title: string;
+  owner: string | null;
+  owner_name: string;
+  unowned: boolean;
+  joint_governance: boolean;
+  scope: string;
+  version: string;
+  visibility: "workspace" | "personal";
+  shared: boolean;
+  status: string;
+  inputs: string[];
+  outputs: string[];
+  acceptance_criteria: string[];
+  examples: string[];
+  created_by: string | null;
+  updated_at: string | null;
+};
+
+export type BrainMember = { user_id: string; role: string; name: string };
+
+export type BrandCheckFinding = {
+  category: string;
+  severity: "error" | "warning";
+  rule: string;
+  message: string;
+  snippet: string | null;
+};
+
+export type BrandCheckResult = {
+  verdict: "pass" | "fail";
+  can_publish: false;
+  can_modify_brand: false;
+  checks: Record<string, "pass" | "warn" | "fail">;
+  findings: BrandCheckFinding[];
+  sources_checked: string[];
+};
+
+/** Human-readable label for a Brain approval error code. Pure. */
+export function brainDecisionErrorMessage(err: unknown): string {
+  const msg = err instanceof Error ? err.message : String(err ?? "");
+  if (msg.includes("second_reviewer_required")) return "Another reviewer must approve this change.";
+  if (msg.includes("already_approved_by_you")) return "You already approved this revision — waiting for the second reviewer.";
+  if (msg.includes("revision_mismatch")) return "This proposal changed while you viewed it — refresh to review the latest revision.";
+  if (msg.includes("reviewer_required")) return "A signed-in workspace reviewer is required to approve this change.";
+  return msg || "Couldn't save";
+}
 
 /** A merge in a line: "why-not-just-claude.md + copilot-already-searches-files.md → we-can-do-this.md". Pure. */
 export function mergeLine(m: BrainMerge): string {
@@ -389,4 +544,20 @@ export function splitDraft(body: string): { head: string; text: string; source: 
   const head = m ? m[0] : DRAFT_MARK;
   const source = /written from ([^\s]+?)\.(?:\s|$)/.exec(m?.[1] ?? "")?.[1] ?? null;
   return { head, text: b.slice(head.length), source };
+}
+
+/** A file's text without its front matter (the --- block at the top). Pure. */
+export function withoutFrontMatter(text: string | null | undefined): string {
+  const t = String(text ?? "");
+  const m = /^---\r?\n[\s\S]*?\r?\n---\r?\n?/.exec(t);
+  return (m ? t.slice(m[0].length) : t).trim();
+}
+
+/** A file's text for reading in hover previews: no front matter, no draft mark, and no leading H1. Pure. */
+export function readableBody(text: string | null | undefined): string {
+  return withoutFrontMatter(text)
+    .replace(/^<!--\s*root:draft\s*-->\s*\n?/, "")
+    .replace(/^>\s*Draft by Root[^\n]*\n+/, "")
+    .replace(/^#\s+[^\n]*\n+/, "")
+    .trim();
 }

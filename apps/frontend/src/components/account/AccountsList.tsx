@@ -1,3 +1,5 @@
+import { RecordSidebar } from "@/components/table/RecordSidebar";
+import { ProposedEntitiesPanel, useProposedEntities } from "@/components/table/ProposedEntitiesPanel";
 import { useState, useMemo, useRef, useEffect, useCallback } from "react";
 import { OwnerPicker } from "@/components/table/OwnerPicker";
 import { MemberAvatar } from "@/components/ui/member-avatar";
@@ -15,7 +17,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { DEAL_STATUS_OPTIONS, sortAccountRows, summarizeAccountDeals, type AccountSortKey } from "@/lib/accountDeals";
 import { AccountTile, OwnerAvatar } from "@/components/pipeline/DealBits";
 import { RecordPreview } from "@/components/record/RecordPreview";
-import { RowMenu } from "@/components/RowMenu";
+import { RowMenu, RelationshipPill, RelationshipFilterButton, RELATIONSHIP_BY_KIND, normalizeRelationshipKind, type PersonRelationshipKind } from "@/components/RowMenu";
 import { accountPath, dealPath as recordDealPath, recordNavState, uniquePaths } from "@/components/record/listOrder";
 import { money, when } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -267,7 +269,7 @@ const shortDay = (iso: string | null) => {
 // account travels through: Sales Pipeline (its open deals) and Handoff (its won deals). The
 // chips are the same chips as before; only what the second and third show changed (GET-267).
 type AccountsView = "accounts" | "sales_pipeline" | "handoff" | "customer_success";
-export default function AccountsList({ onOpen, only, defaultView = "accounts", personal = false, company = false }: {
+export default function AccountsList({ onOpen, only, defaultView = "accounts", personal = false, company = false, hideSidebar = false }: {
   /** Company Brain's list: in the CRM, or shared (GET-1139). */
   company?: boolean;
   /** Home's list (GET-1137): who you deal with, without deals, pipeline or ICP. */
@@ -277,6 +279,7 @@ export default function AccountsList({ onOpen, only, defaultView = "accounts", p
   /** Restrict the view chips (the redesign gives Pipeline and Customers their own pages). */
   only?: AccountsView[];
   defaultView?: AccountsView;
+  hideSidebar?: boolean;
 }) {
   const tr = useT();
   const navigate = useNavigate();
@@ -297,7 +300,16 @@ export default function AccountsList({ onOpen, only, defaultView = "accounts", p
   // A URL naming a view this page does not have falls back to its default rather than
   // rendering a tab with no chip to leave it by.
   const view = (VIEWS.includes(params.get("view") ?? "") ? params.get("view") : home) as AccountsView;
-  const setView = (v: string) => { const next = new URLSearchParams(params); if (v === home) next.delete("view"); else next.set("view", v); next.delete("pipeline"); setParams(next, { replace: true }); setSubFilter("all"); };
+  const setView = (v: string) => { const next = new URLSearchParams(params); if (v === home) next.delete("view"); else next.set("view", v); next.delete("pipeline"); next.delete("tab"); setParams(next, { replace: true }); setSubFilter("all"); };
+  const showProposed = params.get("tab") === "proposed";
+  const setShowProposed = (on: boolean) => {
+    const next = new URLSearchParams(params);
+    if (on) next.set("tab", "proposed");
+    else next.delete("tab");
+    setParams(next, { replace: true });
+  };
+  const { data: proposedCompanies } = useProposedEntities("company", workspaceId, token);
+  const proposedCount = proposedCompanies?.total ?? 0;
   const [subFilter, setSubFilter] = useState<string>("all");
   // Which pipeline is on screen. In the URL like the view, because a stage strip only makes sense
   // against one funnel and coming back from a deal to the wrong one is disorienting. Changing it
@@ -365,10 +377,9 @@ export default function AccountsList({ onOpen, only, defaultView = "accounts", p
     enabled: !!token && !!workspaceId,
     placeholderData: (prev) => prev,
     queryFn: async () => {
-      const url = `${apiUrl}/api/companies/list?workspaceId=${workspaceId}&limit=${PAGE * pages}`
+      const url = `${apiUrl}/api/companies/list?workspaceId=${workspaceId}&limit=${PAGE * pages}&network=show`
         + (debouncedQ ? `&q=${encodeURIComponent(debouncedQ)}` : "")
         + (company ? "&space=company" : "")
-        + (showNetwork ? "&network=show" : "")
         + (mineOnly ? "&scope=mine" : "") + (country ? `&country=${encodeURIComponent(country)}` : "");
       const r = await fetch(url, { headers: auth });
       const d = r.ok ? await r.json() : {};
@@ -775,6 +786,58 @@ export default function AccountsList({ onOpen, only, defaultView = "accounts", p
       method: "POST", headers: { ...(auth ?? {}), "Content-Type": "application/json" },
       body: JSON.stringify(body ?? {}),
     }).catch(() => {});
+  const [relationshipEdits, setRelationshipEdits] = useState<Record<string, PersonRelationshipKind>>({});
+  const companyRelationshipOf = (companyId: string): PersonRelationshipKind => {
+    if (companyId in relationshipEdits) return relationshipEdits[companyId];
+    const raw = rawCompanies.find((x) => x.id === companyId) as { relationship_group?: string | null } | undefined;
+    const explicit = normalizeRelationshipKind(raw?.relationship_group);
+    if (explicit) return explicit;
+    if (isPersonal(companyId)) return "network";
+    if (metaById.get(companyId)?.status === "client") return "client";
+    return "prospect";
+  };
+  const setCompanyRelationship = async (companyId: string, companyName: string, next: PersonRelationshipKind) => {
+    const prev = companyRelationshipOf(companyId);
+    if (prev === next) return;
+    setRelationshipEdits((e) => ({ ...e, [companyId]: next }));
+    try {
+      const res = await fetch(`${apiUrl}/api/companies/${companyId}/relationship?workspaceId=${workspaceId}`, {
+        method: "POST",
+        headers: { ...(auth ?? {}), "Content-Type": "application/json" },
+        body: JSON.stringify({ relationship: next }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      toast.success(`${companyName || "Company"} marked as ${RELATIONSHIP_BY_KIND[next].label} — people & calls updated`);
+    } catch {
+      setRelationshipEdits((e) => ({ ...e, [companyId]: prev }));
+      toast.error("Could not update relationship");
+    }
+    queryClient.invalidateQueries({ queryKey: ["companies-list", workspaceId] });
+    queryClient.invalidateQueries({ queryKey: ["account-overview", workspaceId] });
+    queryClient.invalidateQueries({ queryKey: ["contacts"] });
+  };
+
+  const [refreshingBriefs, setRefreshingBriefs] = useState(false);
+  const refreshAllBriefs = async () => {
+    if (refreshingBriefs || !workspaceId) return;
+    setRefreshingBriefs(true);
+    toast.info("Refreshing all company and person briefs…");
+    try {
+      const res = await fetch(`${apiUrl}/api/companies/refresh-all-briefs`, {
+        method: "POST",
+        headers: { ...(auth ?? {}), "Content-Type": "application/json" },
+        body: JSON.stringify({ workspaceId, force: true }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const d = await res.json().catch(() => ({}));
+      toast.success(`Updated ${d.written ?? 0} briefs across ${d.checked ?? 0} records`);
+    } catch {
+      toast.error("Could not refresh briefs");
+    } finally {
+      setRefreshingBriefs(false);
+    }
+  };
+
   const markClient = async (companyId: string) => {
     await post(companyId, "mark-client");
     queryClient.invalidateQueries({ queryKey: ["companies-list", workspaceId] });
@@ -1038,8 +1101,16 @@ export default function AccountsList({ onOpen, only, defaultView = "accounts", p
         // Company Brain is read-only (GET-1087): what is in it is managed where it came from.
         if (company) return null;
         const raw = personal ? rawCompanies.find((x) => x.id === c.id) : null;
-        return <RowMenu share={raw ? { shared: raw.is_shared === true, inCrm: raw.in_crm === true, onChange: (on) => shareAccount(c.id, on) } : undefined}
-          onMarkClient={() => markClient(c.id)} onMarkPersonal={() => markPersonal(c.id)} onDelete={() => deleteCompany(c.id)} />;
+        return (
+          <RowMenu
+            share={raw ? { shared: raw.is_shared === true, inCrm: raw.in_crm === true, onChange: (on) => shareAccount(c.id, on) } : undefined}
+            relationship={{
+              current: companyRelationshipOf(c.id),
+              onChange: (next) => void setCompanyRelationship(c.id, c.name || c.domain || "Company", next),
+            }}
+            onDelete={() => deleteCompany(c.id)}
+          />
+        );
       },
     },
   ];
@@ -1126,10 +1197,22 @@ export default function AccountsList({ onOpen, only, defaultView = "accounts", p
   // records, and the score is not something a rep works the list by. ownerColumn stays defined for
   // when a team needs it back.
   void ownerColumn;
+  const relationshipColumn: Column<AccountRow> = {
+    key: "relationship",
+    header: "Relationship",
+    width: "136px",
+    cell: (c) => (
+      <RelationshipPill
+        current={companyRelationshipOf(c.id)}
+        disabled={company}
+        onChange={(next) => void setCompanyRelationship(c.id, c.name || c.domain || "Company", next)}
+      />
+    ),
+  };
   const accountColumns: Column<AccountRow>[] = personal ? [
-    col('company'), websiteColumn, { ...col('people'), header: tr("records.accounts.contacts") }, signalColumn, col('activity'), col('menu'),
+    col('company'), relationshipColumn, websiteColumn, { ...col('people'), header: tr("records.accounts.contacts") }, signalColumn, col('activity'), col('menu'),
   ] : [
-    col('company'), websiteColumn, { ...col('people'), header: tr("records.accounts.contacts") }, dealsColumn, col('open'), col('pipeline'), signalColumn,
+    col('company'), relationshipColumn, websiteColumn, { ...col('people'), header: tr("records.accounts.contacts") }, dealsColumn, col('open'), col('pipeline'), signalColumn,
     { ...col('activity'), header: tr("records.accounts.lastActivity") },
   ];
 
@@ -1137,6 +1220,7 @@ export default function AccountsList({ onOpen, only, defaultView = "accounts", p
   // workspace's own fields after the standard ones, and the columns this person hid left out.
   const ACCOUNT_COLUMN_META: Record<string, { label: string; icon?: typeof Building2; value?: (c: AccountRow) => unknown; numeric?: boolean; aggregate?: "count" }> = {
     company: { label: tr("records.accounts.company"), icon: Building2, value: (c) => c.name, aggregate: "count" },
+    relationship: { label: "Relationship", icon: Tag, value: (c) => RELATIONSHIP_BY_KIND[companyRelationshipOf(c.id)].shortLabel },
     people: { label: tr("records.accounts.contacts"), icon: Users, value: (c) => c.contactCount ?? c.contacts?.length ?? 0, numeric: true },
     deals: { label: tr("records.accounts.deals"), icon: Handshake, value: (c) => dealSummaryByCompany.get(c.id)?.primaryDeal?.stageLabel ?? null },
     signal: { label: tr("records.accounts.latestSignal"), icon: Radio, value: (c) => overviewById.get(c.id)?.latest_signal ? signalTag(overviewById.get(c.id)!.latest_signal!).label : null },
@@ -1210,8 +1294,22 @@ export default function AccountsList({ onOpen, only, defaultView = "accounts", p
     if (key === "dealStatus") return isPersonal(row.id) ? "None" : (dealSummaryByCompany.get(row.id)?.dealStatus ?? "None");
     return decoratedAccountColumns.find((c) => c.key === key)?.value?.(row);
   };
+  const [relFilter, setRelFilter] = useState<PersonRelationshipKind | "all">("all");
+  const relCounts = useMemo(() => {
+    const out: Partial<Record<PersonRelationshipKind, number>> = {};
+    for (const row of accountRows) {
+      const k = companyRelationshipOf(row.id);
+      out[k] = (out[k] ?? 0) + 1;
+    }
+    return out;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [accountRows, relationshipEdits, rawCompanies]);
   const filteredAccountRows = sortAccountRows(
-    applyFilters(accountRows, accountFilters, accountValueOf),
+    applyFilters(
+      relFilter === "all" ? accountRows : accountRows.filter((row) => companyRelationshipOf(row.id) === relFilter),
+      accountFilters,
+      accountValueOf,
+    ),
     accountSort,
     dealSummaryByCompany,
   );
@@ -1235,12 +1333,97 @@ export default function AccountsList({ onOpen, only, defaultView = "accounts", p
   // sit behind the Filter button in this page's toolbar, next to the search.
   const inShell = useInApiShell();
 
+  const hasSidebar = !hideSidebar && only?.length === 1 && view === "accounts";
+  const accountTools = (
+    <>
+      <FilterButton fields={accountFilterFields} filters={accountFilters} onChange={setAccountFilters} />
+      <Popover open={sortOpen} onOpenChange={setSortOpen}>
+        <PopoverTrigger asChild>
+          <button
+            type="button"
+            className={cn(toolbarButtonCls, accountSort !== "activity" && "border-foreground/30 text-foreground")}
+          >
+            <ArrowUpDown className="h-3.5 w-3.5" strokeWidth={1.6} />
+            <span>{accountSort === "activity" ? tr("records.accounts.sort") : activeSortLabel}</span>
+          </button>
+        </PopoverTrigger>
+        <PopoverContent align="start" className="w-48 p-1">
+          {sortOptions.map((opt) => (
+            <button
+              key={opt.key}
+              type="button"
+              onClick={() => { setAccountSort(opt.key); setSortOpen(false); }}
+              className="flex h-8 w-full items-center justify-between gap-2 rounded-md px-2 text-left text-[13px] hover:bg-hover"
+            >
+              <span className="truncate">{opt.label}</span>
+              {accountSort === opt.key && <Check className="h-3.5 w-3.5 shrink-0 text-foreground" />}
+            </button>
+          ))}
+        </PopoverContent>
+      </Popover>
+      <ColumnPicker columns={pickableAccountColumns} hidden={hiddenAccountCols} onToggle={toggleAccountCol}
+        onAddField={canAddField ? () => setAddingField(true) : undefined} />
+      {company && canAddField && <ImportAccountsButton onImported={() => void queryClient.invalidateQueries({ queryKey: ["companies-list", workspaceId] })} />}
+    </>
+  );
+
   return (
-    <div className="flex h-full flex-col overflow-hidden bg-background">
+    <div className="flex h-full min-h-0 overflow-hidden">
+      {hasSidebar && (
+        <RecordSidebar
+          kind="companies"
+          label={tr(L.all)}
+          count={accountsTotal}
+          search={q}
+          onSearch={setQ}
+          searchPlaceholder={showProposed ? "Search proposed companies…" : tr(L.search)}
+          tools={showProposed ? undefined : accountTools}
+          filters={accountFilters}
+          setFilters={setAccountFilters}
+          views={accountViews}
+          proposedActive={showProposed}
+          proposedCount={proposedCount}
+          onSelectProposed={() => setShowProposed(true)}
+          onSelectAll={() => setShowProposed(false)}
+        />
+      )}
+      <div className="flex h-full flex-col overflow-hidden bg-background min-w-0 flex-1">
+      {!hasSidebar && (
       <PageToolbar>
-        {view === "accounts" && <ViewPicker icon={Building2} allLabel={tr(L.all)} count={accountsTotal} canShare {...accountViews} />}
-        {/* One view is not a choice: on the workspace plan this page is the account list alone,
-            so the view tabs only appear when there is a second view to switch to. */}
+        {view === "accounts" && (
+          showProposed ? (
+            <button
+              type="button"
+              onClick={() => setShowProposed(false)}
+              className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 text-[12.5px] font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
+            >
+              <Building2 className="size-3.5" />
+              <span>{tr(L.all)}</span>
+              <span className="tabular-nums opacity-70">{accountsTotal}</span>
+            </button>
+          ) : (
+            <ViewPicker icon={Building2} allLabel={tr(L.all)} count={accountsTotal} canShare {...accountViews} />
+          )
+        )}
+        {view === "accounts" && (
+          <button
+            type="button"
+            aria-pressed={showProposed}
+            onClick={() => setShowProposed(!showProposed)}
+            className={cn(
+              "inline-flex h-7 items-center gap-1.5 rounded-lg border px-2.5 text-[12.5px] font-medium transition-colors",
+              showProposed
+                ? "border-amber-500/35 bg-amber-500/10 text-amber-800 dark:text-amber-300"
+                : "border-border bg-card text-muted-foreground hover:bg-hover hover:text-foreground",
+            )}
+          >
+            <span>Proposed</span>
+            {proposedCount > 0 && <span className="tabular-nums">{proposedCount}</span>}
+          </button>
+        )}
+        {view === "accounts" && !showProposed && (
+          <RelationshipFilterButton value={relFilter} onChange={setRelFilter} counts={relCounts} />
+        )}
         {filterChips.length > 1 && (
           <ViewTabs aria-label={tr("records.accounts.accountViews")} value={view} onChange={(v) => setView(v)}
             options={filterChips.map((f) => ({ value: f.key, label: f.label, count: f.count ?? undefined }))} />
@@ -1259,40 +1442,21 @@ export default function AccountsList({ onOpen, only, defaultView = "accounts", p
             </button>
           )}
         </label>
-        {view === "accounts" && <FilterButton fields={accountFilterFields} filters={accountFilters} onChange={setAccountFilters} />}
-        {view === "accounts" && (
-          <Popover open={sortOpen} onOpenChange={setSortOpen}>
-            <PopoverTrigger asChild>
-              <button
-                type="button"
-                className={cn(toolbarButtonCls, accountSort !== "activity" && "border-foreground/30 text-foreground")}
-              >
-                <ArrowUpDown className="h-3.5 w-3.5" strokeWidth={1.6} />
-                <span>{accountSort === "activity" ? tr("records.accounts.sort") : activeSortLabel}</span>
-              </button>
-            </PopoverTrigger>
-            <PopoverContent align="end" className="w-48 p-1">
-              {sortOptions.map((opt) => (
-                <button
-                  key={opt.key}
-                  type="button"
-                  onClick={() => { setAccountSort(opt.key); setSortOpen(false); }}
-                  className="flex h-8 w-full items-center justify-between gap-2 rounded-md px-2 text-left text-[13px] hover:bg-hover"
-                >
-                  <span className="truncate">{opt.label}</span>
-                  {accountSort === opt.key && <Check className="h-3.5 w-3.5 shrink-0 text-foreground" />}
-                </button>
-              ))}
-            </PopoverContent>
-          </Popover>
+        {view === "accounts" && !showProposed && (
+          <button
+            type="button"
+            disabled={refreshingBriefs}
+            onClick={() => void refreshAllBriefs()}
+            title="Rewrite all company and person briefs from latest interactions"
+            className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 text-[12px] font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground disabled:opacity-60"
+          >
+            <span className={cn("h-1.5 w-1.5 rounded-full bg-[#066B39] dark:bg-[#3DD68C]", refreshingBriefs ? "animate-pulse" : "opacity-60")} />
+            <span>{refreshingBriefs ? "Updating briefs…" : "Refresh briefs"}</span>
+          </button>
         )}
-        {view === "accounts" && (
-          <ColumnPicker columns={pickableAccountColumns} hidden={hiddenAccountCols} onToggle={toggleAccountCol}
-            onAddField={canAddField ? () => setAddingField(true) : undefined} />
-        )}
-        {/* Import (GET-1190): the CRM or a CSV, on the company's accounts, for an admin. */}
-        {view === "accounts" && company && canAddField && <ImportAccountsButton onImported={() => void queryClient.invalidateQueries({ queryKey: ["companies-list", workspaceId] })} />}
+        {view === "accounts" && !showProposed && accountTools}
       </PageToolbar>
+      )}
       {canAddField && <AddFieldDialog object="company" open={addingField} onOpenChange={setAddingField} />}
 
       {hasStrip && (
@@ -1367,14 +1531,20 @@ export default function AccountsList({ onOpen, only, defaultView = "accounts", p
       </div>
       )}
 
-      {view === "accounts" && <FilterChips fields={accountFilterFields} filters={accountFilters} onChange={setAccountFilters} />}
-      {view === "accounts" && !personal && picked.size > 0 && (
+      {!showProposed && view === "accounts" && <FilterChips fields={accountFilterFields} filters={accountFilters} onChange={setAccountFilters} />}
+      {!showProposed && view === "accounts" && !personal && picked.size > 0 && (
         <SelectedBar count={picked.size} onClear={() => setPicked(new Set())} busy={acting}
           takeBack={{ onRun: () => runOnSelection("/api/companies/share", { shared: false }, "takenBack"), disabledReason: canTakeBack ? null : tr("records.selection.onlyYours") }}
           onDelete={{ onRun: () => runOnSelection("/api/companies/bulk-delete", {}, "deleted"), disabledReason: canDelete ? null : tr("records.selection.onlyYoursOrAdmin") }} />
       )}
-      {view === "accounts" && personal && <ShareSelectionBar count={picked.size} busy={sharing} onShare={shareSelection} onClear={() => setPicked(new Set())} />}
-      {view === "accounts" ? (
+      {!showProposed && view === "accounts" && personal && <ShareSelectionBar count={picked.size} busy={sharing} onShare={shareSelection} onClear={() => setPicked(new Set())} />}
+      {showProposed ? (
+        <ProposedEntitiesPanel
+          kind="company"
+          search={q}
+          onOpenEntity={(id, name) => onOpen(id, name)}
+        />
+      ) : view === "accounts" ? (
       <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">
         <DataTable
           aria-label={tr(L.title)}
@@ -1597,6 +1767,7 @@ export default function AccountsList({ onOpen, only, defaultView = "accounts", p
         </div>
       </div>
       )}
+      </div>
     </div>
   );
 }

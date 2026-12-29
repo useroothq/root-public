@@ -1,4 +1,4 @@
-import { winRateDecided, customerRetention, monthsBefore, closeDateMoves, CLOSE_DATE_SLIPPED_MIN_MOVES, metricSettings, daysQuiet, isQuietDeal, QUIET_DEAL_DEFINITION } from '@useroothq/core';
+import { winRateDecided, customerRetention, monthsBefore, closeDateMoves, CLOSE_DATE_SLIPPED_MIN_MOVES, metricSettings, daysQuiet, isQuietDeal, QUIET_DEAL_DEFINITION, domainForAuditArea } from '@useroothq/core';
 import { NOT_COUNTABLE, FROM_ROOT } from './countPlan.mjs';
 import { pickBuyerTiming, timingIsLater } from '../dealTiming.mjs';
 // The GTM audit's check register (GET-1670). Open source since GET-1722 (it was kept
@@ -546,7 +546,7 @@ export function runCounts(snapshot, { rules = RULES, now = Date.now() } = {}) {
   const own = runChecks({ icp: snapshot.icp, deals: [], accounts: [], stage_history: [] }, { rules: rules.filter(r => FROM_ROOT.has(r.id)), now });
   return rules.map((rule) => {
     if (FROM_ROOT.has(rule.id)) return own.find(r => r.id === rule.id);
-    const head = { id: rule.id, version: rule.version, area: rule.area, severity: rule.severity, title: rule.title, thresholds: rule.thresholds };
+    const head = { id: rule.id, version: rule.version, area: rule.area, domain: domainForAuditArea(rule.area), severity: rule.severity, title: rule.title, thresholds: rule.thresholds };
     const c = snapshot.checks?.[rule.id];
     if (!c) {
       const why = NOT_COUNTABLE[rule.id];
@@ -584,7 +584,7 @@ export function runCounts(snapshot, { rules = RULES, now = Date.now() } = {}) {
 export function runChecks(snapshot, { rules = RULES, now = Date.now() } = {}) {
   const ctx = contextFor(snapshot, now);
   return rules.map((rule) => {
-    const head = { id: rule.id, version: rule.version, area: rule.area, severity: rule.severity, title: rule.title, thresholds: rule.thresholds };
+    const head = { id: rule.id, version: rule.version, area: rule.area, domain: domainForAuditArea(rule.area), severity: rule.severity, title: rule.title, thresholds: rule.thresholds };
     let m;
     try { m = rule.measure(ctx); } catch (e) {
       return { ...head, status: 'not_assessed', reason: `The check failed to run: ${e?.message ?? e}`, eligible: null, affected: null, rate: null, rag: null, samples: [] };
@@ -639,7 +639,7 @@ export function scorecard(results) {
     const pass = (r) => (r.rate != null ? 1 - r.rate : r.rag === 'green' ? 1 : r.rag === 'yellow' ? 0.5 : 0);
     const score = w ? Math.round((100 * assessed.reduce((a, r) => a + WEIGHT[r.severity] * pass(r), 0)) / w) : null;
     return {
-      area, label,
+      area, domain: domainForAuditArea(area), label,
       rag: worst?.rag ?? null,
       headline: worst && worst.rag !== 'green' && worst.finding ? worst.finding : (assessed.length ? 'Nothing found by the checks that could run.' : null),
       hygiene_score: score,

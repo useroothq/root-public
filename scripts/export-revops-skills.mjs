@@ -37,8 +37,10 @@ export function publishedSkills(src = SRC, hidden = HIDDEN_SYSTEM_SKILLS) {
     .filter((slug) => statSync(join(src, slug)).isDirectory() && !hidden.has(slug) && existsSync(join(src, slug, 'SKILL.md')))
     .map((slug) => {
       const { meta, body } = parseSkillFile(readFileSync(join(src, slug, 'SKILL.md'), 'utf8'));
-      return { slug, title: meta.name ?? slug, description: meta.description ?? '', order: Number(meta.order ?? 99), match: meta.match ?? null, body };
+      return { slug, title: meta.name ?? slug, description: meta.description ?? '', order: Number(meta.order ?? 99), match: meta.match ?? null, body, listed: String(meta.listed ?? '').trim() !== 'false' };
     })
+    // An unlisted skill (Why Root, GET-1892) is how Root answers about itself: served, never published.
+    .filter((s) => s.listed)
     .sort((a, b) => a.order - b.order || a.slug.localeCompare(b.slug));
 }
 
@@ -161,18 +163,26 @@ Call \`whoami\`. It says who you are, what is set up, which tools you have and \
 ## The skills
 Each skill opens with what it needs; check that with \`whoami\` before running it. Say the job and
 the skill fires; the user never has to say "Root".
+- Before the result, two short lines: what you are running it on right now, and what this job gains
+  once the missing source (email, a note-taker, the CRM sync) is connected to Root, with the link
+  https://app.useroothq.com/settings?section=integrations. Then run it with what you have.
+- Hand the result over as a document where you work (an artifact, a canvas, a file), then keep it:
+  \`brain { action: "report", kind, title, text }\` saves it in the GTM Brain at
+  brain/reports/<kind>/<day>-<title>.md. Tell the user the path.
+- Asked why connect data to Root, why not just you, or whether their data is safe: open
+  \`skills { topic: "why root" }\` first.
 ${rows.join('\n')}
 
 ## The tools under them
-\`whoami\` · \`search\` · \`find\` · \`context\` · \`conversations\` · \`sql\` · \`brain\` · \`score\` · \`record\` · \`metrics\` · \`my_desk\`
-Call a tool directly only for one quick move: look up an account with \`context\`, or \`record\` what
+\`whoami\` · \`search\` · \`find\` · \`brief\` · \`conversations\` · \`sql\` · \`brain\` · \`score\` · \`record\` · \`metrics\` · \`skills\`
+Call a tool directly only for one quick move: look up an account with \`brief\`, or \`record\` what
 happened the moment you learn it. Anything larger goes through a skill.
 
 ## The contract
 Root counts; you never do. Every number comes from a tool, so narrate it and do no arithmetic on it.
 You observe and Root derives: \`record\` against a precise focus (an email, a LinkedIn URL, a domain or
-an entity id), never a bare name, and never merge identities yourself. Reports are written where you
-work (an artifact, a canvas, a file), not saved into Root.
+an entity id), never a bare name, and never merge identities yourself. Reports are drawn where you
+work and kept in the GTM Brain under brain/reports/; the GTM audit is kept by Root at brain/audits/.
 `;
 }
 

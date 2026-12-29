@@ -52,3 +52,13 @@ test('the ICP area of the audit carries the criteria; another area does not; a f
   const broken = await runGtmAudit(null, 'ws', { now: NOW, area: 'icp', load: async () => empty, store: { loadIcpCriteria: async () => { throw new Error('down'); } } });
   assert.match(broken.icp_criteria.not_assessed, /could not be read/);
 });
+
+test('the ICP area also carries the written ICP against the wins (GET-1858); a failure never fails the audit', async () => {
+  const written = { path: 'brain/icp/core.md', written_at: '2025-11-03', criteria: [{ key: 'size', meets: 1, misses: 9, unknown: 0 }], summary: ['Company size: ...'] };
+  const icp = await runGtmAudit(null, 'ws', { now: NOW, area: 'icp', load: async () => empty, store: { loadIcpCriteria: async () => ({}), loadWrittenIcpReview: async () => written } });
+  assert.deepEqual(icp.icp_written, written);
+  const pipe = await runGtmAudit(null, 'ws', { now: NOW, area: 'pipeline', load: async () => empty, store: { loadIcpCriteria: async () => ({}), loadWrittenIcpReview: async () => written } });
+  assert.equal(pipe.icp_written, undefined);
+  const broken = await runGtmAudit(null, 'ws', { now: NOW, area: 'icp', load: async () => empty, store: { loadIcpCriteria: async () => ({}), loadWrittenIcpReview: async () => { throw new Error('down'); } } });
+  assert.match(broken.icp_written.not_assessed, /could not be read/);
+});

@@ -108,7 +108,7 @@ export function channelOf(metadata) {
   const sig = String(m.signal_type ?? '');
   if (/^email|email_/.test(sig) || /gmail|outlook|email/.test(ref)) return 'email';
   if (/linkedin|slack|whatsapp/.test(sig) || /linkedin|slack|whatsapp/.test(ref)) return 'message';
-  if (/^source:\/\/(fireflies|fathom|granola|wispr|fellow|recall|ringcentral|gong|zoom|google_meet|meeting|otter|avoma|tldv|chorus|meet)\//.test(ref) || m.engine === 'v2') return 'call';
+  if (/^source:\/\/(fireflies|fathom|granola|wispr|fellow|recall|gong|zoom|google_meet|meeting|otter|avoma|tldv|chorus|meet)\//.test(ref) || m.engine === 'v2') return 'call';
   return 'note';
 }
 

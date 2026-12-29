@@ -9,11 +9,11 @@
 // a fact no section takes is under Notes. What was said ABOUT them, by others, stays on Memory, which
 // is built from the same parts (FileDoc, DocSection, Sources).
 import { useMemo, useState, type ReactNode } from "react";
-import { Building2, ChevronRight, Plus, Search, Sparkles, User, X } from "lucide-react";
+import { Building2, ChevronRight, Plus, Search, User, X } from "lucide-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { useApi } from "@/components/logdrawer/LogsDrawer";
+import { useApi } from "@/lib/useApi";
 import { useNavigate } from "react-router-dom";
 import { Linked, useNameIndex } from "@/components/network/NameLinks";
 
@@ -373,13 +373,13 @@ export function useProfileDoc({ recordId, facts, nameOf, companyId, ours, aboutU
   return { sections: withLinks, num, list, newest };
 }
 
-/** The record's own fields that have something to show: what the team asked, and what AI fills. */
+/** The record's own fields that have a value to show. */
 export function useShownProperties(recordId: string | null | undefined, object: "company" | "person" | "deal") {
   const fields = useFields();
   const own = (fields.data?.objects?.[object] ?? []).filter((f: FieldDef) => !f.standard && !f.archived_at);
   const values = useFieldValues(recordId ? [recordId] : [], own.length > 0 && !!recordId);
   const v = (recordId ? values.data?.[recordId] : undefined) ?? {};
-  return { shown: own.filter(f => !isEmpty(v[f.key]) || f.filled_by === "ai"), values: v };
+  return { shown: own.filter(f => !isEmpty(v[f.key])), values: v };
 }
 
 /** The record's own fields, like a document's properties: what the team asked, and what's still unknown. */
@@ -395,7 +395,7 @@ export function Properties({ recordId, object, bare = false }: { recordId: strin
         return (
           <div key={f.key} className="grid min-h-8 grid-cols-[130px_minmax(0,1fr)] items-center gap-3 text-[13px]">
             <dt className="inline-flex min-w-0 items-center gap-1 truncate text-muted-foreground" title={f.description}>
-              {f.label}{f.filled_by === "ai" && <Sparkles className="h-3 w-3 shrink-0 text-violet-500" aria-label={t("recordPage.object.filledByAi")} />}
+              {f.label}
             </dt>
             <dd className={cn("truncate", has ? "text-foreground" : "text-muted-foreground/50")}>{has ? (["select", "multi_select"].includes(valueTypeOf(f)) ? <OptionTags field={f} value={val} /> : displayValue(f, val)) : t("recordPage.profile.notHeard")}</dd>
           </div>

@@ -8,8 +8,7 @@ const byId = (env) => Object.fromEntries(integrationStatus(env).map((i) => [i.id
 
 test('key-paste integrations are ready on a bare install; OAuth ones say what they need', () => {
   const s = byId({});
-  for (const id of ['hubspot', 'attio', 'fireflies', 'granola', 'fathom']) assert.equal(s[id].ready, true, id);
-  assert.equal(s.salesforce, undefined, 'Salesforce is not offered (GET-1728)');
+  for (const id of ['hubspot', 'fireflies', 'granola', 'fathom']) assert.equal(s[id].ready, true, id);
   assert.equal(s.gmail_oauth.ready, false);
   assert.match(s.gmail_oauth.guide, /#gmail-and-google-calendar$/);
 });

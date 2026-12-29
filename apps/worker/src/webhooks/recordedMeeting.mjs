@@ -18,6 +18,7 @@ import { writeEvidenceFile, normalizeMeeting } from '../lib/evidence/index.mjs';
 import { recordUnresolved, markUnresolvedResolved } from '../utils/unresolvedIngest.mjs';
 import { logSysEvent } from '../utils/systemLog.mjs';
 import { calendarAttendeesFor } from '../utils/calendarMatch.mjs';
+import { matchWorkspaceExclusion } from '../lib/workspaceExclusions.mjs';
 
 export async function ingestRecordedMeeting(supabase, workspaceId, {
   source, label, meetingId: noteId, title, summary, webUrl, occurredAt,
@@ -36,6 +37,17 @@ export async function ingestRecordedMeeting(supabase, workspaceId, {
       attendees = [...attendees, ...found.attendees];
       organizerEmail = organizerEmail || found.organizerEmail;
     }
+  }
+
+  // Respect workspace-scoped exclusions (e.g. secondary companies / archived co-founders).
+  const exclusionReason = matchWorkspaceExclusion(workspaceId, {
+    title,
+    emails: [...(attendees ?? []).map((a) => a?.email), organizerEmail].filter(Boolean),
+    names: [...(attendees ?? []).map((a) => a?.name), ...(speakerNames ?? []), ...(namedPeople ?? [])].filter(Boolean),
+  });
+  if (exclusionReason) {
+    console.log(`[${source}] workspace=${workspaceId} note ${noteId}: skipped (${exclusionReason})`);
+    return { logged: 0, skipped: true, reason: exclusionReason };
   }
 
   // What the fact extractor reads — the verbatim transcript is the richest intent
@@ -103,6 +115,30 @@ export async function ingestRecordedMeeting(supabase, workspaceId, {
   let logged = 0;
   const externals = [];
   const internals = [];
+  const callRef = `source://${source}/${noteId}`;
+  // Check whether a relationship change or manual retry queued this call for a forced re-read.
+  const isReread = !!(await supabase
+    .from('call_relationships')
+    .select('reread_requested_at')
+    .eq('workspace_id', workspaceId)
+    .eq('source_ref', callRef)
+    .maybeSingle()
+    .then((r) => r?.data?.reread_requested_at, () => null));
+
+  // Treat workspace members as internal even if their legacy contact record wasn't flagged is_internal
+  // yet — keeps recordedMeeting and engineV2's peopleFor() aligned so co-founder calls never fall into
+  // the crack between the external and internal pipelines.
+  const normFlat = (s) => String(s ?? '').toLowerCase().normalize('NFKD').replace(/[^\p{L}\p{N}]+/gu, '');
+  const { data: wsMembers } = await supabase.from('workspace_members')
+    .select('users(name, email)').eq('workspace_id', workspaceId).then((r) => r, () => ({ data: [] }));
+  const memberEmails = new Set((wsMembers ?? []).map((m) => String(m?.users?.email ?? '').trim().toLowerCase()).filter(Boolean));
+  const memberNames = new Set((wsMembers ?? []).flatMap((m) => [m?.users?.name, m?.users?.email?.split('@')[0]]).map(normFlat).filter(Boolean));
+  const isMemberContact = (c) => {
+    const email = String(c?.email ?? '').trim().toLowerCase();
+    if (email && memberEmails.has(email)) return true;
+    const full = normFlat([c?.first_name, c?.last_name].filter(Boolean).join(' '));
+    return !!full && memberNames.has(full);
+  };
 
   for (const contact of contacts) {
     const result = await logActivity(supabase, {
@@ -121,10 +157,13 @@ export async function ingestRecordedMeeting(supabase, workspaceId, {
       suppressExtraction: true,
     });
     if (!result) {
-      // Filed by a sync-only run and never read (GET-1087): a backfill's replay reads it now.
-      const filed = await filedUnreadMeeting(supabase, { workspaceId, source, externalId: `${source}_${noteId}_${contact.id}`, sourceRef: `source://${source}/${noteId}`, replay: onceOnly });
+      // Filed by a sync-only run and never read (GET-1087), OR queued for a forced re-read
+      // after a person's relationship changed: include every participant so Engine V2 re-reads cleanly.
+      const filed = isReread
+        ? { id: null }
+        : await filedUnreadMeeting(supabase, { workspaceId, source, externalId: `${source}_${noteId}_${contact.id}`, sourceRef: callRef, replay: onceOnly });
       if (filed) {
-        const internal = await isEntityInternal(supabase, workspaceId, contact.id).catch(() => false);
+        const internal = isMemberContact(contact) || await isEntityInternal(supabase, workspaceId, contact.id).catch(() => false);
         if (internal) internals.push(contact.id);
         else externals.push({
           contactId: contact.id, activityId: filed.id,
@@ -136,9 +175,11 @@ export async function ingestRecordedMeeting(supabase, workspaceId, {
     }
     logged++;
 
-    let internal = false;
-    try { internal = await isEntityInternal(supabase, workspaceId, contact.id); }
-    catch { /* on failure treat as external — losing signal is worse */ }
+    let internal = isMemberContact(contact);
+    if (!internal) {
+      try { internal = await isEntityInternal(supabase, workspaceId, contact.id); }
+      catch { /* on failure treat as external — losing signal is worse */ }
+    }
 
     if (!internal) {
       externals.push({
@@ -204,7 +245,7 @@ export async function ingestRecordedMeeting(supabase, workspaceId, {
         .then(finished);
     (engineV2Live()
       ? readWithEngineV2(supabase, workspaceId, { sourceRef: ref, title, occurredAt, source, text: extractionText,
-          contactIds: [...externals.map(e => e.contactId), ...internals] })
+          contactIds: [...externals.map(e => e.contactId), ...internals], force: isReread })
         .then(r => (v2CannotRead(r) ? legacy() : r?.unread ? null : finished()))
       : legacy())
       .catch(async err => {
@@ -213,22 +254,21 @@ export async function ingestRecordedMeeting(supabase, workspaceId, {
         await markMeetingUnread(supabase, workspaceId, ref).catch(() => {});
       });
   } else if (internals.length && extractionText) {
-    // sourceRef is what lets a quoted insight reach this call later. Same pointer shape
-    // the observations carry, so it resolves through the one citation path.
-    // The team-insight extractor no longer runs here (GET-467): the meeting summary below is the
-    // internal record, and its insights feed Internal Insights.
-    // The meeting's one consistent record (GET-445): summary, insights by scope, decisions, next steps.
-    // Engine v2 reads it too (GET-1174): a teammate, a co-founder on a personal address, someone set
-    // as team, all said things worth keeping, and v2's frame keeps an internal call off the sales signals.
+    // Single-spine ingestion (GET-1991): Engine V2 owns internal/co-founder calls end-to-end
+    // (workspace-anchored facts, clear decisions -> brain/DECISIONS.md, observations -> Internal
+    // Insights, internal tasks -> MCP, second-hand mentions -> target records). Legacy
+    // summarizeInternalMeeting only runs as a fallback when ENGINE_V2_LIVE=false or v2 cannot read.
     const ref = `source://${source}/${noteId}`;
     const since = new Date().toISOString();
-    const summary = summarizeInternalMeeting({ supabase, workspaceId, transcript: extractionText, title: title, occurredAt,
+    const legacyInternal = () => summarizeInternalMeeting({ supabase, workspaceId, transcript: extractionText, title: title, occurredAt,
       sourceRef: ref, sourceSystem: source, subjectEntityId: internals[0],
       participants: contacts.filter(c => internals.includes(c.id)).map(c => [c.first_name, c.last_name].filter(Boolean).join(' ')),
-      ownerUserId: meetingOwnerUserId ?? null, participantIds: internals });
-    const v2 = engineV2Live() ? readWithEngineV2(supabase, workspaceId, { sourceRef: ref, title, occurredAt, source, text: extractionText, contactIds: internals }) : null;
-    Promise.all([summary, v2])
-      .then(([, r]) => (r?.unread ? null : readFinished(supabase, workspaceId, { ref, entityId: internals[0], source, since })))
+      ownerUserId: meetingOwnerUserId ?? null, participantIds: internals, dispatch: !onceOnly });
+    const finished = () => readFinished(supabase, workspaceId, { ref, entityId: internals[0], source, since });
+    (engineV2Live()
+      ? readWithEngineV2(supabase, workspaceId, { sourceRef: ref, title, occurredAt, source, text: extractionText, contactIds: internals, force: isReread })
+        .then(r => (v2CannotRead(r) ? legacyInternal().then(finished) : r?.unread ? null : finished()))
+      : legacyInternal().then(finished))
       .catch(async err => {
         console.warn(`[${source}] internal meeting read failed`, err.message);
         await markMeetingUnread(supabase, workspaceId, ref).catch(() => {});

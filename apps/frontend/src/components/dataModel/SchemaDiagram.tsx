@@ -10,7 +10,7 @@ import ReactFlow, {
 } from "reactflow";
 import "reactflow/dist/style.css";
 import dagre from "dagre";
-import { ArrowUpRight, ChevronDown, ChevronUp, KeyRound, LayoutGrid, Maximize2, Minus, Plus, Search, Sparkles } from "lucide-react";
+import { ArrowUpRight, ChevronDown, ChevronUp, KeyRound, LayoutGrid, Maximize2, Minus, Plus, Search } from "lucide-react";
 import { TYPE_ICON, objectIcon } from "@/components/table/fieldIcons";
 import type { LinkDef, ObjectDef } from "@/hooks/useFields";
 import type { FieldDef, FieldType } from "@/lib/fieldsModel";
@@ -120,7 +120,6 @@ const ObjectCard = memo(function ObjectCard({ data }: NodeProps<CardData>) {
             <div key={f.key} className="flex items-center gap-2 px-3" style={{ height: ROW_H }} title={f.description || undefined}>
               <T className={cn("h-3.5 w-3.5 shrink-0", f.key === "name" ? "text-amber-600 dark:text-amber-400" : "text-muted-foreground")} strokeWidth={1.75} />
               <span className={cn("truncate", f.standard ? "text-foreground/85" : "text-foreground")}>{f.label}</span>
-              {f.filled_by === "ai" && <Sparkles className="h-3 w-3 shrink-0 text-violet-500" aria-label={t("dataModel.diagram.filledByAi")} />}
               <span className="flex-1" />
               <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground">{TYPE_SHORT[f.type]}</span>
             </div>
@@ -289,7 +288,6 @@ function Canvas({ objects, links, layoutKey, onOpen }: {
       {/* Legend */}
       <div className="pointer-events-none absolute bottom-0 left-0 flex flex-wrap items-center gap-x-4 gap-y-1 p-3 text-[11.5px] text-muted-foreground">
         <span className="inline-flex items-center gap-1.5"><KeyRound className="h-3 w-3 text-amber-600 dark:text-amber-400" /> {t("dataModel.diagram.name")}</span>
-        <span className="inline-flex items-center gap-1.5"><Sparkles className="h-3 w-3 text-violet-500" /> {t("dataModel.diagram.filledByAi")}</span>
         <span className="inline-flex items-center gap-1.5"><svg width="22" height="6" aria-hidden><line x1="0" y1="3" x2="22" y2="3" stroke="currentColor" strokeWidth="1.3" /></svg> {t("dataModel.diagram.builtIn")}</span>
         <span className="inline-flex items-center gap-1.5"><svg width="22" height="6" aria-hidden><line x1="0" y1="3" x2="22" y2="3" stroke="currentColor" strokeWidth="1.3" strokeDasharray="4 3" /></svg> {t("dataModel.diagram.customRel")}</span>
       </div>

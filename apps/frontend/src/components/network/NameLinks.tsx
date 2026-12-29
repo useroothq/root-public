@@ -5,7 +5,7 @@
 import { Fragment, useMemo, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { useApi } from "@/components/logdrawer/LogsDrawer";
+import { useApi } from "@/lib/useApi";
 
 export interface NameEntry { key: string; id: string; kind: "person" | "company"; name: string }
 

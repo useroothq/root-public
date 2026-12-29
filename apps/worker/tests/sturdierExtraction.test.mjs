@@ -161,8 +161,8 @@ test('an answer cut off at the token limit is read again as two halves, and both
   const text = transcript(20);
   const sent = fakeModel([(params) => {
     const user = params.messages[0].content;
-    if (user.includes(' 0\n') && user.includes(' 19')) return { text: '[{"content": "Harborline is rolling', stop: 'max_tokens' };
-    const n = user.includes(' 19') ? 2 : 1;
+    if (user.includes('at length. 0\n') && user.includes('at length. 19')) return { text: '[{"content": "Harborline is rolling', stop: 'max_tokens' };
+    const n = user.includes('at length. 19') ? 2 : 1;
     return { text: JSON.stringify([good({ content: `Harborline renewal point ${n}.`, category: 'timeline', about: 'company' })]) };
   }]);
   const got = await read(text, { type: 'meeting_held' });

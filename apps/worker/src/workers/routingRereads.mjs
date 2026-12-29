@@ -3,7 +3,7 @@
 // the new group, or when they retry a read that failed. Every 15 minutes this takes the queue,
 // oldest first, and runs each call through the ingest it came from:
 //
-//   meetings (Fireflies, Granola, Wispr Flow, Fellow, RingCentral)  the note-taker's reprocessor,
+//   meetings (Fireflies, Granola, Wispr Flow, Fellow)  the note-taker's reprocessor,
 //       the same door /internal/reingest uses. The relationship read takes the set relationship
 //       (or reads a failed call again), and the extraction reads it, past the same-text skip
 //       while the request is open (signals/index.mjs alreadyReadSameText).

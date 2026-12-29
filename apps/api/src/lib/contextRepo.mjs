@@ -19,7 +19,7 @@ import { recordContextVersion } from '@useroothq/core';
 import { encryptValue, decrypt } from '../providers/crypto.mjs';
 import { validateRepo, registerWebhook, deleteWebhook, fetchTree, fetchBlob } from './personalGithub.mjs';
 import { publicApiBase } from './publicApiBase.mjs';
-import { syncBrainRepo } from './brainRepo.mjs';
+import { syncBrainRepo, formatConflictSummary } from './brainRepo.mjs';
 
 const GH = 'https://api.github.com';
 // Who Root commits as: the author of its own edits and the committer of every commit (GET-1415).
@@ -265,7 +265,14 @@ export async function pullContextRepo(sb, cfg, { via = 'poll', afterChange = nul
   // The GTM Brain's files (GET-1415): brain/ both ways, as files under the repo's brain/ folder.
   // The first sync after connecting (GET-1543) files nothing of the repo's straight in: it suggests.
   out.brain = await syncBrainRepo(sb, cfg, { token, tree: whole, first: via === 'connect' });
-  await sb.from('workspace_context_repos').update({ sync_status: 'ok', last_error: null, last_synced_at: now(), last_synced_via: via, last_polled_at: now(), updated_at: now() }).eq('workspace_id', ws);
+  const conflicts = out.brain?.conflicts ?? [];
+  const nextStatus = out.brain?.failed ? 'error' : conflicts.length ? 'conflict' : 'ok';
+  const nextError = out.brain?.failed
+    ? `${out.brain.failed} Brain file${out.brain.failed === 1 ? '' : 's'} failed to sync. Retry sync to try again.`
+    : conflicts.length
+      ? formatConflictSummary(conflicts)
+      : null;
+  await sb.from('workspace_context_repos').update({ sync_status: nextStatus, last_error: nextError, last_synced_at: now(), last_synced_via: via, last_polled_at: now(), updated_at: now() }).eq('workspace_id', ws);
   return out;
 }
 
@@ -285,7 +292,7 @@ export async function pushAllContextFiles(sb, ws, who) {
  * when the token may (else the poll carries it), saves the connection, then a first sync both ways.
  * -> the connection as repoOut shows it, plus what the first sync did.
  */
-export async function connectContextRepo(sb, ws, uid, { repo, token, branch = null, base_path = 'Playbooks' }, { afterChange = null } = {}) {
+export async function connectContextRepo(sb, ws, uid, { repo, token, branch = null, base_path = 'Playbooks' }, { afterChange = null, background = false } = {}) {
   const name = String(repo ?? '').trim().replace(/^https?:\/\/github\.com\//, '').replace(/\.git$/, '').replace(/\/$/, '');
   if (!token || !/^[^/\s]+\/[^/\s]+$/.test(name)) throw Object.assign(new Error('Give the repo as owner/name and a token.'), { status: 400 });
   let meta;
@@ -311,6 +318,24 @@ export async function connectContextRepo(sb, ws, uid, { repo, token, branch = nu
   // A reconnect to another repo or folder starts the files' repo tracking over.
   if (before && (before.github_repo !== saved.github_repo || before.base_path !== saved.base_path || before.github_branch !== saved.github_branch)) {
     await sb.from('workspace_context_files').update({ repo_path: null, git_sha: null, repo_synced_at: null }).eq('workspace_id', ws);
+  }
+  if (background) {
+    setImmediate(() => {
+      void (async () => {
+        try {
+          await pullContextRepo(sb, saved, { via: 'connect', afterChange });
+          await pushAllContextFiles(sb, ws, { kind: 'person', userId: uid });
+        } catch (err) {
+          console.warn('[context-repo] background initial sync failed:', err?.message || err);
+          await sb.from('workspace_context_repos').update({
+            sync_status: 'error',
+            last_error: String(err?.message || 'Initial sync failed').slice(0, 400),
+            updated_at: new Date().toISOString(),
+          }).eq('workspace_id', ws).catch(() => {});
+        }
+      })();
+    });
+    return { repo: repoOut(saved), first_sync: { background: true } };
   }
   const pulled = await pullContextRepo(sb, saved, { via: 'connect', afterChange });
   const pushed = await pushAllContextFiles(sb, ws, { kind: 'person', userId: uid });

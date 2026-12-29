@@ -27,8 +27,8 @@ test('the read asks for every property the map can use, and nothing twice', () =
 });
 
 test('a provider we have no map for asks for nothing rather than guessing', () => {
-  assert.deepEqual(accountHealthProperties('salesforce'), []);
-  assert.deepEqual(readAccountHealth('salesforce', { account_status: 'Client' }), {});
+  assert.deepEqual(accountHealthProperties('zoho'), []);
+  assert.deepEqual(readAccountHealth('zoho', { account_status: 'Client' }), {});
 });
 
 test('a prospect yields nothing, so the sync does not write junk against every company', () => {

@@ -59,21 +59,18 @@ export function settingsNav(input: SettingsNavInput, extra: ExtraSettingsRow[] =
   // Settings keeps only what lives nowhere else (GET-839), plus Integrations and Webhooks (GET-1043).
   const selfHosted = !!input.selfHosted;
   const rows: Row[] = [
-    // Account — you. Profile is who you are; its tabs are Preferences (how the app looks to you, a
-    // tab since GET-1412), About you, Permissions and Security (sign-in method, sessions) (GET-1158).
+    // Account — you. Profile is who you are, and your language; its tabs are About you and Security
+    // (sign-in method, sessions) (GET-1158). Preferences went in GET-1935: the theme is in the account
+    // menu at the bottom left, the language is on Profile.
     { id: "profile",         label: "Profile",               group: "Account" },
-    { id: "preferences",     label: "Preferences",           group: "Account", page: "profile", unlisted: true },
-    // About you (GET-1174): the private page Root keeps about you, a tab beside Profile.
-    { id: "about-you",       label: "About you",             group: "Account", page: "profile", unlisted: true },
-    // Permissions (GET-1337): this person's own inbox, e.g. whether personal addresses are tracked.
-    { id: "my-permissions",  label: "Permissions",           group: "Account", page: "profile", unlisted: true },
     { id: "security",        label: "Security",              group: "Account", page: "profile", unlisted: true },
+    // Permissions (GET-1337) & Integrations (with Webhooks & Import history tabs) live in Settings.
+    { id: "my-permissions",  label: "Permissions",           group: "Account" },
     // Out of the rail since GET-1154; their old links still land.
     { id: "notifications",   label: "Notifications",         group: "Account", unlisted: true, show: !selfHosted },
-    // Integrations: Personal, Shared and Webhooks as tabs (GET-1043, GET-1154). Every plan, self-host too.
-    { id: "integrations",    label: "Integrations",          group: "Account", tabLabel: "Personal" },
-    { id: "company-sources", label: "Shared integrations",   group: "Account", page: "integrations", tabLabel: "Shared", unlisted: true },
+    { id: "integrations",    label: "Integrations",          group: "Account" },
     { id: "webhooks",        label: "Webhooks",              group: "Account", page: "integrations", unlisted: true },
+    { id: "import-history",  label: "Import history",        group: "Account", page: "integrations", unlisted: true },
     // API keys (GET-1412, was Workspace › Developers): the person's keys, then, for admins, when the
     // workspace's API and MCP were called (GET-898). Old ?section=developers links land here.
     // On every install since GET-1742: a self-hosted agent needs a key too.
@@ -82,8 +79,6 @@ export function settingsNav(input: SettingsNavInput, extra: ExtraSettingsRow[] =
     { id: "instance",        label: "Instance setup",        group: "Workspace", show: !!input.selfHosted && isWorkspaceAdmin },
     // In everyone's rail since GET-1154; a member who opens one is told it is admins only.
     { id: "general",         label: "General",               group: "Workspace", adminOnly: true },
-    // Permissions (GET-1254): who sees which accounts, and who reads the raw data (emails, messages, calls).
-    { id: "permissions",     label: "Permissions",           group: "Workspace", page: "general", unlisted: true, adminOnly: true },
     // Data model (GET-1113): configuring the schema, the fields and relationships on every table, and the
     // synced tables beside them. Members read; admins change. Open source and on every plan, self-host
     // too, since GET-1617 (it was the Workspace layer's row). Working with the records is /data.
@@ -93,6 +88,11 @@ export function settingsNav(input: SettingsNavInput, extra: ExtraSettingsRow[] =
     // shared files sync both ways. Everyone reads it; an owner or admin connects it. Every plan, self-host too.
     // The old ?section=repo (the member's Vault, GET-1137) lands here: one place for the repo.
     { id: "repository",      label: "Repository",            group: "Workspace" },
+    // Approvals (GET-1966): the Company Brain approval policy (brain/GOVERNANCE.md). Everyone reads the
+    // enforced rules; authorized members propose changes that go through review. Every plan, self-host too.
+    { id: "approvals",       label: "Approvals",             group: "Workspace" },
+    // Insights: capture streak heatmap and themes over time across customer conversations. Every plan, self-host too.
+    { id: "insights",        label: "Insights",              group: "Workspace" },
     // Billing, Usage and AI (GET-1447): the level and the two balances (usage for our models, credits
     // for data), what was spent, and who runs the AI. Billing and Usage are not on self-host: nothing is
     // billed. AI is everyone's: each person connects their own Claude or Codex; admins pick the source.
@@ -100,10 +100,6 @@ export function settingsNav(input: SettingsNavInput, extra: ExtraSettingsRow[] =
     { id: "billing-usage",   label: "Billing",               group: "Workspace", container: true, show: !selfHosted },
     { id: "usage",           label: "Usage",                 group: "Workspace", page: "billing-usage", unlisted: true, show: !selfHosted },
     { id: "billing",         label: "Billing",               group: "Workspace", page: "billing-usage", unlisted: true, adminOnly: true, show: !selfHosted },
-    // Inference (was Models, AI, AI subscription): our models, or each person's own Claude or Codex.
-    { id: "inference",       label: "Inference",             group: "Workspace" },
-    // Logs (GET-1752): every model run, where it ran and how it went, so a runner sitting on its calls shows.
-    { id: "inference-logs",  label: "Logs",                  group: "Workspace", page: "inference", unlisted: true },
     // Support — the operator's Admin row is Root Cloud's (hosted/settings/navRows, GET-761).
   ];
   for (const { show, before, ...row } of extra) {
@@ -132,10 +128,16 @@ export function tabsOf(id: string, items: SettingsNavItem[]): SettingsNavItem[] 
 /** Old deep links → where the content lives now. */
 export const SECTION_ALIASES: Record<string, string> = {
   team: "general",
-  privacy: "profile", appearance: "preferences", brains: "general", market: "general",
+  privacy: "profile", appearance: "profile", preferences: "profile", brains: "general", market: "general",
   developers: "api-keys", repo: "repository",
+  // Shared integrations folded into the one Integrations page (GET-1934).
+  "company-sources": "integrations",
+  // Off the app since GET-1935. About you (GET-1174) still works behind the scenes, with no page. The
+  // workspace's Permissions are fixed: business email and meetings are the team's, private email is each
+  // person's choice on their own Permissions page.
+  "about-you": "profile", permissions: "my-permissions",
   // AI subscription became the AI page (GET-1447); Plans is the Change level dialog on Billing.
-  "ai-subscription": "inference", ai: "inference", plans: "billing",
+  "ai-subscription": "profile", ai: "profile", plans: "billing",
 };
 
 /** Sections removed on 2026-11-17 (the in-app agent's, Signals & extraction, the dark Workspace

@@ -8,12 +8,10 @@ import { reprocessFireflies } from './handlers/fireflies.mjs';
 import { reprocessGranola } from './handlers/granola.mjs';
 import { reprocessWispr } from './handlers/wispr.mjs';
 import { reprocessFellow } from './handlers/fellow.mjs';
-import { reprocessRingCentral } from './handlers/ringcentral.mjs';
 
 export const REINGEST = {
   fireflies: (id, entityId) => [reprocessFireflies, { meetingId: id, eventType: 'agent_resolve', resolveToEntityId: entityId }],
   granola:   (id, entityId) => [reprocessGranola,   { type: 'agent_resolve', data: { id }, resolveToEntityId: entityId }],
   wispr:     (id, entityId) => [reprocessWispr,     { type: 'agent_resolve', data: { id }, resolveToEntityId: entityId }],
   fellow:    (id, entityId) => [reprocessFellow,    { type: 'resolve', noteId: id, resolveToEntityId: entityId }],
-  ringcentral: (id, entityId) => [reprocessRingCentral, { type: 'resolve', callId: id, resolveToEntityId: entityId }],
 };

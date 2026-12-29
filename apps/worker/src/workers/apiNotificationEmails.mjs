@@ -71,7 +71,7 @@ export function template(item) {
 
 /** Ask the api what is due for `kinds` and send it. Never throws. */
 export async function runApiNotificationEmails(kinds, { fetchImpl = fetch, send = sendEmail } = {}) {
-  const secret = process.env.WORKER_INTERNAL_SECRET;
+  const secret = process.env.WORKER_INTERNAL_SECRET || process.env.WORKER_SECRET;
   if (!secret) return; // dormant until activated
   const apiUrl = apiInternalBase();
   if (!apiUrl) { console.warn('[API-NOTIFY] API_URL unset, skipping'); return; }

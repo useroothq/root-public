@@ -14,7 +14,7 @@ import {
 const person = (role, capability = 'read_write') => ({ kind: 'person', workspaceId: 'ws', userId: 'u', role, capability });
 
 test('each role gets what the table gives it, and owner counts as admin', () => {
-  assert.equal(can(person('viewer'), 'context.use'), true);
+  assert.equal(can(person('viewer'), 'brief.use'), true);
   assert.equal(can(person('viewer'), 'record.use'), false);
   assert.equal(can(person('member'), 'record.use'), true);
   assert.equal(can(person('member'), 'set_icp.use'), false);

@@ -1,8 +1,9 @@
 ---
 name: Forecast
+domain: forecasting
 order: 12
-match: [forecast, commit, best case, quarter number, will we hit, hit the number, landing the quarter, call the quarter, forecast call, forecast prep, commit review]
-description: Forecast the quarter from what buyers said, not from the stage a rep set: Commit, Best case and Pipeline, the commit split into evidenced and worth questioning, the questions to ask each rep, our number next to theirs, and what moved since the last review. You write it yourself, in your own host. One forecast now, or every Monday on a schedule in your own agent. Use for "forecast this quarter", "will we hit the number", "what's our commit", "prep my forecast call", "set up a weekly forecast". Do NOT use for a weekly review of what moved (use Pipeline review) or for deals where the buyer went silent (use Deals going quiet).
+match: [forecast, commit, best case, closing this month, close this month, quarter number, will we hit, hit the number, landing the quarter, call the quarter, forecast call, forecast prep, commit review]
+description: Forecast the quarter from what buyers said, not from the stage a rep set: Commit, Best case and Pipeline, the commit split into evidenced and worth questioning, the questions to ask each rep, our number next to theirs, and what moved since the last review. You write it yourself, in your own host. One forecast now, or every Monday on a schedule in your own agent. Use for "forecast this quarter", "will we hit the number", "what's our commit", "which deals close this month", "prep my forecast call", "set up a weekly forecast". Do NOT use for a weekly review of what moved (use Pipeline review) or for deals where the buyer went silent (use Deals going quiet).
 ---
 
 # Forecast
@@ -26,6 +27,7 @@ the questions to ask each rep on the forecast call.
   win rate), its close date, category and next step.
 - Calls and emails on those deals: what the buyer said about budget, timing, the signer and the paper
   process. This is what turns a stage into Commit.
+- Forecasting domain memory and method nodes: `brain { action: "domain", domain: "forecasting" }` reads where the team stands (`brain/domains/forecasting/state.md`), confirmed decisions (`brain/domains/forecasting/decisions.md`), recurring call themes (`brain/domains/forecasting/hearing.md`), and the list of Forecasting method nodes in one call. Open any node with `brain { action: "node", id: "forecasting/commit-evidence" }` for the method, limits and caveats.
 - The GTM Brain's HOW-WE-SELL.md, for the team's own Commit rule and forecast call, when it has them.
 
 **Root tools:** `whoami`, `metrics`, `find`, `brief`, `conversations`, `search`, `brain`, `sql`.
@@ -73,6 +75,12 @@ note-taker connected.
 - **The rep's category next to yours.** When the CRM has a forecast category, show it, and put your own
   beside it only where the evidence disagrees. Never write a category back to the CRM: say what you
   would change and let the rep or the manager change it.
+- **The CRM against the evidence.** For each Commit and Best case deal, read `brief { focus: <deal id> }`
+  and its WHERE THE CRM DIFFERS. A stage the buyer's words contradict, an amount only an attachment shows,
+  a contact who left, a close date the buyer moved: say what the CRM still says and where the truth lives,
+  by type and date ("the renewal call on 5 Nov"). When the buyer's verdict and a hard signal agree, say
+  the verdict plainly ("effectively lost to X", "probably not renewing") and take the deal out of Commit.
+  For a discount or a promise that decides the number, say whether it is logged in the CRM.
 - **Questions per rep.** For each deal worth questioning, one or two questions for its owner, each aimed
   at a missing piece ("Who signs at Harborline, and have we met them?", not "How is Harborline going?").
 - **Our number next to theirs.** Read `metrics { kind: "forecast", period: "quarter" }`: the model's
@@ -91,7 +99,17 @@ note-taker connected.
   had their amount changed, won, lost or closed with no decision, each group with its count and amount. Without a snapshot then
   it says so: compare with your own previous forecast (a file you wrote last time), or say this is the
   first forecast.
-- **Common mistakes.** Rolling up rep calls without checking. Amounts that differ from the CRM. Totals by
+- **Closing this month is judged from the evidence, never filtered on the close date.** A close date is
+  the rep's guess. A renewal whose only open step is the CEO's countersignature can read "January" in the
+  CRM and still close this month; a deal dated this month whose buyer just paused it will not. Build
+  "closing this month" from the `this_month` read on `find { kind: "outlook" }` (step 1b): each open deal
+  is `likely`, `possible` or `not_this_month`, with `waiting_on` (legal redlines, a countersignature,
+  procurement paperwork, in plain words with the `source_ref` it came from), what holds it (a stall, a
+  pushed or slipping close date, a departed champion, the buyer naming a later date, silence) and
+  `disagreement` where the evidence and the CRM close date part ways. Likely is the list; possible is
+  said apart as possible, never mixed in; a stalled or slipping deal is never on it, whatever its date.
+  Say every disagreement with the CRM date out loud, as a question for the owner.
+- **Common mistakes.** Filtering "this month" on the CRM close date. Rolling up rep calls without checking. Amounts that differ from the CRM. Totals by
   category with under five deals closing. A risk with no quote behind it.
 
 ## What you can set up
@@ -104,14 +122,20 @@ note-taker connected.
 ## How to build each
 
 You do the work yourself and write the forecast in your own host (an artifact, a canvas or markdown).
-Nothing is saved into Root.
+Then keep it as a report: `brain { action: "report", kind: "forecast", title, text }`, and propose updates to Forecasting domain memory: `brain { action: "propose", path: "brain/domains/forecasting/state.md" }` for the new forecast baseline and band, `brain/domains/forecasting/decisions.md` only for decisions the person confirmed in this session, and `brain/domains/forecasting/hearing.md` for recurring internal forecast themes.
 
+0. Domain memory: `brain { action: "domain", domain: "forecasting" }` to read the last forecast call baseline, open decisions and method nodes before pulling numbers.
 1. `metrics { kind: "forecast", period: "quarter" }`: the expected number, the band, the basis, the
    deals that carry it and `since_last_snapshot`. `evidence` holds the same number with what buyers said
    (`evidence.expected`: a deal whose buyer's own timing starts after the period counts 0), the deals whose
    buyer gave a later date (`timing_later_than_close`, `timing_after_period`) and the deals slipping without
    progress. When the two numbers differ, show both and name the deals behind the gap: the buyer may have
    been speculating, so it is a question for the owner, never a correction.
+   1b. For "what closes this month": `find { kind: "outlook" }`. Its CLOSING THIS MONTH section is the
+   answer: list the likely deals, each with what it is waiting on and the ref behind it, then the
+   possible ones as possible, then every deal where the CRM close date disagrees with the evidence (a
+   likely deal dated next month, a deal dated this month that is held). Open a `waiting_on` ref with
+   `conversations { ref }` to quote the buyer. Never rebuild this list from `closing_within_days`.
 2. `find { kind: "deals" }` with `filters: { status: "open", closing_within_days: <days left in the quarter> }`
    and `sort: "close_date"` for the full list with owners, the rep's `forecast_category` and `next_step`.
    Amounts exactly as the CRM gives them.
@@ -135,6 +159,8 @@ Nothing is saved into Root.
    deals, not both. An id it cannot place is in `unknown_ids`, never counted. The same works with no CRM
    in Root, on the snapshot you sent.
 7. Write it:
+   - **Closing this month**, when asked or when the month is the question: likely (each with what it is
+     waiting on), possible, and the disagreements with the CRM close date, from step 1b.
    - **Summary.** The reps' Commit, split into evidenced and worth questioning; Best case; Pipeline. The
      model's number with its band and basis beside them. What moved since the last review.
    - **Questions for the forecast call.** One table per rep: Deal | Category | Risk | Ask the rep. The
@@ -151,3 +177,10 @@ Nothing is saved into Root.
 - A weekly review of what moved and slipped: use Pipeline review.
 - Deals where the buyer went silent: use Deals going quiet.
 - Change a deal's category, stage or close date in the CRM: the rep does that.
+
+## Show it
+
+Draw the result in your host (an artifact or canvas) when it can, from Root's numbers only. The commit,
+best case and pipeline as one bar each against the target, with the gap labelled; each deal behind the
+number as a row with its stage, amount and the evidence. A trend line only when there are earlier
+forecasts to compare. Where your host cannot draw, use a table.

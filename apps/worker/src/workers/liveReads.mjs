@@ -69,7 +69,7 @@ export async function readTheRest(supabase, workspaceId, runnerPeople, { deps = 
   const { withHostedForTheRest } = await import('../lib/creditGate.mjs');
   const excludeOwners = new Set(runnerPeople);
   return withHostedForTheRest(async () => {
-    const meetings = await (deps.readFiledMeetings ?? (await import('./readFiledMeetings.mjs')).readFiledMeetings)(supabase, workspaceId, { days: LIVE_DAYS, excludeOwners });
+    const meetings = await (deps.readFiledMeetings ?? (await import('./readFiledMeetings.mjs')).readFiledMeetings)(supabase, workspaceId, { days: LIVE_DAYS, excludeOwners, concurrency: 1 });
     const email = await (deps.readWorkspace ?? (await import('./emailThreadsDaily.mjs')).readWorkspace)(supabase, workspaceId, { days: LIVE_DAYS, maxThreads: 100, excludeOwners });
     return { meetings, email };
   });

@@ -1,5 +1,7 @@
 import type { ReactNode } from "react";
+import { Link } from "react-router-dom";
 import "@fontsource-variable/inter-tight";
+import { IS_CLERK } from "@/lib/authProvider";
 import "./authLayout.css";
 
 // The sign-in and sign-up pages (GET-1657, was GET-1437): Root's light design. A paper page, the root
@@ -59,12 +61,25 @@ function AuthFrame({ children }: { children: ReactNode }) {
   return (
     <div className="auth-v4 antialiased">
       <main className="auth-v4-main">
-        <a href="https://useroothq.com" className="auth-v4-brand" aria-label="Root"><Wordmark /></a>
+        {IS_CLERK ? (
+          <a href="https://useroothq.com" className="auth-v4-brand" aria-label="Root"><Wordmark /></a>
+        ) : (
+          <div className="auth-v4-brand" aria-label="Root"><Wordmark /></div>
+        )}
         <div className="auth-v4-card">{children}</div>
         <p className="auth-v4-legal">
           By continuing you agree to our{" "}
-          <a href="https://www.useroothq.com/terms">Terms</a> and{" "}
-          <a href="https://www.useroothq.com/privacy">Privacy Policy</a>.
+          {IS_CLERK ? (
+            <>
+              <a href="https://www.useroothq.com/terms">Terms</a> and{" "}
+              <a href="https://www.useroothq.com/privacy">Privacy Policy</a>.
+            </>
+          ) : (
+            <>
+              <Link to="/terms">Terms</Link> and{" "}
+              <Link to="/privacy">Privacy Policy</Link>.
+            </>
+          )}
         </p>
       </main>
     </div>

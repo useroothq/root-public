@@ -257,7 +257,7 @@ test('a runner removed in the app is told to uninstall itself, at once (GET-1356
 test('removing an offline runner forgets it; an online one is marked for its next poll (GET-1356)', async () => {
   const { removeRunner } = await import('../src/lib/runner.mjs');
   const mk = (seen) => {
-    const db = fake({ own_model_runners: { rows: [{ id: 'r1', last_seen_at: seen }] } });
+    const db = fake({ own_model_runners: { rows: [{ id: 'r1', last_seen_at: seen }] }, workspaces: { rows: [{ ai_runs_on: 'codex' }] } });
     const orig = db.from;
     db.from = (n) => { const c = orig(n); c.delete = () => { db.writes.push({ name: n, delete: true }); return c; }; return c; };
     return db;
@@ -281,4 +281,15 @@ test('a Codex runner on a self-host puts all AI on Codex; on Cloud, or for Claud
   assert.equal(await adoptCodex(cloud, 'w', { agent: 'codex' }, { selfHosted: false }), false);
   assert.equal(await adoptCodex(cloud, 'w', { agent: 'claude' }, { selfHosted: true }), false);
   assert.deepEqual(cloud.writes, []);
+});
+
+test('the last Claude runner gone puts a workspace on Claude back on ours; a Codex runner left does not keep it (GET-1862)', async () => {
+  const { settleAiRunsOn } = await import('../src/lib/runner.mjs');
+  const onClaude = (runners) => fake({ workspaces: { rows: [{ ai_runs_on: 'claude' }] }, own_model_runners: { rows: runners } });
+  const left = onClaude([]);
+  assert.equal(await settleAiRunsOn(left, 'w'), true);
+  assert.deepEqual(left.writes, [{ name: 'workspaces', update: { ai_runs_on: 'ours' } }]);
+  const ours = fake({ workspaces: { rows: [{ ai_runs_on: 'ours' }] }, own_model_runners: { rows: [] } });
+  assert.equal(await settleAiRunsOn(ours, 'w'), false);
+  assert.deepEqual(ours.writes, []);
 });

@@ -339,6 +339,37 @@ export async function getInternalEntityIds(
   return ids;
 }
 
+/**
+ * Who our side is, to tell our words from the buyer's (GET-1844): every member's name, and every person
+ * flagged internal with their name. { names, ids }. A read that fails gives what it has, never throws.
+ */
+export async function loadOurSide(
+  supabase: SupabaseClient,
+  workspaceId: string,
+): Promise<{ names: string[]; ids: string[] }> {
+  const members = await loadMemberIdentities(supabase, workspaceId).catch(() => [] as MemberIdentity[]);
+  const ids = [...await getInternalEntityIds(supabase, workspaceId).catch(() => new Set<string>())];
+  const names = new Set(members.map(m => String(m.name ?? '').trim()).filter(Boolean));
+  for (let i = 0; i < ids.length; i += 200) {
+    const { data } = await supabase.from('claims').select('entity_id, property, value')
+      .eq('workspace_id', workspaceId).is('invalid_at', null).in('entity_id', ids.slice(i, i + 200))
+      .in('property', ['first_name', 'last_name', 'name']);
+    const parts = new Map<string, Record<string, string>>();
+    for (const r of (data as { entity_id: string; property: string; value: unknown }[]) ?? []) {
+      const v = r.value && typeof r.value === 'object' && 'value' in (r.value as object) ? (r.value as { value: unknown }).value : r.value;
+      if (typeof v !== 'string' || !v.trim()) continue;
+      const p = parts.get(r.entity_id) ?? {};
+      p[r.property] = v.trim();
+      parts.set(r.entity_id, p);
+    }
+    for (const p of parts.values()) {
+      const full = [p.first_name, p.last_name].filter(Boolean).join(' ') || p.name;
+      if (full) names.add(full);
+    }
+  }
+  return { names: [...names], ids };
+}
+
 /** True if this single entity is flagged internal. */
 export async function isEntityInternal(
   supabase: SupabaseClient,

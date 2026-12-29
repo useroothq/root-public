@@ -3,7 +3,7 @@
 // re-reads nothing; it changes how their record and its signals are shown from now on.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { useApi } from "@/components/logdrawer/LogsDrawer";
+import { useApi } from "@/lib/useApi";
 import { PropRow } from "@/components/record/RecordLayout";
 import { useT } from "@/i18n";
 

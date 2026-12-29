@@ -22,7 +22,7 @@ test('a DM conversation from before its source is history; one with anything new
   assert.equal(isHeldSlackConversation([msg('1', '2026-05-01T09:00:00Z')], { ...dm, channel_visibility: 'public' }), false, 'channels are never held');
 });
 
-test('a self-serve workspace syncs a year of DMs; Custom keeps thirty days', async () => {
+test('live Slack polling starts at connection for all plans until explicit approval', async () => {
   assert.equal(SYNC_DAYS, 365);
   const seen = {};
   await runSlackPersonalDms({
@@ -30,7 +30,7 @@ test('a self-serve workspace syncs a year of DMs; Custom keeps thirty days', asy
     connections: async () => [{ id: 'a', workspace_id: 'self-serve' }, { id: 'b', workspace_id: 'custom' }],
     sync: async ({ connection, historyDays }) => { seen[connection.workspace_id] = historyDays; return { stored: 0 }; },
   });
-  assert.deepEqual(seen, { 'self-serve': 365, custom: BACKFILL_DAYS });
+  assert.deepEqual(seen, { 'self-serve': 0, custom: 0 });
   const conn = { encrypted_credentials: { connected_at: CREATED } };
   assert.equal(dmStartsAt(conn, Date.now(), SYNC_DAYS), new Date(Date.parse(CREATED) - 365 * 86_400_000).toISOString());
 });

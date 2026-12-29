@@ -63,8 +63,8 @@ test('tools/list leads with the documented core, list_people is gone', async () 
   // metricsTools.js's tools (GET-1636) have their own tests; this one is about the rest of the surface.
   const cloud = (await import('../src/metricsTools.js')).toolNames;
   const names = tools.map((t) => t.name).filter((n) => !cloud.includes(n));
-  // The everyday set (GET-1712), in order. Everything else is listed only with toolset=all.
-  const core = ['whoami', 'brain', 'brief', 'search', 'find', 'conversations', 'score', 'record', 'sql', 'skills'];
+  // The everyday set (GET-1712, GET-1941, GET-1943), in order. Everything else is listed only with toolset=all.
+  const core = ['whoami', 'brain', 'brief', 'search', 'find', 'conversations', 'documents', 'workflows', 'tasks', 'score', 'record', 'sql', 'skills'];
   assert.deepEqual(names, core);
   assert.ok(!names.includes('list_people'));
   // `dashboards` left with Artifacts (GET-1489) and its tool was removed (GET-1765).
@@ -149,6 +149,33 @@ test('deals: on default weights the odds are a rank with what helps and hurts, n
   assert.match(list.text, /1\. Acme \[2222[^\]]*\] — demo, 41d · health 79 Healthy/);
   assert.match(list.text, /helping: ICP fit 88/);
   assert.doesNotMatch(list.text, /%|unknown within/);
+});
+
+test('outlook: closing this month leads, judged from the evidence, and says where the CRM close date disagrees (GET-1853)', async () => {
+  const waiting = (text, ref) => ({ text, kind: 'paper', steps: [], fresh: true, fact: text, said_at: '2026-12-01T15:00:00Z', source_ref: ref, fact_id: ref });
+  const list = await callTool('find', { kind: 'outlook' }, {
+    'GET /v2/accounts/outlook': () => [200, {
+      within_days: 30, odds: 'rank', ranked_by: 'how likely each is to close', open_deals: 3, timing_known: 0, deals: [], model: { notes: [] },
+      this_month: { month: '2026-12', month_ends: '2026-12-31', deals: [
+        { deal_id: 'd1', name: 'Fernpoint - Renewal 2027', likely_this_month: 'likely', waiting_on: waiting('CEO countersignature', 'source://fireflies/c1'),
+          against: [], crm: { close_date: '2027-01-09', close_date_is: 'later', stage_label: 'Contract Sent', forecast_category: 'COMMIT' },
+          crm_disagrees: true, disagreement: 'The CRM close date 2027-01-09 is after 2026-12, but all that is left is CEO countersignature.' },
+        { deal_id: 'd2', name: 'Harborline - Pilot', likely_this_month: 'not_this_month', waiting_on: waiting('signature', 'source://gmail/t2'),
+          against: [{ reason: 'stalling: rollout on hold', source_ref: 'source://gmail/t3' }],
+          crm: { close_date: '2026-12-18', close_date_is: 'this_month', stage_label: 'Contract Sent' },
+          crm_disagrees: true, disagreement: 'The CRM close date 2026-12-18 is in 2026-12, but stalling: rollout on hold.' },
+        { deal_id: 'd3', name: 'Lumen Analytics', likely_this_month: 'not_this_month', waiting_on: { text: 'nothing on record' },
+          against: [], crm: { close_date: '2027-03-01', close_date_is: 'later' }, crm_disagrees: false },
+      ] },
+    }],
+  });
+  const t = list.text;
+  assert.ok(t.startsWith('CLOSING THIS MONTH (2026-12)'), 'the month read comes first');
+  assert.match(t, /LIKELY THIS MONTH:\n  • Fernpoint - Renewal 2027 \[d1\] · Contract Sent · CRM close 2027-01-09 · rep: COMMIT\n    waiting on: CEO countersignature \(said 2026-12-01\) · ref source:\/\/fireflies\/c1/);
+  assert.match(t, /CRM DISAGREES: The CRM close date 2027-01-09 is after 2026-12/);
+  assert.match(t, /NOT THIS MONTH, though the CRM close date says so:\n  • Harborline - Pilot/);
+  assert.match(t, /holding it: stalling: rollout on hold · ref source:\/\/gmail\/t3/);
+  assert.doesNotMatch(t, /Lumen Analytics/, 'a deal nothing points at this month, and the CRM agrees, is left out');
 });
 
 test('find: rows on a rank basis say the rank, not a percentage (GET-832)', async () => {
@@ -330,6 +357,65 @@ test('tasks reopen sends status open; done without ids asks for them and calls n
   assert.equal(none.calls.length, 0);
 });
 
+test('tasks update: POST /v2/action-items/progress links Linear issues, saves note, and closes loop (GET-1943)', async () => {
+  const TASK = `${ACC}:action_item.internal_granola_1_0_0`;
+  const { text, calls } = await callTool('tasks', {
+    action: 'update',
+    id: TASK,
+    add_linear_issues: ['GET-1942', 'GET-1943'],
+    progress_note: 'Shipped PR 2, building PR 3',
+    status: 'open',
+  }, {
+    'POST /v2/action-items/progress': () => [200, {
+      ok: true,
+      id: TASK,
+      title: 'Ship Inbox Commitments view',
+      status: 'open',
+      linear_issues: ['GET-1942', 'GET-1943'],
+      progress_note: 'Shipped PR 2, building PR 3',
+    }],
+  });
+  assert.equal(calls[0].method, 'POST');
+  assert.deepEqual(calls[0].body, {
+    id: TASK,
+    add_linear_issues: ['GET-1942', 'GET-1943'],
+    progress_note: 'Shipped PR 2, building PR 3',
+    status: 'open',
+  });
+  assert.match(text, /Updated commitment: Ship Inbox Commitments view \(open\)/);
+  assert.match(text, /Linear: GET-1942, GET-1943/);
+  assert.match(text, /Note: Shipped PR 2, building PR 3/);
+});
+
+test('tasks list renders internal tag, linked Linear issues, and progress note (GET-1943)', async () => {
+  const TASK = `${ACC}:action_item.internal_granola_1_0_0`;
+  const { text, calls } = await callTool('tasks', { scope: 'internal', linear_issue: 'GET-1943' }, {
+    'GET /v2/action-items': () => [200, {
+      items: [{
+        id: 'action_item.internal_granola_1_0_0',
+        task_id: TASK,
+        entity_id: ACC,
+        title: 'Ship Inbox Commitments view',
+        owner_kind: 'user',
+        owner_name: 'Bennet',
+        status: 'open',
+        internal: true,
+        source_title: 'Product Sync',
+        linear_issues: ['GET-1943'],
+        progress_note: 'In progress',
+        recorded_at: '2026-12-16T10:00:00Z',
+      }],
+      count: 1,
+      truncated: false,
+    }],
+  });
+  assert.equal(calls[0].query.scope, 'internal');
+  assert.equal(calls[0].query.linear_issue, 'GET-1943');
+  assert.match(text, /Ship Inbox Commitments view \[internal\]/);
+  assert.match(text, /linear: GET-1943/);
+  assert.match(text, /note: In progress/);
+});
+
 test('attention shows the task id on an open commitment', async () => {
   const TASK = `${ACC}:action_item.meeting_m1_0`;
   const { text } = await callTool('inbox', { action: 'attention' }, {
@@ -391,74 +477,6 @@ test('whoami counts accounts as companies and names an MCP tool next (GET-1011)'
   assert.doesNotMatch(text, /`focus`/);
 });
 
-test('plays: templates, list, create, switches, test and approvals', async () => {
-  const PLAY = { id: 'p1', name: 'Account handoff', enabled: true, trigger: { type: 'clock', frequency: 'weekly', at: '08:00' }, steps_count: 2, last_run_at: null };
-  const t = await callTool('plays', { action: 'templates' }, { 'GET /v2/rev-plays/templates': () => [200, { templates: [
-    { id: 'account_handoff', name: 'Account handoff', does: 'CS gets the summary.', trigger: 'deal_closed_won', needs: ['hubspot'], needs_to: true, available: true },
-    { id: 'stale_deal', available: false, why_not: 'Nothing fires Stale deal detection as a workflow yet.' },
-  ] }] });
-  assert.match(t.text, /account_handoff: Account handoff\. CS gets the summary\. Trigger deal_closed_won\. Needs hubspot\. Needs `to`/);
-  assert.match(t.text, /stale_deal: not available/);
-
-  const list = await callTool('plays', {}, { 'GET /v2/rev-plays': () => [200, { rev_plays: [PLAY], plan: 'Self-serve', limit: 5, used: 1 }] });
-  assert.match(list.text, /1 Play · Self-serve plan · yours 1 of 5, shared 0 of 5, on or off/);
-  assert.match(list.text, /Account handoff \(on, shared\) · clock weekly 08:00 · 2 steps · last run never/);
-
-  const made = await callTool('plays', { action: 'create', template: 'account_handoff', to: 'ida@harborline.example' }, {
-    'POST /v2/rev-plays': () => [201, { rev_play: PLAY, warnings: ["HubSpot isn't connected, so the HubSpot step will stop the run."] }],
-  });
-  assert.deepEqual(made.calls[0].body, { template: 'account_handoff', to: 'ida@harborline.example' });
-  assert.match(made.text, /Created Account handoff \(on\)/);
-  assert.match(made.text, /Heads up: HubSpot/);
-
-  const custom = await callTool('plays', { action: 'create', name: 'Mine', description: 'After every call, a summary to our stack.', trigger: { type: 'call_ended' }, steps: [{ type: 'agent', prompt: 'Sum it up' }, { type: 'webhook', url: 'https://a.example' }] }, {
-    'POST /v2/rev-plays': () => [201, { rev_play: PLAY }],
-  });
-  assert.deepEqual(custom.calls[0].body.steps[1], { type: 'webhook', url: 'https://a.example' });
-
-  const atLimit = await callTool('plays', { action: 'create', template: 'x' }, {
-    'POST /v2/rev-plays': () => [402, { error: 'automation_limit_reached', message: 'This plan includes 5 workflows, on or off, and all are in use.' }],
-  });
-  assert.equal(atLimit.isError, true);
-  assert.match(atLimit.text, /5 workflows/);
-
-  const off = await callTool('plays', { action: 'disable', id: 'p1' }, { 'PATCH /v2/rev-plays/p1': () => [200, { rev_play: { ...PLAY, enabled: false } }] });
-  assert.deepEqual(off.calls[0].body, { enabled: false });
-  assert.match(off.text, /is off/);
-
-  const shared = await callTool('plays', { action: 'share', id: 'p1' }, { 'PATCH /v2/rev-plays/p1': () => [200, { rev_play: { ...PLAY, visibility: 'shared' } }] });
-  assert.deepEqual(shared.calls[0].body, { visibility: 'shared' });
-  assert.match(shared.text, /only admins can change it/);
-
-  const gone = await callTool('plays', { action: 'delete', id: 'p1' }, { 'DELETE /v2/rev-plays/p1': () => [200, { deleted: true, id: 'p1' }] });
-  assert.match(gone.text, /slot is free/);
-  assert.equal((await callTool('plays', { action: 'delete' }, {})).isError, true);
-
-  // The team's CRM profile (GET-1381): read (now from HubSpot with refresh), then confirmed as is or edited.
-  const prof = await callTool('plays', { action: 'crm_profile', refresh: true }, { 'GET /v2/rev-plays/crm-profile': () => [200, { text: 'Not confirmed yet. Pipelines: New business' }] });
-  assert.equal(prof.calls[0].query.refresh, '1');
-  assert.match(prof.text, /Not confirmed yet/);
-  const conf = await callTool('plays', { action: 'crm_profile', profile: { pipelines: [{ id: '555', counts: false }] } }, { 'PUT /v2/rev-plays/crm-profile': () => [200, { text: 'Confirmed 2026-11-16.' }] });
-  assert.deepEqual(conf.calls[0].body, { profile: { pipelines: [{ id: '555', counts: false }] } });
-  assert.match(conf.text, /^Confirmed\./);
-
-  const started = await callTool('plays', { action: 'test', id: 'p1' }, { 'POST /v2/rev-plays/p1/test': () => [202, { run_id: 'r1', trigger: { label: 'Run now' } }] });
-  assert.match(started.text, /every send held/);
-  assert.match(started.text, /run_id: r1/);
-
-  const run = await callTool('plays', { action: 'run', id: 'p1', run_id: 'r1' }, { 'GET /v2/rev-plays/p1/runs/r1': () => [200, { run: { status: 'ok', automation: { name: 'Account handoff' }, steps: [{ step: 2, name: 'Email', status: 'held', detail: 'Would email ida@harborline.example' }] } }] });
-  assert.match(run.text, /Account handoff: ok/);
-  assert.match(run.text, /2\. Email: held · Would email/);
-
-  const waiting = await callTool('plays', { action: 'approvals' }, { 'GET /v2/approvals': () => [200, { approvals: [{ run_id: 'r2', automation: { name: 'CRM sync back' }, rows: [['Field', 'Next step']] }] }] });
-  assert.match(waiting.text, /CRM sync back[\s\S]*run_id: r2[\s\S]*Field: Next step/);
-  const yes = await callTool('plays', { action: 'approve', run_id: 'r2' }, { 'POST /v2/approvals/r2/approve': () => [200, { ok: true }] });
-  assert.match(yes.text, /Approved/);
-
-  assert.equal((await callTool('plays', { action: 'create' }, {})).isError, true);
-  assert.equal((await callTool('plays', { action: 'enable' }, {})).isError, true);
-});
-
 test('my_desk: pins to follow, skills to open, new documents; assign says who got it (GET-1122)', async () => {
   const desk = { pins: [{ id: 'p', title: 'Next steps', body: 'End every call with a dated next step.', new: true }], skills: [{ id: 's1', title: 'Call prep', new: false }], new_documents: [{ id: 'd', title: 'Q1 push', folder: 'Initiatives' }] };
   const r = await callTool('my_desk', {}, { 'GET /v2/desk': () => [200, desk] });
@@ -483,13 +501,13 @@ test('records (the schema half): reads the schema, and scaffolds a whole model i
   const model = await callTool('records', {}, { 'GET /v2/fields': () => [200, {
     object_list: [
       { key: 'company', plural: 'Companies', standard: true, fields: [{ key: 'name', label: 'Name', type: 'text', standard: true }] },
-      { key: 'rocket', plural: 'Rockets', standard: false, fields: [{ key: 'name', label: 'Name', type: 'text', standard: true }, { key: 'status', label: 'Status', type: 'select', options: ['Active', 'Retired'], filled_by: 'ai' }] },
+      { key: 'rocket', plural: 'Rockets', standard: false, fields: [{ key: 'name', label: 'Name', type: 'text', standard: true }, { key: 'status', label: 'Status', type: 'select', options: ['Active', 'Retired'] }] },
     ],
     links: [{ key: 'rocket_manufacturer', from_object: 'rocket', to_object: 'company', label: 'Manufacturer', inverse_label: 'Rockets', cardinality: 'one', standard: false }],
     is_admin: true,
   }] });
   assert.match(model.text, /Rockets \(rocket\)/);
-  assert.match(model.text, /status \(Status, select: Active \| Retired, AI fills it\)/);
+  assert.match(model.text, /status \(Status, select: Active \| Retired\)/);
   assert.match(model.text, /rocket → company: "Manufacturer" \/ "Rockets", one  key rocket_manufacturer/);
 
   const built = await callTool('records', {
@@ -663,87 +681,6 @@ test('search asks facts, Pulse and calls at once and says what to open next', as
   assert.match(text, /Could not search calls just now/);
 });
 
-test('rev_plays: get, update and docs (GET-1370)', async () => {
-  const PLAY = { id: 'p1', name: 'Monday targets', enabled: true, visibility: 'personal', version: 3,
-    trigger: { type: 'clock', frequency: 'weekly', at: '07:30', timezone: 'Europe/Berlin', day_of_week: 1 },
-    steps: [{ id: 'find', type: 'agent', prompt: 'List them' }, { id: 'save', type: 'save_rows', table: 'Target accounts', rows: '{{steps.find.output}}' }] };
-  const got = await callTool('plays', { action: 'get', id: 'p1' }, { 'GET /v2/rev-plays/p1': () => [200, { rev_play: PLAY, recent_runs: [
-    { id: 'r1', status: 'ok', started_at: new Date().toISOString(), output: { summary: '2. Save rows: Saved 4 rows to Target accounts', write_ups: ['d1'], pages: [], rows: [{ step: 2, table: 'target_account', table_label: 'Target accounts', count: 4, record_ids: [] }] } },
-  ] }] });
-  assert.match(got.text, /Monday targets \(on, yours\) · version 3/);
-  assert.match(got.text, /"timezone":"Europe\/Berlin"/);
-  assert.match(got.text, /2\. \{"id":"save","type":"save_rows"/);
-  assert.match(got.text, /run r1 · ok · .* · page d1, saved 4 to Target accounts/);
-
-  const upd = await callTool('plays', { action: 'update', id: 'p1', trigger: { type: 'clock', frequency: 'daily', at: '06:00' } }, {
-    'PATCH /v2/rev-plays/p1': () => [200, { rev_play: { ...PLAY, version: 4, trigger: { type: 'clock', frequency: 'daily', at: '06:00' } } }],
-  });
-  assert.deepEqual(upd.calls[0].body, { trigger: { type: 'clock', frequency: 'daily', at: '06:00' } });
-  assert.match(upd.text, /Updated Monday targets \(on\), clock daily 06:00, version 4/);
-  assert.equal((await callTool('plays', { action: 'update', id: 'p1' }, {})).isError, true);
-  assert.equal((await callTool('plays', { action: 'get' }, {})).isError, true);
-
-  const refused = await callTool('plays', { action: 'update', id: 'p1', trigger: { type: 'deal_stalled' } }, {
-    'PATCH /v2/rev-plays/p1': () => [409, { error: 'trigger_not_live', message: 'Nothing fires deal_stalled yet.' }],
-  });
-  assert.equal(refused.isError, true);
-  assert.match(refused.text, /Nothing fires deal_stalled/);
-
-  const docs = await callTool('plays', { action: 'docs' }, { 'GET /v2/workflows/triggers': () => [200, {
-    triggers: [{ key: 'clock', label: 'On a schedule', live: true, takes: 'frequency, at', example: { type: 'clock', at: '08:00' } }, { key: 'deal_stalled', label: 'When a deal stalls', live: false }],
-    step_types: [{ type: 'save_rows', description: 'Save a list of rows into a workspace table' }],
-  }] });
-  assert.match(docs.text, /• clock: On a schedule\. Takes frequency, at\. e\.g\. \{"type":"clock","at":"08:00"\}/);
-  assert.doesNotMatch(docs.text, /deal_stalled/);
-  assert.match(docs.text, /• save_rows: Save a list of rows/);
-});
-
-test('plays: the description lets an agent build any Play without the app', async () => {
-  const { tools } = await allClient.listTools();
-  const d = tools.find(t => t.name === 'plays')?.description ?? '';
-  for (const trig of ['clock', 'call_ended', 'deal_closed_won', 'deal_closed_lost', 'deal_stage_changed', 'icp_tier_changed', 'account_signal', 'hubspot_field_changed', 'posthog_event', 'webhook_in', 'record_created', 'record_field_changed', 'monitor']) assert.match(d, new RegExp(`\\b${trig}\\b`), trig);
-  for (const step of ['agent', 'gmail', 'email', 'slack', 'webhook', 'hubspot', 'document', 'save_rows', 'update_record', 'create_record', 'pick_posts', 'only_if', 'wait', 'approval']) assert.match(d, new RegExp(`\\b${step}\\b`), step);
-  assert.match(d, /propose first/i);
-  assert.match(d, /timezone/);
-});
-
-// ── Playbooks (GET-1376): the agent reads the library before it sets anything up ──
-test('plays playbooks lists the library, playbook reads one, create passes the playbook on', async () => {
-  const list = await callTool('plays', { action: 'playbooks' }, {
-    'GET /v2/rev-plays/playbooks': () => [200, { playbooks: [{ slug: 'win-loss', title: 'Win/loss', prompt: 'Build my win/loss analysis', outputs: ['table', 'page', 'dashboard'] }] }],
-  });
-  assert.match(list.text, /win-loss: Win\/loss\. "Build my win\/loss analysis" Output: table, page, dashboard\./);
-  const one = await callTool('plays', { action: 'playbook', slug: 'win-loss' }, {
-    'GET /v2/rev-plays/playbooks/win-loss': () => [200, { text: '# Playbook: Win/loss (win-loss)\nrequired steps: memory, agent:win_loss_reason' }],
-  });
-  assert.match(one.text, /required steps: memory, agent:win_loss_reason/);
-  const made = await callTool('plays', { action: 'create', name: 'Win/loss', description: 'Why each deal was won or lost.', playbook: 'win-loss', trigger: { type: 'manual' }, steps: [{ type: 'memory' }] }, {
-    'POST /v2/rev-plays': () => [422, { error: 'playbook_steps_missing', message: 'It is missing an agent step with action win_loss_reason.' }],
-  });
-  assert.equal(made.calls[0].body.playbook, 'win-loss');
-  assert.equal(made.isError, true);
-  assert.match(made.text, /missing an agent step with action win_loss_reason/);
-});
-
-// GET-1379: the agent passes the user's words so the playbook names ONE workflow, and the send steps the
-// user asked for so they are not flagged. Playbook-shaped asks go to workflows, not save_page.
-test('plays playbook passes the request on; create passes what the user asked for; texts route to plays', async () => {
-  const one = await callTool('plays', { action: 'playbook', slug: 'win-loss', request: 'now create a workflow for me to do that kind of work' }, {
-    'GET /v2/rev-plays/playbooks/win-loss': () => [200, { text: 'Set up ONE workflow\nFor this request, set up: Quarterly report.' }],
-  });
-  assert.equal(one.calls[0].query.request, 'now create a workflow for me to do that kind of work');
-  assert.match(one.text, /For this request, set up: Quarterly report/);
-  const made = await callTool('plays', { action: 'create', name: 'Quarterly win/loss', description: 'The quarter\'s win/loss, by email.', playbook: 'win-loss', asked: ['gmail'], trigger: { type: 'manual' }, steps: [{ type: 'memory' }] }, {
-    'POST /v2/rev-plays': () => [201, { rev_play: { id: 'w1', name: 'Quarterly win/loss', enabled: true, trigger: { type: 'manual' } }, warnings: [] }],
-  });
-  assert.deepEqual(made.calls[0].body.asked, ['gmail']);
-  const { tools } = await allClient.listTools();
-  const wf = tools.find(t => t.name === 'plays').description;
-  assert.match(wf, /set up ONE Play/);
-  assert.match(wf, /Never list our setups/);
-  assert.match(wf, /never write the result yourself/);
-});
-
 // ── GTM job skills (GET-1383): the agent opens the job's skill, then advises or builds one thing ──
 test('the server instructions: open the GTM job skill first, two modes, our expertise as its own', async () => {
   const { SERVER_INSTRUCTIONS } = await import('../src/server.js');
@@ -773,23 +710,6 @@ test('skills { topic } opens the GTM job skill that fits, and lists the jobs', a
   const d = tools.find(t => t.name === 'skills');
   assert.match(d.description, /pass `topic` with what the person asked/);
   assert.ok(d.inputSchema.properties.topic);
-});
-
-test('plays and save_page know pages kept current and the objections dashboard', async () => {
-  const { tools } = await allClient.listTools();
-  const wf = tools.find(t => t.name === 'plays').description;
-  assert.match(wf, /objections, pre-meeting brief/);
-  assert.match(wf, /keeps ONE page current, rewritten in place each run/);
-  assert.match(wf, /save_dashboard \{template: win_loss\|pipeline\|objections\|table\}/);
-  assert.match(wf, /\{objections:\{since:'quarter'\}\}/);
-  const sp = tools.find(t => t.name === 'save_page');
-  if (!sp) return;
-  assert.ok(sp.inputSchema.properties.page_key);
-  const r = await callTool('save_page', { kind: 'report', title: 'Objection playbook', markdown: '## Security\n\nAnswer.', page_key: 'objection-playbook' }, {
-    'POST /v2/documents': (c) => [201, { document_id: 'd1', title: c.body.title, version: 2, url: 'https://app/x', sources: 0 }],
-  });
-  assert.equal(r.calls[0].body.page_key, 'objection-playbook');
-  assert.match(r.text, /\(v2, the same page, kept current\)/);
 });
 
 // GET-1399, GET-1440: the Inbox, the same rows as the app's, closable from the agent.
@@ -865,16 +785,28 @@ test('brain archive suggests taking files out, with the reason, and names what i
 test('brain setup hands the agent the plan, proposals carry their step, steps are marked', async () => {
   const plan = await callTool('brain', { action: 'setup' }, { 'POST /v2/gtm-brain/setup': () => [200, { run_id: 'r1', steps: [{ id: 'company', status: 'pending' }], text: 'Set up the GTM Brain for Harborline' }] });
   assert.ok(plan.text.startsWith('Set up the GTM Brain for Harborline'));
-  const p = await callTool('brain', { action: 'propose', step: 'competitors', section: 'competitors', title: 'Tallyline', evidence: { sources: [{ url: 'https://tallyline.example' }] } }, {
+  const p = await callTool('brain', { action: 'propose', step: 'competitors', confirmed: true, section: 'competitors', title: 'Tallyline', evidence: { sources: [{ url: 'https://tallyline.example' }] } }, {
     'POST /v2/gtm-brain/proposals': () => [201, { applied: true, created: true, file: { path: 'brain/competitors/tallyline.md' } }],
   });
   assert.equal(p.calls[0].body.step, 'competitors');
-  // Setup research is written into the file directly (GET-1425).
-  assert.equal(p.text, 'Wrote brain/competitors/tallyline.md (from setup research). It is in the GTM Brain now.');
+  // GET-1675: the user's approval travels with it; without it the API refuses (confirm_first).
+  assert.equal(p.calls[0].body.confirmed, true);
+  assert.equal(p.text, 'Wrote brain/competitors/tallyline.md (approved by the user, from setup research). It is in the GTM Brain now.');
+  const unasked = await callTool('brain', { action: 'propose', step: 'competitors', section: 'competitors', title: 'Tallyline', evidence: { sources: [{ url: 'https://tallyline.example' }] } }, {
+    'POST /v2/gtm-brain/proposals': () => [409, { error: 'confirm_first', detail: 'Nothing goes into the Brain before the user approves it.' }],
+  });
+  assert.equal(unasked.calls[0].body.confirmed, false);
+  assert.equal(unasked.isError, true);
+  assert.ok(unasked.text.includes('Nothing goes into the Brain before the user approves it.'));
   const done = await callTool('brain', { action: 'setup', step: 'competitors', status: 'done' }, {
     'POST /v2/gtm-brain/setup/steps/competitors': (c) => [200, { steps: [{ id: 'company', status: 'done' }, { id: 'competitors', status: c.body.status }, { id: 'voice', status: 'pending' }], text: 'plan' }],
   });
   assert.ok(done.text.startsWith('Marked competitors done. 1 step left.'));
+  // The last step: the agent gives the user the link to their Brain (GET-1675).
+  const last = await callTool('brain', { action: 'setup', step: 'voice', status: 'done' }, {
+    'POST /v2/gtm-brain/setup/steps/voice': () => [200, { steps: [{ id: 'company', status: 'done' }, { id: 'voice', status: 'done' }], brain_url: 'https://app.harborline.example/brain', text: 'plan' }],
+  });
+  assert.ok(last.text.startsWith('Marked voice done. Setup finished. Give the user the link to their GTM Brain: https://app.harborline.example/brain.'));
 });
 
 // GET-1400 PR 3: the update loop on demand.
@@ -910,4 +842,27 @@ test('sql: POST /v2/sql with the query and limit; rows come back as JSON, a cut 
   assert.equal(refused.isError, true);
   assert.match(refused.text, /"users" is not one of the views/);
   assert.deepEqual(refused.calls[0].body, { query: 'select * from users' });
+});
+
+test('brain domain reads /v2/gtm-brain/domain/:id in one call (GET-1923)', async () => {
+  const r = await callTool('brain', { action: 'domain', domain: 'pipeline' }, {
+    'GET /v2/gtm-brain/domain/pipeline': () => [200, { domain: { id: 'pipeline' }, text: '# Domain: Pipeline and deals (pipeline)\n\nMemory: 1/3 files written.' }],
+  });
+  assert.equal(r.isError, false);
+  assert.match(r.text, /# Domain: Pipeline and deals \(pipeline\)/);
+  const missing = await callTool('brain', { action: 'domain' }, {});
+  assert.equal(missing.isError, true);
+  assert.match(missing.text, /Pass domain/);
+});
+
+test('brain node reads /v2/gtm-brain/node?id=... (GET-1922)', async () => {
+  const r = await callTool('brain', { action: 'node', id: 'pipeline/pipeline-coverage' }, {
+    'GET /v2/gtm-brain/node': () => [200, { node: { id: 'pipeline/pipeline-coverage', body: '# Pipeline coverage', metrics: ['pipeline_coverage'], checks: ['PIPE-02'] } }],
+  });
+  assert.equal(r.isError, false);
+  assert.equal(r.calls[0].query.id, 'pipeline/pipeline-coverage');
+  assert.match(r.text, /# Pipeline coverage/);
+  assert.match(r.text, /metrics: pipeline_coverage/);
+  const missing = await callTool('brain', { action: 'node' }, {});
+  assert.equal(missing.isError, true);
 });

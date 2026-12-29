@@ -1,3 +1,4 @@
+import { onboardingOpening, onboardingClosing } from '../../lib/onboardingScript.mjs';
 import { Router } from 'express';
 import {
   getSupabaseClient,
@@ -20,9 +21,11 @@ import { hasLiveWebhook } from '../../lib/webhookStatus.mjs';
 import { resolveWhoami } from '../../lib/whoami.mjs';
 import { loadWhoamiSetup } from '../../lib/whoamiSetup.mjs';
 import { setupSteps, identityToConfirm } from '../../lib/setupSteps.mjs';
+import { onboardingProgress, withDeferral, stampOnboardingDone, DEFERRABLE_STEPS } from '../../lib/onboardingProgress.mjs';
 import { normalizeWebsite, setWorkspaceIdentity } from '../../lib/workspaceIdentity.mjs';
 import { appUrl } from '../../lib/oauth.mjs';
 import { requireFeature, resolveTeamAndPlan, resolveRequestTeam, hasFeature, isSelfHosted } from '../../lib/access.mjs';
+import { planAnswer } from '../api/plan.mjs';
 import { loadTeamUsage, usageBudget } from '../../lib/usageSummary.mjs';
 import { runClosedDeals } from '../../lib/closedDealsRecord.mjs';
 import { ICP_TEMPLATE } from '../../lib/icpTemplate.mjs';
@@ -608,6 +611,29 @@ export async function listWorkspaceMembers(req, res) {
 // capability. The identity primitive the plugin's whoami tool reads. See PRIVACY_MODEL.md.
 workspaceStatusV2Router.get('/whoami', (req, res) => answerWhoami(req, res));
 
+/**
+ * What to tell someone about their plan once onboarding is done (GET-1871). Null on a paid plan.
+ * Exported for tests.
+ */
+export function planNote(plan, app = '', now = Date.now()) {
+  const connect = `${app}/settings?section=integrations`;
+  const upgrade = `${app}/settings?section=billing&change=1`;
+  if (plan?.kind === 'trial' && plan.trial?.endsAt) {
+    const days = Math.max(1, Math.ceil((Date.parse(plan.trial.endsAt) - now) / 86_400_000));
+    return {
+      kind: 'team_trial', days_left: days, link: connect,
+      say: `You have Root Team free for ${days} more day${days === 1 ? '' : 's'}. Team adds the Inbox, Companies, People and the data model, with your CRM, calls and email read in. Connect your data to use it: ${connect}`,
+    };
+  }
+  if (plan?.kind === 'free') {
+    return {
+      kind: 'free', link: upgrade,
+      say: `${plan.trial?.ended ? 'Your Team trial has ended, so you are on Free.' : 'You are on Free.'} Your GTM Brain, audits and roadmaps keep working. Team ($149 a month) adds the Inbox, Companies, People and the data model, with your CRM, calls and email read in: ${upgrade}`,
+    };
+  }
+  return null;
+}
+
 async function answerWhoami(req, res) {
   try {
     const supabase = getSupabaseClient();
@@ -637,21 +663,61 @@ async function answerWhoami(req, res) {
     const setup = { ...answer.setup, ...more, identity: answer.you?.user_id ? identityToConfirm({ workspaceName: answer.workspace?.name, you: answer.you }) : null };
     // Where setup stands and the one thing to do next (GET-1666). None on a workspace that is set up.
     const next_steps = setupSteps(setup, { tools, appUrl: appUrl(), admin: (req.viewerScope || 'admin') === 'admin' });
-    return res.json({ ...answer, setup, you: { ...answer.you, tools }, usage, next_step: next_steps[0] ?? null, next_steps });
+    // Where onboarding stands (GET-1865): the Brain, the audit, the roadmap, one state each. The same
+    // answer in every agent and the app, so a new chat resumes instead of starting over.
+    const { onboarding_progress: stored, ...setupOut } = setup;
+    const onboarding = stored === undefined ? null : onboardingProgress(setup, stored);
+    // The first time it is done, stamp it once (the Team trial pop-up and the funnel read it).
+    if (onboarding?.done && !onboarding.done_at) {
+      const now = new Date().toISOString();
+      if (await stampOnboardingDone(supabase, req.workspaceId, stored, now)) onboarding.done_at = now;
+    }
+    // The plan (GET-1869): Free, the Team trial, or Team, and which Team features it has, so the
+    // agent says "that is part of Team" instead of retrying a 402. Null on self-host and on a glitch.
+    const plan = isSelfHosted() ? null : await safe(async () => {
+      const { data: ws } = await supabase.from('workspaces').select('team_id').eq('id', req.workspaceId).maybeSingle();
+      if (!ws?.team_id) return null;
+      const { data: sub, error } = await supabase.from('subscriptions').select('plan_id, plan_name, status, is_comp, trial_ends_at, current_period_end, stripe_subscription_id').eq('team_id', ws.team_id).maybeSingle();
+      if (error) return null;
+      const { planId, kind, name, trial, features } = planAnswer(sub ?? null);
+      return { id: planId, kind, name, trial, features };
+    });
+    // Once onboarding is done (GET-1871): what the agent tells them about their plan, the same as the
+    // app's pop-up. The Team trial and its days left, or, after it, Free and the way to Team.
+    const plan_note = onboarding?.done && plan ? planNote(plan, appUrl()) : null;
+    // How to open and close onboarding in the agent (GET-1891): what they get by the end, and once it
+    // is done, what to run next, what to connect and where security questions are answered.
+    const opening = onboardingOpening(onboarding, { asksAboutYou: next_steps[0]?.id === 'about_you' });
+    const closing = onboardingClosing(onboarding, setupOut, { appUrl: appUrl(), plan_note });
+    return res.json({ ...answer, setup: setupOut, onboarding, plan, plan_note, opening, closing, you: { ...answer.you, tools }, usage, next_step: next_steps[0] ?? null, next_steps });
   } catch (err) {
     console.error('[GET /v2/workspace/whoami]', err);
     return res.status(500).json({ error: 'internal_error' });
   }
 }
 
-// POST /v2/workspace/whoami { your_name?, workspace_name?, website? } (GET-1739): who they are, set from
-// the chat. A sign-up in Claude or ChatGPT never passes /welcome, so the agent asks and saves it here.
-// Your own name is yours to set; the workspace's name and website are the admin's. -> what GET returns.
+// POST /v2/workspace/whoami { your_name?, workspace_name?, website?, defer?, resume? } (GET-1739): who they
+// are, set from the chat. A sign-up in Claude or ChatGPT never passes /welcome, so the agent asks and saves
+// it here. Your own name is yours to set; the workspace's name and website are the admin's.
+// defer / resume: 'audit' | 'roadmap', skip an onboarding step for now or take it back up (GET-1865),
+// the admin's. -> what GET returns.
 workspaceStatusV2Router.post('/whoami', async (req, res) => {
   try {
     if (req.keyCapability === 'read_only') return res.status(403).json({ error: 'read_only_key' });
-    const { your_name, workspace_name, website: rawSite } = req.body ?? {};
+    const { your_name, workspace_name, website: rawSite, defer, resume } = req.body ?? {};
     const supabase = getSupabaseClient();
+    // Skip the audit or the roadmap for now, or take it back up (GET-1865). Workspace-wide, so the admin's.
+    if (defer != null || resume != null) {
+      if ((req.viewerScope || 'admin') !== 'admin') return res.status(403).json({ error: 'admin_key_required', detail: 'Only a workspace admin can skip or resume an onboarding step.' });
+      for (const step of [defer, resume].filter((v) => v != null)) {
+        if (!DEFERRABLE_STEPS.includes(step)) return res.status(400).json({ error: 'not_deferrable', detail: `Only ${DEFERRABLE_STEPS.join(' or ')} can be skipped; the GTM Brain cannot.` });
+      }
+      const { data: ws, error: readErr } = await supabase.from('workspaces').select('onboarding_progress').eq('id', req.workspaceId).maybeSingle();
+      if (readErr) throw readErr;
+      const next = withDeferral(ws?.onboarding_progress, { defer: defer ?? null, resume: resume ?? null, by: req.memberUserId ?? null });
+      const { error } = await supabase.from('workspaces').update({ onboarding_progress: next }).eq('id', req.workspaceId);
+      if (error) throw error;
+    }
     if (your_name != null) {
       const name = String(your_name).trim().slice(0, 120);
       if (!name || name.includes('@')) return res.status(400).json({ error: 'invalid_name', detail: 'Send their full name, like Ana Lopez.' });

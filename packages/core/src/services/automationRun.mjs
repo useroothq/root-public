@@ -1,8 +1,5 @@
 import { loadMetricSettings } from '../metrics/index.mjs';
 import { SIGNAL_LABEL, TASK_SIGNAL_KINDS, DETECTED_SIGNAL_KINDS, shownAsSignal } from './signalLabels.mjs';
-import { findingsVars } from './monitorVars.mjs';
-import { runPickStep } from './monitorPick.mjs';
-import { runSaveDashboardStep } from './workflowDashboards.mjs';
 import { runSaveRowsStep, saveRowsTable, tableRows, tableIndex } from './saveRows.mjs';
 import { WIN_LOSS_JOBS, WIN_LOSS_JOB_PROMPTS, WIN_LOSS_JOB_NAMES, winLossModel, reasonResults, REASON_SYSTEM, REPORT_SYSTEM, MEMORY_TOOLS_NOTE, parseReasonAnswer, parseReportAnswer, reportStats, statsText, rowText, thinReport, quarterOf, winLossPage } from './winLoss.mjs';
 import { memorySpec, memoryCounts, memoryFound, memoryAbove, toolsFor, periodOf, evidenceWords } from './workflowMemory.mjs';
@@ -30,7 +27,7 @@ import { loadWorkspaceContext } from '../db/insights.js';
 // WHAT A "DEAL" IS HERE. Root resolves one account to one deal, and a CRM stage arrives as
 // a `pipeline_stage` claim on the company (see metrics.mjs and stageDerivation.mjs). So a
 // deal being won is that claim taking a won value, and the day it took it is valid_from.
-// Reading the claim rather than the CRM means this works the same for HubSpot, Salesforce
+// Reading the claim rather than the CRM means this works the same for HubSpot, Pipedrive
 // and a stage somebody typed, which is the whole reason the claim exists.
 // Imported by path, not by package name: this file IS @useroothq/core, and a package that
 // imports itself resolves to whatever is installed rather than to the source beside it.
@@ -50,7 +47,6 @@ import { logChange } from '../context/assignments.mjs';
 import { HIDDEN_INSIGHT_STATUS_LIST } from '../db/insightCategories.js';
 import { sendEmail } from '../utils/email.js';
 import { createMessage, messageText } from '../llm/modelDoor.mjs';
-import { DATA_STEP_NAME, runDataStep } from './dataSteps.mjs';
 import { resolvePlayModel } from './playModels.mjs';
 import { ownAsk, runnerOptions, isAwaitingRunner, enqueueWorkflowCall, contextPackSpec, fitContextPack, sinceOf, ownCallRecheckAt, WAITING_LINE, RUNNER_HOW } from './workflowOwnPlan.mjs';
 import { renderDocumentPdf } from './briefPdf.mjs';
@@ -80,7 +76,6 @@ import { routineListensTo, routineTriggers, triggerConfigsFor, listensToFilter, 
 import { slackFormatOf, structuredSlackFormat, slackFormatInstruction, parseSlackContent, approvalCardContent } from './slackFormats.mjs';
 // Routines a Cloud surface owns, and the step types it adds (GET-910): see automationExtension.mjs.
 import { loadAutomationExtension, automationExtension, extensionStep } from './automationExtension.mjs';
-import { workflowEstimate, runSpentUsd, AI_STEP_TYPES } from './workflowCost.mjs';
 
 /** Text into HTML. A report quoting a customer must not be able to close our own markup. */
 function escapeHtml(v) {
@@ -1394,8 +1389,6 @@ async function templateVars(automation, doc, { stage = null, at = null, ctx = nu
   Object.assign(vars, recordVars(ctx?.record), payloadVars(ctx?.payload));
   // The PostHog event that fired it (GET-751).
   Object.assign(vars, posthogEventVars(ctx?.event));
-  // What a monitor pass kept (GET-1261): {{findings.count}}, {{findings.list}}.
-  Object.assign(vars, findingsVars(ctx?.findings));
   // The call that fired it (GET-706).
   const call = ctx?.call ?? null;
   if (call) {
@@ -1706,7 +1699,7 @@ function draftsItself(step, steps) {
 // Where a run stopped, in words a person reads in History (GET-710): "Step 3 · HubSpot · Update the
 // deal: no open deal on this account in HubSpot". A stop on purpose (an Only-if that did not match)
 // is not a failure; everything else is.
-const STEP_NAME = { document: 'Wiki', agent: 'Agent', only_if: 'Only if', approval: 'Approval', email: 'Email', gmail: 'Gmail', webhook: 'Webhook', slack: 'Slack', hubspot: 'HubSpot', wait: 'Wait', update_record: 'Update record', create_record: 'Create linked record', pick_posts: 'Pick and save posts', save_rows: 'Save rows', save_dashboard: 'Dashboard', memory: 'Root memory', __followup_draft: 'Gmail draft', ...DATA_STEP_NAME };
+const STEP_NAME = { document: 'Wiki', agent: 'Agent', only_if: 'Only if', approval: 'Approval', email: 'Email', gmail: 'Gmail', webhook: 'Webhook', slack: 'Slack', hubspot: 'HubSpot', wait: 'Wait', update_record: 'Update record', create_record: 'Create linked record', save_rows: 'Save rows', memory: 'Root memory', __followup_draft: 'Gmail draft' };
 const HUBSPOT_ACTION_NAME = { read: 'Read records', note: 'Add a note', task: 'Create a task', update_deal: 'Update the deal', update_contact: 'Update the contact', update_company: 'Update the company' };
 // Slack answers channel_not_found for a private channel its app was never invited to, as well as for
 // one that is gone (GET-879): the likelier fix comes first.
@@ -2482,20 +2475,6 @@ async function runStepsAs(automation, firstDoc, { stage = null, at = null, ctx =
   const plan = followAt >= 0 ? [...steps.slice(0, followAt + 1), { type: '__followup_draft', config: {} }, ...steps.slice(followAt + 1)] : steps;
   // The step's number as the canvas shows it: the draft is part of its follow-up card.
   const shownAt = (i) => (followAt >= 0 && i > followAt ? i - 1 : i);
-  // What a save with no `rows` saves (GET-1529): the output of whatever came last before it. A data
-  // step's rows are in rows.last; an AI step's answer is its document. It used to take only the AI
-  // step's, so a Play of data steps alone (find companies, check, find people, emails, save) saved
-  // nothing, in a real run as in a test.
-  // The tables this Play saves to (GET-1542): its data steps skip what they already hold.
-  const playTables = plan.filter((p) => p?.type === 'save_rows').map((p) => saveRowsTable(p.config ?? {}).table?.key).filter(Boolean);
-  const lastProducerBefore = (i) => {
-    for (let j = i - 1; j >= 0; j--) {
-      const t = plan[j]?.type;
-      if (t === 'agent') return 'agent';
-      if (DATA_STEP_NAME[t]) return 'data';
-    }
-    return null;
-  };
   let at_ = -1;
   // What each step did, for the run's own page (GET-721): History shows the run, this shows the steps.
   const log = [];
@@ -2783,19 +2762,9 @@ async function runStepsAs(automation, firstDoc, { stage = null, at = null, ctx =
     clipText, documentText, textToHtml, shapeForSlack,
   };
   if (scope && !scope.ok) { at_ = resume?.startAt ?? 0; return stop(plan[at_] ?? plan[0], scope.reason); }
-  // THE CAP ON ONE RUN (GET-1446): before each AI step after the first, what the run has spent so far
-  // at list price, against the workflow's cap. A run on the owner's own plan spends nothing.
-  let runCap;
-  const overCap = async () => {
-    if (!supabase || !ctx?.runId || ownPlan === true) return false;
-    runCap ??= await workflowEstimate(supabase, workspaceId, automation).then(e => e.capUsd, () => null);
-    if (!(runCap > 0)) return false;
-    return (await runSpentUsd(supabase, workspaceId, ctx.runId)) >= runCap;
-  };
   for (const s of plan) {
     at_ += 1;
     const c = s?.config ?? {};
-    if (at_ > 0 && AI_STEP_TYPES.has(s?.type) && !(resume && at_ < resume.startAt) && await overCap()) return stop(s, 'run_cap_reached');
     // SMTP has no drafts folder: an email from an SMTP mailbox always waits for a person to send it.
     const smtp = sendFromOf(s)?.kind === 'smtp';
     // Picking up after an approval: the steps before it already ran.
@@ -3182,31 +3151,6 @@ async function runStepsAs(automation, firstDoc, { stage = null, at = null, ctx =
         }
         break;
       }
-      case 'pick_posts': {
-        // A monitor's posts, read together (GET-1261, monitorPick.mjs): the good ones scored and filed
-        // in the monitor's table; {{picked.count}} and {{picked.list}} for the digest after it.
-        const write = STEP_HANDLERS.record_write;
-        if (!write && !hold && !ctx?.test) return stop(s, 'record_write_not_available_here');
-        // Its model call goes to the owner's Claude or Codex like an AI step's (GET-1374).
-        const ask = await askFor(at_, null, c);
-        let r;
-        try {
-          r = await runPickStep(s, {
-            supabase, workspaceId, automation, ctx, hold,
-            generate: async (args) => messageText(await ask(args)), write, loadContext: loadWorkspaceContext,
-          });
-        } catch (err) {
-          if (isAwaitingRunner(err)) return park(s, err);
-          throw err;
-        }
-        if (r.stop) return stop(s, r.stop);
-        Object.assign(extraVars, r.vars);
-        if (s.id) extraVars[`steps.${s.id}.output`] = r.vars['picked.list'] || null;
-        stepData.push({ step: shownAt(at_) + 1, label: 'Picked posts', text: r.vars['picked.list'] || 'None worth answering this time.' });
-        done.push(`picked:${r.picks.length}`);
-        note(s, hold || ctx?.test ? 'held' : 'ok', r.detail, hold || ctx?.test ? { held: true } : {});
-        continue;
-      }
       case 'memory': {
         // Root memory (GET-1375, workflowMemory.mjs): what memory holds for this run, counted, for
         // the AI step after it. Read only; it runs in a test too.
@@ -3225,41 +3169,19 @@ async function runStepsAs(automation, firstDoc, { stage = null, at = null, ctx =
         note(s, 'ok', m.found, { found: m.counts, ...(m.more ? { more: m.more } : {}), ...(m.items?.length ? { items: m.items } : {}), ...(m.left_out ? { left_out: m.left_out } : {}) });
         continue;
       }
-      case 'save_dashboard': {
-        // A live dashboard in Artifacts (GET-1376, workflowDashboards.mjs), made once from a built-in
-        // layout over the table the workflow fills; after that it reads the new rows by itself.
-        const r = await runSaveDashboardStep(s, { supabase, workspaceId, automation, ctx, hold });
-        if (r.stop) return stop(s, r.stop);
-        Object.assign(extraVars, r.vars ?? {});
-        note(s, r.held ? 'held' : 'ok', r.detail, { ...(r.extra ?? {}), ...(r.held ? { held: true } : {}) });
-        continue;
-      }
       case 'save_rows': {
         // Rows into a named table (GET-1372, saveRows.mjs): the table and its fields made when missing,
         // a row already there (same url, else same name) skipped. In a test it only says what it would save.
         const r = await runSaveRowsStep(s, {
           supabase, workspaceId, automation, ctx, hold, write: STEP_HANDLERS.record_write ?? null,
           fill: async (t) => fillTemplate(String(t ?? ''), await varsFor([t])),
-          fallback: lastProducerBefore(at_) === 'data' ? (extraVars['rows.last'] ?? '') : documentText(doc),
+          fallback: documentText(doc),
         });
         if (r.stop) return stop(s, r.stop);
         Object.assign(extraVars, r.vars);
         if (r.held) { note(s, 'held', r.detail, { held: true, ...r.extra }); continue; }
         done.push(`rows_saved:${r.saved.length} row${r.saved.length === 1 ? '' : 's'} to ${String(r.extra.table_label).replace(/,/g, '')}`);
         note(s, 'ok', r.detail, r.extra);
-        continue;
-      }
-      case 'linkedin_posts': case 'linkedin_engagers': case 'find_companies': case 'company_signals':
-      case 'find_people': case 'find_email': case 'icp_check': {
-        // Outside data (GET-1480, dataSteps.mjs): capped, behind the credit gate, its rows to the next step as JSON.
-        let r;
-        try { r = await runDataStep(s, { supabase, workspaceId, ctx, handlers: STEP_HANDLERS, extraVars, tables: playTables, stepNo: shownAt(at_) + 1, playId: automation?.id ?? null, fill: async (t) => fillTemplate(String(t ?? ''), await varsFor([t])) }); }
-        catch (e) { console.warn(`[automations] ${s.type} failed:`, e?.message ?? e); return stop(s, 'data_step_failed'); }
-        if (r.stop) return stop(s, r.stop);
-        const json = JSON.stringify(r.rows);
-        extraVars['rows.last'] = json;
-        if (s.id) { extraVars[`steps.${s.id}.output`] = json; extraVars[`steps.${s.id}.count`] = String(r.rows.length); }
-        note(s, 'ok', r.detail, { count: r.rows.length, credits: r.credits, rows: r.rows.slice(0, 25), ...(r.excluded?.length ? { excluded: r.excluded } : {}) });
         continue;
       }
       default: {
@@ -3430,21 +3352,33 @@ export function documentOutput(d, { clip = 4000 } = {}) {
  * One run, step by step (GET-721): what each step did, its output (the summary, the email), where it
  * failed and why, what it waits for, and what it cost. The run's own page in History.
  */
-export async function getAutomationRun(supabase, workspaceId, runId) {
+export async function getAutomationRun(supabase, workspaceId, runId, { viewerUserId = null } = {}) {
   const { data: run } = await supabase.from('agent_routine_runs')
     .select('id, routine_id, status, error, started_at, step_index, state, step_log, document_id')
     .eq('workspace_id', workspaceId).eq('id', runId).maybeSingle();
   if (!run) return null;
+  // Runs made while Personal stay strictly private to their owner even if the workflow is later shared (GET-1941).
+  if (run.state?.private_to && run.state.private_to !== viewerUserId) return null;
   const { data: a } = await supabase.from('agent_routines').select('id, name, trigger_kind, steps').eq('id', run.routine_id).maybeSingle();
   const log = Array.isArray(run.step_log) ? run.step_log.filter(x => x && x.step != null) : [];
   const docIds = [...new Set([...log.map(x => x.document_id), run.document_id].filter(Boolean))];
-  const { data: docs } = docIds.length ? await supabase.from('documents').select('id, title, headline, sections').in('id', docIds) : { data: [] };
-  const byId = new Map((docs ?? []).map(d => [d.id, d]));
+  const { data: docs } = docIds.length
+    ? await supabase.from('documents').select('id, title, headline, sections, visibility, author_user_id').eq('workspace_id', workspaceId).in('id', docIds)
+    : { data: [] };
+  const canRead = (d) => (d?.visibility ?? 'workspace') !== 'personal' || (Boolean(viewerUserId) && d.author_user_id === viewerUserId);
+  const byId = new Map((docs ?? []).filter(canRead).map(d => [d.id, d]));
   const steps = log.length ? log : (run.document_id ? [{ step: 1, name: 'Agent · Write-up', status: 'ok', detail: 'Wrote it', document_id: run.document_id }] : []);
   return {
     id: run.id, status: run.status, error: run.error ?? null, started_at: run.started_at,
     automation: { id: run.routine_id, name: a?.name ?? 'Deleted workflow', trigger: a?.trigger_kind ?? null },
-    steps: steps.map(x => ({ ...x, output: x.document_id ? documentOutput(byId.get(x.document_id)) : null })),
+    steps: steps.map(x => {
+      const doc = x.document_id ? byId.get(x.document_id) : null;
+      return {
+        ...x,
+        ...(x.document_id && !doc ? { document_id: null } : {}),
+        output: doc ? documentOutput(doc) : null,
+      };
+    }),
     waiting: run.status === 'awaiting_approval' ? (run.state?.preview ?? null) : null,
     // Waiting for the owner's Claude or Codex (GET-1374): until when, and how to start it.
     waiting_for_runner: run.status === 'waiting' && run.state?.own_call ? { since: run.state.own_call.queued_at ?? null, until: run.state.own_call.timeout_at ?? null, how: RUNNER_HOW } : null,
@@ -3452,7 +3386,7 @@ export async function getAutomationRun(supabase, workspaceId, runId) {
   };
 }
 
-const MEETING_SOURCES = ['granola', 'wispr', 'fathom', 'recall', 'fireflies', 'fellow', 'ringcentral', 'gong', 'zoom', 'otter', 'avoma', 'tldv'];
+const MEETING_SOURCES = ['granola', 'wispr', 'fathom', 'recall', 'fireflies', 'fellow', 'gong', 'zoom', 'otter', 'avoma', 'tldv'];
 
 /**
  * The latest real trigger for a test (GET-724): the newest call from the recorders the trigger
@@ -4976,8 +4910,9 @@ export async function runCallEndedAutomations(supabase, workspaceId, call) {
   if (!workspaceId || !call?.meetingId || !entityId) return { ran: 0 };
   const { data: listed, error } = await supabase.from('agent_routines').select('*')
     .eq('workspace_id', workspaceId).eq('enabled', true).or(listensToFilter('call_ended'));
-  // Primary or `also` (GET-873); the call's dedupe key keeps it one run per routine.
-  const autos = (await dropStoppedRoutines(supabase, listed ?? [])).filter(a => routineListensTo(a, 'call_ended'));
+  // Primary or `also` (GET-873); operational `runtime = 'team'` workflows dispatch through
+  // dispatchCallEndedTeamWorkflows with scope/topic routing (GET-1942), never this legacy path.
+  const autos = (await dropStoppedRoutines(supabase, listed ?? [])).filter(a => a.runtime !== 'team' && routineListensTo(a, 'call_ended'));
   if (error || !autos.length) return { ran: 0 };
   if (!call.nextSteps) call = { ...call, nextSteps: await loadCallNextSteps(supabase, workspaceId, call.sourceMeetingId ?? call.meetingId) };
   const recorder = String(call.source ?? '').toLowerCase();

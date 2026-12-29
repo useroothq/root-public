@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 
 const { writeUpPrompt, normalizeBrief, rankSections, parseRewrite, rewriteRefusal, rewriteDocument, keptCurrentStep, totalCount, keepCurrentPrompt } = await import('@useroothq/core');
 const { signalCatalog } = await import('@useroothq/core/features');
-const { routineForBrief, setKeptCurrent, keptCurrentByDocument, briefOut } = await import('../src/lib/keptCurrentDocs.mjs');
+const { routineForBrief, keptCurrentByDocument, briefOut } = await import('../src/lib/keptCurrentDocs.mjs');
 
 const catalog = signalCatalog({ custom: [{ id: 'd1', key: 'pricing_pushback', name: 'Pricing pushback', rule: 'x', active: true }] });
 const keys = new Set([...catalog.builtin, ...catalog.custom].map(e => e.key));
@@ -156,34 +156,6 @@ function db(seed = {}) {
   return { tables, from: t => new Q(t) };
 }
 const plan = { id: 'enterprise', features: {} };
-
-test('setting a brief creates one shared workflow; pushing it again updates the same one; false switches it off', async () => {
-  const sb = db();
-  const a = await setKeptCurrent(sb, { ws: 'ws1', userId: 'op', file, brief, plan, catalog });
-  assert.equal(a.created, true, JSON.stringify(a));
-  assert.equal(sb.tables.agent_routines.length, 1);
-  const row = sb.tables.agent_routines[0];
-  assert.equal(row.trigger_kind, 'account_signal');
-  assert.equal(row.enabled, true);
-  assert.equal(row.visibility, undefined, 'shared: the column default');
-
-  const again = await setKeptCurrent(sb, { ws: 'ws1', userId: 'op', file, brief: { ...brief, how: 'New words.' }, plan, catalog });
-  assert.equal(again.created, false);
-  assert.equal(sb.tables.agent_routines.length, 1);
-  assert.equal(keptCurrentStep(sb.tables.agent_routines[0]).config.how, 'New words.');
-
-  const link = (await keptCurrentByDocument(sb, 'ws1')).get('f1');
-  assert.deepEqual(briefOut(link, catalog).on_labels, ['Objection raised', 'Deal won', 'Deal lost']);
-
-  const off = await setKeptCurrent(sb, { ws: 'ws1', userId: 'op', file, brief: false, plan, catalog });
-  assert.equal(off.off, true);
-  assert.equal(sb.tables.agent_routines[0].enabled, false);
-});
-
-test('a private document is never kept current', async () => {
-  const r = await setKeptCurrent(db(), { ws: 'ws1', userId: 'op', file: { ...file, visibility: 'boxes' }, brief, plan, catalog });
-  assert.equal(r.status, 400);
-});
 
 // ── the rewrite itself ────────────────────────────────────────────────────────
 test('a rewrite is a new version by Root with the change line; nothing new saves nothing', async () => {

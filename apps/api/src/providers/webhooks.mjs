@@ -455,8 +455,8 @@ async function unsubscribePostHog(apiKey, creds) {
  * The registry. A provider here is `webhook: 'auto'` in the catalogue; the two must
  * agree, and assertCatalogueIsSane() fails the boot if they don't.
  *
- * Deliberately NOT here, though their APIs would allow it: pipedrive and attio.
- * The worker serves no /inbound route for any of them, so registering would point a
+ * Deliberately NOT here, though its API would allow it: pipedrive.
+ * The worker serves no /inbound route for it, so registering would point a
  * live webhook at a 404 and call it success. Add the handler first, then the entry.
  *
  * Cannot be here, because the provider offers no working way: fireflies and hubspot

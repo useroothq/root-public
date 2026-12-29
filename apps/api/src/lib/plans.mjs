@@ -6,9 +6,10 @@
  * `subscriptions` row into a plan the api works with. The gates every AI action and data lookup
  * asks are the two meters' (lib/meters.mjs: requireUsage, requireDataCredits, GET-1446).
  *
- * Every workspace is on a level (level_1..level_5, white_glove, enterprise), the 7-day trial, or
- * none. Every level has the whole product and unlimited teammates: there is no feature gate by
- * plan, no seat limit, no record limit. What a level changes is what it includes each month.
+ * Every workspace is on Free, the 14-day Team trial, or a level (Team, a legacy level, white_glove,
+ * enterprise). Free has the GTM Brain, the audit and the roadmap; Team, the trial and every level add
+ * TEAM_FEATURES (Inbox, Companies, People, the data model, connections; GET-1864). Unlimited
+ * teammates, no record limit. What a level changes beyond that is what it includes each month.
  *
  * Self-hosted (SELF_HOSTED=true, or an open-source build) bypasses all metering: the operator
  * brings their own model key and pays their own bill. There is no licence.
@@ -29,7 +30,7 @@ export const PLAN_IDS = CATALOGUE_PLAN_IDS;
 export const LEGACY_PLAN_IDS = CATALOGUE_LEGACY_PLAN_IDS;
 
 /** The id a workspace with no plan reports. Never written to a row. */
-export const NO_PLAN_ID = 'none';
+export const NO_PLAN_ID = 'free';
 
 /** What to call this plan in front of a customer: "Level 3", "Trial", "No plan". */
 export function planName(planId) {
@@ -93,7 +94,7 @@ function planOf(id) {
   const level = levelById(id);
   if (!level) {
     return {
-      id: NO_PLAN_ID, kind: 'none', name: 'No plan', monthlyPriceUsd: null,
+      id: NO_PLAN_ID, kind: 'free', name: 'Free', monthlyPriceUsd: 0,
       usageUsdPerMonth: 0, creditsPerMonth: 0, metered: true,
       ...UNLIMITED_SHAPE, stripePriceEnv: null, features: EVERYTHING,
     };
@@ -115,7 +116,7 @@ const UNLIMITED_SHAPE = Object.freeze({
 /** Every plan, by id, plus 'none'. */
 export const PLANS = Object.freeze(Object.fromEntries([...PLAN_IDS, NO_PLAN_ID].map((id) => [id, planOf(id)])));
 
-/** A plan id as written today, from any id ever written. 'none' when it names no plan (Free, junk). */
+/** A plan id as written today, from any id ever written. 'free' when it names no paid plan (junk included). */
 export function normalizePlanId(input) {
   if (input && typeof input === 'object' && 'id' in input) input = input.id;
   return normalizeLevelPlanId(input) ?? NO_PLAN_ID;
@@ -150,7 +151,7 @@ export function planIdFromPriceId(priceId) {
   return levelIdFromPriceId(priceId, process.env);
 }
 
-/** THE TRIAL: 7 days, $10 of usage and 1,000 credits, no card (packages/core planLevels TRIAL). */
+/** THE TEAM TRIAL: 14 days from signup, no card (packages/core planLevels TRIAL, GET-1869). */
 export const TRIAL_DAYS = TRIAL.days;
 
 // Both answers live in @useroothq/core (services/trialGate.mjs): the worker asks the same two.
@@ -164,11 +165,12 @@ export const trialHasEnded = trialHasLapsed;
 export const PAST_DUE_GRACE_DAYS = 7;
 
 /**
- * IS THIS WORKSPACE PAYING? (GET-539)
+ * DOES THIS WORKSPACE HAVE TEAM? (GET-539, GET-1869) Live means Root's paid processing runs: syncing,
+ * reading, enrichment. Free is not live, and is never locked out either.
  *
  *   comped            → live (on level 5).
- *   no plan           → not live (Free, an unknown id, no row).
- *   active / trialing → live, until the trial's 7 days are up.
+ *   Free              → not live (a Free row, an ended trial, an unknown id, no row).
+ *   active / trialing → live, until the trial's 14 days are up.
  *   past_due          → live for PAST_DUE_GRACE_DAYS from the failure.
  *   canceled          → live for CANCELED_GRACE_DAYS after the plan ended (GET-1455), then not.
  *   unpaid, incomplete, incomplete_expired → not live.
@@ -178,7 +180,7 @@ export function planIsLive(subscription, now = Date.now()) {
   if (subscription.is_comp) return true;
   if (trialHasEnded(subscription, now)) return false;
   if (inCancelGrace(subscription, now)) return true;
-  if (resolvePlan(subscription, now).kind === 'none') return false;
+  if (resolvePlan(subscription, now).kind === 'free') return false;
   const status = subscription.status;
   if (status === 'active' || status === 'trialing' || status === 'trial') return true;
   if (status === 'past_due') {
@@ -223,7 +225,7 @@ export function notLiveReason(subscription) {
   const status = subscription?.status;
   if (status === 'past_due') return 'payment_failed';
   if (status === 'canceled' || subscription?.cancel_at_period_end) return 'canceled';
-  return 'no_plan';
+  return 'free';
 }
 
 // ── What a checkout buys ────────────────────────────────────────────────────
@@ -266,7 +268,7 @@ export function sizeForPurchase(levelOrCredits) {
 
 /**
  * The level that fits a month of conversations (GET-1799): the smallest self-serve level whose
- * allowance covers it (Starter up to 500, Team up to 2,000), else Managed ('white_glove'), which is
+ * allowance covers it (Team, up to 2,000), else Managed ('white_glove'), which is
  * set up with us. Read from the catalogue, not from what Stripe has configured here, so the advice
  * is the same everywhere.
  */

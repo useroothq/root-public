@@ -9,8 +9,9 @@ import assert from 'node:assert/strict';
 import { createMessage, messageText, modelEndpoint, modelSetupStatus } from '../src/lib/llm.mjs';
 
 const realFetch = globalThis.fetch;
-const KEYS = ['LLM_BASE_URL', 'LLM_API_KEY', 'OPENROUTER_API_KEY', 'ANTHROPIC_API_KEY', 'EXTRACTION_MODEL',
-  'EXTRACTION_FALLBACK_MODEL', 'EXTRACTION_PROVIDER', 'WRITING_MODEL', 'WRITING_FALLBACK_MODEL', 'INSIGHT_BOARD_MODEL',
+const KEYS = ['LLM_BASE_URL', 'LLM_API_KEY', 'OPENROUTER_API_KEY', 'ANTHROPIC_API_KEY',
+  'INGESTION_MODEL', 'WRITING_MODEL', 'FALLBACK_MODEL', 'INGESTION_PROVIDER', 'WRITING_PROVIDER', 'FALLBACK_PROVIDER',
+  'EXTRACTION_MODEL', 'EXTRACTION_FALLBACK_MODEL', 'EXTRACTION_PROVIDER', 'WRITING_FALLBACK_MODEL', 'INSIGHT_BOARD_MODEL',
   'EXTRACTION_REASONING_HEADROOM'];
 const saved = Object.fromEntries(KEYS.map(k => [k, process.env[k]]));
 afterEach(() => {
@@ -68,25 +69,33 @@ test('setup status: which model runs each job and whether its key is there', () 
   process.env.ANTHROPIC_API_KEY = 'sk-ant-api03-' + 'x'.repeat(40);
   const s = modelSetupStatus();
   const by = Object.fromEntries(s.jobs.map(j => [j.tier, j]));
-  assert.equal(by.extraction.route, 'anthropic');
-  assert.equal(by.extraction.ready, true);
-  // Writing defaults to GLM via OpenRouter: no key, so it is not ready and falls back to Haiku.
-  assert.equal(by.writing.route, 'openai_compatible');
-  assert.equal(by.writing.ready, false);
-  assert.equal(by.writing.fallback, by.extraction.model);
+  assert.deepEqual(s.jobs.map(j => j.tier), ['ingestion', 'writing']);
+  assert.equal(by.ingestion.route, 'anthropic');
+  assert.equal(by.ingestion.model, 'claude-haiku-4-5-20251001');
+  assert.equal(by.ingestion.ready, true);
+  // Anthropic-only install: both Ingestion and Writing default to Claude Haiku and are ready out of the box.
+  assert.equal(by.writing.route, 'anthropic');
+  assert.equal(by.writing.model, 'claude-haiku-4-5-20251001');
+  assert.equal(by.writing.ready, true);
+  assert.equal(by.writing.fallback, null);
   assert.equal(s.providers.anthropic, true);
   assert.equal(s.providers.openaiCompatible, false);
 });
 
-test('the Insights board runs on the reading model when there is no OpenRouter key', () => {
+test('OpenRouter key defaults Ingestion to gpt-6-luna and Writing to glm-5.2, and INGESTION_MODEL / FALLBACK_MODEL override cleanly', () => {
   clear();
-  process.env.ANTHROPIC_API_KEY = 'sk-ant-api03-' + 'x'.repeat(40);
-  const by = Object.fromEntries(modelSetupStatus().jobs.map(j => [j.tier, j]));
-  assert.equal(by.insights.model, by.extraction.model);
-  assert.equal(by.insights.ready, true);
   process.env.OPENROUTER_API_KEY = 'sk-or-v1-' + 'y'.repeat(40);
   const withKey = Object.fromEntries(modelSetupStatus().jobs.map(j => [j.tier, j]));
-  assert.equal(withKey.insights.model, 'anthropic/claude-haiku-4.5', 'unchanged where OpenRouter is set (Cloud)');
+  assert.equal(withKey.ingestion.model, 'openai/gpt-6-luna');
+  assert.equal(withKey.writing.model, 'z-ai/glm-5.2');
+  assert.equal(withKey.writing.fallback, 'openai/gpt-6-luna');
+
+  process.env.INGESTION_MODEL = 'anthropic/claude-haiku-4.5';
+  process.env.FALLBACK_MODEL = 'deepseek/deepseek-v4.1-flash';
+  const custom = Object.fromEntries(modelSetupStatus().jobs.map(j => [j.tier, j]));
+  assert.equal(custom.ingestion.model, 'anthropic/claude-haiku-4.5');
+  assert.equal(custom.ingestion.fallback, 'deepseek/deepseek-v4.1-flash');
+  assert.equal(custom.writing.fallback, 'deepseek/deepseek-v4.1-flash');
 });
 
 test('a placeholder or too-short key counts as missing in the setup status', () => {

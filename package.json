@@ -10,6 +10,12 @@
   },
   "scripts": {
     "check:brand": "node scripts/check-root-brand.mjs",
+    "check:hosted": "node scripts/check-hosted-imports.mjs",
+    "check:metrics": "node scripts/check-metric-defs.mjs",
+    "check:public": "node scripts/check-public-build.mjs",
+    "verify:factory": "node scripts/factory-gate.mjs",
+    "verify:factory:full": "node scripts/factory-gate.mjs --full",
+    "install:hooks": "cp scripts/pre-push-hook.sh .git/hooks/pre-push && chmod +x .git/hooks/pre-push",
     "dev": "pnpm --parallel --filter './apps/*' run dev",
     "dev:api": "pnpm --filter ./apps/api run dev",
     "dev:frontend": "pnpm --filter ./apps/frontend run dev",

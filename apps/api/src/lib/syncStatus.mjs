@@ -1,7 +1,6 @@
 // The history sync as the app sees it (GET-1087): the top-right button's "Syncing…" and the
 // Sync done pop-up. Read from the sync's job rows; what landed is counted from the graph, so the
 // numbers are what the workspace actually holds, not what one job reported.
-import { ownerJobFilter } from './backfillStart.mjs';
 import { READABLE_MEETING_SOURCES } from '@useroothq/core';
 import { countConversationsInWindow, countMeetingsInWindow, distinctMeetingCount, MESSAGES_PER_THREAD, SYNC_SOURCES, SYNC_WINDOW_DAYS } from './historyBackfill.mjs';
 
@@ -29,8 +28,9 @@ const toolOf = (reason) => String(reason ?? '').match(/^connect:(.+)$/)?.[1] ?? 
  */
 export function syncNews(jobs) {
   const done = (jobs ?? []).filter(j => j.status === 'done');
-  const unseen = done.filter(j => !j.sync_seen_at);
-  const first = !done.some(j => j.sync_seen_at);
+  // import_history jobs read automatically on the server; never show the legacy local-runner Sync complete dialog for them.
+  const unseen = done.filter(j => !j.sync_seen_at && j.reason !== 'import_history');
+  const first = !done.some(j => j.sync_seen_at || j.reason === 'import_history');
   const tools = [...new Set(unseen.map(j => toolOf(j.reason)).filter(t => READ_TOOLS.has(t)))];
   return { first, unseen, tools, seen: !unseen.length || (!first && !tools.length) };
 }
@@ -105,15 +105,18 @@ export function syncProgress(jobs, { email_threads, meetings, sources }) {
   const active = (jobs ?? []).filter(j => ACTIVE.has(j.status));
   if (!active.length) return null;
   const queued = !active.some(j => j.status === 'running');
+  const current = active.find(j => j.status === 'running') ?? active[0];
   return {
     queued,
     started_at: active[active.length - 1].created_at ?? null,
+    read_from: current?.read_from ?? null,
+    window_days: current?.window_days ?? null,
     email_threads, meetings, sources,
     // Kept for older clients: the bar used to be finished sources of the run's sources.
     finished: sourcesFinished(active),
     // The bar (GET-1196): percent, and the running source's own count when it has one.
     percent: null, done: null, total: null, unit: null, source: null,
-    ...(queued ? {} : runProgress(active.find(j => j.status === 'running'))),
+    ...(queued ? {} : runProgress(current)),
   };
 }
 
@@ -130,18 +133,25 @@ async function newConversations(supabase, workspaceId, jobs) {
   return Math.round((emails ?? 0) / MESSAGES_PER_THREAD) + distinctMeetingCount(rows);
 }
 
-async function syncJobs(supabase, workspaceId, ownerUserId) {
-  const { data } = await ownerJobFilter(supabase.from('contact_enrichment_jobs')
-    .select('job_id, status, created_at, updated_at, lanes:state->contacts->0->sources, progress:state->progress, reason:state->>reason, sync_seen_at:state->>sync_seen_at, sync_started_at:state->>sync_started_at, sync_finished_at:state->>sync_finished_at')
+async function syncJobs(supabase, workspaceId, ownerUserId, viewerUserId = null) {
+  const { data } = await supabase.from('contact_enrichment_jobs')
+    .select('job_id, status, window_days, created_at, updated_at, owner_user_id:state->>owner_user_id, scope:state->approval->>scope, read_from:state->approval->>readFrom, lanes:state->contacts->0->sources, progress:state->progress, reason:state->>reason, sync_seen_at:state->>sync_seen_at, sync_started_at:state->>sync_started_at, sync_finished_at:state->>sync_finished_at')
     .eq('workspace_id', workspaceId)
-    .eq('state->>sync_only', 'true'), ownerUserId)
+    .or('state->>sync_only.eq.true,state->>reason.eq.import_history')
     .order('created_at', { ascending: false })
     .limit(20);
-  return data ?? [];
+  // import_history jobs always stamp state.owner_user_id with the actor's id (even for founders),
+  // whereas workspace sync_only jobs leave owner_user_id null. Filter in JS so founders see both.
+  return (data ?? []).filter(j => {
+    const owner = j.owner_user_id ?? null;
+    if (ownerUserId) return owner === ownerUserId;
+    if (j.reason === 'import_history') return !owner || j.scope !== 'personal' || (viewerUserId && owner === viewerUserId);
+    return !owner;
+  });
 }
 
-export async function syncStatus(supabase, workspaceId, ownerUserId = null) {
-  const jobs = await syncJobs(supabase, workspaceId, ownerUserId);
+export async function syncStatus(supabase, workspaceId, ownerUserId = null, viewerUserId = null) {
+  const jobs = await syncJobs(supabase, workspaceId, ownerUserId, viewerUserId);
   const state = syncStateOf(jobs);
   if (state === 'none') return { state, counts: null, seen: false, finished_at: null };
 
@@ -168,8 +178,8 @@ export async function syncStatus(supabase, workspaceId, ownerUserId = null) {
   };
 }
 
-export async function markSyncSeen(supabase, workspaceId, ownerUserId = null) {
-  const { unseen } = syncNews(await syncJobs(supabase, workspaceId, ownerUserId));
+export async function markSyncSeen(supabase, workspaceId, ownerUserId = null, viewerUserId = null) {
+  const { unseen } = syncNews(await syncJobs(supabase, workspaceId, ownerUserId, viewerUserId));
   for (const job of unseen) {
     const { data: row } = await supabase.from('contact_enrichment_jobs').select('state').eq('job_id', job.job_id).maybeSingle();
     await supabase.from('contact_enrichment_jobs')

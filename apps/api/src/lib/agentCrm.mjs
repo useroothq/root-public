@@ -14,7 +14,7 @@
 // Every number goes through the metrics registry or the forecast's own simulation, as the synced
 // versions do.
 
-import { winRate, winRateDecided, outcomeCounts, monthsBefore } from '@useroothq/core';
+import { winRate, winRateDecided, outcomeCounts, monthsBefore, pipelineCoverage, periodBounds, targetFor, learnCoverage, pipelineCreated } from '@useroothq/core';
 import { resolvePeriod, simulateForecast, FORECAST_MODEL_VERSION } from '@useroothq/core/features';
 import { repCause } from './winLoss.mjs';
 import { commitSplitFor } from './forecastReading.mjs';
@@ -290,5 +290,129 @@ export function forecastFromSnapshot(snapshot, { period = {}, now = Date.now(), 
         ...(evidence.timing_after_period.length ? [`${evidence.timing_after_period.length} deal(s) have a buyer who said their timing starts after this period: evidence.expected leaves them out, expected does not. Show both, and ask the owner which is right.`] : []),
       ],
     },
+  };
+}
+
+/** A target confirmed longer ago than this is flagged: plans move, and an old number reads as current. */
+const TARGET_STALE_DAYS = 90;
+
+/**
+ * Pipeline against the period's target (GET-1930), from CRM deals: a synced CRM's or the snapshot the
+ * user's own agent sent. The arithmetic is the registry's pipelineCoverage; this only picks the deals.
+ *   won in the period    won deals with a close date inside the period
+ *   open in the period   open deals with a close date from today (or the period start, if later) to its end
+ *   win rate             the headline win rate over the last 12 months, with the workspace's setting
+ */
+export function coverageFromSnapshot(snapshot, { period, targets, settings = undefined, now = Date.now() } = {}) {
+  const b = periodBounds(period);
+  const start = Date.parse(b.start), end = Date.parse(b.end);
+  const today = Date.UTC(new Date(now).getUTCFullYear(), new Date(now).getUTCMonth(), new Date(now).getUTCDate());
+  const all = (snapshot?.deals ?? []).filter(d => !d.archived);
+  const amt = (d) => { const v = Number(d.amount); return d.amount != null && Number.isFinite(v) && v > 0 ? v : null; };
+  const inRange = (d, from, to) => { const t = time(d.close_date); return Number.isFinite(t) && t >= from && t <= to; };
+
+  const wonInPeriod = all.filter(d => isWon(d) && inRange(d, start, end));
+  const yearAgo = monthsBefore(now, 12);
+  const decided = all.filter(d => isClosed(d) && inRange(d, yearAgo, now)).map(d => ({ outcome: outcomeOf(d) }));
+  const wr = winRate(outcomeCounts(decided), settings);
+  const open = all.filter(isOpen);
+  const inPeriod = open.filter(d => inRange(d, Math.max(today, start), end));
+  const pastDue = open.filter(d => Number.isFinite(time(d.close_date)) && time(d.close_date) < today);
+
+  const row = targetFor(targets, period);
+  // The coverage this team has needed, learned from its past quarters (or months) in the CRM history.
+  const kind = /-Q\d$/i.test(String(period)) ? 'quarter' : 'month';
+  const learned = learnCoverage({ deals: all, stage_history: snapshot?.stage_history ?? [], close_date_history: snapshot?.close_date_history ?? [], kind, now });
+  // Validate currencies strictly across the exact monetary deals that contribute to THIS coverage
+  // calculation: current-period won/open deals PLUS the exact deals learnCoverage actually pooled
+  // (learned.currencies). Unrelated future deals and ancient amountless churned deals never poison
+  // valid coverage, while any mixed or mismatched current/historical contributor always flags (GET-1937).
+  const periodMonetary = [...wonInPeriod, ...inPeriod].filter((d) => amt(d) != null);
+  const periodCodes = currencyOf(periodMonetary).codes;
+  const learnedCodes = learned?.currencies ?? [];
+  const usedCodes = [...new Set([...periodCodes, ...learnedCodes])].sort();
+  const money = { currency: usedCodes.length === 1 ? usedCodes[0] : null, codes: usedCodes };
+  const targetCurrency = row?.currency ? String(row.currency).toUpperCase() : null;
+  const hasMixedCurrencies = usedCodes.length > 1;
+  const currencyMismatch = Boolean(
+    row && targetCurrency && usedCodes.length > 0 && (hasMixedCurrencies || usedCodes[0] !== targetCurrency),
+  );
+  const openMoney = currencyOf(inPeriod.filter(d => amt(d) != null));
+  const openMixed = openMoney.codes.length > 1;
+  const rawCov = pipelineCoverage({
+    target_usd: currencyMismatch ? null : (row?.target_usd ?? null),
+    won_usd: sum(wonInPeriod.map(amt)),
+    open_in_period_usd: openMixed ? 0 : sum(inPeriod.map(amt)),
+    win_rate: wr,
+    learned: hasMixedCurrencies ? null : learned,
+  });
+  const covBase = openMixed ? { ...rawCov, open_pipeline_usd: null } : rawCov;
+  const cov = currencyMismatch
+    ? { ...covBase, status: 'currency_mismatch', ask: undefined }
+    : covBase;
+  // Pipeline created in the period so far (deals opened in it), core's pipelineCreated (GET-1930).
+  // Validate each monetary cohort independently (open, created, pastDue, wonInPeriod) so mixed currencies
+  // are never silently summed (GET-1937).
+  const createdHere = all.filter(d => { const t = time(d.opened_at); return Number.isFinite(t) && t >= start && t <= Math.min(end, now); });
+  const createdMoney = currencyOf(createdHere.filter(d => amt(d) != null));
+  const createdMixed = createdMoney.codes.length > 1;
+  const created = pipelineCreated(
+    createdHere.map(d => ({ value_usd: createdMixed ? null : amt(d), outcome: isWon(d) ? 'won' : isOpen(d) ? 'open' : outcomeOf(d) })),
+  );
+  const wonMoney = currencyOf(wonInPeriod.filter(d => amt(d) != null));
+  const wonMixed = wonMoney.codes.length > 1;
+  const pastDueMoney = currencyOf(pastDue.filter(d => amt(d) != null));
+  const pastDueMixed = pastDueMoney.codes.length > 1;
+  const mixedPastCreated = (learned.periods ?? []).filter(p => Array.isArray(p.created_currencies) && p.created_currencies.length > 1);
+
+  const singleNonUsdCaveat = money.codes.length === 1 && money.codes[0] !== 'USD'
+    ? [`Amounts are in ${money.codes[0]} as the CRM holds them, not converted: the *_usd fields carry ${money.codes[0]}.`]
+    : [];
+  const caveats = [...cov.caveats, ...singleNonUsdCaveat];
+  if (currencyMismatch) {
+    const dealDesc = hasMixedCurrencies ? `multiple currencies (${money.codes.join(', ')})` : money.codes[0];
+    caveats.unshift(`The target for ${period} is in ${targetCurrency} while CRM deals are in ${dealDesc}: target coverage and gap are withheld until currencies match.`);
+  }
+  if (openMixed) {
+    caveats.push(`Open deals closing in ${period} are in multiple currencies (${openMoney.codes.join(', ')}) and are never converted: open_pipeline_usd is withheld.`);
+  }
+  if (createdMixed) {
+    caveats.push(`Deals created in ${period} are in multiple currencies (${createdMoney.codes.join(', ')}) and are never converted: in_period_so_far_usd is withheld.`);
+  }
+  if (pastDueMixed) {
+    caveats.push(`Past-due open deals are in multiple currencies (${pastDueMoney.codes.join(', ')}) and are never converted: past_due.amount_usd is withheld.`);
+  }
+  if (mixedPastCreated.length) {
+    caveats.push(`Historical pipeline created in ${mixedPastCreated.map(p => p.id).join(', ')} mixes currencies and is withheld per period.`);
+  }
+  if (cov.basis === 'history' && today > start && learned.created_in_period_share_pct > 0) {
+    const days = Math.floor((today - start) / DAY);
+    caveats.push(`The coverage needed is measured from each past ${kind}'s first day, where ${learned.created_in_period_share_pct}% of wins came from deals created during the ${kind}. ${days} days in, fewer new deals have time to be created and close, so read the required pipeline as a floor.`);
+  }
+  if (row?.confirmed_on) {
+    const age = Math.floor((today - Date.parse(row.confirmed_on)) / DAY);
+    if (age > TARGET_STALE_DAYS) caveats.push(`The target was confirmed ${age} days ago (${row.confirmed_on}). Check it still stands before acting on the gap.`);
+  } else if (row) caveats.push('The target has no confirmed date. Check it still stands before acting on the gap.');
+  if (pastDue.length) caveats.push(`${pastDue.length} open deal${pastDue.length === 1 ? ' is' : 's are'} past the close date in the CRM and left out of the pipeline. Fix the dates and they count.`);
+  const noAmount = inPeriod.filter(d => amt(d) == null).length;
+  if (noAmount) caveats.push(`${noAmount} open deal${noAmount === 1 ? '' : 's'} closing in the period ${noAmount === 1 ? 'has' : 'have'} no amount and add nothing to the pipeline.`);
+
+  return {
+    ok: true,
+    period: { id: period, start: b.start, end: b.end },
+    target: row ? { ...row } : null,
+    won_in_period_usd: wonMixed ? null : Math.round(sum(wonInPeriod.map(amt))),
+    ...cov,
+    pipeline_created: { in_period_so_far_usd: createdMixed ? null : (created.created_usd ?? 0), deals: created.deals, by_outcome: created.by_outcome,
+      past_periods: (learned.periods ?? []).map(p => ({ id: p.id, pipeline_created_usd: p.pipeline_created_usd, deals_created: p.deals_created, won_total_usd: p.won_total_usd })),
+      definition: created.definition },
+    deals: {
+      open_in_period: inPeriod.length,
+      open_in_period_without_amount: noAmount,
+      past_due: { deals: pastDue.length, amount_usd: pastDueMixed ? null : Math.round(sum(pastDue.map(amt))) },
+      no_close_date: open.filter(d => !Number.isFinite(time(d.close_date))).length,
+    },
+    caveats,
+    provenance: { source: snapshot?.source ?? null, ...(snapshot?.truncated ? { truncated: snapshot.truncated } : {}) },
   };
 }

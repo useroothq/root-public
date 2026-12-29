@@ -82,11 +82,11 @@ export function trialView(s: Pick<BillingState, "trial" | "level"> | null | unde
   return { daysLeft: ended ? 0 : Math.max(1, Math.ceil(ms / DAY)), ended, endsAt: t.endsAt, usageUsd: t.usageUsd, credits: t.credits, conversations: t.conversations ?? null };
 }
 
-/** The trial is over and no level was picked: the app is the wall until they choose one. */
+/** The Team trial is over and no plan was bought: the workspace is on Free (GET-1869). Nothing is walled. */
 export const trialEnded = (s: Pick<BillingState, "trial" | "level"> | null | undefined, now: number | Date = Date.now()) =>
   !!trialView(s, now)?.ended;
 
-/** Billing, settings and admin stay reachable behind the wall. Everything else is the wall. */
+/** Kept for older callers. Since GET-1869 nothing is walled: Free keeps the Brain, the audit and the roadmap. */
 export const trialWallApplies = (path: string) => !/^\/(billing|usage|settings|company|admin)(\/|$)/.test(path);
 
 export type LevelOption = LevelSummary & {

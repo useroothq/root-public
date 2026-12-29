@@ -6,7 +6,7 @@
 // value is a `conflict`, never a silent overwrite, UNLESS our side is
 // independently strong (human-asserted, or corroborated-and-fresh). We do not
 // infer "human edited after us" from timestamps — CRM edit times are
-// record-level on Pipedrive/Attio (see crm-sync.md §4.2).
+// record-level on Pipedrive (see crm-sync.md §4.2).
 // See docs/crm-hygiene-phase-1b-spec.md, Task 2.
 
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -21,7 +21,7 @@ export const DEFAULT_CONFIDENCE_THRESHOLD = 0.6;
 // as a STANDARD field from at least one provider. Enum (seniority, industry) and
 // relationship/custom fields are deferred (crm-sync.md §4.5). A provider only
 // proposes for the subset its fetch returns (HubSpot: all three; Pipedrive:
-// company/phone; Attio: job_title/phone).
+// company/phone).
 export const RECONCILE_PROPERTIES = ['job_title', 'company', 'phone'] as const;
 
 /** Normalize a field value for comparison (trim + casefold). Free-text only —

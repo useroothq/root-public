@@ -32,7 +32,6 @@ import { verifySupabaseAuth } from '../../middleware/supabaseAuth.mjs';
 import { maskEmail } from '../../lib/redact.mjs';
 import { auditLog } from '../../lib/audit.mjs';
 import { ingestOnConnect } from '../../lib/connectIngest.mjs';
-import { workerBaseUrl } from '../../providers/webhooks.mjs';
 import {
   connectMode, googleProviderName, createOAuthState, consumeOAuthState, buildAuthUrl,
   exchangeCode, fetchGoogleEmail, saveNativeGoogleConnection, parkCompletion, takeCompletion,
@@ -186,14 +185,7 @@ export async function completeGoogleConnection({
  * ingest runs. Both fire-and-forget; neither may fail the connect.
  */
 async function startIngest({ supabase, connection, provider, userId }) {
-  if (process.env.WORKER_SECRET) {
-    const base = (process.env.ROOT_WORKER_URL || workerBaseUrl()).replace(/\/+$/, '');
-    fetch(`${base}/internal/google/backfill`, {
-      method: 'POST',
-      headers: { 'x-worker-secret': process.env.WORKER_SECRET, 'content-type': 'application/json' },
-      body: JSON.stringify({ connectionId: connection.id }),
-    }).catch((err) => console.warn('[GOOGLE_OAUTH backfill]', err?.message || err));
-  }
+  // Historical reads require an approved estimate in Import history.
   ingestOnConnect(connection.workspace_id, provider, { supabase, userId })
     .catch((e) => console.error('[GOOGLE_OAUTH] ingest failed:', e?.message || e));
   auditLog({

@@ -131,3 +131,17 @@ test('a thread with no named counterpart at all still says why it was skipped', 
   assert.doesNotMatch(SRC, /skipped: 'subject has no name'/,
     'the old reason named the wrong thing and would now be a lie');
 });
+
+test('an email thread\'s facts are themed after they are filed (GET-1859)', () => {
+  // An email's facts have no embedding, so the nearest-theme path skips them; without this call they
+  // sit in no theme and the complaints board never counts them.
+  const at = SRC.indexOf('themeFactsByReader)');
+  assert.ok(at > SRC.indexOf('await persistFacts('), 'themed after the facts are filed');
+  assert.match(SRC.slice(at - 120, at + 160), /facts\.map\(f => f\.claimId\)/, 'with the ids of the facts just filed');
+});
+
+test('a customer\'s complaint about our product is themed after it is kept (GET-1859)', () => {
+  const at = SRC.indexOf('themeAboutUsByReader)');
+  assert.ok(at > SRC.indexOf('await saveAboutUsClaims('), 'themed after the claims about us are kept');
+  assert.match(SRC.slice(at, at + 120), /\{ sourceRef \}/, 'only this thread\'s rows');
+});

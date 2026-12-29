@@ -45,7 +45,7 @@ test('ceilings are dollars, and Enterprise has none (GET-1445: custom is level 5
 test('a known set of conversations prices exactly, and unpriceable types are ignored', () => {
   const e = estimateBackfill({ meeting: 10, email_thread: 100, call: 50, banana: 9999 });
   assert.equal(e.credits, 360); // (10×3 + 100 + 50) × 2
-  assert.equal(e.usd, 1.775); // 10×0.061 + 100×0.0048 + 50×0.0137
+  assert.equal(e.usd, 0.85); // 10×0.015 + 100×0.003 + 50×0.008
   assert.equal(e.byType.meeting.credits, 60);
   assert.equal(e.byType.banana, undefined, 'the banana is not a conversation');
 });
@@ -88,12 +88,12 @@ test('a very large workspace goes to a conversation on every plan but Enterprise
   for (const planId of ['api', 'pro', 'starter', 'free']) {
     const r = checkBackfillBudget({ planId, counts });
     assert.equal(r.needsSupport, true, `${planId} should not start a workspace this size on its own`);
-    assert.ok(r.estimateUsd > 100, `got $${r.estimateUsd}`);
+    assert.ok(r.estimateUsd > 50, `got $${r.estimateUsd}`);
   }
   const custom = checkBackfillBudget({ planId: 'enterprise', counts });
   assert.equal(custom.needsSupport, false, 'Custom is quoted against its own volume');
   assert.equal(custom.ceilingUsd, null);
-  assert.ok(custom.estimateUsd > 100, 'but it is still priced — the preview shows it either way');
+  assert.ok(custom.estimateUsd > 50, 'but it is still priced — the preview shows it either way');
 });
 
 test('with no activities yet it projects from records and says so', () => {

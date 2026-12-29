@@ -1,5 +1,6 @@
 ---
 name: Score accounts
+domain: icp
 order: 3
 description: Score accounts and people against the workspace's ICP and sort them into tiers, each with the reason. Root's scoring model learns from every won and lost deal; the score is written onto the record in Root, so every agent works the same list in the same order. To change how accounts score, change the ICP in the GTM Brain, never a model of your own. Use when someone asks to score, rescore, tier, rank, grade, qualify, prioritise or triage accounts, leads or a list; "score my accounts", "which accounts fit our ICP", "tier my pipeline", "rank these leads", "who should we go after first", "re-score after the ICP change". Needs an ICP; to define or refresh the ICP itself, use ICP review first.
 ---
@@ -20,6 +21,7 @@ into the ICP (see "When the scores look wrong").
 
 **Data**
 
+- ICP domain memory and method node: `brain { action: "domain", domain: "icp" }` for confirmed ICP decisions and `brain { action: "node", id: "icp/account-scoring" }` for scoring rules and limits.
 - The ICP in the GTM Brain (brain/icp/core.md and its segments). Without an ICP, scoring scores against
   nothing.
 - The accounts and people to score: from Root's synced CRM, a list the person pastes (domains, emails,
@@ -111,3 +113,9 @@ spreadsheet, a CSV) rather than pasting it into the reply.
 - Switch the workspace to its own scorer.
 - Write scores or tiers into the CRM, or change deal stages, owners or other CRM fields.
 - Draft outreach to the accounts it scored.
+
+## Show it
+
+Draw the result in your host (an artifact or canvas) when it can, from Root's numbers only. The accounts
+by tier as a bar per tier, then a table sorted by score, each row with the reasons behind its tier. Where
+your host cannot draw, use a table.

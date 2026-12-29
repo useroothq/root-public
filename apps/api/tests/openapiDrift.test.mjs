@@ -45,7 +45,6 @@ const INDEX_PATH = fileURLToPath(new URL('../src/index.mjs', import.meta.url));
 // Public /v2 mounts the spec does not cover yet, and why. Documenting one means adding its paths to
 // the spec and deleting its line here.
 export const UNDOCUMENTED = {
-  '/v2/drafts': 'email drafting for the plugin',
   '/v2/score': 'ICP scoring writes',
   '/v2/scores': 'bring-your-own-scorer writes',
   '/v2/rules': 'rules',
@@ -61,16 +60,12 @@ export const UNDOCUMENTED = {
   '/v2/members': 'workspace members',
   '/v2/icp': 'ICP definition and scorer',
   '/v2/usage': 'usage',
-  '/v2/workflows': 'workflows',
-  '/v2/rev-plays': 'plays',
-  '/v2/approvals': 'play approvals',
   '/v2/webhooks': 'webhooks',
   '/v2/events': 'the event list',
   '/v2/backfill/own': 'the CLI backfill',
   '/v2/report': 'the numbers behind the MCP metrics tool (open source since GET-1722)',
-  '/v2/brains': 'the old page brain, for agents',
-  '/v2/brain': 'the old page brain, for agents',
-  '/v2/code': 'Code Mode: the api_search and execute tools',
+  '/v2/voice': 'Voice of Customer themes, facts, evidence graph and mentions',
+  '/v2/ingest': 'public activity ingestion (meetings, emails, notes)',
   '/v2/runner': 'the CLI runner',
 };
 

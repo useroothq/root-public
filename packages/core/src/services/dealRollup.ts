@@ -37,7 +37,7 @@ export interface DealRollup {
 }
 
 // Words that mean the deal is over. Checked against a squashed form of the stage string so
-// HubSpot's `closedwon`, Attio's `Closed Won` and a hand-typed `closed-won` all land alike.
+// HubSpot's `closedwon`, a CRM's `Closed Won` and a hand-typed `closed-won` all land alike.
 const WON_RE = /won/;
 const LOST_RE = /lost|abandon|cancel|disqualif|churn|dead|nurture/;
 

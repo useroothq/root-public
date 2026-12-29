@@ -53,7 +53,6 @@ const sessionRouters = {
   '/api/memory': (await import('../src/routes/api/memory.mjs')).memoryApiRouter,
   '/api/network': (await import('../src/routes/api/network.mjs')).networkApiRouter,
   '/api/fields': (await import('../src/routes/api/fields.mjs')).fieldsRouter(),
-  '/api/plays': (await import('../src/routes/api/plays.mjs')).playsRouter(),
   '/api/data-model': (await import('../src/routes/api/dataModel.mjs')).dataModelRouter(),
 };
 
@@ -301,7 +300,6 @@ const SESSION_ROUTES = [
   ['GET', `/api/network?workspaceId=${WS}`],
   ['GET', `/api/network/evidence?workspaceId=${WS}&a=${MINE}&b=${THEIRS}`],
   ['GET', `/api/network/fact-links?workspaceId=${WS}&ids=${FACT_MINE}`],
-  ['GET', `/api/plays/deal-went-quiet?workspaceId=${WS}`],
   ['GET', `/api/data-model/synced/hubspot/companies/rows?workspaceId=${WS}`],
 ];
 
@@ -522,10 +520,10 @@ test('open workspace: a member reads the whole workspace and keeps writes the ro
   assert.equal((await call('POST', `/api/nothing-here?workspaceId=${WS}`, {}, session)).body?.error, 'not_mounted_here');
 });
 
-test('a lapsed trial is told to subscribe, ahead of a whole-workspace refusal or a failed read', async () => {
+test('Free is told what Team adds, ahead of a whole-workspace refusal or a failed read', async () => {
   const { TRIAL_ENDED_BODY } = await import('../src/lib/trialEndedGate.mjs');
   const { attachBook } = await import('../src/lib/visibility.mjs');
-  assert.equal(TRIAL_ENDED_BODY.error, 'subscribe_required');
+  assert.equal(TRIAL_ENDED_BODY.error, 'team_required');
   assert.equal(typeof attachBook, 'function');
   const src = (await import('node:fs')).readFileSync(new URL('../src/middleware/apiKey.mjs', import.meta.url), 'utf8');
   assert.ok(src.indexOf('trialEndedGate(req, res') < src.indexOf('await attachBook('), 'the trial answers first');
@@ -566,7 +564,6 @@ const ONE_RECORD = [
   ['POST', `/api/network/relationship/remove?workspaceId=${WS}`, { from: MINE, to: THEIRS, type: 'rel:partner_of' }],
   ['POST', `/api/network/fact-link/remove?workspaceId=${WS}`, { claim_id: FACT_MINE, entity_id: THEIRS }],
   ['POST', `/api/network/fact-link?workspaceId=${WS}`, { claim_id: 'n2', entity_id: ME_P }],
-  ['POST', `/api/plays/deal-went-quiet/rows/${PLAY_THEIRS}/skip?workspaceId=${WS}`, {}],
   // Giving yourself a record would put it in your book.
   ['POST', `/api/contacts/${THEM_P}/owner?workspaceId=${WS}`, { user_id: MEMBER }],
   ['POST', `/api/companies/${THEIRS}/owner?workspaceId=${WS}`, { user_id: MEMBER }],
@@ -593,12 +590,9 @@ test('the record checks can fail: on an open workspace the same calls find the r
   assert.deepEqual(missing, []);
 });
 
-test('Approve on a Play row and Done on an Inbox row outside the book find nothing (GET-1757)', async () => {
-  const play = await call('POST', `/api/plays/deal-went-quiet/rows/${PLAY_THEIRS}/approve?workspaceId=${WS}`, {}, await sessionHeaders());
-  assert.equal(play.status, 404);
+test('Done on an Inbox row outside the book finds nothing (GET-1757)', async () => {
   const inbox = await call('POST', `/v2/inbox/${INBOX_THEIRS}/done`, {}, await keyHeaders());
   assert.equal(inbox.status, 404);
-  assert.equal(db.tables.ri_recommendations.find(r => r.id === PLAY_THEIRS).status, 'acted', 'the row is untouched');
 });
 
 test('the raw CRM rows take an admin on a closed workspace (GET-1757)', async () => {

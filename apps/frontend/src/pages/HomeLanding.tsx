@@ -1,68 +1,48 @@
-// Home (GET-1361, GET-1362, GET-1648, GET-1760): how to use your GTM Brain. The GTM Brain card (counts and a small graph,
-// GET-1411) is gone since GET-1436; the brain itself lives at /brain.
+// Home (GET-1361, GET-1648, GET-1868): the walkthrough, then connecting your agent inline: pick Claude,
+// ChatGPT, Grokbot or any MCP client and follow its steps, ending on the first message, which starts the
+// onboarding in the agent (GTM Brain, audit, roadmap; GET-1865). The brain itself lives at /brain.
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { Check, ClipboardCheck, Copy, MessageSquare, Play, Plug } from "lucide-react";
-import { useAuth } from "@/contexts/AuthContext";
+import { Play, Settings2 } from "lucide-react";
 import { useTopBarCrumbs } from "@/components/shell/topBar";
-import { ConnectMcpPanel } from "@/components/connect/ConnectMcpDialog";
-import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
-import { freshAccessToken } from "@/lib/freshToken";
+import { HomeAbout } from "@/components/home/HomeAbout";
+import { HomeOverviewMain } from "@/components/home/HomeOverviewMain";
+import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { useT } from "@/i18n";
-
-const apiUrl = import.meta.env.VITE_API_URL ?? "";
-
-async function get<T>(path: string): Promise<T> {
-  const token = await freshAccessToken();
-  const r = await fetch(`${apiUrl}${path}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
-  if (!r.ok) throw new Error(String(r.status));
-  return r.json() as Promise<T>;
-}
 
 // The walkthrough (GET-1648): a link to the video, set per deploy. Unset, the card says it is coming.
 const WALKTHROUGH_URL: string = import.meta.env.VITE_WALKTHROUGH_URL ?? "";
 
-// Home (GET-1648): the walkthrough card on top, then setup as one card of numbered steps on a
-// guide line. Hairline borders, no shadows, one accent (Connect).
-// The steps (GET-1760) follow the agent's own setup: connect, the first GTM audit (its roadmap comes
-// with it), then everyday use. The audit step carries the sentence to paste, naming the skill.
-// Steps 1 and 2 tick when done (GET-1772): the agent this person signed in with has made a call (the
-// signal /welcome polls), and the workspace has a saved audit reading.
 export default function HomeLanding() {
   const t = useT();
-  const { userData } = useAuth();
-  const ws = userData?.workspace?.id ?? "";
   useTopBarCrumbs([{ label: t("shell.homePage.title") }]);
-  const q = encodeURIComponent(ws);
-
-  const status = useQuery({ queryKey: ["home-status", ws], enabled: !!ws, refetchInterval: 30_000,
-    queryFn: () => get<{ agent: { connected: boolean; client: string | null }; audit: { done: boolean | null } }>(`/api/connect/home-status?workspace_id=${q}`) });
-  const agent = status.data?.agent;
-  const connectHint = agent?.connected
-    ? (agent.client ? t("shell.homePage.connectedWith", { client: agent.client }) : t("shell.homePage.connected"))
-    : t("shell.homePage.connectHint");
 
   return (
-    <div className="flex min-h-full w-full justify-center px-4 pb-16 pt-[8vh] sm:px-8">
-      <section className="w-full max-w-[680px]">
-        <h1 className="text-[22px] font-semibold leading-tight tracking-[-0.02em] text-foreground">{t("shell.homePage.use")}</h1>
-
-        <Walkthrough />
-
-        <div className="mt-4 overflow-hidden rounded-xl border border-border bg-card">
-          <div className="border-b border-hairline px-5 py-4">
-            <h2 className="text-[14px] font-semibold text-foreground">{t("shell.homePage.setupTitle")}</h2>
-            <p className="mt-0.5 text-[12.5px] text-muted-foreground">{t("shell.homePage.setupHint")}</p>
-          </div>
-          <ol className="px-5 py-2">
-            <Step n={1} icon={<Plug />} title={t("shell.homePage.connect")} hint={connectHint} done={!!agent?.connected} action={<ConnectAgent quiet={!!agent?.connected} />} />
-            <Step n={2} icon={<ClipboardCheck />} title={t("shell.homePage.audit")} hint={t("shell.homePage.auditHint")} done={status.data?.audit.done === true}>
-              <PromptLine text={t("shell.homePage.auditPrompt")} />
-            </Step>
-            <Step n={3} icon={<MessageSquare />} title={t("shell.homePage.work")} hint={t("shell.homePage.workHint")} last />
-          </ol>
+    <div className="h-full min-h-0 w-full overflow-y-auto bg-background">
+      <div className="repo-home mx-auto flex h-full min-h-0 w-full max-w-[1060px] gap-6 px-5 py-5">
+        <HomeOverviewMain tools={
+          <Dialog>
+            <DialogTrigger className="inline-flex h-8 items-center gap-2 rounded-md border border-border bg-card px-3 text-[13px] lg:hidden">
+              <Settings2 className="size-4" /> Workspace
+            </DialogTrigger>
+            <DialogContent className="max-h-[85dvh] max-w-[540px] overflow-y-auto">
+              <DialogTitle>Workspace</DialogTitle>
+              <WorkspaceDetails />
+            </DialogContent>
+          </Dialog>
+        } />
+        <div className="hidden min-h-0 w-[268px] shrink-0 overflow-y-auto overscroll-contain lg:block">
+          <WorkspaceDetails />
         </div>
-      </section>
+      </div>
+    </div>
+  );
+}
+
+function WorkspaceDetails() {
+  return (
+    <div className="space-y-4">
+      <HomeAbout />
+      {WALKTHROUGH_URL && <Walkthrough />}
     </div>
   );
 }
@@ -114,66 +94,4 @@ export function embedUrl(url: string): string | null {
   const loom = /loom\.com\/share\/([\w-]+)/.exec(url);
   if (loom) return `https://www.loom.com/embed/${loom[1]}?autoplay=1`;
   return null;
-}
-
-/** One numbered step on the guide line: the number (a check once done), title, hint, the action. */
-function Step({ n, icon, title, hint, action, children, done = false, last = false }: { n: number; icon: React.ReactNode; title: string; hint: string; action?: React.ReactNode; children?: React.ReactNode; done?: boolean; last?: boolean }) {
-  const t = useT();
-  return (
-    <li className="relative flex gap-3.5 py-3">
-      {!last && <span aria-hidden className="absolute bottom-0 left-[13px] top-[42px] w-px bg-border" />}
-      <span className={done
-        ? "relative mt-0.5 flex h-[27px] w-[27px] flex-shrink-0 items-center justify-center rounded-full bg-positive/10 text-positive"
-        : "relative mt-0.5 flex h-[27px] w-[27px] flex-shrink-0 items-center justify-center rounded-full border border-border bg-card text-[12px] font-medium tabular-nums text-ink-2"}>
-        {done ? <Check className="h-3.5 w-3.5" aria-label={t("shell.homePage.done")} /> : n}
-      </span>
-      <div className="flex min-w-0 flex-1 items-center gap-3">
-        <span className="min-w-0 flex-1">
-          <span className="flex items-center gap-1.5 text-[13.5px] font-medium text-foreground">
-            <span className="text-muted-foreground [&_svg]:h-[14px] [&_svg]:w-[14px]">{icon}</span>{title}
-          </span>
-          <span className="mt-0.5 block text-[12.5px] leading-snug text-muted-foreground">{hint}</span>
-          {children}
-        </span>
-        {action}
-      </div>
-    </li>
-  );
-}
-
-/** The sentence to paste into the agent, with a copy button. */
-function PromptLine({ text }: { text: string }) {
-  const t = useT();
-  const [copied, setCopied] = useState(false);
-  const copy = async () => {
-    try { await navigator.clipboard.writeText(text); setCopied(true); setTimeout(() => setCopied(false), 1500); } catch { /* clipboard blocked: the text is still there to select */ }
-  };
-  return (
-    <span className="mt-2 flex items-center gap-2 rounded-md border border-border bg-muted/40 py-1 pl-2.5 pr-1">
-      <span className="min-w-0 flex-1 select-all truncate text-[12.5px] text-foreground">{text}</span>
-      <button type="button" onClick={copy}
-        className="inline-flex h-6 flex-shrink-0 items-center gap-1 rounded px-2 text-[11.5px] font-medium text-ink-2 transition-colors duration-fast hover:bg-hover hover:text-foreground">
-        {copied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}{copied ? t("shell.homePage.copied") : t("shell.homePage.copy")}
-      </button>
-    </span>
-  );
-}
-
-/** Connect, in the accent until an agent is connected; then a plain button, to add another. */
-function ConnectAgent({ quiet = false }: { quiet?: boolean }) {
-  const t = useT();
-  const [open, setOpen] = useState(false);
-  return (
-    <>
-      <button type="button" onClick={() => setOpen(true)} className={quiet
-        ? "h-7 flex-shrink-0 rounded-md border border-border bg-card px-2.5 text-[12px] font-medium text-ink-2 transition-colors duration-fast hover:bg-hover hover:text-foreground"
-        : "h-7 flex-shrink-0 rounded-md bg-brand px-2.5 text-[12px] font-medium text-brand-foreground transition-opacity duration-fast hover:opacity-90"}>{t("shell.homePage.connectButton")}</button>
-      <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="max-w-[560px] overflow-hidden p-0">
-          <DialogTitle className="sr-only">{t("shell.homePage.connect")}</DialogTitle>
-          <ConnectMcpPanel />
-        </DialogContent>
-      </Dialog>
-    </>
-  );
 }

@@ -22,6 +22,7 @@ function isPrivateIp(ip) {
     if (a === 172 && b >= 16 && b <= 31) return true;  // 172.16.0.0/12
     if (a === 192 && b === 168) return true;           // 192.168.0.0/16
     if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT 100.64.0.0/10
+    if (a === 198 && (b === 18 || b === 19)) return true; // benchmarking 198.18.0.0/15
     if (a >= 224) return true;                          // multicast/reserved
     return false;
   }
@@ -29,6 +30,8 @@ function isPrivateIp(ip) {
   if (low === '::1' || low === '::') return true;
   if (low.startsWith('fe80')) return true;             // link-local
   if (low.startsWith('fc') || low.startsWith('fd')) return true; // ULA
+  if (low.startsWith('64:ff9b:')) return true;         // NAT64 64:ff9b::/96
+  if (low.startsWith('2002:')) return true;            // 6to4 2002::/16
   if (low.startsWith('::ffff:')) return isPrivateIp(low.slice('::ffff:'.length)); // v4-mapped
   return false;
 }

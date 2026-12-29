@@ -1,5 +1,5 @@
 import { Suspense } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Navigate, useSearchParams } from "react-router-dom";
 import { SignInLayout } from "@/components/auth/AuthLayout";
 import { safeRedirect } from "@/lib/authRedirect";
 import { SignInForm } from "@/contexts/auth/select";
@@ -21,6 +21,10 @@ const Login = () => {
   // The way to sign up, top right, only where signing up is open. Cloud's Free plan is the
   // website's "Start for free"; a self-host instance just creates an account.
   const authConfig = useAuthConfig();
+  // On a brand-new self-hosted instance with no owner yet, send the visitor straight to workspace setup.
+  if (authConfig?.setupRequired) {
+    return <Navigate to={`/signup${redirectQuery}`} replace />;
+  }
   const signUpHref = signupAllowed(authConfig, searchParams.get("redirect")) ? `/signup${redirectQuery}` : undefined;
 
   return (

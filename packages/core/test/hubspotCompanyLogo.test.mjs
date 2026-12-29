@@ -32,3 +32,28 @@ test('an https logo is filed as a logo_url fact; anything else is not', () => {
   assert.equal(fact(''), null);
   assert.equal(fact(null), null);
 });
+
+// GET-1838: the CRM's employee count is filed on the same `headcount` property calls and emails fill.
+test('the company read asks HubSpot for numberofemployees and files it as headcount', async () => {
+  const realFetch = globalThis.fetch;
+  let asked = null;
+  globalThis.fetch = async (_url, init) => {
+    asked = JSON.parse(init?.body ?? '{}');
+    return new Response(JSON.stringify({
+      results: [{ id: '102', properties: { name: 'Fernpoint', domain: 'fernpoint.example', numberofemployees: '140' } }],
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  try {
+    const { records } = await hubspot.fetchCompanies('pat-test');
+    assert.ok(asked?.properties?.includes('numberofemployees'), 'numberofemployees is requested');
+    assert.equal(companyFacts(records[0]).find(([p]) => p === 'headcount')?.[1], 140);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  const hc = (v) => companyFacts({ id: '1', name: 'Fernpoint', domain: 'fernpoint.example', employee_count: v }).find(([p]) => p === 'headcount')?.[1] ?? null;
+  assert.equal(hc(85), 85);
+  assert.equal(hc('1,200'), 1200);
+  assert.equal(hc(''), null);
+  assert.equal(hc(null), null);
+  assert.equal(hc('0'), null);
+});

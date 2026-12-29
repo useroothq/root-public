@@ -14,7 +14,7 @@ import { toast } from "sonner";
 import { EntityAvatar } from "@/components/EntityAvatar";
 import { ForceCanvas, type CanvasLink, type CanvasNode } from "@/components/graph/ForceCanvas";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { useApi } from "@/components/logdrawer/LogsDrawer";
+import { useApi } from "@/lib/useApi";
 import { useTheme } from "@/contexts/ThemeContext";
 import { day } from "@/lib/format";
 import { cn } from "@/lib/utils";

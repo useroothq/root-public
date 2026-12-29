@@ -17,7 +17,7 @@
 //
 // ── Two rules that shape everything below ──
 //
-// **Never the raw payload.** A Salesforce object rendered as JSON is not evidence, it is a
+// **Never the raw payload.** A CRM object rendered as JSON is not evidence, it is a
 // dare. The reader wants "close date moved Sep 30 → Oct 31, by Theo, on the 10th". So each
 // source gets a RENDERER, and a source we cannot render honestly returns nothing rather than
 // a pretty-printed blob.
@@ -91,7 +91,7 @@ export function meetingRefFrom(ref: string | null | undefined): string | null {
   // Fathom's recording ids are short and all digits (`source://fathom/100200300`, 9 of them), so
   // a 12-character floor alone never matched the ref every insight carries, and those citations
   // resolved to no call. The digits-only branch comes second so a long id is still taken whole.
-  const m = /.*(fireflies|fathom|granola|wispr|fellow|ringcentral)[-_/]([0-9A-Za-z_-]{12,}|\d{6,})/.exec(ref);
+  const m = /.*(fireflies|fathom|granola|wispr|fellow)[-_/]([0-9A-Za-z_-]{12,}|\d{6,})/.exec(ref);
   if (!m) return null;
   // Strip what each pipeline APPENDS to the meeting's own id, so every citation from one
   // call normalizes to the same ref. Two suffixes, and the order matters:
@@ -416,7 +416,7 @@ export async function getEvidenceDetail(
   if (/linkedin|slack/i.test(resolved.source)) {
     return { ...base, kind: 'message', ...renderMessage(raw) };
   }
-  if (/hubspot|salesforce|attio|pipedrive|close/i.test(resolved.source)) {
+  if (/hubspot|pipedrive|close/i.test(resolved.source)) {
     const property = String(raw.property ?? raw.field ?? '');
     return {
       ...base,

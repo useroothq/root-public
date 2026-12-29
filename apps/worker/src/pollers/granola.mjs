@@ -40,7 +40,7 @@ async function getGranolaConnections(supabase) {
 }
 
 /** Every page of a connection's notes created after `since`, newest page first. */
-async function* listNotes(apiKey, since, maxPages) {
+export async function* listNotes(apiKey, since, maxPages, strict = false) {
   let cursor = null;
   for (let page = 0; page < maxPages; page++) {
     const url = new URL(`${GRANOLA_BASE}/notes`);
@@ -51,6 +51,7 @@ async function* listNotes(apiKey, since, maxPages) {
     if (res.status === 429) throw Object.assign(new Error('Granola rate limit'), { rateLimited: true });
     if (!res.ok) throw new Error(`Granola list returned ${res.status}`);
     const d = await res.json().catch(() => ({}));
+    if (strict && (!Array.isArray(d?.notes) || (d.hasMore && (!d.cursor || page+1 === maxPages)))) throw Error('Incomplete Granola page');
     yield Array.isArray(d?.notes) ? d.notes : [];
     if (!d?.hasMore || !d?.cursor) return;
     cursor = d.cursor;
@@ -135,8 +136,8 @@ async function pollConnection(supabase, conn) {
  * notes are no-ops (external_id dedup), so a resumed or re-run backfill pays only for new ones.
  * `guard` runs between notes so the job can stop (credits, AI provider) mid-history.
  */
-export async function replayGranolaHistory(supabase, workspaceId, { sinceIso, guard = async () => {}, onceOnly = true } = {}) {
-  const connections = (await getGranolaConnections(supabase)).filter(c => c.workspace_id === workspaceId);
+export async function replayGranolaHistory(supabase, workspaceId, { sinceIso, ids = null, guard = async () => {}, onceOnly = true } = {}) {
+  const connections = (await getGranolaConnections(supabase)).filter(c => c.workspace_id === workspaceId && (!ids || ids.includes(c.id)));
   let read = 0, seen = 0;
   for (const conn of connections) {
     let apiKey = null;

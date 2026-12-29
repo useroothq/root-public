@@ -6,7 +6,7 @@ import { RETRIEVAL_EVENT_TYPES } from '../../lib/plans.mjs';
 
 export const systemLogRouter = Router();
 
-// Caller-facing surfaces. Everything else (Attio sync, LinkedIn webhook, Gmail
+// Caller-facing surfaces. Everything else (CRM sync, LinkedIn webhook, Gmail
 // poller…) is a system op. Mirrors the split the Ops page renders.
 const AGENT_SOURCES = ['mcp', 'sdk', 'agent', 'api'];
 

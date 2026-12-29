@@ -17,17 +17,16 @@
 // process is skipped, so the hourly run never overlaps a long twice-daily one.
 
 import { withoutLapsedTrials } from '../lib/trialGate.mjs';
-import { getSupabaseClient, syncCrmProvider, logWorkerRun, writePrimaryPipelineRef, ensureHubspotPortal, salesforceAccess, crmCursorAfterRun, crmPropertySetKey } from '@useroothq/core';
+import { getSupabaseClient, syncCrmProvider, logWorkerRun, writePrimaryPipelineRef, ensureHubspotPortal, crmCursorAfterRun, crmPropertySetKey } from '@useroothq/core';
 import { decrypt } from '../utils/encryption.mjs';
 
-const PROVIDERS = ['hubspot', 'pipedrive', 'attio', 'salesforce'];
+const PROVIDERS = ['hubspot', 'pipedrive'];
 
 function tokenForProvider(provider, creds) {
   // Each CRM stores its access key under different field names.
   const firstNonEmpty = Object.values(creds).find(v => typeof v === 'string' && v.length > 0);
   if (provider === 'hubspot')   return creds.access_token || creds.api_key || firstNonEmpty || null;
   if (provider === 'pipedrive') return creds.api_token   || creds.api_key || firstNonEmpty || null;
-  if (provider === 'attio')     return creds.api_key     || creds.access_token || firstNonEmpty || null;
   return firstNonEmpty || null;
 }
 
@@ -101,10 +100,9 @@ async function syncConfigNow(supabase, cfg, { tier }) {
     return;
   }
   const creds = decryptAll(conn.encrypted_credentials);
-  // Salesforce: refresh the short-lived token and pack it with the org's host (GET-853).
   let token;
   try {
-    token = provider === 'salesforce' ? await salesforceAccess(creds) : tokenForProvider(provider, creds);
+    token = tokenForProvider(provider, creds);
   } catch (err) {
     await logSysEvent(supabase, cfg.workspace_id, provider, 'sync_failed',
       `${provider}: ${err?.message || err}`, { trigger: 'auto', error: String(err?.message || err) });

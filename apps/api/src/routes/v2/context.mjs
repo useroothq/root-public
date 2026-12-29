@@ -1,11 +1,13 @@
 import { Router } from 'express';
-import { getSupabaseClient, assembleContext, CONTEXT_INTENTS, readContextFromReq, getLatestScorecard } from '@useroothq/core';
+import { getSupabaseClient, assembleContext, CONTEXT_INTENTS, readContextFromReq, getLatestScorecard, promisesFor } from '@useroothq/core';
 import { icpFit, fetchIcpLayers } from '../../lib/icpFit.mjs';
 import { accountMeetings } from '../../lib/calendar.mjs';
 import { resolveDealRef, loadPublicDeal, contextDealBlock } from '../../lib/publicApi.mjs';
 import { accountIntelligence } from '../../lib/accountIntelligence.mjs';
 import { briefForViewer } from '../../lib/recordBriefs.mjs';
 import { resolveFocusFor, entityVisibleToMember } from '../../lib/visibility.mjs';
+import { accountCrmDiffers, accountIdFor } from '../../lib/crmDiffers.mjs';
+import { loadEntityMentions } from '../../lib/mentionExtraction.mjs';
 
 export const contextV2Router = Router();
 
@@ -89,6 +91,22 @@ contextV2Router.post('/', async (req, res) => {
       object: context.entity?.type === 'person' ? 'person' : 'company',
       readCtx,
     }).catch(() => null);
+    // Where the CRM and the evidence disagree (GET-1854): on the deal for a deal focus, else per deal
+    // on the account the focus belongs to. The agent ends its answer with this line.
+    let crm_differs = null;
+    if (deal && !dealRef.implied) {
+      const one = await accountCrmDiffers(supabase, req, workspaceId, dealRef.company.id, { only: deal.id });
+      deal = { ...deal, crm_differs: one[0]?.differs ?? [] };
+    } else if (!deal) {
+      const accountId = await accountIdFor(supabase, workspaceId, context.entity).catch(() => null);
+      crm_differs = accountId ? await accountCrmDiffers(supabase, req, workspaceId, accountId) : [];
+    }
+    // What our side promised them (GET-1856), with whether each is logged, known to whoever delivers it,
+    // on the roadmap and delivered. The brief lists these first.
+    const [promises, third_party_mentions] = await Promise.all([
+      promisesFor(supabase, workspaceId, context.entity, { viewerId }).catch(() => []),
+      loadEntityMentions(supabase, workspaceId, [resolution.entity_id]).catch(() => []),
+    ]);
     return res.json({
       // A deal focus leads with the deal it was asked about.
       ...(deal ? { deal } : {}),
@@ -100,6 +118,9 @@ contextV2Router.post('/', async (req, res) => {
       ...(layered ? { layered } : {}),
       ...(scorecard ? { scorecard } : {}),
       intelligence,
+      ...(crm_differs ? { crm_differs } : {}),
+      promises,
+      third_party_mentions,
     });
   } catch (err) {
     console.error('[POST /v2/context]', err);

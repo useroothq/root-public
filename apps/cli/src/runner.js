@@ -5,7 +5,7 @@
 // read; this only answers. `root runner install` starts it at login, so it keeps going on its own.
 
 import { spawn as spawnChild, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, hostname, platform } from "node:os";
 import { dirname, join } from "node:path";
 import { commandFor, parseAnswer, troubleOf, resetAt, mcpConfigJson } from "./backfill.js";
@@ -83,6 +83,25 @@ const ERROR_BACKOFF_MS = 30_000;
 // rename to root (GET-1483) are found, replaced in place by `runner install`, and removed by
 // `runner uninstall`. An old unit still runs `npx @useroothq/cli@latest runner`, which keeps working.
 export const LABEL = "cloud.root.runner";
+
+/**
+ * The server a command talks to (GET-1896). A workspace keeps its own server next to its key, so
+ * one machine can run a runner for Root Cloud and one for a self-host. Order: --url, ROOT_API_URL,
+ * the workspace's saved server, the machine's sign-in (installs from before this), Root Cloud. Pure.
+ */
+export function serverFor(cfg = {}, { url = null, workspace = null, env = null } = {}, fallback = "https://api.useroothq.com") {
+  const trim = (u) => (u ? String(u).replace(/\/+$/, "") : u);
+  return trim(url || env || (workspace ? cfg.workspaceUrls?.[workspace] : null) || cfg.apiUrl || fallback);
+}
+
+/** The config with this workspace's server saved, leaving the machine's own sign-in alone. Pure. */
+export function withWorkspaceServer(cfg = {}, workspace, url) {
+  if (!workspace || !url) return cfg;
+  return { ...cfg, workspaceUrls: { ...cfg.workspaceUrls, [workspace]: String(url).replace(/\/+$/, "") } };
+}
+
+/** A runner's service name: the first one for a machine-wide runner, its own one per workspace. Pure. */
+export const serviceLabel = (workspace = null) => (workspace ? `${LABEL}.${workspace}` : LABEL);
 export const PACKAGE = "@useroothq/cli";
 export const RUN_COMMAND = `npx -y ${PACKAGE}@latest runner`;
 
@@ -268,14 +287,20 @@ export function servicePath(binaries) {
 
 const xml = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
+/** What the service runs. The server is named, so the runner never depends on the machine's sign-in. Pure. */
+function runnerArgs({ npx, agent, workspace = null, apiKey = false, url = null }) {
+  return [npx, "-y", `${PACKAGE}@latest`, "runner", "--agent", agent,
+    ...(workspace ? ["--workspace", workspace] : []), ...(apiKey ? ["--api-key"] : []), ...(url ? ["--url", url] : [])];
+}
+
 /** The launchd agent for macOS. Pure. */
-export function launchdPlist({ npx, agent, workspace = null, apiKey = false, path, log }) {
-  const args = [npx, "-y", `${PACKAGE}@latest`, "runner", "--agent", agent, ...(workspace ? ["--workspace", workspace] : []), ...(apiKey ? ["--api-key"] : [])];
+export function launchdPlist({ npx, agent, workspace = null, apiKey = false, url = null, path, log }) {
+  const args = runnerArgs({ npx, agent, workspace, apiKey, url });
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>Label</key><string>${LABEL}</string>
+  <key>Label</key><string>${serviceLabel(workspace)}</string>
   <key>ProgramArguments</key>
   <array>
 ${args.map((a) => `    <string>${xml(a)}</string>`).join("\n")}
@@ -296,8 +321,8 @@ ${args.map((a) => `    <string>${xml(a)}</string>`).join("\n")}
 }
 
 /** The systemd user unit for Linux. Pure. */
-export function systemdUnit({ npx, agent, workspace = null, apiKey = false, path }) {
-  const args = [npx, "-y", `${PACKAGE}@latest`, "runner", "--agent", agent, ...(workspace ? ["--workspace", workspace] : []), ...(apiKey ? ["--api-key"] : [])];
+export function systemdUnit({ npx, agent, workspace = null, apiKey = false, url = null, path }) {
+  const args = runnerArgs({ npx, agent, workspace, apiKey, url });
   return `[Unit]
 Description=Root runner: reads on your own ${agent === "codex" ? "ChatGPT" : "Claude"} plan
 After=network-online.target
@@ -315,30 +340,52 @@ WantedBy=default.target
 }
 
 /** Where the service files live on this machine. Pure. */
-export function servicePaths(os = platform(), home = homedir()) {
-  if (os === "darwin") return { kind: "launchd", file: join(home, "Library", "LaunchAgents", `${LABEL}.plist`), log: join(home, "Library", "Logs", "root-runner.log") };
-  if (os === "linux") return { kind: "systemd", file: join(home, ".config", "systemd", "user", "root-runner.service"), log: null };
+export function servicePaths(os = platform(), home = homedir(), workspace = null) {
+  const label = serviceLabel(workspace);
+  const unit = workspace ? `root-runner-${workspace}.service` : "root-runner.service";
+  if (os === "darwin") return { kind: "launchd", label, unit, file: join(home, "Library", "LaunchAgents", `${label}.plist`), log: join(home, "Library", "Logs", workspace ? `root-runner-${workspace}.log` : "root-runner.log") };
+  if (os === "linux") return { kind: "systemd", label, unit, file: join(home, ".config", "systemd", "user", unit), log: null };
   return null;
 }
 
+/** Every runner service on this machine: the machine-wide one and one per workspace. */
+export function installedServices({ os = platform(), home = homedir(), list = readdirSync } = {}) {
+  const base = servicePaths(os, home);
+  if (!base) return [];
+  let names = [];
+  try { names = list(dirname(base.file)); } catch { return []; }
+  const out = [];
+  for (const n of names) {
+    const m = base.kind === "launchd" ? n.match(/^cloud\.root\.runner(?:\.(.+))?\.plist$/) : n.match(/^root-runner(?:-(.+))?\.service$/);
+    if (m) out.push({ workspace: m[1] ?? null, ...servicePaths(os, home, m[1] ?? null) });
+  }
+  return out;
+}
+
 /** Install and start the runner as a service. Returns { kind, file, log } or throws with what to do. */
-export function installService({ agent, workspace = null, apiKey = false, run = spawnSync, os = platform(), home = homedir() } = {}) {
-  const where = servicePaths(os, home);
+export function installService({ agent, workspace = null, apiKey = false, url = null, run = spawnSync, os = platform(), home = homedir() } = {}) {
+  const where = servicePaths(os, home, workspace);
   if (!where) throw new Error(`Starting at login isn't supported on ${os} yet. Run \`${RUN_COMMAND}\` in a terminal you keep open instead.`);
   const npx = which("npx", run);
   if (!npx) throw new Error("Couldn't find npx. Install Node.js 20 or later, then run this again.");
   const path = servicePath([npx, which("node", run), which(agent, run)]);
   mkdirSync(dirname(where.file), { recursive: true });
+  // A machine-wide runner from before GET-1896 that reads this same workspace is replaced, so it
+  // isn't read twice. One for another workspace (or another server) keeps running.
+  if (workspace) {
+    const old = servicePaths(os, home);
+    if (existsSync(old.file) && readsWorkspace(readFileSync(old.file, "utf8"), workspace)) stopService(old, run);
+  }
   if (where.kind === "launchd") {
     mkdirSync(dirname(where.log), { recursive: true });
-    writeFileSync(where.file, launchdPlist({ npx, agent, workspace, apiKey, path, log: where.log }));
+    writeFileSync(where.file, launchdPlist({ npx, agent, workspace, apiKey, url, path, log: where.log }));
     run("launchctl", ["unload", where.file], { stdio: "ignore" });
     const r = run("launchctl", ["load", "-w", where.file], { encoding: "utf8" });
     if (r.status !== 0) throw new Error(`launchctl couldn't start it: ${(r.stderr || "").trim()}`);
   } else {
-    writeFileSync(where.file, systemdUnit({ npx, agent, workspace, apiKey, path }));
+    writeFileSync(where.file, systemdUnit({ npx, agent, workspace, apiKey, url, path }));
     run("systemctl", ["--user", "daemon-reload"], { stdio: "ignore" });
-    const r = run("systemctl", ["--user", "enable", "--now", "root-runner.service"], { encoding: "utf8" });
+    const r = run("systemctl", ["--user", "enable", "--now", where.unit], { encoding: "utf8" });
     if (r.status !== 0) throw new Error(`systemd couldn't start it: ${(r.stderr || "").trim()}`);
     // Keeps it running after logout, where the machine allows it. Best effort.
     run("loginctl", ["enable-linger"], { stdio: "ignore" });
@@ -346,43 +393,55 @@ export function installService({ agent, workspace = null, apiKey = false, run = 
   return where;
 }
 
-/** Stop and remove the service. True when there was one. */
-export function uninstallService({ run = spawnSync, os = platform(), home = homedir() } = {}) {
-  const where = servicePaths(os, home);
-  if (!where || !existsSync(where.file)) return false;
+/** Does this service file run a runner for that workspace? Pure. */
+export function readsWorkspace(text, workspace) {
+  return new RegExp(`--workspace(</string>\\s*<string>|\\s+)${workspace.replace(/[^\w-]/g, "")}\\b`).test(text);
+}
+
+function stopService(where, run) {
   if (where.kind === "launchd") run("launchctl", ["unload", "-w", where.file], { stdio: "ignore" });
-  else {
-    run("systemctl", ["--user", "disable", "--now", "root-runner.service"], { stdio: "ignore" });
-  }
+  else run("systemctl", ["--user", "disable", "--now", where.unit], { stdio: "ignore" });
   rmSync(where.file, { force: true });
-  return true;
+}
+
+/**
+ * Stop and remove runner services. With a workspace, that workspace's (and a machine-wide one that
+ * reads it); without, every runner on this machine. True when there was one.
+ */
+export function uninstallService({ workspace = null, run = spawnSync, os = platform(), home = homedir(), list = readdirSync } = {}) {
+  const all = installedServices({ os, home, list });
+  const mine = workspace
+    ? all.filter((w) => w.workspace === workspace || (!w.workspace && readsWorkspace(readFileSync(w.file, "utf8"), workspace)))
+    : all;
+  for (const w of mine) stopService(w, run);
+  return mine.length > 0;
 }
 
 /**
  * Removed in the app (GET-1356), from inside the running service: the start-at-login file goes first,
  * then the service manager stops this process (so last). Returns whether a service was there.
  */
-export function removeSelf({ run = spawnSync, os = platform(), home = homedir() } = {}) {
-  const where = servicePaths(os, home);
+export function removeSelf({ workspace = null, run = spawnSync, os = platform(), home = homedir() } = {}) {
+  const where = servicePaths(os, home, workspace);
   if (!where || !existsSync(where.file)) return false;
   if (where.kind === "launchd") {
     rmSync(where.file, { force: true });
-    run("launchctl", ["remove", LABEL], { stdio: "ignore" });
+    run("launchctl", ["remove", where.label], { stdio: "ignore" });
   } else {
-    run("systemctl", ["--user", "disable", "root-runner.service"], { stdio: "ignore" });
+    run("systemctl", ["--user", "disable", where.unit], { stdio: "ignore" });
     rmSync(where.file, { force: true });
-    run("systemctl", ["--user", "stop", "root-runner.service"], { stdio: "ignore" });
+    run("systemctl", ["--user", "stop", where.unit], { stdio: "ignore" });
   }
   return true;
 }
 
 /** Whether the service is installed, and running as far as the OS says. */
-export function serviceStatus({ run = spawnSync, os = platform(), home = homedir() } = {}) {
-  const where = servicePaths(os, home);
+export function serviceStatus({ workspace = null, run = spawnSync, os = platform(), home = homedir() } = {}) {
+  const where = servicePaths(os, home, workspace);
   if (!where || !existsSync(where.file)) return { installed: false, running: false, ...(where ?? {}) };
   const r = where.kind === "launchd"
-    ? run("launchctl", ["list", LABEL], { encoding: "utf8" })
-    : run("systemctl", ["--user", "is-active", "root-runner.service"], { encoding: "utf8" });
+    ? run("launchctl", ["list", where.label], { encoding: "utf8" })
+    : run("systemctl", ["--user", "is-active", where.unit], { encoding: "utf8" });
   return { installed: true, running: r.status === 0, ...where };
 }
 

@@ -13,15 +13,15 @@ test("recency: Today, This week, This month, This quarter, then older", () => {
   assert.ok(bandRadius(0) < bandRadius(1));
 });
 
-test("Files: a hub per section, always all thirteen (an empty one faded; METRICS.md since GET-1660), dots round their hub, real links between files", () => {
+test("Files: a hub per section, always all sixteen (an empty one faded; METRICS.md since GET-1660, TARGETS.md and CAPACITY.md since GET-1930, Domains since GET-1923), dots round their hub, real links between files", () => {
   const g = filesGraph({
     files: [{ id: "1", path: "brain/COMPANY.md", name: "COMPANY.md", updated_at: ago(0.1), sections: ["What we offer", "Who we serve"] }, { id: null, path: "brain/VOICE.md", name: "VOICE.md", updated_at: null }],
     folders: [{ key: "objections", label: "Objections", proposed: 1, files: [{ path: "brain/objections/price.md", name: "price.md", updated_at: ago(10), proposed: 1 }] }],
     links: [{ from: "brain/objections/price.md", to: "brain/COMPANY.md" }, { from: "brain/COMPANY.md", to: "brain/objections/price.md" }, { from: "brain/x.md", to: "brain/COMPANY.md" }],
   }, "Root", NOW);
   const hubs = g.nodes.filter((n) => n.kind === "hub");
-  assert.deepEqual(hubs.map((n) => n.label), ["COMPANY.md", "VALUE-PROP.md", "HOW-WE-SELL.md", "VOICE.md", "MARKET.md", "METRICS.md", "ICP", "Personas", "Products", "Message pillars", "Competitors", "Objections", "Signals"]);
-  assert.deepEqual(hubs.filter((n) => n.empty).map((n) => n.label), ["VALUE-PROP.md", "HOW-WE-SELL.md", "VOICE.md", "MARKET.md", "METRICS.md", "ICP", "Personas", "Products", "Message pillars", "Competitors", "Signals"]);
+  assert.deepEqual(hubs.map((n) => n.label), ["COMPANY.md", "VALUE-PROP.md", "HOW-WE-SELL.md", "VOICE.md", "MARKET.md", "METRICS.md", "TARGETS.md", "CAPACITY.md", "ICP", "Personas", "Products", "Message pillars", "Competitors", "Objections", "Signals", "Domains"]);
+  assert.deepEqual(hubs.filter((n) => n.empty).map((n) => n.label), ["VALUE-PROP.md", "HOW-WE-SELL.md", "VOICE.md", "MARKET.md", "METRICS.md", "TARGETS.md", "CAPACITY.md", "ICP", "Personas", "Products", "Message pillars", "Competitors", "Signals", "Domains"]);
   assert.equal(hubs[0].band, 0, "COMPANY.md changed today");
   assert.equal(hubs.find((n) => n.label === "Objections")!.band, 2, "a folder sits where its newest file is");
   assert.deepEqual(g.nodes.filter((n) => n.kind === "leaf").map((n) => [n.label, n.group]), [["What we offer", "company"], ["Who we serve", "company"], ["price.md", "objections"]]);

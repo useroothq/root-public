@@ -6,6 +6,7 @@ import { enrichmentCredits } from '@useroothq/core';
 import { hasListRows, listRows } from '../../lib/listRows.mjs';
 import { viewerReadContext } from '../../lib/messagePrivacy.mjs';
 import { icpFit } from '../../lib/icpFit.mjs';
+import { loadEntityMentions } from '../../lib/mentionExtraction.mjs';
 import { parseDuration, parsePaging } from '../../lib/publicApi.mjs';
 import { collectWindow } from '../../lib/collectWindow.mjs';
 import {
@@ -112,7 +113,6 @@ const IDENTIFIER_KIND_BY_FIELD = {
   hubspot_id:         'hubspot',
   pipedrive_id:       'pipedrive',
   apollo_id:          'apollo',
-  attio_id:           'attio',
 };
 
 // Fields (besides `email`) that carry an additional email for the same person.
@@ -461,13 +461,14 @@ peopleV2Router.get('/:id', async (req, res) => {
     logView(req, 'person', entityId);
 
     const row = await loadPersonRow(supabase, workspaceId, entityId);
-    const [icp, activity, account, stakeholderOf] = await Promise.all([
+    const [icp, activity, account, stakeholderOf, thirdPartyMentions] = await Promise.all([
       icpFit(supabase, workspaceId, entityId),
       listActivities(supabase, { contactId: entityId, limit: RECENT_ACTIVITY, workspaceId }, viewerReadContext(req, workspaceId)),
       row.company_id
         ? supabase.from('companies').select('id, name, domain').eq('workspace_id', workspaceId).eq('id', row.company_id).maybeSingle().then((r) => r.data)
         : null,
       stakeholderDeals(supabase, workspaceId, entityId),
+      loadEntityMentions(supabase, workspaceId, [entityId]).catch(() => []),
     ]);
     const name = [row.first_name, row.last_name].filter(Boolean).join(' ') || null;
     const summary = (s) => (s == null ? null : String(s).length > 280 ? `${String(s).slice(0, 279)}…` : String(s));
@@ -492,6 +493,7 @@ peopleV2Router.get('/:id', async (req, res) => {
           summary: summary(a.summary || a.description),
         })),
         stakeholder_of: stakeholderOf,
+        third_party_mentions: thirdPartyMentions,
       },
     });
   } catch (err) {
@@ -540,7 +542,7 @@ peopleV2Router.post('/', async (req, res) => {
     if (identifiers.length === 0) {
       return res.status(400).json({
         error: 'identifier_required',
-        detail: 'pass at least one of: email, linkedin_url, linkedin_member_id, hubspot_id, pipedrive_id, apollo_id, attio_id',
+        detail: 'pass at least one of: email, linkedin_url, linkedin_member_id, hubspot_id, pipedrive_id, apollo_id',
       });
     }
 

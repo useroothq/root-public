@@ -21,7 +21,13 @@ export async function learnBrains(sb, { learn = gtmBrain.learnFromMemory, now = 
   let proposed = 0;
   const list = await brainWorkspaces(sb);
   for (const ws of list) {
-    try { const r = await learn(sb, ws, { now }); proposed += r.proposed ?? 0; }
+    try {
+      const r = await learn(sb, ws, { now });
+      proposed += r.proposed ?? 0;
+      if (r.by_brain && Object.keys(r.by_brain).length > 1) {
+        console.log(`[BRAIN_LEARN] ${ws} routed across brains:`, JSON.stringify(r.by_brain));
+      }
+    }
     catch (err) { console.warn(`[BRAIN_LEARN] ${ws}: ${err.message}`); }
   }
   return { workspaces: list.length, proposed };

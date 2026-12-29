@@ -3,6 +3,7 @@ import { getSupabaseClient, getInternalEntityIds, getPersonalEntityIds, derivedV
 import { buildRevenueReportPayload } from '../../lib/revenueReport.mjs';
 import { buildCrmCoverage } from '../../lib/crmCoverage.mjs';
 import { buildWinLossPayload } from '../../lib/winLoss.mjs';
+import { buildComplaints } from '../../lib/complaints.mjs';
 import { buildMetric, MEASURES } from '../../lib/metrics.mjs';
 import { buildCustomerSuccessData } from '../../lib/csReport.mjs';
 import { runForecast, resolvePeriod } from '@useroothq/core/features';
@@ -10,9 +11,9 @@ import { forecastReading, lastSnapshotFor } from '../../lib/forecastReading.mjs'
 import { crmDealChangesSince, endOfDay } from '../../lib/forecastChanges.mjs';
 import { runGtmAudit, isAuditArea, AUDIT_AREAS, answerGtmAudit, runAgentAudit, runGtmRoadmap, auditCountPlan } from '../../lib/gtmAudit/index.mjs';
 import { loadWhoamiSetup } from '../../lib/whoamiSetup.mjs';
-import { loadSyncedDeals } from '../../lib/syncedForecast.mjs';
-import { latestRecordsSnapshot, recordsSnapshotAtOrBefore, winLossFromSnapshot, forecastFromSnapshot } from '../../lib/agentCrm.mjs';
-import { loadMetricSettings } from '@useroothq/core';
+import { loadSyncedDeals, loadDecidedCloseHistory } from '../../lib/syncedForecast.mjs';
+import { latestRecordsSnapshot, recordsSnapshotAtOrBefore, winLossFromSnapshot, forecastFromSnapshot, coverageFromSnapshot } from '../../lib/agentCrm.mjs';
+import { loadMetricSettings, loadTargets, loadCapacity, targetFor, resolveTargetPeriod, salesCapacity } from '@useroothq/core';
 import { sqlScopeFor } from './sql.mjs';
 import { requestBook } from '../../lib/visibility.mjs';
 import { openCrmDealsByAccount, dealAmountsFor } from '../../lib/publicApi.mjs';
@@ -33,9 +34,9 @@ export const reportV2Router = Router();
 //
 // /v2/report is a whole-workspace path (routeAccess.mjs): on a closed workspace only an admin reads
 // it, because a revenue report names accounts across every book. Reports that quote conversations
-// (crm_coverage, win_loss) read as the caller, so message privacy holds as it does in /v2/conversations.
+// (crm_coverage, win_loss, complaints) read as the caller, so message privacy holds as it does in /v2/conversations.
 
-export const REPORT_KINDS = Object.freeze(['revenue', 'crm_coverage', 'win_loss', 'customer_success', 'metric', 'forecast', 'audit', 'roadmap']);
+export const REPORT_KINDS = Object.freeze(['revenue', 'crm_coverage', 'win_loss', 'complaints', 'customer_success', 'metric', 'forecast', 'audit', 'roadmap', 'coverage', 'capacity']);
 
 /** Whether a CRM syncs into Root here (GET-1777): then its deals are the truth, never an agent snapshot. */
 async function crmSynced(supabase, workspaceId) {
@@ -75,6 +76,7 @@ const DEFAULT_BUILDERS = {
   revenue: buildRevenueReportPayload,
   crm_coverage: buildCrmCoverage,
   win_loss: buildWinLossPayload,
+  complaints: buildComplaints,
   customer_success: buildCustomerSuccessData,
   metric: buildMetric,
   forecast: buildForecastReading,
@@ -87,7 +89,11 @@ const DEFAULT_BUILDERS = {
   metric_settings: loadMetricSettings,
   // A CRM synced to Root: its deals, forecast as the CRM holds them (GET-1787).
   synced_crm: loadSyncedDeals,
+  decided_close_history: loadDecidedCloseHistory,
   crm_changes: crmDealChangesSince,
+  // The period targets in brain/TARGETS.md and sales roster in brain/CAPACITY.md (GET-1930).
+  targets: loadTargets,
+  capacity: loadCapacity,
 };
 
 /** A whole number in [lo, hi], or the default when absent, zero or not a number. */
@@ -110,7 +116,7 @@ export async function readReport(kind, query = {}, { supabase, workspaceId, view
   switch (kind) {
     case 'revenue': {
       const params = { months: clampInt(query.months, 1, 36, 6) };
-      const payload = await builders.revenue(supabase, workspaceId, params);
+      const payload = await builders.revenue(supabase, workspaceId, { ...params, scope });
       // Nothing closed and nothing open: say so, rather than hand back nulls to be narrated as findings.
       if (!payload?.supports?.headline) {
         return { status: 200, body: envelope(params, {
@@ -139,6 +145,14 @@ export async function readReport(kind, query = {}, { supabase, workspaceId, view
       }
       return { status: 200, body: envelope(params, payload) };
     }
+    case 'complaints': {
+      // This calendar quarter by default (GET-1837); month, year, Nd or an ISO date. Anything else is the quarter.
+      const raw = String(query.since ?? '').trim().toLowerCase();
+      const since = /^(quarter|month|year)$/.test(raw) || /^\d{1,4}d$/.test(raw) || (/^\d{4}-\d{2}-\d{2}$/.test(raw) && Date.parse(raw) <= now) ? raw : 'quarter';
+      const params = { since };
+      const payload = await builders.complaints(supabase, workspaceId, { since, viewer, now });
+      return { status: 200, body: envelope(params, payload) };
+    }
     case 'customer_success': {
       const params = { limit: clampInt(query.limit, 1, 100, 15) };
       const payload = await builders.customer_success(supabase, workspaceId, params);
@@ -148,7 +162,7 @@ export async function readReport(kind, query = {}, { supabase, workspaceId, view
       // Calendar month by default, or the quarter, or explicit dates (core resolvePeriod).
       const period = query.period_start && query.period_end
         ? { period_start: String(query.period_start), period_end: String(query.period_end) }
-        : { period: query.period === 'quarter' ? 'quarter' : 'month' };
+        : { period: query.period === 'quarter' || query.period === 'this_quarter' ? 'quarter' : 'month' };
       // GET-1750: `since` (an ISO date) and the commit split's two groups of deal ids.
       let since = null;
       if (query.since != null && query.since !== '') {
@@ -209,6 +223,48 @@ export async function readReport(kind, query = {}, { supabase, workspaceId, view
       // The fix-first roadmap (GET-1672): gated on the Brain and a Context Graph source, built on the audit.
       const { status, body } = await builders.roadmap(supabase, workspaceId, { setup, scope, now });
       return { status, body: status === 200 ? envelope({}, body) : body };
+    }
+    case 'coverage': {
+      // Pipeline against the period's target (GET-1930): this quarter by default; next_quarter, this_month,
+      // next_month or a period id (2027-Q1, 2027-02). The arithmetic is core's pipelineCoverage.
+      const period = resolveTargetPeriod(query.period ?? 'this_quarter', now);
+      if (!period) return { status: 400, body: { error: 'invalid_period', detail: 'period is this_quarter, next_quarter, this_month, next_month, or a calendar quarter (2027-Q1) or month (2027-02).' } };
+      const params = { period };
+      const targets = await (builders.targets ?? (async () => null))(supabase, workspaceId).catch(() => null);
+      const settings = await (builders.metric_settings ?? (async () => undefined))(supabase, workspaceId).catch(() => undefined);
+      // A synced CRM's deals are the truth; with none, the CRM snapshot the user's own agent sent (GET-1777).
+      // Pass the caller's SQL visibility scope so private deals never leak into coverage totals (GET-1937).
+      let snapshot = await (builders.synced_crm ?? (async () => null))(supabase, workspaceId, { now, scope });
+      if (snapshot) {
+        // Learning coverage from past quarters needs the decided deals' close-date history too (the timing
+        // evidence reads open deals only). A failed read leaves it out, and coverage says what it fell back to.
+        const decided = await (builders.decided_close_history ?? (async () => []))(supabase, workspaceId, snapshot, { now }).catch(() => null);
+        if (decided?.length) snapshot = { ...snapshot, close_date_history: [...(snapshot.close_date_history ?? []), ...decided] };
+      }
+      // Saved agent snapshots cover the whole CRM without per-member scoping: only a workspace-wide
+      // read may fall back to kept_crm (same rule as gtmAudit/index.mjs:74-78, GET-1937).
+      const restrictedScope = Boolean(scope?.member || scope?.book || (scope?.hidden ?? []).length);
+      if (!snapshot && !restrictedScope && !(await (builders.crm_synced ?? (async () => true))(supabase, workspaceId).catch(() => true))) {
+        snapshot = await (builders.kept_crm ?? (async () => null))(supabase, workspaceId);
+      }
+      if (!snapshot) {
+        return { status: 200, body: envelope(params, { ok: false, error: 'no_crm_deals',
+          detail: restrictedScope
+            ? 'No visible CRM deals in your scope. Saved agent snapshots cover the whole CRM and are read only with workspace-wide access.'
+            : 'Coverage needs CRM deals with amounts and close dates. Connect a CRM, or send a snapshot of it from your own agent, then ask again.' }) };
+      }
+      return { status: 200, body: envelope(params, coverageFromSnapshot(snapshot, { period, targets, settings, now })) };
+    }
+    case 'capacity': {
+      // Sales capacity for the period (GET-1930): headcount, start dates, ramp and quota from
+      // brain/CAPACITY.md, measured against the period's target in brain/TARGETS.md when set.
+      const period = resolveTargetPeriod(query.period ?? 'this_quarter', now);
+      if (!period) return { status: 400, body: { error: 'invalid_period', detail: 'period is this_quarter, next_quarter, this_month, next_month, or a calendar quarter (2027-Q1) or month (2027-02).' } };
+      const params = { period };
+      const capacity = await (builders.capacity ?? (async () => null))(supabase, workspaceId).catch(() => null);
+      const targets = await (builders.targets ?? (async () => null))(supabase, workspaceId).catch(() => null);
+      const target = targetFor(targets, period);
+      return { status: 200, body: envelope(params, salesCapacity({ period, capacity, target, now })) };
     }
     case 'metric': {
       if (!query.measure) return { status: 400, body: { error: 'measure_required', valid: [...MEASURES] } };
@@ -275,11 +331,13 @@ reportV2Router.get('/:kind', async (req, res) => {
   try {
     const supabase = getSupabaseClient();
     const kind = String(req.params.kind).replace(/-/g, '_');
-    const viewer = (kind === 'crm_coverage' || kind === 'win_loss')
+    const viewer = (kind === 'crm_coverage' || kind === 'win_loss' || kind === 'complaints')
       ? await derivedViewerForContext(supabase, readContextFromReq(req))
       : null;
-    // The audit reads the warehouse views with the caller's SQL scope, the one /v2/sql uses.
-    const scope = kind === 'audit' || kind === 'roadmap' ? sqlScopeFor(req, await requestBook(supabase, req.workspaceId, req)) : {};
+    // The audit, roadmap, coverage and revenue reports apply the caller's visibility scope (GET-1937).
+    const scope = kind === 'audit' || kind === 'roadmap' || kind === 'coverage' || kind === 'revenue'
+      ? sqlScopeFor(req, await requestBook(supabase, req.workspaceId, req))
+      : {};
     // The roadmap's gate reads what is set up, as whoami does (GET-1672).
     const setup = kind === 'roadmap'
       ? await loadWhoamiSetup(supabase, { workspaceId: req.workspaceId, scope: req.viewerScope || 'admin', memberUserId: req.noContent ? null : req.memberUserId ?? null }).catch(() => ({}))

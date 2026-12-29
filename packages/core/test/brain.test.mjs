@@ -18,10 +18,14 @@ import { indexLinks } from '../dist/brain/files.mjs';
 
 const WS = 'ws1';
 const ME = { userId: 'u1', kind: 'person' };
+const PEER = { userId: 'u2', kind: 'person' };
 const QUOTE = { quotes: [{ text: 'We already pay for a tool that sort of does this, so the budget question comes first for us every time we look at anything new.', label: 'Dana Whitlow, call, 4 Nov', account: 'Harborline' }], counts: { calls: 3, accounts: 2 } };
 
-test('sections: eight, in reading order, each with its fields', () => {
-  assert.deepEqual(SECTIONS.map(s => s.label), ['Market profile', 'Personas', 'Message pillars', 'Objections', 'Competitors', 'Signals', 'Keywords', 'Voice']);
+test('sections: twelve, in reading order, each with its fields', () => {
+  assert.deepEqual(SECTIONS.map(s => s.label), [
+    'Market profile', 'Personas', 'Message pillars', 'Objections', 'Competitors', 'Signals',
+    'Keywords', 'Voice', 'Pain points', 'Product feedback', 'Customer language', 'Reports',
+  ]);
   assert.equal(sectionOf('PERSONAS').key, 'personas');
   assert.equal(sectionOf('nope'), null);
   assert.equal(itemKey('RevOps leader / Head of Ops'), 'revops-leader-head-of-ops');
@@ -156,9 +160,11 @@ test("BRAIN.md's map: one line per area with links to every file; personal files
 
 const seats = () => ({ workspaces: [{ id: WS, name: 'Root' }], workspace_members: [{ workspace_id: WS, user_id: 'u1', role: 'owner' }, { workspace_id: WS, user_id: 'u2', role: 'member' }],
   users: [{ id: 'u1', name: 'Dana Whitlow' }, { id: 'u2', name: 'Leo Brandt' }] });
+const soloSeats = () => ({ workspaces: [{ id: WS, name: 'Root' }], workspace_members: [{ workspace_id: WS, user_id: 'u1', role: 'owner' }],
+  users: [{ id: 'u1', name: 'Dana Whitlow' }] });
 
 test('a file saves a version on every change; the same text is no new version; BRAIN.md maps every new file', async () => {
-  const db = memDb(seats());
+  const db = memDb(soloSeats());
   await migrateBrain(db, WS);
   const a = await saveItem(db, WS, { section: 'personas', title: 'RevOps leader', body: 'Owns the CRM.', fields: { problems: ['Dirty CRM'] } }, ME);
   assert.equal(a.version, 1);
@@ -180,7 +186,8 @@ test('the changelog (GET-1423): every change newest first, with its lines, wheth
   await writeFile(db, WS, { path: 'brain/objections/price.md', text: '# Price per seat\n\nThey pay per seat today.\n' }, ME);
   await writeFile(db, WS, { path: 'brain/objections/price.md', text: '# Price per seat\n\nThey pay per seat today.\nFinance asks first.\n' }, ME);
   const p = (await propose(db, WS, { path: 'brain/objections/price.md', title: 'Price per seat', fields: { raised: 4 }, evidence: QUOTE }, ME, { origin: 'memory' })).proposal;
-  await decideProposal(db, WS, p.id, 'accept', { userId: 'u2', kind: 'person' });
+  await decideProposal(db, WS, p.id, 'accept', ME);
+  await decideProposal(db, WS, p.id, 'accept', PEER);
   const log = await brainChangelog(db, WS, { userId: 'u1' });
   const price = log.filter(c => c.path === 'brain/objections/price.md');
   // GET-1465: the add and the edit right after it, by the same person, are one row.
@@ -202,7 +209,7 @@ test('the changelog groups a run of edits (GET-1465): same file, same author, mi
 });
 
 test('backlinks: who links to a file; a move keeps every link valid, with a version of each file it touched', async () => {
-  const db = memDb(seats());
+  const db = memDb(soloSeats());
   await migrateBrain(db, WS);
   await writeFile(db, WS, { path: 'brain/objections/price.md', text: '# Price per seat\n\nRaised by [RevOps](../personas/revops.md).\n' }, ME);
   await writeFile(db, WS, { path: 'brain/personas/revops.md', text: '# RevOps leader\n\nRaises [price](../objections/price.md).\n' }, ME);
@@ -237,11 +244,12 @@ test('a suggestion needs evidence, is a diff to its file, merges into the open o
   assert.equal(out.diff_stat.removed, 0);
   assert.equal((await listFiles(db, WS, ME, { folder: 'personas' })).length, 0, 'suggested, not written');
   await decideProposal(db, WS, a.proposal.id, 'accept', ME);
+  await decideProposal(db, WS, a.proposal.id, 'accept', PEER);
   assert.deepEqual((await propose(db, WS, { section: 'personas', title: 'RevOps leader', fields: { problems: ['No forecast'] }, evidence: QUOTE }, ME)), { skipped: 'no_change' });
 });
 
 test('accept writes the file as a new version (the changes again on a file that moved on); dismiss leaves it; a decided one stays decided', async () => {
-  const db = memDb(seats());
+  const db = memDb(soloSeats());
   await migrateBrain(db, WS);
   const item = await saveItem(db, WS, { section: 'objections', title: 'Security review', fields: { response: 'SOC 2 report.' } }, ME);
   const p = (await propose(db, WS, { item_id: item.id, title: 'Security review', fields: { raised: 6, trend: 'rising' }, evidence: QUOTE }, ME)).proposal;
@@ -297,6 +305,7 @@ test('linked: the About us file and competitor pages are brain files in place; t
   // A new competitor accepted in the brain is a competitor page too (Settings > Competitors lists that folder).
   const p = (await propose(db, WS, { section: 'competitors', title: 'Tallyline', evidence: QUOTE }, ME)).proposal;
   await decideProposal(db, WS, p.id, 'accept', ME);
+  await decideProposal(db, WS, p.id, 'accept', PEER);
   assert.equal(db.tables.workspace_context_files.find(f => f.path === 'brain/competitors/tallyline.md').folder, 'Competitors');
   // The ICP: an edit writes the foundation through the API's writer, without the front matter.
   const written = [];
@@ -352,7 +361,7 @@ test('the Objection playbook page becomes objection files once; the brief reads 
 });
 
 test('search and the agent digest: BRAIN.md first, then each folder', async () => {
-  const db = memDb(seats());
+  const db = memDb(soloSeats());
   await migrateBrain(db, WS);
   await saveItem(db, WS, { section: 'personas', title: 'RevOps leader', body: 'Owns the CRM and the forecast.', fields: { problems: ['Dirty CRM'] }, evidence: QUOTE }, ME);
   await saveItem(db, WS, { section: 'voice', title: 'Short sentences', body: 'No dashes.' }, ME);
@@ -365,15 +374,32 @@ test('search and the agent digest: BRAIN.md first, then each folder', async () =
   assert.match(text, /## Objections \(0\)\n\(empty\)/);
 });
 
-test('an admin writes directly; nothing at all is written for a missing file', async () => {
-  const db = memDb(seats());
-  await migrateBrain(db, WS);
-  const r = await applyDirect(db, WS, { path: 'brain/VALUE-PROP.md', title: 'Value prop', body: 'Memory every agent reads.' }, ME);
+test('an admin write to a shared file routes to a proposal in a multi-reviewer workspace; solo workspaces write directly', async () => {
+  // Multi-reviewer workspace (GET-1964): applyDirect routes shared writes to a proposal.
+  const teamDb = memDb(seats());
+  await migrateBrain(teamDb, WS);
+  const routed = await applyDirect(teamDb, WS, { path: 'brain/VALUE-PROP.md', title: 'Value prop', body: 'Memory every agent reads.' }, ME);
+  assert.equal(routed.routed_to_proposal, true);
+  assert.equal(routed.changed, false);
+  assert.equal(routed.proposal.path, 'brain/VALUE-PROP.md');
+  await decideProposal(teamDb, WS, routed.proposal.id, 'accept', PEER);
+  const routedOld = await applyDirect(teamDb, WS, { path: 'brain/company/VALUE-PROP.md', body: 'Memory every agent reads, kept current.' }, ME);
+  assert.equal(routedOld.routed_to_proposal, true);
+  assert.equal(routedOld.proposal.path, 'brain/VALUE-PROP.md', 'an old path targets the new file');
+
+  // Solo workspace: owner writes directly without deadlock.
+  const soloDb = memDb({
+    workspaces: [{ id: WS, name: 'Root' }],
+    workspace_members: [{ workspace_id: WS, user_id: 'u1', role: 'owner' }],
+    users: [{ id: 'u1', name: 'Dana Whitlow' }],
+  });
+  await migrateBrain(soloDb, WS);
+  const r = await applyDirect(soloDb, WS, { path: 'brain/VALUE-PROP.md', title: 'Value prop', body: 'Memory every agent reads.' }, ME);
   assert.equal(r.changed, true);
   assert.equal(r.file.path, 'brain/VALUE-PROP.md');
-  const old = await applyDirect(db, WS, { path: 'brain/company/VALUE-PROP.md', body: 'Memory every agent reads, kept current.' }, ME);
+  const old = await applyDirect(soloDb, WS, { path: 'brain/company/VALUE-PROP.md', body: 'Memory every agent reads, kept current.' }, ME);
   assert.equal(old.file.path, 'brain/VALUE-PROP.md', 'an old path writes the new file');
-  await assert.rejects(() => writeFile(db, WS, { path: '../x.md', text: 'x' }, ME), (e) => e.code === 'invalid_path');
+  await assert.rejects(() => writeFile(soloDb, WS, { path: '../x.md', text: 'x' }, ME), (e) => e.code === 'invalid_path');
 });
 
 test('the layout before GET-1416 moves once: whole files renamed with their versions, single files merged into sections, links rewritten, open suggestions moved', async () => {
@@ -425,11 +451,12 @@ test('the layout before GET-1416 moves once: whole files renamed with their vers
   assert.equal(p.base_body, byId('mk').body);
   assert.match(p.body, /### fleet software\n\n- \*\*Intent:\*\* category/);
   await decideProposal(db, WS, p.id, 'accept', ME);
+  await decideProposal(db, WS, p.id, 'accept', PEER);
   assert.match(byId('mk').body, /### fleet software/);
   // The tree: the top files, then the four folders; BRAIN.md and the archived files are not in it.
   const tree = await listTree(db, WS, ME);
   assert.deepEqual(tree.files.map(x => x.name), ['COMPANY.md', 'VALUE-PROP.md', 'VOICE.md', 'MARKET.md']);
-  assert.deepEqual(tree.folders.map(x => x.key), ['icp', 'personas', 'products', 'pillars', 'competitors', 'objections', 'signals']);
+  assert.deepEqual(tree.folders.map(x => x.key), ['icp', 'personas', 'products', 'pillars', 'competitors', 'objections', 'pain-points', 'product-feedback', 'customer-language', 'signals', 'reports', 'domains', 'motions', 'skills']);
   assert.deepEqual((await brainLinks(db, WS, ME)).map(l => [l.from, l.to].sort().join(' - ')).sort(), ['brain/COMPANY.md - brain/objections/security-review.md', 'brain/VALUE-PROP.md - brain/objections/security-review.md'], 'one edge per pair of files');
   const root = byId('root').body;
   assert.match(root, /\[COMPANY\.md\]\(COMPANY\.md\)/);

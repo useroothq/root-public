@@ -20,6 +20,7 @@ import { holdPaidBackfill, releasePaidBackfill } from '../lib/creditGate.mjs';
 import { providerFailures, probeProvider, ProviderUnavailable, PROVIDER_FAIL_THRESHOLD, PROBE_EVERY_MS, providerPauseLine } from '../lib/providerHealth.mjs';
 import { createMessage, modelEndpoint } from '../lib/llm.mjs';
 import { apiInternalBase } from '../lib/apiInternal.mjs';
+import { runPostImportDerivedPasses } from './postImportDerivedPasses.mjs';
 import { workspaceTrialLapsed, TrialEnded } from '../lib/trialGate.mjs';
 
 const LOCK_STALE_MS = 20 * 60_000; // a 'running' job locked longer than this is reclaimable
@@ -49,7 +50,12 @@ export async function patchJobState(supabase, jobId, patch) {
  * twice; if the daily run holds it, the job says so and the next daily run catches up.
  */
 export async function readBackfilledEmail(supabase, job, { meetings = null } = {}) {
-  const days = job.window_days ?? 90;
+  const approval = job.state?.approved_history;
+  if (approval) {
+    const { importPolicy } = await import('../services/importPolicy.mjs');
+    if (!approval.providers.includes('gmail_oauth') || (await importPolicy(supabase,job.workspace_id)).mail === false) return;
+  }
+  const days = approval ? (Date.now()-Date.parse(approval.start))/86400000 : job.window_days ?? 90;
   // What is LEFT of the backfill's allowance after filing (GET-699), not the whole of it: the
   // filing phase already read meetings and calls inside the same window.
   const budget = await backfillCreditState(supabase, job);
@@ -62,11 +68,13 @@ export async function readBackfilledEmail(supabase, job, { meetings = null } = {
   // one has already returned above.
   const maxThreads = 5000;
   const { readWorkspace } = await import('./emailThreadsDaily.mjs');
+  const { backfillReadConcurrency } = await import('./readFiledMeetings.mjs');
   try {
     const stats = await withBackfillLock(supabase, job.workspace_id, 'emailThreads',
       { holder: lockHolder('backfillEmailRead'), leaseMinutes: 240 },
       () => readWorkspace(supabase, job.workspace_id, {
-        days, maxThreads, fetchMissingBodies: true,
+        days, maxThreads, concurrency: backfillReadConcurrency(), fetchMissingBodies: true,
+        ...(approval ? {ownerUserId:job.state.owner_user_id,ownBefore:Date.parse(approval.end)} : {}),
         // A backfill on our models is paid from usage like any read (GET-1446).
         countsAgainstMonth: true,
         onProgress: (p) => patchJobState(supabase, job.job_id, { reading: { ...p, at: new Date().toISOString() } }),
@@ -114,7 +122,7 @@ export async function readJobMeetings(supabase, job, { guard = async () => {}, r
  * exactly the conversations this filed without reading.
  */
 const SYNC_TRIAL_ENDED = 'paused_trial_ended';
-const CRMS = new Set(['hubspot', 'salesforce', 'attio', 'pipedrive']);
+const CRMS = new Set(['hubspot', 'pipedrive']);
 
 /**
  * The one tool a sync is for, from why it started, or null for the workspace. `connect:<tool>`: only
@@ -445,6 +453,7 @@ export async function processContactEnrichmentJobs() {
       // from worker BOOT: a problem loading it fails THIS job, not the whole process.
       const { enrichContactHistory } = filedOnly ? {} : await import('../services/contactHistoryEnricher.mjs');
       const result = filedOnly ? null : await enrichContactHistory(supabase, job.workspace_id, input, job.job_id, {
+        approved: job.state?.approved_history,
         windowDays: job.window_days ?? null,
         // Bought by the day (GET-1087): the window paid for, past the plan's and the watermark.
         paidWindow: !!job.state?.paid_backfill,
@@ -461,7 +470,9 @@ export async function processContactEnrichmentJobs() {
       });
       // Filed; now read it (GET-557). Before the job says done, so the bar and the backfill
       // credits cover the reading, not just the filing.
-      if (!filedOnly) await patchJobState(supabase, job.job_id, { filed_at: new Date().toISOString() });
+      if (!filedOnly) await patchJobState(supabase, job.job_id, {
+        filed_at: new Date().toISOString(), sync_failed_sources: result?.failedSources ?? [],
+      });
       await providerGuard('filing');
       await readBackfilledEmail(supabase, job, { meetings });
       // Email that could not be read is left unmarked (the hourly reader retries it), but a job
@@ -489,6 +500,19 @@ export async function processContactEnrichmentJobs() {
           .then(() => {}, () => {});
       }
       console.log(`[CONTACT_ENRICH_JOB] done job=${job.job_id} contacts=${input.length}`);
+
+      // Run post-import derived passes (closeRecords + lossJudge + reader themes) BEFORE
+      // triggering the onboarding reports, so win/loss reasons, close paths, and complaint
+      // themes are populated right away instead of waiting for overnight crons or manual backfills.
+      // Idempotent and best-effort; never fails the enrichment job.
+      try {
+        await runPostImportDerivedPasses(supabase, job.workspace_id, {
+          jobId: job.job_id,
+          patchState: patchJobState,
+        });
+      } catch (e) {
+        console.error('[CONTACT_ENRICH_JOB] post-import derived passes failed:', e?.message || e);
+      }
 
       // The onboarding payoff. The graph is whole for the first time, so the AGENT writes the
       // two reports — the revenue retrospective and the win/loss read — as documents in their

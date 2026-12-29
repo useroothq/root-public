@@ -13,9 +13,9 @@ import { crmDealState } from '@useroothq/core';
 import { inDealWindow, lostCutoff } from './dealListWindow.mjs';
 
 const PAGE = 1000;
-const BATCH = 110;          // 110 deals × 8 claim properties = 880 rows, under the cap
+const BATCH = 100;          // 100 deals × 9 claim properties = 900 rows, under the cap
 const CONCURRENCY = 4;
-const PROPS = ['name', 'stage', 'status', 'value', 'currency', 'close_date', 'owner_name', 'owner_email'];
+const PROPS = ['name', 'stage', 'status', 'value', 'currency', 'close_date', 'opened_date', 'owner_name', 'owner_email'];
 
 const unwrap = (v) => (v && typeof v === 'object' && 'value' in v ? v.value : v);
 const num = (v) => { const n = Number(unwrap(v)); return v == null || !Number.isFinite(n) ? null : n; };
@@ -51,7 +51,7 @@ async function inBatches(ids, fn) {
  * @returns deals: { id, company_id, company_name, company_domain, name, stage, status, value,
  *   currency, close_date, roster_ids, roster_count, roster_people: { id, name, photo }[] }[]
  */
-export async function listWorkspaceDeals(supabase, workspaceId, { status = 'all', visibleCompanyIds = null, windowed = false, owner = null } = {}) {
+export async function listWorkspaceDeals(supabase, workspaceId, { status = 'all', visibleCompanyIds = null, windowed = false, owner = null, requireCompany = true } = {}) {
   const entities = await allRows((from, to) => supabase.from('entities').select('id')
     .eq('workspace_id', workspaceId).eq('type', 'deal').order('id').range(from, to));
   const ids = entities.map(e => e.id);
@@ -92,13 +92,17 @@ export async function listWorkspaceDeals(supabase, workspaceId, { status = 'all'
       id: d.id, company_id: d.company_id, name: name || 'Untitled deal', stage,
       status: crmDealState({ status: str(d.claims.status), stage }),
       value: num(d.claims.value), currency: str(d.claims.currency), close_date: str(d.claims.close_date),
+      // CRM sync records the deal's creation timestamp under `opened_date`; never fall back to local
+      // entity import time (`entities.created_at`), which would miscount old imported deals as newly created (GET-1937).
+      opened_at: str(d.claims.opened_date) ?? null,
       owner_name: str(d.claims.owner_name) ?? str(d.claims.owner_email),
       roster_ids: d.roster_ids, roster_count: d.roster_count,
     };
   });
   // A deal that hangs off no account can't be opened from one; the deal page lives under it.
-  deals = deals.filter(d => d.company_id);
-  if (visibleCompanyIds) deals = deals.filter(d => visibleCompanyIds.has(d.company_id));
+  // Callers computing aggregate pipeline metrics (revenueReport) may pass requireCompany: false (GET-1937).
+  if (requireCompany) deals = deals.filter(d => d.company_id);
+  if (visibleCompanyIds) deals = deals.filter(d => d.company_id && visibleCompanyIds.has(d.company_id));
   if (windowed) { const cutoff = lostCutoff(); deals = deals.filter(d => inDealWindow(d, cutoff)); }
   // The viewer's own deals. `owner_name` above already falls back to the owner's EMAIL when the
   // CRM gave no name, so both sets are tested against the one field.
@@ -108,7 +112,7 @@ export async function listWorkspaceDeals(supabase, workspaceId, { status = 'all'
   }
   if (status !== 'all') deals = deals.filter(d => d.status === status);
 
-  const companyIds = [...new Set(deals.map(d => d.company_id))];
+  const companyIds = [...new Set(deals.map(d => d.company_id).filter(Boolean))];
   const companies = await inBatches(companyIds, async (batch) => {
     const { data, error } = await supabase.from('companies').select('id, name, domain')
       .eq('workspace_id', workspaceId).in('id', batch);
@@ -133,8 +137,8 @@ export async function listWorkspaceDeals(supabase, workspaceId, { status = 'all'
 
   return deals.map(d => ({
     ...d,
-    company_name: coById.get(d.company_id)?.name ?? null,
-    company_domain: coById.get(d.company_id)?.domain ?? null,
+    company_name: d.company_id ? (coById.get(d.company_id)?.name ?? null) : null,
+    company_domain: d.company_id ? (coById.get(d.company_id)?.domain ?? null) : null,
     roster_people: d.roster_ids.slice(0, 5).map(id => personById.get(id)).filter(Boolean),
   }));
 }

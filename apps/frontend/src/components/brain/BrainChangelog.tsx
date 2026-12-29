@@ -6,6 +6,7 @@
 // evidence and account updates read "Learning loops", and one chip shows only those. Since GET-1744 an
 // archive suggestion waits on top for Accept / Dismiss, and the row that archived a file has Restore (admins).
 import { useState } from "react";
+import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -16,13 +17,12 @@ import { Prose } from "@/components/AgentMarkdown";
 import { FileName } from "@/components/brain/BrainPanel";
 import { ProposalCard } from "@/components/brain/DiffView";
 import { AccountTile } from "@/components/pipeline/DealBits";
-import { useApi } from "@/components/logdrawer/LogsDrawer";
+import { useApi } from "@/lib/useApi";
 import { Grid, td } from "@/components/logdrawer/table";
 import { accountPath } from "@/components/record/listOrder";
 import { time } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { brainVersionHref, byDay, changeStat, changeWhat, changeWhere, changeWho, isLearningLoop, type BrainFile, type BrainFolder, type BrainLogEntry, type BrainProposal } from "@/lib/brain";
-import { readableBody } from "@/lib/brainResearch";
+import { brainVersionHref, byDay, changeSource, changeStat, changeWhat, changeWhere, changeWho, isLearningLoop, readableBody, withBrainParam, type BrainFile, type BrainFolder, type BrainLogEntry, type BrainProposal } from "@/lib/brain";
 
 /** An account's facts changing in the Context Graph (GET-1467). */
 export type AccountLogEntry = {
@@ -38,9 +38,10 @@ export function accountWhat(c: Pick<AccountLogEntry, "edits" | "created">): stri
   return c.created ? `${n} new fact${n === 1 ? "" : "s"}` : `Updated ${n} point${n === 1 ? "" : "s"}`;
 }
 
-export function BrainChangelog({ folders, proposals = [], canDecide = false, canWrite = false, onDecide, onOpen }: {
+export function BrainChangelog({ folders, proposals = [], canDecide = false, canWrite = false, onDecide, onOpen, tabsSlot, brainSlug = null }: {
   folders: BrainFolder[]; proposals?: BrainProposal[]; canDecide?: boolean; canWrite?: boolean;
   onDecide?: (p: BrainProposal, d: "accept" | "dismiss") => Promise<void> | void; onOpen?: (path: string) => void;
+  tabsSlot?: HTMLSpanElement | null; brainSlug?: string | null;
 }) {
   const { ws, call } = useApi();
   const navigate = useNavigate();
@@ -49,36 +50,54 @@ export function BrainChangelog({ folders, proposals = [], canDecide = false, can
   const decide = async (p: BrainProposal, d: "accept" | "dismiss") => { await onDecide?.(p, d); await cache.invalidateQueries({ queryKey: ["brain-changelog", ws] }); };
   const restore = async (path: string) => {
     try {
-      await call("/api/brain/file/restore", { method: "POST", body: JSON.stringify({ path }) });
+      await call(withBrainParam("/api/brain/file/restore", brainSlug), { method: "POST", body: JSON.stringify({ path, ...(brainSlug ? { brain: brainSlug } : {}) }) });
       toast(`Restored ${path.split("/").pop()}`);
       await Promise.all([cache.invalidateQueries({ queryKey: ["brain-changelog", ws] }), cache.invalidateQueries({ queryKey: ["brain", ws] }), cache.invalidateQueries({ queryKey: ["brain-file", ws] })]);
     } catch { toast.error("Couldn't restore"); }
   };
   const [limit, setLimit] = useState(100);
-  const q = useQuery({ queryKey: ["brain-changelog", ws, limit], enabled: !!ws, refetchInterval: 15_000, placeholderData: (prev) => prev,
-    queryFn: () => call<{ changes: Entry[] }>(`/api/brain/changelog?limit=${limit}`).then((r) => r.changes ?? []) });
+  const q = useQuery({ queryKey: ["brain-changelog", ws, brainSlug, limit], enabled: !!ws, refetchInterval: 15_000, placeholderData: (prev) => prev,
+    queryFn: () => call<{ changes: Entry[] }>(withBrainParam(`/api/brain/changelog?limit=${limit}`, brainSlug)).then((r) => r.changes ?? []) });
   const [loopsOnly, setLoopsOnly] = useState(false);
   const all = q.data ?? [];
   const rows = loopsOnly ? all.filter(isLearningLoop) : all;
-  const open = (c: Entry) => navigate(isAccount(c) ? accountPath(c.entity_id) : brainVersionHref(c.path, c.id));
+  const open = (c: Entry) => navigate(isAccount(c) ? accountPath(c.entity_id) : withBrainParam(brainVersionHref(c.path, c.id), brainSlug));
+  const loopCount = all.filter(isLearningLoop).length;
+  const filterControls = (
+    <div className="root-pill-group text-[11.5px]">
+      <button
+        type="button"
+        onClick={() => setLoopsOnly(false)}
+        className={cn("rounded-md px-2.5 py-0.5 transition-colors", !loopsOnly ? "root-pill-active" : "text-muted-foreground hover:text-foreground")}
+      >
+        All <span className="ml-0.5 tabular-nums text-muted-foreground">{all.length}</span>
+      </button>
+      <button
+        type="button"
+        onClick={() => setLoopsOnly(true)}
+        className={cn("inline-flex items-center gap-1 rounded-md px-2.5 py-0.5 transition-colors", loopsOnly ? "root-pill-active" : "text-muted-foreground hover:text-foreground")}
+      >
+        <RefreshCw className="size-3" />
+        Learning loops
+        {loopCount > 0 && <span className="ml-0.5 tabular-nums text-muted-foreground">{loopCount}</span>}
+      </button>
+    </div>
+  );
   return (
     <div className="h-full min-w-0 overflow-auto">
-      <div className="flex items-center gap-2 px-3 py-2">
-        <button type="button" aria-pressed={loopsOnly} onClick={() => setLoopsOnly((v) => !v)}
-          className={cn("inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-[12px] transition-colors",
-            loopsOnly ? "border-foreground/30 bg-hover text-foreground" : "border-border/70 text-muted-foreground hover:bg-hover hover:text-foreground")}>
-          <RefreshCw className="size-3.5" />Learning loops
-        </button>
-        {loopsOnly && <span className="text-[12px] text-muted-foreground">What the Brain learned from calls, emails, deals and campaigns</span>}
-      </div>
+      {tabsSlot ? createPortal(filterControls, tabsSlot) : (
+        <div className="flex items-center justify-between gap-2 border-b border-hairline px-4 py-2">
+          {filterControls}
+        </div>
+      )}
       {archives.length > 0 && !loopsOnly && (
-        <section aria-label="Suggested to archive" className="flex flex-col gap-3 px-3 pb-3">
+        <section aria-label="Suggested to archive" className="flex flex-col gap-3 px-4 py-3">
           {archives.map((p) => <ProposalCard key={p.id} p={p} compact canDecide={canDecide} onDecide={decide} onOpen={onOpen} />)}
         </section>
       )}
       <Grid cols={[
-        { label: "When", icon: Clock, w: 90 }, { label: "File", icon: FileText, w: 260 }, { label: "Change", icon: GitCommitHorizontal },
-        { label: "By", icon: User, w: 150 }, { label: "Where", icon: Folder, w: 170 },
+        { label: "When", icon: Clock, w: 96 }, { label: "File", icon: FileText, w: 260 }, { label: "Change", icon: GitCommitHorizontal },
+        { label: "Owner", icon: User, w: 160 }, { label: "Destination", icon: Folder, w: 170 },
       ]} minWidth={760} resizeKey="brain-changelog" loading={q.isLoading}
         empty={q.error ? "Could not load the changelog." : loopsOnly ? "Nothing learned yet." : "No changes yet."}>
         {byDay(rows).flatMap((g) => [
@@ -100,6 +119,13 @@ function Row({ c, folders, onOpen, onRestore }: { c: Entry; folders: BrainFolder
   const restorable = !account && !!c.archived && !!c.file_archived && !!onRestore;
   const what = account ? accountWhat(c) : changeWhat(c);
   const stat = account ? null : changeStat(c);
+  const src = account ? "learning" : changeSource(c);
+  const sourceBadge = account ? "System" : src === "person" ? "Person" : src === "git" ? "Git" : src === "agent" ? "Agent" : src === "learning" ? "System" : src === "setup" ? "System" : src === "workflow" ? "System" : src === "suggestion" ? "Person" : "System";
+  const approvers = !account && c.approval?.reviewers?.length
+    ? [...new Set(c.approval.reviewers.map((r) => r.name).filter(Boolean))]
+    : !account && c.approval?.reviewer_name
+      ? [c.approval.reviewer_name]
+      : [];
   return (
     <HoverCard openDelay={350} closeDelay={80}>
       <HoverCardTrigger asChild>
@@ -112,8 +138,18 @@ function Row({ c, folders, onOpen, onRestore }: { c: Entry; folders: BrainFolder
               : <FileName f={{ path: c.path }} />}
           </td>
           <td className={cn(td, "text-ink-2")}>
-            {what}
+            <span>{what}</span>
             {stat && !what.startsWith("+") && !restorable && <span className="ml-2 font-mono text-[11.5px] text-muted-foreground/80">{stat}</span>}
+            {approvers.length > 0 && (
+              <span className="ml-2 text-[11.5px] text-muted-foreground">
+                · Approved by {approvers.join(", ")}
+              </span>
+            )}
+            {!account && c.approval?.unreviewed && (
+              <span className="ml-2 inline-flex items-center rounded bg-amber-500/15 px-1.5 py-px text-[10.5px] font-medium text-amber-700 dark:text-amber-300">
+                Unreviewed (system)
+              </span>
+            )}
             {restorable && (
               <button type="button" onClick={(e) => { e.stopPropagation(); onRestore!(c.path); }}
                 className="ml-2 inline-flex h-6 items-center gap-1 rounded-md border border-border/70 px-1.5 text-[11.5px] text-foreground transition-colors hover:bg-hover">
@@ -121,7 +157,13 @@ function Row({ c, folders, onOpen, onRestore }: { c: Entry; folders: BrainFolder
               </button>
             )}
           </td>
-          <td className={cn(td, "text-muted-foreground")}>{account ? "Learning loops" : changeWho(c)}</td>
+          <td className={cn(td, "text-muted-foreground")}>
+            <span className="inline-flex items-center gap-1.5">
+              <span className={cn("size-1.5 shrink-0 rounded-full", account || isLearningLoop(c) ? "bg-[#066B39]" : src === "git" ? "bg-amber-500" : src === "agent" ? "bg-blue-500" : "bg-muted-foreground/45")} />
+              <span className="truncate">{account ? "Learning loops" : changeWho(c)}</span>
+              <span className="rounded bg-muted px-1 py-px text-[10px] font-medium text-muted-foreground/90">{sourceBadge}</span>
+            </span>
+          </td>
           <td className={cn(td, "text-muted-foreground")}>{account ? "Context Graph" : changeWhere(c.path, folders)}</td>
         </tr>
       </HoverCardTrigger>

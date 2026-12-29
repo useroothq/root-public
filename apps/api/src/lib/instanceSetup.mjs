@@ -17,7 +17,6 @@ export function integrationStatus(env = process.env) {
   const google = nativeGoogleConfigured(env);
   return [
     keyPaste('hubspot', 'HubSpot', 'CRM'),
-    keyPaste('attio', 'Attio', 'CRM'),
     {
       id: 'gmail_oauth', name: 'Gmail and Google Calendar', kind: 'Email and calendar', ready: google,
       needs: google ? [] : ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET'],

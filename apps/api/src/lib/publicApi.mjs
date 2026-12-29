@@ -17,6 +17,7 @@
 import {
   getEntity, crmDealState, accountStage, mapToCanonical, getWorkspaceStages, runDealOutlook,
   STAGE_LABEL, TERMINAL_STAGES, roleFromAuthorityClaims, getPersonalEntityIds, loadMetricSettings, daysQuiet, isQuietDeal,
+  loadDealScopes, scopedDealActivity, loadDealPlans,
 } from '@useroothq/core';
 import { hasListRows, listRows, listDealRows, personStagesForAccounts, dealValueByCompany } from './listRows.mjs';
 import { listWorkspaceDeals } from './workspaceDeals.mjs';
@@ -260,19 +261,38 @@ export function shapeListDeal(d) {
     // deals only; a deal never touched counts from the day it opened.
     days_quiet: d.days_quiet ?? null,
     quiet: d.quiet ?? null,
+    // The deal's plan (GET-1852): the soonest agreed next step dated today or later, from a booked
+    // meeting, a step agreed in a conversation or a dated step in a rep's note on the deal.
+    // `{ text, date, source: meeting | step | note, source_ref, agreed_at }`, null when it has none.
+    // A quiet deal with a plan is paused on purpose. Open CRM deals only.
+    plan: d.plan ?? null,
     implied: !!d.implied,
   };
 }
 
 /**
- * A deal's last activity: its own when anything is filed on it (observation_deals), else its
- * account's, the same activity the deal outlook counts quiet days from (GET-1824). Synced calls
- * and emails are often not attributed to a deal, and a null on every deal left the quiet-deals
- * skill nothing to sort on. Sets `last_activity_at` and `last_activity_basis` in place.
+ * A deal's last activity (GET-1824, GET-1852): what is filed on it (observation_deals) and what its
+ * people did (stakeholder_of), or its account's. At an account with one open deal, all of the
+ * account's activity is that deal's. At an account with several, a person's activity counts for the
+ * deal they are on, and for each of them only when they are on none, so two buying teams at one
+ * account keep their own clocks. Sets `last_activity_at` and `last_activity_basis` in place, and
+ * leaves each open CRM deal's scope on `_scope` for fillDealPlans.
  */
 export async function fillDealActivity(supabase, workspaceId, deals) {
-  for (const d of deals) d.last_activity_basis = d.last_activity_at ? (d.implied ? 'account' : 'deal') : null;
-  const need = [...new Set(deals.filter((d) => !d.last_activity_at && d.company_id).map((d) => d.company_id))];
+  const scopes = await loadDealScopes(supabase, workspaceId, deals).catch(() => new Map());
+  for (const d of deals) {
+    const scope = scopes.get(d.id);
+    if (scope) {
+      Object.defineProperty(d, '_scope', { value: scope, enumerable: false, configurable: true, writable: true });
+      const { at, basis } = scopedDealActivity(d, scope);
+      d.last_activity_at = at;
+      d.last_activity_basis = basis;
+      continue;
+    }
+    d.last_activity_basis = d.last_activity_at ? (d.implied ? 'account' : 'deal') : null;
+  }
+  // Deals with no scope (closed, implied, or a failed read): the account's activity, as before.
+  const need = [...new Set(deals.filter((d) => !d._scope && !d.last_activity_at && d.company_id).map((d) => d.company_id))];
   const byAccount = new Map();
   for (let i = 0; i < need.length; i += 100) {
     const { data } = await supabase.from('entity_list_rows').select('entity_id, last_activity_at')
@@ -280,10 +300,21 @@ export async function fillDealActivity(supabase, workspaceId, deals) {
     for (const r of data ?? []) if (r.last_activity_at) byAccount.set(r.entity_id, r.last_activity_at);
   }
   for (const d of deals) {
-    if (d.last_activity_at || !byAccount.has(d.company_id)) continue;
+    if (d._scope || d.last_activity_at || !byAccount.has(d.company_id)) continue;
     d.last_activity_at = byAccount.get(d.company_id);
     d.last_activity_basis = 'account';
   }
+  return deals;
+}
+
+/**
+ * Each open CRM deal's plan (GET-1852), set on `plan` in place: see loadDealPlans. Run after
+ * fillDealActivity. A failed read leaves `plan` null, never a guess.
+ */
+export async function fillDealPlans(supabase, workspaceId, deals, { now = Date.now() } = {}) {
+  const scopes = new Map(deals.filter((d) => d._scope).map((d) => [d.id, d._scope]));
+  const plans = await loadDealPlans(supabase, workspaceId, deals, scopes, { now }).catch(() => new Map());
+  for (const d of deals) d.plan = plans.get(d.id) ?? null;
   return deals;
 }
 
@@ -416,6 +447,8 @@ export async function listPublicDeals(supabase, req, workspaceId, f = {}) {
     }
     return true;
   });
+  // Plans only for the deals returned: the reads behind one are per deal (GET-1852).
+  await fillDealPlans(supabase, workspaceId, deals);
   return { deals, primaryRef, resolver };
 }
 
@@ -735,5 +768,6 @@ export async function shapeAccountDeals(supabase, workspaceId, company, out) {
   });
   await fillDealActivity(supabase, workspaceId, rows);
   await markQuietDeals(supabase, workspaceId, rows);
+  await fillDealPlans(supabase, workspaceId, rows);
   return rows.map(shapeListDeal);
 }

@@ -66,9 +66,11 @@ function byPhrase(actor = {}, accepted = false) {
 
 /**
  * One commit's message for a brain write. `before`/`after`: the file's text either side ('' for a new
- * file); `note`: the version's change note, used when there is no evidence to name. Pure.
+ * file); `note`: the version's change note, used when there is no evidence to name.
+ * When `approval` or `proposalId` is supplied (GET-1977), standard Git trailers are appended after a
+ * blank line so approved revisions stay traceable in git history without cluttering the subject line. Pure.
  */
-export function brainCommitMessage({ path, before = '', after = '', evidence = null, actor = {}, note = null, accepted = false } = {}) {
+export function brainCommitMessage({ path, before = '', after = '', evidence = null, actor = {}, note = null, accepted = false, proposalId = null, approval = null } = {}) {
   const rel = String(path ?? '').replace(/^brain\//, '');
   let change;
   if (!String(before ?? '').trim()) change = 'new file';
@@ -81,5 +83,17 @@ export function brainCommitMessage({ path, before = '', after = '', evidence = n
   }
   const from = evidencePhrase(evidence);
   const why = from ? ` ${from}` : note && !/^(accepted|edited|added)\b/i.test(note) ? ` (${clip(note, 80)})` : '';
-  return clip(`${rel}: ${change}${why} · ${byPhrase(actor, accepted)}`, 250);
+  const subject = clip(`${rel}: ${change}${why} · ${byPhrase(actor, accepted)}`, 250);
+  const trailers = [];
+  if (approval?.revision) trailers.push(`Revision: ${approval.revision}`);
+  if (proposalId) trailers.push(`Proposal: ${proposalId}`);
+  const reviewerNames = Array.isArray(approval?.reviewer_names)
+    ? approval.reviewer_names.filter(Boolean)
+    : Array.isArray(approval?.reviewers)
+      ? approval.reviewers.map((r) => r?.name || r?.user_id).filter(Boolean)
+      : [];
+  if (reviewerNames.length) trailers.push(`Approved-by: ${[...new Set(reviewerNames)].join(', ')}`);
+  if (approval?.rule) trailers.push(`Rule: ${approval.rule}${approval.mode ? ` (${approval.mode})` : ''}`);
+  if (approval?.unreviewed) trailers.push('Review-status: unreviewed-system');
+  return trailers.length ? `${subject}\n\n${trailers.join('\n')}` : subject;
 }

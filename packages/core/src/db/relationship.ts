@@ -80,7 +80,7 @@ export async function markEntityShared(
  * By the source an activity carries; the CRMs are left out because their identifier already puts a
  * record in Company Brain. Slack's DMs are a person's own, so only Slack's channels count.
  */
-export const SHARED_TOOL_SOURCES = new Set(['instantly', 'lemlist', 'heyreach', 'smartlead', 'emailbison', 'fellow', 'ringcentral', 'slack', 'linear', 'posthog']);
+export const SHARED_TOOL_SOURCES = new Set(['instantly', 'lemlist', 'heyreach', 'smartlead', 'emailbison', 'fellow', 'slack', 'linear', 'posthog']);
 
 /** Whether an activity came from a tool connected for the whole team. Pure. */
 export function isSharedToolActivity(source: string | null | undefined, type: string | null | undefined): boolean {

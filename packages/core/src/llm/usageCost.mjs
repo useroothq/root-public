@@ -30,6 +30,8 @@ export const PRICING = {
   'moonshotai/kimi-k2.6':              { in: 0.95, out: 4.00, cacheWrite: 0.95, cacheRead: 0.16 },
   'deepseek/deepseek-v4-pro':          { in: 0.84, out: 1.68, cacheWrite: 0.84, cacheRead: 0.08 },
   'qwen/qwen3-coder':                  { in: 0.30, out: 1.00, cacheWrite: 0.30, cacheRead: 0.10 },
+  // Read 2026-12-13 (#642): default Engine v2 model on OpenRouter.
+  'openai/gpt-6-luna':                 { in: 0.10, out: 0.50, cacheWrite: 0.125, cacheRead: 0.01 },
   // A local model is absent on purpose: it runs on the operator's infra and costs us $0.
 };
 

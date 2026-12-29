@@ -25,6 +25,8 @@ export const TOOL_RULES = {
   // Not an MCP tool since GET-1498 either (save_page went), but the in-app agent's present_document and
   // present_brief still write a page a member keeps, so the rule they name has to exist (GET-1494).
   pages: { read: 'viewer', write: 'member' },
+  // Personal & workspace documents on MCP (GET-1941): anyone reads visible docs; members save personal or workspace docs.
+  documents: { read: 'viewer', write: 'member' },
   score: { read: 'viewer', write: 'member' },
   tasks: { read: 'viewer', write: 'member' },
   inbox: { read: 'viewer', write: 'member' },
@@ -34,8 +36,7 @@ export const TOOL_RULES = {
   rules: { read: 'viewer', write: 'member' },
   webhooks: { read: 'admin', write: 'admin' },
   // Any member makes a personal one; sharing it is an admin's (lib/routineVisibility.mjs).
-  plays: { read: 'viewer', write: 'member' },
-  workflows: { read: 'viewer', write: 'member' }, // `plays` under its old name, still callable (GET-1497)
+  workflows: { read: 'viewer', write: 'member' },
   // The fields and the records that carry them, one tool since GET-1498: anyone reads the model, any
   // member keeps records, and changing the model itself stays an admin's (/v2/fields/scaffold guards it).
   records: { read: 'viewer', write: 'member' },

@@ -10,7 +10,7 @@ const skills = loadSystemSkills();
 test('the system skills load in their order: the tools, then the GTM jobs (GET-1383)', () => {
   // The two Artifacts builders are shipped but not served while Artifacts is hidden (GET-1489).
   assert.deepEqual(skills.map(s => s.title), ['Create skill', 'ICP review', 'Score accounts', 'Coach reps from their calls', 'Keep the CRM clean',
-    'Objections', 'Pre-meeting brief', 'Win/loss', 'Pipeline review', 'Forecast', 'Deals going quiet', 'GTM audit']);
+    'Objections', 'Pre-meeting brief', 'Win/loss', 'Pipeline review', 'Forecast', 'Deals going quiet', 'GTM audit', 'Why Root']);
   for (const s of skills) {
     assert.ok(isSystemId(s.id), s.id);
     assert.ok(s.description.length > 200 && s.description.length <= 1024, `${s.title}: description is ${s.description.length} chars`);

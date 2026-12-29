@@ -199,3 +199,52 @@ test('settledRecords also marks open deals belonging to an account with new sett
   });
   assert.deepEqual(due.map((d) => [d.entityId, d.object]), [['harborline', 'company'], ['deal-1', 'deal']]);
 });
+
+test('recordBriefsFor falls back to interaction observations when a record has no note claims yet', async () => {
+  const db = {
+    from: (t) => {
+      const rows = t === 'observations'
+        ? [{ id: 'obs-1', source: 'gmail', property: 'interaction.email_received', value: { subject: 'Q1 rollout timeline', snippet: 'Confirmed kickoff for January 15 with the ops team.' }, observed_at: '2026-12-20T10:00:00Z' }]
+        : t === 'contact_relationships'
+          ? [{ contact_id: 'p1', group_key: 'network', status: 'set' }]
+          : [];
+      const api = {
+        select: () => api, eq: () => api, in: () => api, like: () => api, is: () => api, order: () => api, limit: () => api,
+        maybeSingle: async () => ({ data: rows[0] ?? null, error: null }),
+        then: (res, rej) => Promise.resolve({ data: rows, error: null }).then(res, rej),
+      };
+      return api;
+    },
+  };
+  let scheduledOpts = null;
+  const out = await recordBriefsFor(db, 'ws', 'p1', {
+    object: 'person', name: 'Aron Gunarsson', visibleNotes: [],
+    loadNotes: async () => [], loadEntities: async () => [],
+    schedule: (_sb, _ws, _id, opts) => { scheduledOpts = opts; },
+  });
+  assert.deepEqual(out.map((b) => [b.key, b.status]), [['where_it_stands', 'writing']]);
+  assert.match(out[0].question, /network/i);
+  assert.equal(scheduledOpts?.relationship, 'network');
+});
+
+test('recordBriefsFor does not falsely restrict a Network contact brief when teamReadContext returns empty', async () => {
+  const db = fakeDb({
+    record_briefs: [{
+      key: 'where_it_stands', title: 'Current state', question: 'q',
+      body: 'Nadia runs Harborline Ops [[f:old-retired-id]].',
+      fact_ids: ['old-retired-id'], fact_hash: 'stale-hash', status: 'ok',
+      entities: {}, refreshed_at: '2026-12-23T10:00:00Z',
+    }],
+    contact_relationships: [{ contact_id: 'p-nadia', group_key: 'network', status: 'set' }],
+  });
+  const out = await recordBriefsFor(db, 'ws', 'p-nadia', {
+    object: 'person', name: 'Nadia Novak',
+    visibleNotes: [note('f-live-1', 'Nadia runs Harborline Ops'), note('f-live-2', 'Met for founder sync'), note('f-live-3', 'Shared outbound ideas')],
+    loadNotes: async () => [], // teamReadContext returns empty for personal/network contacts
+    loadEntities: async () => [],
+    schedule: () => {},
+  });
+  assert.equal(out[0].status, 'ok');
+  assert.equal(out[0].refreshing, true);
+  assert.ok(out[0].body);
+});

@@ -10,7 +10,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { getObservationsByIds } from '../db/observations.js';
 
 // CRMs are the projection target, never an independent source for writing back.
-export const CRM_PROVIDERS = new Set(['hubspot', 'pipedrive', 'attio', 'salesforce']);
+export const CRM_PROVIDERS = new Set(['hubspot', 'pipedrive']);
 // Origin-erased rows whose true source wasn't preserved (the v1→v2 trigger
 // fallback, and historical backfills/migrations) — these NEVER count as
 // independent evidence (fail-closed). Any `v1_*` source qualifies.
@@ -29,7 +29,7 @@ export interface TrustTier { rank: number; tier: string; sources: string[]; }
 export const SOURCE_TRUST_LADDER: TrustTier[] = [
   { rank: 1, tier: 'human_asserted', sources: ['user', 'manual'] },
   { rank: 2, tier: 'first_party',    sources: ['gmail', 'smtp', 'fathom', 'fireflies', 'recall', 'signal_extraction', 'linkedin'] },
-  { rank: 3, tier: 'crm',            sources: ['hubspot', 'pipedrive', 'attio', 'salesforce'] },
+  { rank: 3, tier: 'crm',            sources: ['hubspot', 'pipedrive'] },
   { rank: 4, tier: 'enrichment',     sources: ['apollo', 'prospeo'] },
   { rank: 5, tier: 'inferred',       sources: ['agent', 'mind', 'inferred'] },
 ];

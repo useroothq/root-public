@@ -14,10 +14,10 @@ const WS = 'ws-1';
 const AT = '2026-10-03T10:00:00.000Z';
 
 test('readValue: the key that wrote the citing claim, or null', () => {
-  const bill = { kind: 'call', system: 'ringcentral', credits: 1 };
-  assert.equal(readValue({ ref: 'source://ringcentral/c1', valid_from: AT, meta: { api_key_id: 'k1' } }, bill).api_key_id, 'k1');
+  const bill = { kind: 'call', system: 'aircall', credits: 1 };
+  assert.equal(readValue({ ref: 'source://aircall/c1', valid_from: AT, meta: { api_key_id: 'k1' } }, bill).api_key_id, 'k1');
   for (const meta of [{}, null, undefined, { api_key_id: '' }, { api_key_id: 42 }]) {
-    const v = readValue({ ref: 'source://ringcentral/c1', valid_from: AT, meta }, bill);
+    const v = readValue({ ref: 'source://aircall/c1', valid_from: AT, meta }, bill);
     assert.ok(Object.prototype.hasOwnProperty.call(v, 'api_key_id'), 'always present, so "no key" is not "unknown"');
     assert.equal(v.api_key_id, null);
   }
@@ -54,9 +54,9 @@ function fakeSupabase(claims) {
 
 test('sweep: a call cited first by a key-written claim is billed to that key; an integration\'s to none', async () => {
   const sb = fakeSupabase([
-    { entity_id: 'e1', valid_from: AT, ref: 'source://ringcentral/c1', meta: { api_key_id: 'k1', source_ref: 'source://ringcentral/c1' } },
+    { entity_id: 'e1', valid_from: AT, ref: 'source://aircall/c1', meta: { api_key_id: 'k1', source_ref: 'source://aircall/c1' } },
     // The same call cited again by an integration later: one read per conversation, the first one's.
-    { entity_id: 'e1', valid_from: AT, ref: 'source://ringcentral/c1', meta: { source_ref: 'source://ringcentral/c1' } },
+    { entity_id: 'e1', valid_from: AT, ref: 'source://aircall/c1', meta: { source_ref: 'source://aircall/c1' } },
     { entity_id: 'e2', valid_from: AT, ref: 'source://justcall/c2', meta: { source_ref: 'source://justcall/c2' } },
     // Email is the reader's own ledger, never this one.
     { entity_id: 'e3', valid_from: AT, ref: 'source://gmail/t1', meta: { api_key_id: 'k1' } },
@@ -65,7 +65,7 @@ test('sweep: a call cited first by a key-written claim is billed to that key; an
   assert.equal(n, 2);
   const reads = sb.inserted.filter((r) => r.property === 'noema.read');
   assert.deepEqual(reads.map((r) => [r.external_id, r.value.api_key_id, r.value.credits]), [
-    ['read_source://ringcentral/c1', 'k1', 1],
+    ['read_source://aircall/c1', 'k1', 1],
     ['read_source://justcall/c2', null, 1],
   ]);
 });

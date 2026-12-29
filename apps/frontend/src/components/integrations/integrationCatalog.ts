@@ -89,6 +89,7 @@ export function readsFor(p: CatalogProvider): string[] {
   // A person's own WhatsApp (GET-1354): core/cloud/whatsapp.mjs files only 1:1 chats with people already in Root.
   if (name === "whatsapp") return ["Your 1:1 WhatsApp chats with people already in Root, matched by phone number", "The last 30 days when you connect, then new messages as they arrive"];
   if (name === "stripe") return ["Payments, from the webhook you add in Stripe"];
+  if (name === "linear") return ["Open issues, projects, and team statuses", "Proposes closing issues when conversations show work shipped"];
   if (name === "root") return ["Signups and subscription events from your own product"];
   if (cat === "meetings") return ["Meeting transcripts and summaries"];
   if (cat === "crm") return ["Companies, contacts and deals"];

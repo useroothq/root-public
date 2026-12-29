@@ -41,9 +41,9 @@ const val = (v) => (v && typeof v === 'object' && 'value' in v ? v.value : v);
 const pct = (n, d) => (d > 0 ? Math.round((n / d) * 1000) / 10 : null);
 
 /** The CRM-sourced observation sources. Anything else reached the graph without the CRM. */
-const CRM_SOURCES = new Set(['hubspot', 'pipedrive', 'salesforce', 'attio', 'gohighlevel', 'crm', 'import']);
+const CRM_SOURCES = new Set(['hubspot', 'pipedrive', 'gohighlevel', 'crm', 'import']);
 
-const PROVIDER_LABEL = { hubspot: 'HubSpot', pipedrive: 'Pipedrive', salesforce: 'Salesforce', attio: 'Attio', gohighlevel: 'GoHighLevel' };
+const PROVIDER_LABEL = { hubspot: 'HubSpot', pipedrive: 'Pipedrive', gohighlevel: 'GoHighLevel' };
 
 export async function buildCrmCoverage(supabase, workspaceId, { sinceDays = 30, viewer = TEAM_VIEWER, now = Date.now(), settings = null } = {}) {
   const darkDays = (settings ? metricSettings(settings) : await loadMetricSettings(supabase, workspaceId)).quiet_after_days;

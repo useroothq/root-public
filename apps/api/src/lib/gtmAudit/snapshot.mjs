@@ -13,7 +13,7 @@
 //
 // buildSnapshot is pure; loadWarehouseSnapshot only reads.
 
-import { runReadonlySql, SQL_MAX_LIMIT, getTierThresholds } from '@useroothq/core';
+import { runReadonlySql, SQL_MAX_LIMIT, getTierThresholds, loadDealCloseDateObservations } from '@useroothq/core';
 import { pageAll } from '../pageAll.mjs';
 import { isTouch } from '../activityKinds.mjs';
 
@@ -228,9 +228,7 @@ export async function loadDealEvidence(supabase, workspaceId, { dealRows, worksA
   const people = [...new Set(worksAt.filter(e => atAccounts.has(e.to_entity_id)).map(e => e.from_entity_id))];
   let closeDateRows = [];
   try {
-    closeDateRows = await inTurn(dealIds, ids => pageAll(() => supabase.from('observations')
-      .select('id, entity_id, value, observed_at').eq('workspace_id', workspaceId).eq('property', 'close_date').in('entity_id', ids)
-      .order('observed_at', { ascending: true }).order('id', { ascending: true })));
+    closeDateRows = await loadCloseDateRows(supabase, workspaceId, dealIds);
   } catch {
     caveats.push('The close-date history could not be read, so close dates moved twice is not assessed.');
   }
@@ -252,6 +250,14 @@ export async function loadDealEvidence(supabase, workspaceId, { dealRows, worksA
     caveats.push('What buyers said about timing could not be read, so buyer timing against the close date is not assessed.');
   }
   return { closeDateRows, timingClaims, observationDeals };
+}
+
+/**
+ * The close-date history of these deals: every `close_date` observation (the CRM's property history plus
+ * each sync's current value), oldest first. Delegated to @useroothq/core (GET-1937).
+ */
+export async function loadCloseDateRows(supabase, workspaceId, dealIds) {
+  return loadDealCloseDateObservations(supabase, workspaceId, dealIds);
 }
 
 /** The batches one after another, so a big pipeline never opens dozens of reads at once. */

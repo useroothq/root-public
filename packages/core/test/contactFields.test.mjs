@@ -3,7 +3,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkEmail, checkPhone } from '../dist/services/contactFields.mjs';
-import { checkAiValue } from '../dist/services/aiFields.mjs';
 
 test('an email is trimmed, its domain lowercased, and a mailto: prefix dropped', () => {
   assert.deepEqual(checkEmail('  Mara.Fenwick@Northwind.EXAMPLE '), { value: 'Mara.Fenwick@northwind.example' });
@@ -36,11 +35,4 @@ test('something that is not a phone number is refused', () => {
   for (const bad of ['call me', '12345', '+1 415 555 0123 4567 890', 'abc-defg', '415-555-01a3', '+', '++14155550123', '1+415']) {
     assert.deepEqual(checkPhone(bad), { error: 'not_a_phone' }, bad);
   }
-});
-
-test('the AI fills email and phone fields with the same checks', () => {
-  assert.deepEqual(checkAiValue({ type: 'email' }, 'Theo@Fernpoint.example'), { value: 'Theo@fernpoint.example' });
-  assert.equal(checkAiValue({ type: 'email' }, 'theo at fernpoint').error, 'not_an_email');
-  assert.deepEqual(checkAiValue({ type: 'phone' }, '+1 415 555 0123'), { value: '+14155550123' });
-  assert.equal(checkAiValue({ type: 'phone' }, 'ask reception').error, 'not_a_phone');
 });

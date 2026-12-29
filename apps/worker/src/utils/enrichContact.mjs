@@ -425,5 +425,6 @@ export async function enrichContact(supabase, contact) {
   if (apolloKey) return enrichViaApollo(supabase, contact, apolloKey);
 
   const prospeoKey = await getProviderKey(supabase, contact.workspace_id, 'prospeo');
-  return enrichViaProspeo(supabase, contact, prospeoKey || process.env.PROSPERO_API_KEY || null);
+  const fallbackKey = process.env.ENRICHMENT_BUILTIN_FALLBACK === 'true' ? (process.env.PROSPERO_API_KEY || null) : null;
+  return enrichViaProspeo(supabase, contact, prospeoKey || fallbackKey);
 }

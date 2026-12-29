@@ -53,6 +53,10 @@
         }
         format json
     }
+    # The api's /internal/* routes are for the worker over the internal compose network only.
+    handle /internal/* {
+        respond 404
+    }
     handle /inbound/* {
         reverse_proxy worker:3001
     }

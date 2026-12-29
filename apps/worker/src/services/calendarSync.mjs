@@ -253,7 +253,7 @@ export async function loadScanContext(supabase, conn) {
   const internalCtx = await loadInternal(supabase, conn.workspace_id, conn.owner_user_id ?? null);
   const { data: crm } = await supabase.from('workflow_provider_connections')
     .select('id, workflow_providers!inner(name)').eq('workspace_id', conn.workspace_id)
-    .in('workflow_providers.name', ['hubspot', 'salesforce', 'attio', 'pipedrive']).limit(1);
+    .in('workflow_providers.name', ['hubspot', 'pipedrive']).limit(1);
   // People set as Teammate by hand (GET-1157): their meetings are logged as teammate meetings.
   const { data: mates } = await Promise.resolve(supabase.from('contact_relationships').select('contact_id')
     .eq('workspace_id', conn.workspace_id).eq('group_key', 'teammate')).then(r => r, () => ({ data: [] }));
@@ -347,7 +347,7 @@ export async function listEvents(composio, conn, { timeMin, timeMax }) {
  * Scan one connected calendar over a window and reconcile every event.
  * `lookbackDays` > LOOKBACK_DAYS is a history backfill; the schedule uses the defaults.
  */
-export async function syncCalendarConnection(supabase, conn, { lookbackDays = LOOKBACK_DAYS, lookaheadDays = LOOKAHEAD_DAYS, onProgress = null } = {}) {
+export async function syncCalendarConnection(supabase, conn, { lookbackDays = LOOKBACK_DAYS, sinceMs = null, until = null, lookaheadDays = LOOKAHEAD_DAYS, onProgress = null } = {}) {
   // Composio or the install's own Google OAuth app (GET-765): the same reconcile either way.
   if (!hasGoogleTransport(conn)) return { ok: false, error: 'no composio_connection_id' };
   const composio = await googleClientFor(supabase, conn);
@@ -357,8 +357,8 @@ export async function syncCalendarConnection(supabase, conn, { lookbackDays = LO
   let items;
   try {
     items = await listEvents(composio, conn, {
-      timeMin: new Date(now - lookbackDays * DAY).toISOString(),
-      timeMax: new Date(now + lookaheadDays * DAY).toISOString(),
+      timeMin: new Date(sinceMs ?? Math.max(Date.parse(conn.created_at)||0, now - lookbackDays * DAY)).toISOString(),
+      timeMax: until ?? new Date(now + lookaheadDays * DAY).toISOString(),
     });
   } catch (e) {
     console.error(`[CALENDAR] connection=${conn.id} list failed:`, e.message);
@@ -410,7 +410,7 @@ export async function syncCalendarConnection(supabase, conn, { lookbackDays = LO
 
 // ── Every calendar ────────────────────────────────────────────────────────────
 
-const CONN_COLS = 'id, workspace_id, owner_user_id, account_email, composio_connection_id, workflow_providers!inner(name)';
+const CONN_COLS = 'id, created_at, workspace_id, owner_user_id, account_email, composio_connection_id, workflow_providers!inner(name)';
 
 export async function syncAllCalendars() {
   const supabase = getSupabaseClient();

@@ -15,9 +15,31 @@
 import { isNoCardTrial, gtmBrain } from '@useroothq/core';
 import { backfillOwnerFor } from './backfillStart.mjs';
 import { syncStatus } from './syncStatus.mjs';
-import { planName } from './plans.mjs';
-import { routinesInPool, workspaceAutomationLimit } from '../routes/api/automations.mjs';
+import { planName, automationLimit } from './plans.mjs';
 import { CRM_PROVIDERS, MAIL_PROVIDERS, NOTES_PROVIDERS } from '../routes/api/onboarding.mjs';
+
+const PERSONAL = 'personal';
+
+export function workspaceAutomationLimit(workspaceId, planId, raw = process.env.AUTOMATION_UNLIMITED_WORKSPACES) {
+  const unlimited = String(raw ?? '').split(',').map(x => x.trim()).filter(Boolean);
+  if (workspaceId && unlimited.includes(workspaceId)) return null;
+  return automationLimit(planId);
+}
+
+async function routinesInPool(supabase, workspaceId, { excludeId = null, personalOf = null } = {}) {
+  const query = (split) => {
+    let q = supabase.from('agent_routines').select('id', { count: 'exact', head: true }).eq('workspace_id', workspaceId);
+    if (split) q = personalOf ? q.eq('visibility', PERSONAL).eq('user_id', personalOf) : q.neq('visibility', PERSONAL);
+    if (excludeId) q = q.neq('id', excludeId);
+    return q;
+  };
+  let { count, error } = await query(true);
+  if (error && ['42703', 'PGRST204'].includes(error.code)) {
+    if (personalOf) return 0;
+    ({ count } = await query(false));
+  }
+  return count ?? 0;
+}
 
 // The foundations /v2/workspace/status tracks. ICP only since 2026-08-22.
 const FOUNDATION_KINDS = ['icp'];
@@ -29,7 +51,7 @@ export function visibleConnections(conns, { scope, memberUserId }) {
 }
 
 /** The block, from what was read. Pure. */
-export function setupBlock({ conns, crmConfigs, foundationKinds, sync, webhooks, revPlays, personalRevPlays = 0, revPlayLimit, members, plan, subscription, creditsLeft, brainRun = undefined, auditReadings = null, auditRoadmaps = null, website = undefined }, key) {
+export function setupBlock({ conns, crmConfigs, foundationKinds, sync, webhooks, revPlays, personalRevPlays = 0, revPlayLimit, members, plan, subscription, creditsLeft, brainRun = undefined, auditReadings = null, auditRoadmaps = null, website = undefined, onboardingProgress = undefined }, key) {
   const names = [...new Set(visibleConnections(conns, key).map(c => c?.provider?.name).filter(Boolean))].sort();
   const has = (list) => names.some(n => list.includes(n));
   const kinds = foundationKinds ?? [];
@@ -53,6 +75,9 @@ export function setupBlock({ conns, crmConfigs, foundationKinds, sync, webhooks,
     audit_readings: auditReadings,
     // Readings that carry a roadmap (GET-1672): null where they can't be counted.
     audit_roadmaps: auditRoadmaps,
+    // workspaces.onboarding_progress as stored (GET-1865), for setupSteps and onboardingProgress. whoami
+    // answers with the derived `onboarding` block, not this. Absent when it could not be read.
+    ...(onboardingProgress === undefined ? {} : { onboarding_progress: onboardingProgress }),
     plan: plan ? { name: planName(plan.id), trial_ends_at: isNoCardTrial(subscription) ? subscription.trial_ends_at : null, credits_left: creditsLeft ?? null } : null,
   };
 }
@@ -63,11 +88,11 @@ const counted = async (q) => (await q).count ?? null;
 export async function loadWhoamiSetup(supabase, { workspaceId, scope, memberUserId, usage = null, teamUsage = null }) {
   const head = { count: 'exact', head: true };
   const owner = memberUserId ? await backfillOwnerFor(supabase, workspaceId, memberUserId).catch(() => null) : null;
-  const [{ data: conns }, { data: crmConfigs }, { data: found }, sync, webhooks, revPlays, mine, members, brainRun, auditReadings, website, auditRoadmaps] = await Promise.all([
+  const [{ data: conns }, { data: crmConfigs }, { data: found }, sync, webhooks, revPlays, mine, members, brainRun, auditReadings, website, auditRoadmaps, onboardingProgress] = await Promise.all([
     supabase.from('workflow_provider_connections').select('owner_user_id, provider:workflow_providers(name)').eq('workspace_id', workspaceId),
     supabase.from('crm_sync_configs').select('provider').eq('workspace_id', workspaceId),
     supabase.from('foundations').select('kind').eq('workspace_id', workspaceId),
-    syncStatus(supabase, workspaceId, owner).catch(() => null),
+    syncStatus(supabase, workspaceId, owner, memberUserId ?? null).catch(() => null),
     counted(supabase.from('workspace_webhook_subscriptions').select('id', head).eq('workspace_id', workspaceId)),
     routinesInPool(supabase, workspaceId),
     memberUserId ? routinesInPool(supabase, workspaceId, { personalOf: memberUserId }) : 0,
@@ -81,11 +106,16 @@ export async function loadWhoamiSetup(supabase, { workspaceId, scope, memberUser
     // Before the roadmap column exists this errors and reads as null: no roadmap step.
     supabase.from('gtm_audit_readings').select('id', head).eq('workspace_id', workspaceId).not('roadmap', 'is', null)
       .then(r => (r.error ? null : r.count ?? 0), () => null),
+    // Onboarding's skipped steps and when it was done (GET-1865). Read on its own: before the column
+    // exists this errors and reads as undefined (nothing stored), without losing the website.
+    supabase.from('workspaces').select('onboarding_progress').eq('id', workspaceId).maybeSingle()
+      .then(r => (r.error ? undefined : r.data?.onboarding_progress ?? {}), () => undefined),
   ]);
   const plan = teamUsage?.plan ?? null;
   return setupBlock({
     conns, crmConfigs, foundationKinds: (found ?? []).map(f => f.kind), sync, webhooks, revPlays, personalRevPlays: mine, members,
     revPlayLimit: plan ? workspaceAutomationLimit(workspaceId, plan.id) : null,
     plan, subscription: teamUsage?.subscription ?? null, creditsLeft: usage?.credits_left, brainRun, auditReadings, auditRoadmaps, website,
+    onboardingProgress,
   }, { scope, memberUserId });
 }

@@ -33,8 +33,8 @@ import { isColumnWidths, resizeColumn, tableWidth, type ColumnWidths } from "@/l
  *    table back. Widths are kept per person and table (`resizeId`, else `summaryId`, else the label).
  */
 /** The header row's look (GET-1644, Attio's): 12.5px medium in the secondary ink, a grey icon. Shared with the Inbox grid. */
-export const TABLE_HEAD = "text-[12.5px] font-medium text-ink-2";
-export const HEAD_ICON = "h-3.5 w-3.5 shrink-0 text-muted-foreground";
+export const TABLE_HEAD = "text-[11.5px] font-medium text-ink-2";
+export const HEAD_ICON = "h-3 w-3 shrink-0 text-muted-foreground";
 
 export interface Column<T> {
   key: string;
@@ -66,7 +66,7 @@ export interface RowGroup<T> {
 }
 
 export type Density = "compact" | "default" | "relaxed";
-const rowHeight: Record<Density, string> = { compact: "h-[42px]", default: "h-12", relaxed: "h-[58px]" };
+const rowHeight: Record<Density, string> = { compact: "h-[34px]", default: "h-10", relaxed: "h-[48px]" };
 
 export interface DataTableProps<T> {
   columns: Column<T>[];
@@ -220,14 +220,14 @@ export function DataTable<T>({
 
   return (
     <div ref={box} className={cn("overflow-x-auto", className)}>
-      <table className={cn("border-collapse text-[13px]", !fixed && "w-full")} aria-label={aria["aria-label"]}
+      <table className={cn("border-collapse text-[12.5px]", !fixed && "w-full")} aria-label={aria["aria-label"]}
         // Dragged widths still fill the page: the table is at least the box's width, and the last column
         // takes what's left, so the lines run to the edge instead of stopping where the columns end.
         style={fit ? { tableLayout: "fixed", width: "100%", minWidth } : fixed ? { tableLayout: "fixed", width: `max(100%, ${tableWidth(columns.map((c) => c.key), widths, extraWidth)}px)` } : { minWidth }}>
         <thead className={cn(stickyHeader && "sticky top-0 z-10")}>
           <tr>
             {selection && (
-              <th scope="col" className={cn("h-9 border-b border-border bg-card", pickCell, grid && "border-r")}>
+              <th scope="col" className={cn("h-8 border-b border-border bg-card", pickCell, grid && "border-r")}>
                 <PickBox checked={picked > 0 && picked === allKeys.length} mixed={picked > 0 && picked < allKeys.length}
                   onChange={toggleAll} label={t("logs.components.selectAll")} />
               </th>
@@ -239,7 +239,7 @@ export function DataTable<T>({
                 data-col={c.key}
                 style={fixed ? (i === columns.length - 1 ? undefined : { width: widths[c.key] ?? 160 }) : c.width ? { width: c.width } : undefined}
                 className={cn(
-                  "relative h-9 overflow-hidden text-ellipsis whitespace-nowrap border-b border-border bg-card", TABLE_HEAD,
+                  "relative h-8 overflow-hidden text-ellipsis whitespace-nowrap border-b border-border bg-card", TABLE_HEAD,
                   pad(i),
                   line,
                   c.align === "right" ? "text-right" : "text-left",

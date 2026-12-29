@@ -26,7 +26,6 @@ const LOGGED = {
   'routes/api/fields.mjs': ['/records/:object', '/history/:id', '/notes/:id', '/calls/:id'],
   'routes/api/context.mjs': ['/library'],
   'routes/api/brains.mjs': ['/:slug/page'],
-  'routes/v2/brains.mjs': ['/:slug/page', '/page'],
   'routes/api/meetings.mjs': ['/detail'],
   'routes/api/meetingBot.mjs': ['/calls/:id/transcript'],
 };
@@ -52,10 +51,6 @@ const NOT_LOGGED = {
   },
   'routes/api/context.mjs': { '/files/:fileId/versions': 'version metadata; the page itself comes with /library' },
   'routes/api/brains.mjs': {
-    '/:slug': 'the brain index (page names), not a page',
-    '/:slug/search': 'a search, not an open',
-  },
-  'routes/v2/brains.mjs': {
     '/:slug': 'the brain index (page names), not a page',
     '/:slug/search': 'a search, not an open',
   },

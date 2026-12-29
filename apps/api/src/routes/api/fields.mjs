@@ -54,10 +54,10 @@
 import { Router } from 'express';
 import { getSupabaseClient, recordObservation, assertClaims, NO_CONTENT_VIEWER, fireRecordEvent } from '@useroothq/core';
 import { verifySupabaseAuth } from '../../middleware/supabaseAuth.mjs';
-import { createMessage, messageText, pipelineModel, writingModel } from '../../lib/llm.mjs';
+import { createMessage, messageText, writingModel } from '../../lib/llm.mjs';
 import { trackLlmUsage } from '../../lib/llmUsage.mjs';
 import { requireUsage } from '../../lib/meters.mjs';
-import { fillOne, recordsWithCalls, currentValue, peopleFor, callsOf, MAX_FILL } from '../../lib/fieldFill.mjs';
+import { peopleFor, callsOf } from '../../lib/fieldFill.mjs';
 import { randomUUID } from 'node:crypto';
 import { isWorkspaceAdmin, isWorkspaceMember, canWrite } from '../../lib/authz.mjs';
 import { requestOpens, requestUnopenable, requestBook, ExceptSet } from '../../lib/visibility.mjs';
@@ -101,20 +101,6 @@ export async function writeFieldValue({ db = getSupabaseClient, workspaceId, ent
   await assertClaims(supabase, workspaceId, entityId, { values: { [property]: value }, source: 'manual' });
 }
 
-// The backfills running in this process, by workspace, object and field (GET-1165). A restart ends
-// a fill early; what it wrote stays, and running it again picks up the records still empty.
-const FILL_JOBS = new Map();
-
-/** The model asked for one field on one record, billed to the workspace's credits as work a person asked for. */
-const defaultAsk = (ws, userId = null) => async ({ system, user }) => {
-  const msg = await createMessage({
-    meter: false, workspaceId: ws, feature: 'ai-fields-fill', model: pipelineModel(), max_tokens: 500, temperature: 0,
-    system, messages: [{ role: 'user', content: user }],
-  });
-  Promise.resolve().then(() => trackLlmUsage(getSupabaseClient(), { workspaceId: ws, userId, feature: 'ai-fields-fill', model: msg?.model, usage: msg?.usage })).catch(() => {});
-  return messageText(msg);
-};
-
 /** The model that drafts a data model change (GET-1175): the writing tier, billed as work a person asked for. */
 const defaultDesigner = (ws, userId = null) => async ({ system, user }) => {
   const msg = await createMessage({
@@ -138,8 +124,6 @@ export function fieldsRouter({
   bookOf = requestBook,
   writeValue = (args) => writeFieldValue({ db, ...args }),
   keyMode = false,
-  ask = null,
-  jobs = FILL_JOBS,
   creditGate = requireUsage,
   designer = null,
   onRecordEvent = null,
@@ -846,99 +830,6 @@ export function fieldsRouter({
     const { made, skipped, errors, changes } = await scaffold(req, req.body ?? {});
     const version = await recordVersion(req, changes);
     res.status(made.objects.length || made.fields.length || made.links.length ? 201 : 200).json({ made, skipped, errors, version_id: version?.id ?? null });
-  }));
-
-  // ---- A field's prompt over past calls (GET-1165): test it, then fill every record ----
-  const askFor = (ws, userId = null) => ask ?? defaultAsk(ws, userId);
-  // A test and a fill are work a person asked for: they spend the workspace's credits, and stop at
-  // the same line every other AI feature stops at (requireUsage).
-  const CREDIT_CHECK_EVERY = 25;
-  const fillableField = async (ws, object, key) => {
-    const f = (await rowsOf(ws)).find(r => r.object === object && r.key === key && !r.archived_at);
-    if (!f || COMPUTED_TYPES.includes(f.type)) return null;
-    return { key: f.key, label: f.label, type: f.type, options: Array.isArray(f.options) ? f.options : [], description: f.description ?? '' };
-  };
-  const jobKey = (ws, object, key) => `${ws}:${object}:${key}`;
-  const jobView = (j) => j && ({ status: j.status, total: j.total, done: j.done, filled: j.filled, skipped: j.skipped, failed: j.failed, started_at: j.started_at, finished_at: j.finished_at ?? null });
-
-  // { object, key, description? } → three records with recent calls, each with what the prompt
-  // would write, the words and the call. Nothing is saved. `description` tries a prompt before saving it.
-  router.post('/fill/test', auth, member, admin, guarded('POST /api/fields/fill/test', async (req, res) => {
-    const ws = req.workspaceId;
-    const { object, key, description } = req.body ?? {};
-    const field = await fillableField(ws, object, key);
-    if (!field) return res.status(404).json({ error: 'field_not_found' });
-    if (typeof description === 'string') field.description = description.slice(0, 2000);
-    const gate = await creditGate(db(), ws);
-    if (!gate.ok) return res.status(gate.status).json(gate.body);
-    const sample = await recordsWithCalls(db(), ws, object, 3);
-    const names = await namesOf(ws, sample);
-    const results = await Promise.all(sample.map(async (e) => {
-      try {
-        const [r, now] = await Promise.all([
-          fillOne({ db: db(), ws, field, entity: e, name: names[e.id], ask: askFor(ws, req.internalUserId) }),
-          currentValue(db(), ws, e.id, field.key),
-        ]);
-        return { record: { id: e.id, name: names[e.id] || null, object: e.object }, current: now.value, by_person: now.byPerson, ...r };
-      } catch (err) {
-        console.warn('[fields fill test]', err.message);
-        return { record: { id: e.id, name: names[e.id] || null, object: e.object }, value: null, reason: 'This one could not be read.', error: true };
-      }
-    }));
-    res.json({ results });
-  }));
-
-  // { object, key } → start filling every record of the object that has calls and no value yet.
-  router.post('/fill/run', auth, member, admin, guarded('POST /api/fields/fill/run', async (req, res) => {
-    const ws = req.workspaceId;
-    const { object, key } = req.body ?? {};
-    const field = await fillableField(ws, object, key);
-    if (!field) return res.status(404).json({ error: 'field_not_found' });
-    const id = jobKey(ws, object, key);
-    if (jobs.get(id)?.status === 'running') return res.status(202).json({ job: jobView(jobs.get(id)) });
-    const gate = await creditGate(db(), ws);
-    if (!gate.ok) return res.status(gate.status).json(gate.body);
-    const userId = req.internalUserId ?? null;
-    const job = { status: 'running', total: 0, done: 0, filled: 0, skipped: 0, failed: 0, started_at: new Date().toISOString() };
-    jobs.set(id, job);
-    res.status(202).json({ job: jobView(job) });
-    const run = async () => {
-      const records = await recordsWithCalls(db(), ws, object, MAX_FILL, 3000);
-      const empty = [];
-      for (const e of records) {
-        const now = await currentValue(db(), ws, e.id, field.key).catch(() => ({ value: null }));
-        if (now.value === null || now.value === undefined || (Array.isArray(now.value) && !now.value.length)) empty.push(e);
-      }
-      job.total = empty.length;
-      job.skipped = records.length - empty.length;
-      const names = await namesOf(ws, empty);
-      let next = 0;
-      const lane = async () => {
-        while (next < empty.length && !job.stopped) {
-          // Credits are checked again as the fill goes, so a long fill stops where the workspace's credits do.
-          if (next > 0 && next % CREDIT_CHECK_EVERY === 0) {
-            const again = await creditGate(db(), ws).catch(() => ({ ok: true }));
-            if (!again.ok) { job.stopped = 'out_of_credits'; break; }
-          }
-          const e = empty[next++];
-          try {
-            const r = await fillOne({ db: db(), ws, field, entity: e, name: names[e.id], ask: askFor(ws, userId), write: true });
-            if (r.written) job.filled++;
-          } catch (err) {
-            job.failed++;
-            console.warn('[fields fill run]', ws, e.id, err.message);
-          }
-          job.done++;
-        }
-      };
-      await Promise.all([lane(), lane(), lane()]);
-    };
-    run().then(() => { job.status = job.stopped ?? 'done'; }, (err) => { job.status = 'failed'; console.error('[fields fill run]', err.message); })
-      .finally(() => { job.finished_at = new Date().toISOString(); });
-  }));
-
-  router.get('/fill/status', auth, member, guarded('GET /api/fields/fill/status', async (req, res) => {
-    res.json({ job: jobView(jobs.get(jobKey(req.workspaceId, req.query.object, req.query.key))) ?? null });
   }));
 
   // ---- Saved views (GET-1167): a records page under a name, the workspace's or one person's ----

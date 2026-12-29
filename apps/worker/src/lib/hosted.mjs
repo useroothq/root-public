@@ -31,8 +31,9 @@ export function isSelfHosted() {
 }
 
 let loading = null;
-/** The hosted module (src/hosted/index.mjs), or null on an open-source build. Loaded once. */
+/** The hosted module (src/hosted/index.mjs), or null on an open-source or SELF_HOSTED=true build. Loaded once. */
 export function loadHosted() {
+  if (isSelfHosted()) return Promise.resolve(null);
   loading ??= HAS_HOSTED ? import(HOSTED_ENTRY.href) : Promise.resolve(null);
   return loading;
 }

@@ -13,6 +13,8 @@
 import { transcriptOf, rosterFor, pairUnknownSpeaker, toLines, renderLines, renderRoster, partsOf, callMetrics } from './lines.mjs';
 import { buildReadPrompt, buildInterpretPrompt, buildSortPrompt, buildAccountPrompt, renderForSort } from './prompts.mjs';
 import { checkItems, checkReads, applySort, applyChanges, checkFrame, gateSignals } from './check.mjs';
+import { renderThemeList, parseThemeChoice } from './themeList.mjs';
+import { renderKnown, renderPromises } from './known.mjs';
 
 export const ENGINE_V2_FRAMEWORK = 'metrics · economic_buyer · decision_criteria · decision_process · paper_process · pain · champion · competition';
 export const GROUP_LINE = {
@@ -22,8 +24,12 @@ export const GROUP_LINE = {
 };
 export const ENGINE_V2_MODELS = { read: 'sonnet', interpret: 'sonnet', sort: 'haiku', account: 'sonnet' };
 
-/** A fresh account state: { name, entity_id, story, stakeholders, open, seq }. */
-export const newAccountState = (name = 'Unknown', entityId = null) => ({ name, entity_id: entityId, story: '', stakeholders: [], open: [], seq: 0 });
+/**
+ * A fresh account state: { name, entity_id, story, stakeholders, open, promises, seq }. `promises`
+ * (GET-1900) are the promises our side made the account, on file: [{ id, deliverable, fact?, to, by,
+ * when, on, claim? }], ids like "pr1"; one with a status (replaced, withdrawn) is no longer open.
+ */
+export const newAccountState = (name = 'Unknown', entityId = null) => ({ name, entity_id: entityId, story: '', stakeholders: [], open: [], promises: [], seq: 0 });
 
 /** The account a call belongs to: their company, else the first person on their side. Pure. */
 export function accountKeyOf(people, ref) {
@@ -80,28 +86,74 @@ export function peopleFor(members, contacts, internal = null) {
   return people;
 }
 
+const SALE_FRAMES_SORT = new Set(['sale', 'customer']);
+const escapeRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * Deterministic safety net after Sort: on a sale/customer call, if a buyer fact names a known
+ * competitor (from brain/competitors/ or frame.discussed) and Sort left it with no signal (which
+ * would file as `category: "general"` / `"status_quo"`), promote it to section `competition` with
+ * a `competitor` signal. Pure.
+ */
+export function ensureCompetitorSignals(items, { frame = null, competitors = [] } = {}) {
+  if (!Array.isArray(items) || !items.length) return items ?? [];
+  if (!SALE_FRAMES_SORT.has(frame?.type)) return items;
+  const names = [
+    ...(competitors ?? []),
+    ...((frame?.discussed ?? []).filter(d => d?.what === 'competitor').map(d => d.name)),
+  ].map(n => String(n ?? '').trim()).filter(n => n.length >= 3);
+  if (!names.length) return items;
+  // Longest first so multi-word names match before substrings.
+  const unique = [...new Map(names.map(n => [n.toLowerCase(), n])).values()].sort((a, b) => b.length - a.length);
+  const matchers = unique.map(name => ({ name, re: new RegExp(`(?<![\\p{L}\\p{N}])${escapeRe(name)}(?![\\p{L}\\p{N}])`, 'iu') }));
+  return items.map((i) => {
+    if (!i || (i.kind !== 'learned' && i.kind !== 'question')) return i;
+    if (i.signal?.type) return i;
+    const text = `${i.fact ?? ''} ${i.quote ?? ''}`;
+    const hit = matchers.find(m => m.re.test(text));
+    if (!hit) return i;
+    return { ...i, section: 'competition', signal: { type: 'competitor', name: hit.name, stance: 'mentioned' } };
+  });
+}
+
 /**
  * The Sort pass on its own: every item gets a section, a signal and a tag, then the frame gates the
  * signals only the other side can give. readConversation runs it, and the extraction eval re-runs it
  * alone on saved Read/Interpret output to compare sort models (GET-1614). Adds new tags to `tags`.
+ * `themes` (GET-1845): the workspace's live themes [{ id, category, name, description, fact_count }];
+ * when given, each themed fact also gets `theme`, an existing one ({ id, name, category }) or a new
+ * name ({ name }). Left out, the prompt asks for no theme (the CLI and older callers).
+ * `competitors`: known competitor names from brain/competitors/ so Sort tags mentions consistently.
  * Returns { items, answer } (answer null when there was nothing to sort).
  */
-export async function sortPass({ ask, model, items, roster, frame, tags = new Set(), ourCompany, whatWeSell }) {
+export async function sortPass({ ask, model, items, roster, frame, tags = new Set(), ourCompany, whatWeSell, themes = null, competitors = [] }) {
   if (!items.length) return { items, answer: null };
-  const sp = buildSortPrompt({ ourCompany, whatWeSell, existingTags: [...tags], items: renderForSort(items, roster) });
+  const list = Array.isArray(themes) ? renderThemeList(themes) : null;
+  const sp = buildSortPrompt({ ourCompany, whatWeSell, existingTags: [...tags], items: renderForSort(items, roster), themes: list ? list.text : null, competitors });
   const answer = await ask('sort', model, sp.system, sp.user);
-  const sorted = gateSignals(applySort(items, answer.parsed), frame);
+  const sorted = ensureCompetitorSignals(gateSignals(applySort(items, answer.parsed), frame), { frame, competitors }).map(i => withTheme(i, list?.refOf));
   for (const i of sorted) if (i.tag) tags.add(String(i.tag).replace(/^new:/, ''));
   return { items: sorted, answer };
+}
+
+/** An item with the model's raw theme answer resolved against the list (an unknown ref is dropped). Pure. */
+function withTheme(i, refOf) {
+  if (!('theme_raw' in i)) return i;
+  const { theme_raw: raw, ...rest } = i;
+  const theme = refOf ? parseThemeChoice(raw, refOf) : null;
+  return theme ? { ...rest, theme } : rest;
 }
 
 /**
  * Read one conversation. `conv` { ref, title, date, system, content }; `people` from peopleFor;
  * `group` the relationship (call_relationships), `account` its state, `tags` the labels in use,
- * `aboutUs` who we are (whoWeAreDigest: our company and who recorded the call).
+ * `aboutUs` who we are (whoWeAreDigest: our company and who recorded the call), `themes` the
+ * workspace's live themes for Sort to name each fact's theme from (GET-1845; see sortPass).
+ * `known` (GET-1900): pickKnown's records the conversation names, [{ ref, id, name, kind, role, match }];
+ * anyone already on the call is left out. `account.promises`: the promises on file (newAccountState).
  * Returns { skipped } for a call with no transcript, else { output, usage, account, accountOutput }.
  */
-export async function readConversation({ ask, conv, people, group = null, account, tags = new Set(), ourCompany, whatWeSell, aboutUs = '', models = ENGINE_V2_MODELS, framework = ENGINE_V2_FRAMEWORK }) {
+export async function readConversation({ ask, conv, people, group = null, account, tags = new Set(), themes = null, known = [], competitors = [], ourCompany, whatWeSell, aboutUs = '', models = ENGINE_V2_MODELS, framework = ENGINE_V2_FRAMEWORK }) {
   const turns = transcriptOf(conv.content);
   const date = String(conv.date ?? '').slice(0, 10);
   if (!turns) return { skipped: 'no transcript (summary only)' };
@@ -118,6 +170,13 @@ export async function readConversation({ ask, conv, people, group = null, accoun
   const add = (pass, r) => { usage[pass] = { model: r.model, cost: +(r.cost ?? 0).toFixed(4), ms: r.ms, in: r.usage?.input_tokens, out: r.usage?.output_tokens }; };
   const openText = (list) => list.filter(o => !o.status).slice(-40).reverse().map(o => `${o.id} ${o.fact} (${o.on})`).join('\n');
   const source = conv.system || 'call';
+  // What we already promised them, still open, and the records the conversation names (GET-1900).
+  const promisesOpen = (account.promises ?? []).filter(p => p?.id && !p.status);
+  const promisesText = renderPromises(promisesOpen);
+  const onCall = new Set(people.map(p => p.id).filter(Boolean));
+  const knownHere = (Array.isArray(known) ? known : []).filter(k => k?.ref && k?.id && !onCall.has(k.id));
+  const knownText = renderKnown(knownHere);
+  const checkWith = { promises: promisesOpen, known: knownHere };
 
   // 1. READ, part by part; each part sees the earlier parts' items as open.
   const parts = partsOf(lines);
@@ -129,12 +188,12 @@ export async function readConversation({ ask, conv, people, group = null, accoun
     const p = buildReadPrompt({ ourCompany, whatWeSell, sourceType: source, date, relationshipLine,
       roster: renderRoster(roster), openItems: [openText(account.open), partOpen.map(o => `${o.id} ${o.fact}`).join('\n')].filter(Boolean).join('\n'),
       accountStory: storyText, stakeholders: cardsText,
-      part: parts.length > 1 ? { n: n + 1, of: parts.length } : null, lines: renderLines(parts[n]), aboutUs });
+      part: parts.length > 1 ? { n: n + 1, of: parts.length } : null, lines: renderLines(parts[n]), aboutUs, promises: promisesText, known: knownText });
     const r = await ask('read', models.read, p.system, p.user);
     add(n ? `read_${n + 1}` : 'read', r);
     if (!frame) frame = checkFrame(r.parsed.frame, roster);   // the first part's frame holds for the call
     const raw = (r.parsed.items ?? []).map(i => ({ ...i, id: parts.length > 1 ? `${n + 1}.${i.id}` : i.id }));
-    const checked = checkItems(raw, { lines, roster, frame, openIds: [...account.open.filter(o => !o.status).map(o => o.id), ...partOpen.map(o => o.id)], priorIds: items.map(i => i.id) });
+    const checked = checkItems(raw, { lines, roster, frame, openIds: [...account.open.filter(o => !o.status).map(o => o.id), ...partOpen.map(o => o.id)], priorIds: items.map(i => i.id), ...checkWith });
     items.push(...checked.kept);
     dropped.push(...checked.dropped);
     partOpen.push(...checked.kept.filter(i => i.kind === 'learned').map(i => ({ id: i.id, fact: i.fact })));
@@ -148,20 +207,23 @@ export async function readConversation({ ask, conv, people, group = null, accoun
     readItems: itemText, framework, sale, lines: renderLines(lines), aboutUs });
   const ir = await ask('interpret', models.interpret, ip.system, ip.user);
   add('interpret', ir);
-  const missed = checkItems((ir.parsed.missed ?? []).map((m, k) => ({ ...m, id: `m${k + 1}` })), { lines, roster, frame, openIds: account.open.filter(o => !o.status).map(o => o.id), priorIds: items.map(i => i.id) });
+  const missed = checkItems((ir.parsed.missed ?? []).map((m, k) => ({ ...m, id: `m${k + 1}` })), { lines, roster, frame, openIds: account.open.filter(o => !o.status).map(o => o.id), priorIds: items.map(i => i.id), ...checkWith });
   items.push(...missed.kept.map(i => ({ ...i, missed: true })));
   dropped.push(...missed.dropped);
   const reads = checkReads(ir.parsed.reads, { itemIds: items.map(i => i.id), lineCount: lines.length });
 
   // 3. SORT on the short facts with their evidence.
-  const sortedPass = await sortPass({ ask, model: models.sort, items, roster, frame, tags, ourCompany, whatWeSell });
+  const sortedPass = await sortPass({ ask, model: models.sort, items, roster, frame, tags, themes, competitors, ourCompany, whatWeSell });
   if (sortedPass.answer) add('sort', sortedPass.answer);
   const sorted = sortedPass.items;
 
   // Changes against what is open on this account, then the new learned items join the open list.
-  const changes = applyChanges(account.open, sorted, { date });
-  const next = { ...account, open: changes.open, seq: account.seq + 1 };
+  // The promises on file change the same way (updated, withdrawn); a new promise joins them.
+  const promiseIds = new Set((account.promises ?? []).map(p => p.id));
+  const changes = applyChanges([...account.open, ...(account.promises ?? []).map(p => ({ ...p, fact: p.fact ?? p.deliverable }))], sorted, { date });
+  const next = { ...account, open: changes.open.filter(o => !promiseIds.has(o.id)), promises: changes.open.filter(o => promiseIds.has(o.id)), seq: account.seq + 1 };
   for (const i of sorted.filter(x => x.kind === 'learned' || x.kind === 'question' || x.kind === 'mention')) next.open.push({ id: `o${next.seq}.${i.id}`, fact: i.fact, on: date, section: i.section });
+  for (const i of sorted.filter(x => x.kind === 'promise')) next.promises.push({ id: `pr${next.seq}.${i.id}`, deliverable: i.deliverable, fact: i.fact, by: i.by ?? null, when: i.when ?? null, on: date });
 
   // 4. ACCOUNT: the running story.
   const ap = buildAccountPrompt({ ourCompany, accountName: account.name, date, sourceType: source, accountStory: account.story,
@@ -177,7 +239,7 @@ export async function readConversation({ ask, conv, people, group = null, accoun
   next.next = ar.parsed.next_best_action ?? null;
 
   const output = { items: sorted, dropped, memo: ir.parsed.memo ?? null, reads: reads.kept, reads_dropped: reads.dropped, call: ir.parsed.call ?? null,
-    changes: changes.events, metrics: callMetrics(lines, roster), roster, relationship: group, frame };
+    changes: changes.events, metrics: callMetrics(lines, roster), roster, relationship: group, frame, ...(knownHere.length ? { known: knownHere } : {}) };
   const accountOutput = { summary: next.summary, story: next.story, stakeholders: next.stakeholders, gaps: next.gaps, next_best_action: next.next, after: conv.ref };
   return { output, usage, account: next, accountOutput };
 }

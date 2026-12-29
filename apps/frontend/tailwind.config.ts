@@ -45,7 +45,7 @@ export default {
         // Default app typeface: matches the base rule in index.css so `font-sans` and inherited
         // text resolve to the same self-hosted Inter Tight (GET-593, GET-1659). Geist itself was
         // never loaded once main.tsx switched to Inter Tight.
-        sans: ['"Inter Tight Variable"', '-apple-system', 'BlinkMacSystemFont', 'Segoe UI', 'sans-serif'],
+        sans: ['Inter', '-apple-system', 'BlinkMacSystemFont', '"Segoe UI"', 'sans-serif'],
         // A document's title, and only that (GET-426). Declared rather than left to
         // Tailwind's default stack so the one place we change register is a decision
         // somebody made, and so it is the same face on every machine that has Charter.

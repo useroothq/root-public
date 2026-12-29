@@ -167,42 +167,6 @@ export function useFieldAdmin() {
   };
 }
 
-// ---- A field's prompt over past calls (GET-1165): test it on 3 records, then fill every record ----
-export interface FillResult {
-  record: { id: string; name: string | null; object: string };
-  value: unknown; quote?: string | null; reason?: string | null;
-  call?: { title: string | null; date: string | null; ref: string | null } | null;
-  calls?: number; current?: unknown; by_person?: boolean; error?: boolean;
-}
-export interface FillJob { status: "running" | "done" | "failed" | "out_of_credits"; total: number; done: number; filled: number; skipped: number; failed: number; finished_at: string | null }
-
-export function useFieldFill(object: string, key: string) {
-  const { call } = useFieldsApi();
-  const cache = useQueryClient();
-  const [job, setJob] = useState<FillJob | null>(null);
-  const test = (description: string) => call<{ results: FillResult[] }>("POST", "/fill/test", { object, key, description }).then((r) => r.results);
-  const run = async () => { const r = await call<{ job: FillJob }>("POST", "/fill/run", { object, key }); setJob(r.job); };
-  // While a fill runs, ask how far it is every two seconds; when it ends, the tables read again.
-  useEffect(() => {
-    let live = true;
-    call<{ job: FillJob | null }>("GET", `/fill/status?object=${encodeURIComponent(object)}&key=${encodeURIComponent(key)}`)
-      .then((r) => { if (live && r.job) setJob(r.job); }).catch(() => {});
-    return () => { live = false; };
-  }, [call, object, key]);
-  useEffect(() => {
-    if (job?.status !== "running") return;
-    const t = setTimeout(() => {
-      call<{ job: FillJob | null }>("GET", `/fill/status?object=${encodeURIComponent(object)}&key=${encodeURIComponent(key)}`)
-        .then((r) => {
-          setJob(r.job);
-          if (r.job?.status !== "running") cache.invalidateQueries();
-        }).catch(() => {});
-    }, 2000);
-    return () => clearTimeout(t);
-  }, [job, call, object, key, cache]);
-  return { test, run, job };
-}
-
 // ---- History (GET-1173): every change to the model is a version; Undo puts it back ----
 export interface ModelChange { kind: "object" | "field" | "link"; object?: string; key: string; before: Record<string, unknown> | null; after: Record<string, unknown> | null }
 export interface ModelVersion {

@@ -1,5 +1,6 @@
 ---
 name: ICP review
+domain: icp
 order: 2
 match: [icp, ideal customer, ideal customer profile, who should we sell to, best customers, who are we winning with, anti-icp, disqualifiers, bad fit, is our icp right, review the icp, refresh the icp, icp drift, buyer personas]
 description: Review the Ideal Customer Profile against what actually closed. Root drafts the ICP when the GTM Brain is set up, retrains the scorer on every won and lost deal and suggests new signals every night; this review is the judgement on top. It checks the written ICP against the audit's ICP numbers and the learned signals, then proposes one clean ICP in the GTM Brain: every criterion marked Must have, Nice to have or Exclude with its evidence, and a bad-fit tier. Use for "is our ICP right", "review the ICP", "refresh the ICP", "who should we sell to", "who should we stop selling to", "define a bad fit", or once a quarter. It defines the ICP; to score or explain accounts against it, use Score accounts.
@@ -19,9 +20,14 @@ proposes one clean version the team accepts.
 
 - Closed deals, won and lost, from Root's synced CRM. The audit's ICP checks and the scorer only run on
   deals Root holds.
+- ICP domain memory and method nodes: `brain { action: "domain", domain: "icp" }` reads where the team stands (`brain/domains/icp/state.md`), confirmed ICP decisions (`brain/domains/icp/decisions.md`), buyer evidence themes (`brain/domains/icp/hearing.md`), and the list of ICP method nodes in one call. Open any node with `brain { action: "node", id: "icp/icp-definition" }` or `brain { action: "node", id: "icp/icp-drift" }`, and propose updated baselines/decisions back after the review.
 - The GTM Brain: the current ICP (brain/icp/core.md), its segments, the personas, and the open ICP
   suggestions.
 - Calls and emails on won and lost deals, for the why behind a criterion.
+- Company size: each account's `headcount` (a number, or a range when that is what was said), from what
+  calls and emails stated and the CRM's employee count. It is on every `find { kind: "accounts" }` row
+  with `headcount_sources`, and in the `sql` accounts view as `headcount`, `headcount_min`,
+  `headcount_max` and `headcount_source`.
 
 **Root tools:** `whoami`, `metrics`, `brain`, `sql`, `find`, `brief`, `conversations`, `search`.
 
@@ -93,6 +99,17 @@ the readout is yours to write in your own host (an artifact, a canvas or markdow
    names that the list does not have was never turned into a scoring rule: mark it a hypothesis and say
    so, rather than counting it yourself. When `icp_criteria` says `not_assessed` (no scoring model yet),
    say so: every criterion is a hypothesis until the ICP is set and deals close against it.
+   **The written ICP against the wins.** The same read returns `icp_written`: the criteria the written ICP
+   states (company size, Customer Success team, funding stage, onboarding length), each against every
+   won deal, with `meets`, `misses` (`below`, `above`) and `unknown` that add up to the wins, the range
+   the wins fall in, and each deal with its value. Lead with its `summary` lines, and name where and when
+   the ICP was written (`source`, `written_at`; when only `reached_brain_at` is set, say the file carries
+   no date of its own). Quote the wins' CS team sizes from its deals list; never say a win meets a
+   criterion that the list marks unknown. Funding and onboarding are named but not checkable yet: say so.
+   **Company size.** When the ICP names a size ("50 to 500 people") and `icp_criteria` has no rule for
+   it, check who actually buys by size: one `sql` query that joins the deals view to the accounts view on
+   `account_entity_id` and counts won and lost deals per headcount band, then quote the counts it returns.
+   Say how many decided deals had no headcount on file; a band with only a few deals is a hypothesis.
 4. **The why, only where a criterion changes.** For a criterion you add, drop or move to Exclude, read
    two or three of the deals behind it: `brief { focus: "<account id>", intent: "account_review" }` and
    `conversations { account: "<account id>" }`. `search` finds a pattern across calls ("too small",

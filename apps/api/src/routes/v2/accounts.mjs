@@ -6,13 +6,17 @@ import { enrichCompanyEntity } from '../../services/companyEnrich.mjs';
 import {
   getSupabaseClient, getAccountRecord, mergeEntities, unmergeEntities, readContextFromReq,
   compressAccount, budgetForIntent, getLatestScorecard, accountStage, ALL_PIPELINE_STAGES, getEntity, listAccountSignals,
-  featureRequestsFor } from '@useroothq/core';
+  featureRequestsFor, headcountByEntity, labelEntities } from '@useroothq/core';
 import { icpFit, fetchIcpByEntity } from '../../lib/icpFit.mjs';
 import { briefForViewer } from '../../lib/recordBriefs.mjs';
-import { resolveFocusFor, entityVisibleToMember, viewerVisibleAccountSet } from '../../lib/visibility.mjs';
+import { resolveFocusFor, entityVisibleToMember, viewerVisibleAccountSet, requestBook, inBook } from '../../lib/visibility.mjs';
+import { formatMentionClaim, loadEntityMentions, normalizeMentionKind } from '../../lib/mentionExtraction.mjs';
 import { hasListRows, listRows, hasOwnershipColumns, personStagesForAccounts } from '../../lib/listRows.mjs';
 import { listAccountDeals } from '../../lib/accountDeals.mjs';
+import { accountCrmDiffers, accountIdFor } from '../../lib/crmDiffers.mjs';
 import { dealOutlookList, dealOutlookForAccount } from '../../lib/dealOutlook.mjs';
+import { loadThisMonth } from '../../lib/thisMonth.mjs';
+import { sqlScopeFor } from './sql.mjs';
 import { collectWindow } from '../../lib/collectWindow.mjs';
 import {
   unknownParams, parsePaging, parseBool, parseDuration, resolveOwnerParam, viewerBook, loadWinOdds,
@@ -58,13 +62,18 @@ const ACCOUNT_SORTS = {
 const ICP_FIT_LINE = 70;
 const WIN_CHANCE_MAX_LIMIT = 50;
 
-function shapeAccount(r, { stage, icp }) {
+// Headcount (GET-1838): how many people work there, a number or { min, max }, from what calls and
+// emails state and the CRM's employee count. `headcount_sources` keeps each source's newest value
+// side by side, so an agent can see where the number came from and group wins by company size.
+function shapeAccount(r, { stage, icp, headcount }) {
   return {
     entity_id: r.entity_id,
     name: r.name ?? null,
     domain: r.domain ?? null,
     industry: r.industry ?? null,
     country: r.country ?? null,
+    headcount: headcount?.headcount ?? null,
+    headcount_sources: (headcount?.sources ?? []).map((x) => ({ source: x.source, value: x.value, observed_at: x.observed_at })),
     icp_score: r.icp_score ?? null,
     icp_tier: icp?.tier ?? null,
     icp_fit: r.icp_score == null ? null : r.icp_score >= ICP_FIT_LINE,
@@ -184,9 +193,13 @@ accountsV2Router.get('/', async (req, res) => {
     }
 
     if (page.some((r) => r._stage === undefined)) await stagesOf(page.filter((r) => r._stage === undefined));
-    const icp = await fetchIcpByEntity(supabase, workspaceId, page.map((r) => r.entity_id));
+    const pageIds = page.map((r) => r.entity_id);
+    const [icp, headcounts] = await Promise.all([
+      fetchIcpByEntity(supabase, workspaceId, pageIds),
+      headcountByEntity(supabase, workspaceId, pageIds).catch((e) => { console.warn('[GET /v2/accounts] headcount:', e.message); return new Map(); }),
+    ]);
     const accounts = page.map((r) => {
-      const a = shapeAccount(r, { stage: r._stage, icp: icp.get(r.entity_id) });
+      const a = shapeAccount(r, { stage: r._stage, icp: icp.get(r.entity_id), headcount: headcounts.get(r.entity_id) });
       if (odds) Object.assign(a, odds.byAccount.get(r.entity_id) ?? { win_probability: null, close_within_30d: null, win_rank: null, win_rank_of: null, odds_basis: null });
       return a;
     });
@@ -210,12 +223,14 @@ export async function sendOutlookList(req, res) {
     const visible = await viewerVisibleAccountSet(supabase, req.workspaceId, viewerId, {
       isAdmin: req.viewerScope === 'admin',
     });
-    const out = await dealOutlookList(supabase, req.workspaceId, {
-      withinDays: req.query.within_days,
-      limit: req.query.limit,
-      visible,
-    });
-    return res.json(out);
+    // Closing this month from the evidence (GET-1853), beside the odds: every open CRM deal with what it
+    // is waiting on, read with the caller's SQL scope.
+    const scope = sqlScopeFor(req, await requestBook(supabase, req.workspaceId, req));
+    const [out, thisMonth] = await Promise.all([
+      dealOutlookList(supabase, req.workspaceId, { withinDays: req.query.within_days, limit: req.query.limit, visible }),
+      loadThisMonth(supabase, req.workspaceId, { scope }),
+    ]);
+    return res.json({ ...out, this_month: thisMonth });
   } catch (err) {
     console.error('[GET /v2/accounts/outlook]', err);
     return res.status(500).json({ error: 'internal_error' });
@@ -240,7 +255,10 @@ export async function sendAccountOutlook(req, res, idString) {
     const out = await dealOutlookForAccount(supabase, workspaceId, resolution.entity_id, {
       withinDays: req.query.within_days,
     });
-    return res.json(out);
+    // This account's open CRM deals, judged for this month from the evidence (GET-1853).
+    const scope = sqlScopeFor(req, await requestBook(supabase, workspaceId, req));
+    const thisMonth = await loadThisMonth(supabase, workspaceId, { scope, accountId: out.entity_id });
+    return res.json({ ...out, this_month: thisMonth });
   } catch (err) {
     console.error('[GET /v2/accounts/:id/outlook]', err);
     return res.status(500).json({ error: 'internal_error' });
@@ -312,6 +330,98 @@ accountsV2Router.post('/unmerge', async (req, res) => {
     const client = /not_reversible|not found|not a merged tombstone/.test(msg);
     if (!client) console.error('[POST /v2/accounts/unmerge]', err);
     return res.status(client ? 400 : 500).json({ error: msg });
+  }
+});
+
+/**
+ * Load third-party mentions ("about, not with") scoped to the caller's book.
+ * Shared by GET /v2/accounts/mentions and GET /v2/voice/mentions.
+ */
+export async function loadWorkspaceMentions(supabase, workspaceId, book, query = {}) {
+  const limit = Math.min(100, Math.max(1, Number(query.limit) || 50));
+  const search = String(query.search || query.q || '').trim().toLowerCase();
+  const rawKind = query.mention_kind || query.category || null;
+  const kindFilter = rawKind ? normalizeMentionKind(rawKind) : null;
+  const typeFilter = query.entity_type === 'company' || query.entity_type === 'person' ? query.entity_type : null;
+  const entityIdFilter = typeof query.entity_id === 'string' && query.entity_id.trim() ? query.entity_id.trim() : null;
+  const statusFilter = ['active', 'parked'].includes(String(query.status || '').toLowerCase())
+    ? String(query.status).toLowerCase()
+    : null;
+
+  let q = supabase
+    .from('claims')
+    .select('id, entity_id, property, value, epistemic_class, valid_from, computed_at')
+    .eq('workspace_id', workspaceId)
+    .eq('property', 'third_party_mention')
+    .is('invalid_at', null)
+    .order('computed_at', { ascending: false })
+    .limit(250);
+  if (entityIdFilter) q = q.eq('entity_id', entityIdFilter);
+
+  const { data: rows, error } = await q;
+  if (error) throw error;
+
+  const visibleRows = (rows ?? []).filter((r) => !r.entity_id || inBook(book, r.entity_id));
+  const entIds = [...new Set(visibleRows.map((r) => r.entity_id).filter(Boolean))];
+  const [{ data: entRows }, labels] = await Promise.all([
+    entIds.length
+      ? supabase.from('entities').select('id, type, status').eq('workspace_id', workspaceId).in('id', entIds)
+      : Promise.resolve({ data: [] }),
+    entIds.length ? labelEntities(supabase, workspaceId, entIds).catch(() => new Map()) : Promise.resolve(new Map()),
+  ]);
+  const entById = new Map((entRows ?? []).map((e) => [e.id, e]));
+
+  const mentions = [];
+  for (const r of visibleRows) {
+    const ent = r.entity_id ? entById.get(r.entity_id) : null;
+    // Skip dismissed/archived or merged tombstones unless explicitly linked to active/parked.
+    if (ent && (ent.status === 'archived' || ent.status === 'merged')) continue;
+    const lbl = r.entity_id ? labels.get(r.entity_id) : null;
+    const f = formatMentionClaim(r, { entityLabel: lbl, entityStatus: ent?.status ?? null });
+    if (kindFilter && f.kind !== kindFilter) continue;
+    if (typeFilter && f.entityType !== typeFilter) continue;
+    if (statusFilter && f.entityStatus !== statusFilter) continue;
+    if (search) {
+      const hay = [f.name, f.companyName, f.companyDomain, f.personName, f.summary, f.quote, f.mentionedBy]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase();
+      if (!hay.includes(search)) continue;
+    }
+    mentions.push({
+      id: f.id,
+      entity_id: f.entityId,
+      entity_type: f.entityType,
+      entity_status: f.entityStatus,
+      name: f.name,
+      domain: f.companyDomain,
+      email: f.personEmail,
+      kind: f.kind,
+      summary: f.summary,
+      quote: f.quote || null,
+      mentioned_by: f.mentionedBy,
+      source: f.sourceLabel,
+      source_ref: f.sourceRef,
+      occurred_at: f.isoDate,
+      epistemic_class: f.epistemicClass,
+    });
+    if (mentions.length >= limit) break;
+  }
+
+  return { mentions, total: mentions.length };
+}
+
+// GET /v2/accounts/mentions — third-party mentions ("about, not with") across active & proposed entities.
+// Supports ?search=, ?mention_kind=, ?entity_type=company|person, ?status=active|parked|all, ?limit=.
+accountsV2Router.get('/mentions', async (req, res) => {
+  try {
+    const supabase = getSupabaseClient();
+    const workspaceId = req.workspaceId;
+    const book = await requestBook(supabase, workspaceId, req);
+    return res.json(await loadWorkspaceMentions(supabase, workspaceId, book, req.query));
+  } catch (err) {
+    console.error('[GET /v2/accounts/mentions]', err);
+    return res.status(500).json({ error: 'internal_error' });
   }
 });
 
@@ -440,7 +550,12 @@ accountsV2Router.get('/:id', async (req, res) => {
       readCtx: readContextFromReq(req),
     }).catch(() => null);
 
-    let out = { ...record, ...(brief ? { brief } : {}), ...(icp ? { icp } : {}), ...(scorecard ? { scorecard } : {}), people, people_count, deals, feature_requests };
+    // Where the CRM and the evidence disagree, per deal on the account (GET-1854).
+    const accountId = await accountIdFor(supabase, workspaceId, { id: resolution.entity_id, type: record.type }).catch(() => null);
+    const crm_differs = accountId ? await accountCrmDiffers(supabase, req, workspaceId, accountId) : [];
+    const third_party_mentions = await loadEntityMentions(supabase, workspaceId, [resolution.entity_id]).catch(() => []);
+
+    let out = { ...record, ...(brief ? { brief } : {}), ...(icp ? { icp } : {}), ...(scorecard ? { scorecard } : {}), people, people_count, deals, feature_requests, crm_differs, third_party_mentions };
 
     if (intent || compress) {
       const { key_activity, activity_summary } = compressAccount(record, budgetForIntent(intent));

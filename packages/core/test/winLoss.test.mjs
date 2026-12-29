@@ -16,7 +16,12 @@ import {
 import { memorySpec, memoryCounts, memoryFound, toolsFor, MEMORY_TOOLS } from '../dist/services/workflowMemory.mjs';
 import { runnerOptions, runnerRequest, ownAsk } from '../dist/services/workflowOwnPlan.mjs';
 import { runStepsForTest as runSteps, registerStepHandler, writesInLoop, writeWinLossForTest } from '../dist/services/automationRun.mjs';
-import { revPlayTemplateById } from '../dist/services/revPlayTemplates.mjs';
+
+const WIN_LOSS_STEPS = [
+  { id: 'mem', type: 'memory', config: { kind: 'account', facts: true, quotes: true, emails: true, calls: true } },
+  { id: 'reason', type: 'agent', config: { mode: 'pick', job: 'win_loss_reason', model: 'sonnet' } },
+  { id: 'save', type: 'save_rows', config: { table: 'Win/loss' } },
+];
 
 const DEALS = [
   { id: 'd1', name: 'Harborline renewal', outcome: 'lost', amount: 24000, crm_reason: 'Price', closed: '2026-10-20' },
@@ -209,8 +214,6 @@ afterEach(() => registerStepHandler('workflow_ai_source', undefined));
 
 test('a closed deal runs memory, then the reason job on the runner with Sonnet and Root tools', async () => {
   registerStepHandler('workflow_ai_source', () => 'own_plan');
-  const tpl = revPlayTemplateById('win_loss_each_deal');
-  assert.deepEqual(tpl.flow.steps.map(s => s.type), ['memory', 'agent', 'save_rows']);
   const db = fakeDb({
     companies: [{ id: 'co1', name: 'Harborline', domain: 'harborline.example' }],
     claims: [
@@ -218,7 +221,7 @@ test('a closed deal runs memory, then the reason job on the runner with Sonnet a
       { workspace_id: 'ws1', entity_id: 'd1', property: 'closed_lost_reason', value: { value: 'Price' } },
     ],
   });
-  const automation = { id: 'wf1', name: 'Win/loss', user_id: 'u1', visibility: 'shared', steps: tpl.flow.steps };
+  const automation = { id: 'wf1', name: 'Win/loss', user_id: 'u1', visibility: 'shared', steps: WIN_LOSS_STEPS };
   const r = await runSteps(automation, null, { stage: 'closed_lost', ctx: { supabase: db, workspaceId: 'ws1', entityId: 'co1', dealId: 'd1', runId: 'run1', writeAllInLoop: true } });
   assert.equal(r.waiting, true, 'it waits on the runner at the reason step');
   assert.deepEqual(r.log.map(l => [l.type, l.status]), [['memory', 'ok'], ['agent', 'waiting']]);
@@ -238,8 +241,7 @@ test("the runner's answer resumes the run: the rows are checked and saved in the
   const { runOutcomeForTest: runOutcome } = await import('../dist/services/automationRun.mjs');
   const { resumeWaitingRuns } = await import('../dist/services/recordWorkflows.mjs');
   registerStepHandler('workflow_ai_source', () => 'own_plan');
-  const tpl = revPlayTemplateById('win_loss_each_deal');
-  const automation = { id: 'wf1', name: 'Win/loss', user_id: 'u1', visibility: 'shared', steps: tpl.flow.steps, workspace_id: 'ws1', enabled: true };
+  const automation = { id: 'wf1', name: 'Win/loss', user_id: 'u1', visibility: 'shared', steps: WIN_LOSS_STEPS, workspace_id: 'ws1', enabled: true };
   const tables = {
     companies: [{ id: 'co1', name: 'Harborline' }],
     claims: [{ workspace_id: 'ws1', entity_id: 'd1', property: 'name', value: { value: 'Harborline renewal' } }],

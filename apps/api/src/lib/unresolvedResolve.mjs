@@ -7,7 +7,7 @@ import { upsertIdentifier, inboundToken } from '@useroothq/core';
 import { workerBaseUrl } from '../providers/webhooks.mjs';
 
 /** The sources whose handler can re-run one meeting by id and force a contact onto it. */
-export const RESOLVABLE = new Set(['fireflies', 'granola', 'wispr', 'fellow', 'ringcentral']);
+export const RESOLVABLE = new Set(['fireflies', 'granola', 'wispr', 'fellow']);
 
 /**
  * Ask the worker to re-run this meeting. Over the compose network (/internal/reingest), because

@@ -15,7 +15,8 @@ import { Bold, Code, Heading1, Heading2, Heading3, Italic, Link2, List, ListOrde
 import { cn } from "@/lib/utils";
 import { docToMarkdown, markdownToDoc } from "@/lib/markdownDoc";
 
-const DEBOUNCE_MS = 900;
+// After a real edit, wait 6 seconds of inactivity before saving so we never spam versions or proposals.
+const DEBOUNCE_MS = 6000;
 
 export function MarkdownEditor({ markdown, editable, onChange, onOpenLink, className }: {
   markdown: string; editable: boolean; onChange: (markdown: string) => void;
@@ -25,6 +26,22 @@ export function MarkdownEditor({ markdown, editable, onChange, onOpenLink, class
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const latest = useRef(onChange); latest.current = onChange;
   const openLink = useRef(onOpenLink); openLink.current = onOpenLink;
+  // Canonical TipTap-serialized markdown of the loaded/last-saved document.
+  // Prevents false-dirty autosaves when opening or clicking inside a page causes harmless markdown re-formatting.
+  const baselineRef = useRef<string | null>(null);
+  const dirtyRef = useRef(false);
+  const pendingMarkdownRef = useRef<string | null>(null);
+
+  const flushPending = () => {
+    if (!dirtyRef.current || pendingMarkdownRef.current === null) return;
+    const next = pendingMarkdownRef.current;
+    pendingMarkdownRef.current = null;
+    dirtyRef.current = false;
+    if (next === baselineRef.current) return;
+    baselineRef.current = next;
+    latest.current(next);
+  };
+
   const editor = useEditor({
     extensions: [
       StarterKit.configure({ heading: { levels: [1, 2, 3, 4] } }),
@@ -45,14 +62,33 @@ export function MarkdownEditor({ markdown, editable, onChange, onOpenLink, class
         return true;
       },
     },
-    onUpdate: ({ editor: e }) => {
+    onCreate: ({ editor: e }) => {
+      baselineRef.current = docToMarkdown(e.getJSON() as never);
+      dirtyRef.current = false;
+      pendingMarkdownRef.current = null;
+    },
+    onUpdate: ({ editor: e, transaction }) => {
+      if (!transaction.docChanged) return;
+      const next = docToMarkdown(e.getJSON() as never);
+      if (baselineRef.current !== null && next === baselineRef.current) {
+        if (timer.current) { clearTimeout(timer.current); timer.current = null; }
+        dirtyRef.current = false;
+        pendingMarkdownRef.current = null;
+        return;
+      }
+      dirtyRef.current = true;
+      pendingMarkdownRef.current = next;
       if (timer.current) clearTimeout(timer.current);
-      timer.current = setTimeout(() => latest.current(docToMarkdown(e.getJSON() as never)), DEBOUNCE_MS);
+      timer.current = setTimeout(() => {
+        timer.current = null;
+        flushPending();
+      }, DEBOUNCE_MS);
     },
   });
-  // A pending edit is saved when the file closes.
+  // Flush a genuine pending edit when leaving the file (never flushes untouched files).
   useEffect(() => () => {
-    if (timer.current && editor) { clearTimeout(timer.current); latest.current(docToMarkdown(editor.getJSON() as never)); }
+    if (timer.current) { clearTimeout(timer.current); timer.current = null; }
+    flushPending();
   }, [editor]);
   useEffect(() => { editor?.setEditable(editable); }, [editor, editable]);
 
@@ -61,12 +97,12 @@ export function MarkdownEditor({ markdown, editable, onChange, onOpenLink, class
       {editable && editor && <Toolbar editor={editor} />}
       <div className={cn(
         "prose prose-neutral max-w-none dark:prose-invert",
-        "prose-headings:font-semibold prose-headings:tracking-[-0.01em] prose-h1:mb-3 prose-h1:text-[30px] prose-h1:leading-tight prose-h2:mt-8 prose-h2:text-[19px] prose-h3:text-[15.5px]",
-        "prose-p:my-2 prose-p:text-[15px] prose-p:leading-[1.65] prose-li:my-0.5 prose-li:text-[15px] prose-ul:my-2 prose-ol:my-2",
+        "prose-headings:font-semibold prose-headings:tracking-[-0.015em] prose-h1:mb-4 prose-h1:text-[28px] prose-h1:leading-tight prose-h2:mt-7 prose-h2:mb-2.5 prose-h2:text-[18px] prose-h3:mt-5 prose-h3:text-[15px]",
+        "prose-p:my-2.5 prose-p:text-[14.5px] prose-p:leading-[1.7] prose-li:my-0.5 prose-li:text-[14.5px] prose-li:leading-[1.65] prose-ul:my-2.5 prose-ol:my-2.5",
         "prose-a:text-foreground prose-a:underline prose-a:decoration-foreground/30 prose-a:underline-offset-2",
-        "prose-code:rounded prose-code:bg-muted prose-code:px-1 prose-code:py-0.5 prose-code:text-[13px] prose-code:before:content-none prose-code:after:content-none",
-        "prose-blockquote:border-l-2 prose-blockquote:font-normal prose-blockquote:not-italic prose-blockquote:text-muted-foreground",
-        "prose-table:text-[14px] prose-th:border prose-th:border-border prose-th:px-2 prose-th:py-1 prose-td:border prose-td:border-border prose-td:px-2 prose-td:py-1",
+        "prose-code:rounded prose-code:bg-muted prose-code:px-1.5 prose-code:py-0.5 prose-code:text-[12.5px] prose-code:before:content-none prose-code:after:content-none",
+        "prose-blockquote:border-l-2 prose-blockquote:border-border prose-blockquote:font-normal prose-blockquote:not-italic prose-blockquote:text-muted-foreground",
+        "prose-table:text-[13.5px] prose-th:border prose-th:border-border prose-th:bg-muted/30 prose-th:px-2.5 prose-th:py-1.5 prose-td:border prose-td:border-border prose-td:px-2.5 prose-td:py-1.5",
         "[&_.ProseMirror]:min-h-[50vh] [&_.ProseMirror_p]:text-foreground [&_.ProseMirror_a]:cursor-pointer",
       )}>
         <EditorContent editor={editor} />
@@ -103,7 +139,7 @@ function Toolbar({ editor }: { editor: Editor }) {
     ["Divider", <Minus key="hr" className="size-4" />, () => c().setHorizontalRule().run(), false],
   ];
   return (
-    <div role="toolbar" aria-label="Formatting" className="sticky top-0 z-10 -mx-1 mb-6 flex flex-wrap items-center gap-0.5 border-b border-hairline bg-background/95 px-1 py-1.5 backdrop-blur">
+    <div role="toolbar" aria-label="Formatting" className="sticky top-2 z-10 mb-6 inline-flex w-fit max-w-full flex-wrap items-center gap-0.5 rounded-lg border border-hairline/90 bg-card/90 px-1.5 py-1 shadow-[0_1px_2px_rgba(0,0,0,0.03)] backdrop-blur">
       {items.map(([label, icon, run, on], k) => label === "|" ? <span key={`s${k}`}>{sep}</span> : (
         <button key={label} type="button" title={label} aria-label={label} aria-pressed={on} data-on={on} onMouseDown={(e) => e.preventDefault()} onClick={run} className={b}>{icon}</button>
       ))}

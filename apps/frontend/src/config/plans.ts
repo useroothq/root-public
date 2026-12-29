@@ -1,24 +1,26 @@
 /**
- * Root plans in the app: ONE PLAN, PRICED PER WORKSPACE, AT LEVELS (GET-1445).
+ * Root plans in the app: Free, Team and Managed (GET-1864, GET-1869), on the level catalogue (GET-1445).
  *
  * The catalogue is packages/core/src/planLevels.mjs, imported here through the `@plan-levels`
  * alias (vite.config.ts; types in src/types/plan-levels.d.ts). The api reads the same file, so a
  * level is changed in one place.
  *
- * Every level has the whole product and unlimited teammates. There is no feature gate by plan:
- * `hasFeature` is true everywhere, and a self-hosted server has the whole product too (GET-1722).
+ * Free has the GTM Brain, the audit and the roadmap. Team (the 14-day trial, Team, every paid level)
+ * adds TEAM_FEATURES: the Inbox, Companies, People, the data model and connections. `includesTeam`
+ * asks that; `hasFeature` (the older flags) stays true everywhere. Self-host has everything (GET-1722).
  *
  * Prices are not public: nothing here, and nothing that reads it, prints a level's price.
  */
 import {
-  LEVELS, ENTERPRISE, TRIAL, normalizePlanId as normalizeLevelId, planDisplayName, levelById,
-  type PlanId as LevelPlanId,
+  LEVELS, ENTERPRISE, FREE, TRIAL, TEAM_FEATURES, TEAM_FEATURE_NAMES, normalizePlanId as normalizeLevelId, planDisplayName, levelById,
+  type PlanId as LevelPlanId, type TeamFeature,
 } from "@plan-levels";
 
-export { LEVELS, ENTERPRISE, TRIAL };
+export { LEVELS, ENTERPRISE, FREE, TRIAL, TEAM_FEATURES, TEAM_FEATURE_NAMES };
+export type { TeamFeature };
 
-/** A level, the trial, or 'none' (no plan). */
-export type PlanId = LevelPlanId | "none";
+/** Free, a level, or the trial. */
+export type PlanId = LevelPlanId;
 
 export interface PlanFeatures {
   activities: boolean;
@@ -51,7 +53,7 @@ export interface PlanFeatures {
 
 export interface Plan {
   id: PlanId;
-  kind: "level" | "trial" | "none";
+  kind: "level" | "trial" | "free";
   name: string;
   /** Model usage included each month, in dollars. null = no limit (Enterprise). */
   usageUsdPerMonth: number | null;
@@ -77,10 +79,15 @@ const EVERYTHING: PlanFeatures = {
 export const GATED_INTEGRATIONS: Record<string, keyof PlanFeatures> = { slack: "slack", slack_personal: "slackReading" };
 
 
-/** A plan id as written today, from any id ever written. 'none' when it names no plan. */
+/** A plan id as written today, from any id ever written. 'free' when it names no paid plan. */
 export function normalizePlanId(input: unknown): PlanId {
   const id = input && typeof input === "object" && "id" in input ? (input as { id?: unknown }).id : input;
-  return (normalizeLevelId(id) ?? "none") as PlanId;
+  return (normalizeLevelId(id) ?? "free") as PlanId;
+}
+
+/** Does this plan include Team's features (TEAM_FEATURES)? Everything but Free does. */
+export function includesTeam(planId: unknown): boolean {
+  return normalizePlanId(planId) !== "free";
 }
 
 export function getPlan(planId: unknown): Plan {
@@ -89,13 +96,13 @@ export function getPlan(planId: unknown): Plan {
     return { id, kind: "trial", name: TRIAL.name, usageUsdPerMonth: TRIAL.usageUsd, creditsPerMonth: TRIAL.credits, memberLimit: null, workspaceLimit: null, features: EVERYTHING };
   }
   const level = levelById(id);
-  if (!level) {
-    return { id: "none", kind: "none", name: "No plan", usageUsdPerMonth: 0, creditsPerMonth: 0, memberLimit: null, workspaceLimit: null, features: EVERYTHING };
+  if (!level || id === "free") {
+    return { id: "free", kind: "free", name: FREE.name, usageUsdPerMonth: 0, creditsPerMonth: 0, memberLimit: null, workspaceLimit: null, features: EVERYTHING };
   }
   return { id: level.id, kind: "level", name: level.name, usageUsdPerMonth: level.includedUsageUsd, creditsPerMonth: level.includedCredits, memberLimit: null, workspaceLimit: null, features: EVERYTHING };
 }
 
-/** What to call this plan in front of a customer: "Level 3", "Trial", "No plan". */
+/** What to call this plan in front of a customer: "Team", "Team trial", "Free". */
 export function planName(planOrId: unknown): string {
   return planDisplayName(normalizePlanId(planOrId));
 }

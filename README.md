@@ -7,68 +7,120 @@
   </picture>
 </p>
 
-<h3 align="center">The foundation your whole go-to-market grows from.</h3>
+<h3 align="center">Open-source customer intelligence for your team and AI.</h3>
 
-<p align="center">Give your team and your agents the strategy and customer context to build your revenue system.</p>
+<p align="center">Turn years of customer calls, emails, and team knowledge into insights you can act on. Identify patterns across accounts, decide what to improve, and trace every answer back to the quote behind it.</p>
 
 <p align="center">
-  <a href="https://useroothq.com">Website</a> ·
-  <a href="docs/README.md">Docs</a> ·
-  <a href="docs/self-host-bundled.md">Self-host</a> ·
-  <a href="https://cal.com/bennetglinder/root-partner">Managed hosting</a> ·
-  <a href="https://discord.gg/wmbsDeAVm">Discord</a>
+  <a href="https://docs.useroothq.com"><img src="https://img.shields.io/badge/Docs-2c49c2?style=flat&logo=readthedocs&logoColor=white" alt="Docs" /></a>
+  <a href="https://useroothq.com"><img src="https://img.shields.io/badge/Website-1f2937?style=flat&logo=googlechrome&logoColor=white" alt="Website" /></a>
+  <a href="https://docs.useroothq.com/templates/overview/"><img src="https://img.shields.io/badge/Templates-15803d?style=flat&logo=react&logoColor=white" alt="Templates" /></a>
+  <a href="https://docs.useroothq.com/trust/overview/"><img src="https://img.shields.io/badge/Trust%20Center-b45309?style=flat&logo=letsencrypt&logoColor=white" alt="Trust Center" /></a>
+  <a href="https://discord.gg/wmbsDeAVm"><img src="https://img.shields.io/badge/Discord-5865F2?style=flat&logo=discord&logoColor=white" alt="Discord" /></a>
 </p>
 
-<br />
+> [!TIP]
+> **Don't want to self-host?** Root Cloud runs the same open-source core for you, with managed hosting, automatic updates, and hosted connectors. [Start with Root Cloud →](https://app.useroothq.com) · [Talk to the founder →](https://cal.com/bennetglinder/root-partner)
 
+## About
 
-Root connects how your company sells with what is happening across its accounts. Your GTM Brain holds the strategy; your Context Graph connects first-party customer history across accounts, people and deals. Together, they give your team and agents a foundation for a revenue system that improves with every conversation and deal.
+Root is an open-source, self-hosted customer intelligence foundation. It connects your calls, emails, Slack threads, and CRM records into three core surfaces:
 
-Purpose-built for RevOps, Root works with Claude Code, ChatGPT, GrokBot and any other MCP-compatible agent. Root provides the foundation; you bring the assistant. Run it on your servers or ours.
+- **Voice of Customer:** group recurring requests, bugs, feedback, churn risks, and win drivers into `Themes` and `Facts` with verbatim quotes, account revenue counted once per company, and an `Evidence Graph`.
+- **Customer Memory:** run `Entity resolution` across tools, build living `Account Briefs`, keep `CRM alignment`, track `Third-party mentions`, and enforce per-person `Privacy`.
+- **Feedback Loops:** keep your `Company Brain` in readable Markdown with `Git sync`, `Learning loops` that propose playbook edits from real calls, and a `Changelog` for team review.
 
-## Who Root is for
+Most teams can now build their own tools with AI to give agents context or analyze customer conversations. The ongoing work is keeping calls and emails up to date, matching people and companies across tools, and linking answers to evidence your team can check. Root handles that work as new conversations come in.
 
-- **RevOps teams and leaders.** Own the data, definitions, systems and handoffs your revenue process runs on.
-- **Revenue and GTM engineers.** Build workflows and agent integrations on shared strategy and customer context.
-- **Founders.** Turn customer knowledge into a repeatable revenue system, even before your first RevOps hire.
-- **CROs and revenue leaders.** Review pipeline risk, understand deal outcomes and prioritize improvements.
+Keep HubSpot or Pipedrive as your CRM. Run Root on your own infrastructure, own your PostgreSQL database, and feed Claude, ChatGPT, Codex, Cursor, or your own app over MCP, SQL, and REST.
+
+## Screenshots
+
+<table>
+  <tr>
+    <th width="50%">Voice of Customer</th>
+    <th width="50%">Theme Detail &amp; Quotes</th>
+  </tr>
+  <tr>
+    <td><img src=".github/assets/screenshots/voice-insights.png" alt="Voice of Customer themes ranked by ARR and evidence count" /></td>
+    <td><img src=".github/assets/screenshots/voice-insight-detail.png" alt="Theme detail panel with verbatim quotes, affected accounts, and triage status" /></td>
+  </tr>
+  <tr>
+    <th>Account Brief (Customer Memory)</th>
+    <th>Company Brain &amp; Feedback Loops</th>
+  </tr>
+  <tr>
+    <td><img src=".github/assets/screenshots/account-brief.png" alt="Account Brief showing current state, dated facts, next steps, and account health" /></td>
+    <td><img src=".github/assets/screenshots/go-to-market-brain.png" alt="Company Brain Markdown editor, Git sync, and pending update proposals" /></td>
+  </tr>
+</table>
+
+## Supported Models
+
+| Provider | Ingestion &amp; Briefs | Local / Self-hosted |
+|---|:---:|:---:|
+| OpenRouter (`OPENROUTER_API_KEY`) | ✅ | ✅ |
+| Anthropic (`ANTHROPIC_API_KEY`) | ✅ | ✅ |
+| Ollama / any OpenAI-compatible endpoint (`LLM_BASE_URL`) | ✅ | ✅ |
+| Codex subscription runner (`ROOT_AI_RUNS_ON=codex`) | ✅ | ✅ |
+
+## Who Root Is For
+
+- **Founders** deciding what to build next from what buyers keep asking for, weighted by account value and backed by verbatim quotes.
+- **Sales and RevOps teams** checking why deals stall, tracking promises across calls, and spotting where CRM records drift from what buyers said.
+- **Product teams** weighing how many accounts need a feature, reviewing customer quotes across calls and emails, and creating linked Linear issues.
+- **Customer success teams** spotting churn risks, open blockers, and unfulfilled commitments before renewal.
+- **Developers and AI engineers** embedding Account Briefs, Voice Insights, and Company Brain into their own apps using the `/v2` REST API, MCP server, read-only SQL, and starter templates.
+- **Self-hosting and security-conscious teams** keeping every call transcript, email, and fact in their own PostgreSQL database with local Ollama or their own AI keys.
 
 ## Quick Start
 
-You need a server with Docker (Compose v2.24 or later) and Node 18 or later, three DNS records (`app`, `api`, `mcp`) pointing at it, and an AI provider key. Then run:
+You need Docker (Compose v2.24 or newer), Node 18 or newer, three DNS records (`app`, `api`, `mcp`), and an AI provider key. Run:
 
 ```bash
 npx @useroothq/cli selfhost
 ```
 
-It asks for your domain and AI key, writes the stack into `./root`, generates every secret, starts it and prints the link that makes you the owner. `npx @useroothq/cli selfhost status` checks on it and `npx @useroothq/cli update` updates it.
+The installer checks Docker, asks for your domain and AI key, writes the stack into `./root`, generates every secret, starts the containers, and prints your one-time owner signup link.
 
-Prefer to do it by hand, or build from source:
+- **Try locally with no domain or DNS:** `npx @useroothq/cli selfhost --local`
+- **Check container health:** `npx @useroothq/cli selfhost status`
+- **Update to the latest release:** `npx @useroothq/cli@latest update`
+
+To build and run from a source checkout:
 
 ```bash
-git clone https://github.com/useroothq/root.git && cd root
+git clone https://github.com/useroothq/root-public.git && cd root-public
 cp root.env.example root.env
-# Set APP_DOMAIN, API_DOMAIN, MCP_DOMAIN and an AI provider key in root.env
+# Set APP_DOMAIN, API_DOMAIN, MCP_DOMAIN and OPENROUTER_API_KEY (or ANTHROPIC_API_KEY) in root.env
 node scripts/selfhost-keys.mjs root.env
 docker compose --env-file root.env up -d --build
 ```
 
-The [self-hosting guide](docs/self-host-bundled.md) covers local installs, updates, backups and running the models on your own Claude or ChatGPT subscription.
+See the [self-hosting guide](docs/self-host-bundled.md) for local TLS, SMTP, backups, and running background reads on Ollama or your own Codex runner.
 
 ## MCP Server
 
-The CLI signs you in, creates a workspace key and registers the MCP server with your agent:
+Root exposes a lean MCP server (`@useroothq/mcp`) so Claude, ChatGPT, Codex, Cursor, or your own agent can read Account Briefs, search Voice themes, query synced CRM views with SQL, and propose Company Brain updates.
+
+Sign in, create a workspace key, and connect your coding agent in one command:
 
 ```bash
 npx @useroothq/cli init
 ```
 
-For a self-hosted install, add `--url https://api.yourdomain.com`. To configure a client by hand:
+Add `--url https://api.yourdomain.com` for a self-hosted install. For hosted Streamable HTTP clients (Claude, ChatGPT, Grok), connect directly to:
+
+```text
+https://mcp.useroothq.com/mcp
+```
+
+To configure stdio manually:
 
 ```json
 {
   "mcpServers": {
-    "Root": {
+    "root": {
       "command": "npx",
       "args": ["-y", "@useroothq/mcp"],
       "env": {
@@ -82,60 +134,72 @@ For a self-hosted install, add `--url https://api.yourdomain.com`. To configure 
 
 | Tool | What It Does |
 |---|---|
-| `whoami` | The identity, access scope, usage, and next setup steps for the current key |
-| `brain` | Reads, searches, proposes, archives, and maintains GTM Brain files (`brain/icp/core.md` holds the ICP) |
-| `brief` | The written brief plus facts, stakeholders, deal details, and timeline for one person, account, or deal (`intent: "full_record"` for the full record) |
-| `search` | Searches facts, topics (`topics: true`, `topic`, `focus`, `tag`), and calls/emails in one call |
-| `find` | Filtered lists of people, accounts, and deals (`kind: "outlook"` for deal health and close odds) |
-| `conversations` | Call, email, and Slack cards, plus one source's exact words by ref |
+| `whoami` | Identity, access scope, usage, and setup steps for the current key |
+| `brain` | Reads, searches, proposes, archives, and updates Company Brain Markdown files |
+| `brief` | Written Account Brief plus ranked facts, stakeholders, mentions, deal details, and timeline |
+| `search` | Searches facts, themes (`themes: "all"`, `topics: true`, `tag`), and calls or emails |
+| `find` | Filtered lists of people, accounts, deals (`kind: "outlook"`), and third-party mentions (`kind: "mentions"`) |
+| `conversations` | Call, email, and Slack cards, plus exact source text by ref |
+| `documents` | Personal and workspace briefs, meeting briefs, and saved reports |
+| `workflows` | Operational workflows such as post-meeting briefs and recurring summaries |
+| `tasks` | Commitments from calls and emails, with Linear links and status updates |
 | `score` | Scores accounts against your ICP |
-| `record` | The single write verb: logs new observations and facts |
-| `sql` | Read-only SQL over the warehouse views, scoped to the caller's book |
-| `skills` | Your team's rules, skills, and GTM jobs |
-| `metrics` | Semantic-layer numbers and definitions computed in code, plus GTM audit snapshot and answers |
+| `record` | Logs new observations and facts back to Root |
+| `metrics` | Shared metric definitions and numbers computed in code (`revenue`, `win_loss`, `forecast`, `complaints`, `audit`) |
+| `sql` | Runs one read-only `SELECT` across 7 warehouse views, scoped to your book |
+| `skills` | Your team's rules, guidelines, and GTM jobs |
 
-Every response is scoped to what the person behind the key may see. The same context is available over the REST API at `/v2/context`.
+Pass `?toolset=read` for read-only tools or `?toolset=all` for optional tools (`activity`, `inbox`, `assign`, `records`, `webhooks`, `rules`). Every connection only sees what the person behind its key can access. No MCP tool deletes customer data.
 
-## Why open source?
+## REST API
 
-Your revenue system depends on your company's strategy and customer knowledge. You should be able to inspect the foundation it runs on, host it yourself and build the workflows your business needs.
+Every route lives under `/v2` and matches the permissions of the person behind the bearer key.
 
-Root gives RevOps teams that foundation. Your team decides what to build, which agents to use and which changes to accept.
-
-## Deployment Options
-
-- **Self-Hosted**: run Root for free on your own infrastructure with Docker Compose. [Get started →](docs/self-host-bundled.md)
-- **Root Cloud**: managed hosting with automatic updates, unlimited teammates, the meeting note-taker and Slack. One plan at levels, starting with a free trial. [Talk to the founder →](https://cal.com/bennetglinder/root-partner)
-
-## Architecture and Tech Stack
-
-An API serves the app, the REST API and the agent tools, a worker runs syncs, backfills and extraction, and PostgreSQL holds the graph, the claims and the brain. The MCP server and CLI are separate packages, so agents connect without touching the server code.
-
-- [Docker Compose](https://docs.docker.com/compose/)
-- [PostgreSQL](https://www.postgresql.org/) via [Supabase](https://supabase.com/)
-- [Node.js](https://nodejs.org/) and [Express](https://expressjs.com/)
-- [React](https://react.dev/), [Vite](https://vite.dev/) and [Tailwind CSS](https://tailwindcss.com/)
-- [Model Context Protocol](https://modelcontextprotocol.io/)
+| Route | Purpose |
+|---|---|
+| `POST /v2/context` | Returns `brief.body`, stakeholders, dated facts, and timeline for an account, person, or deal |
+| `GET /v2/voice/themes`, `GET /v2/voice/themes/:id` | Lists ranked Voice themes and opens one theme with full quote provenance and graph links |
+| `PATCH /v2/voice/themes/:id` | Updates theme triage `status`, `priority`, or `assignee_user_id` |
+| `GET /v2/voice/facts`, `/graph`, `/mentions` | Flattened quotes, causal/conflict links, and third-party mentions |
+| `POST /v2/ingest/activity` | Pushes normalized meetings, emails, Slack/WhatsApp/Buzz excerpts, and docs with full provenance |
+| `GET /v2/gtm-brain/*` | Reads Company Brain files, lists multiple Brains, and reviews proposed diffs |
+| `POST /v2/sql` | Runs one read-only `SELECT` over `accounts`, `people`, `deals`, `activities`, `deal_stage_history`, `sync_runs`, and `facts` |
+| `GET /v2/webhooks`, `POST /v2/webhooks` | Subscribes to signed HTTP, Slack, GitHub Actions, or Claude events |
 
 ## Documentation
 
-- [Self-hosting](docs/self-host-bundled.md): install, update and back up your own server
-- [SDKs](docs/sdk.md): the TypeScript and Python clients for the API
-- [Full docs](https://docs.useroothq.com)
+| Guide | What It Covers |
+|---|---|
+| [Meet Root](https://docs.useroothq.com/getting-started/introduction/) &amp; [Quickstart](https://docs.useroothq.com/getting-started/quickstart/) | Product overview and connecting your first source |
+| [Core Concepts](https://docs.useroothq.com/getting-started/core-concepts/ingestion/) | Ingestion, Voice of Customer, Customer Memory, and Feedback Loops |
+| [MCP Server](https://docs.useroothq.com/developers/agents/) &amp; [MCP Tools](https://docs.useroothq.com/developers/reference/mcp-tools/) | Connecting Claude, ChatGPT, Codex, and Cursor |
+| [REST API](https://docs.useroothq.com/api/), [SQL](https://docs.useroothq.com/developers/sql/), [Webhooks](https://docs.useroothq.com/developers/webhooks/) &amp; [CLI](https://docs.useroothq.com/developers/reference/cli/) | Full `/v2` reference, 7 SQL views, signed events, and CLI commands |
+| [Templates](https://docs.useroothq.com/templates/overview/) | Copyable React views for Account Brief, Voice Insights, and Go-to-Market Brain |
+| [Self-Hosting](https://docs.useroothq.com/developers/self-host/docker-compose/) &amp; [Bundled Guide](docs/self-host-bundled.md) | Docker Compose setup, model keys, security, upgrades, and backups |
+| [Trust Center](https://docs.useroothq.com/trust/overview/) | Security overview, AI and your data, access control, and sub-processors |
+| [SDKs](docs/sdk.md) | TypeScript and Python clients and OpenAPI spec |
 
-## Contact
+## Architecture
 
-- [Discord](https://discord.gg/wmbsDeAVm)
-- [Talk to the founder](https://cal.com/bennetglinder/root-partner)
+Root is a pnpm monorepo backed by PostgreSQL 17 with `pgvector`.
+
+- `apps/api`: Express REST API (`/v2`), webhooks, and app backend
+- `apps/worker`: background syncs, ingestion, entity resolution, clustering, and feedback loops
+- `apps/mcp`: Streamable HTTP and stdio MCP server (`@useroothq/mcp`)
+- `apps/frontend`: React, Vite, and Tailwind web app
+- `apps/cli`: installer, login, and self-host CLI (`@useroothq/cli`)
+- `apps/sandbox`: isolated container runner for agent skills
+- `packages/core`: shared entity, claim, brief, theme, and Company Brain logic
+- `packages/sdk`, `packages/sdk-python`: TypeScript and Python clients
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) and the [security policy](SECURITY.md).
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md), or join [Discord](https://discord.gg/wmbsDeAVm).
 
 ## License
 
-The server is licensed under [AGPL-3.0](LICENSE). The MCP server (`apps/mcp`) and CLI (`apps/cli`) are licensed under Apache-2.0, so installing them does not place your project under the AGPL.
+The server is licensed under [AGPL-3.0](LICENSE). The MCP server (`apps/mcp`), CLI (`apps/cli`), and SDKs (`packages/sdk`, `packages/sdk-python`) are licensed under Apache-2.0, so connecting to Root does not place your project under the AGPL.
 
-Every feature is in this repo. Root Cloud runs this same code plus a small private layer in `src/hosted/` folders that only runs the hosted service: billing, Clerk sign-in and the operator's admin tools. A feature that needs a provider key you have not set (Slack, the meeting note-taker) tells you so when you use it.
+Root Cloud runs this same open-source core plus a small private layer in `src/hosted/` folders for billing, Clerk sign-in, and operator admin routes. A feature that needs a provider key you have not set tells you when you use it.
 
 "Root" and the Root logo are trademarks and are not licensed under the AGPL or Apache-2.0.

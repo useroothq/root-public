@@ -7,7 +7,7 @@ const connected = (repo, branch) => ({
   last_synced_at: at(4), last_synced_via: "webhook", connected_at: at(60 * 24 * 9),
 });
 let state = process.env.PREVIEW_REPO === "1" ? connected("harborline/gtm-brain", "main") : null;
-const admin = (req) => req.headers["x-preview-user"] !== "u2";
+const admin = (req) => req.headers["x-preview-user"] !== "u2" && !String(req.headers?.authorization ?? "").includes("preview-token.member");
 const forbid = (msg) => ({ __status: 403, error: msg });
 const readBody = (req) => new Promise((resolve) => {
   let raw = "";
@@ -16,7 +16,7 @@ const readBody = (req) => new Promise((resolve) => {
 });
 
 export const contextRepoRoutes = [
-  ["GET", /^\/api\/context\/repo$/, (_m, _q, req) => ({ repo: state, can_manage: admin(req) })],
+  ["GET", /^\/api\/context\/repo$/, (_m, _q, req) => ({ repo: state, can_manage: admin(req), conflicts: [], sync_authority: "app_review" })],
   ["POST", /^\/api\/context\/repo$/, async (_m, _q, req) => {
     const body = await readBody(req);
     if (!admin(req)) return forbid("Only a workspace owner or admin can connect the repo.");
@@ -28,7 +28,7 @@ export const contextRepoRoutes = [
   ["POST", /^\/api\/context\/repo\/sync$/, () => {
     if (!state) return { __status: 404, error: "No repo connected." };
     state = { ...state, last_synced_at: at(0), last_synced_via: "manual" };
-    return { pulled: { pulled: 0, created: 0, pushed_back: 0 }, repo: state };
+    return { pulled: { pulled: 0, created: 0, pushed_back: 0 }, repo: state, conflicts: [] };
   }],
   ["DELETE", /^\/api\/context\/repo$/, (_m, _q, req) => {
     if (!admin(req)) return forbid("Only a workspace owner or admin can disconnect the repo.");

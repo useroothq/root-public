@@ -21,8 +21,56 @@ import { fetchWisprText } from '../webhooks/handlers/wispr.mjs';
 import { buildGranolaTranscript, fetchGranolaNote, fetchGranolaTranscript, getGranolaConnections } from '../webhooks/handlers/granola.mjs';
 import { buildTranscriptText, fetchFirefliesTranscript, getFirefliesApiKey } from '../webhooks/handlers/fireflies.mjs';
 
-const CONCURRENCY = 3;
+const DEFAULT_CONCURRENCY = 3;
 const GUARD_EVERY = 10;
+
+/** Concurrency across independent account lanes during historical reads (BACKFILL_READ_CONCURRENCY, 1..16, default 3). */
+export function backfillReadConcurrency(value = process.env.BACKFILL_READ_CONCURRENCY) {
+  const n = Math.floor(Number(value));
+  return Number.isFinite(n) && n >= 1 ? Math.min(n, 16) : DEFAULT_CONCURRENCY;
+}
+
+/**
+ * Group unread meetings into per-account lanes so independent accounts run in parallel while
+ * meetings for the same account always run sequentially, oldest first (preserving accountState
+ * continuity: story, open facts, and promises). Lanes are ordered most-recently-active first. Pure.
+ */
+export function groupAccountLanes(entries, companyByEntity = new Map()) {
+  const lanes = new Map();
+  for (const entry of entries) {
+    const [ref, rows] = entry;
+    const entityIds = [...new Set((rows ?? []).map(r => r?.entity_id).filter(Boolean))];
+    const companyId = entityIds.map(id => companyByEntity.get(id)).find(Boolean) ?? null;
+    const key = companyId ? `co:${companyId}` : (entityIds[0] ? `ent:${entityIds[0]}` : `ref:${ref}`);
+    if (!lanes.has(key)) lanes.set(key, []);
+    lanes.get(key).push(entry);
+  }
+  const out = [];
+  for (const [key, items] of lanes) {
+    // Oldest → newest within the account so Call 2 sees Call 1's state, facts, and promises.
+    items.sort(([, a], [, b]) => String(a[0]?.observed_at ?? '').localeCompare(String(b[0]?.observed_at ?? '')));
+    const latest = String(items[items.length - 1]?.[1]?.[0]?.observed_at ?? '');
+    out.push({ key, latest, items });
+  }
+  // Most recently active accounts start first.
+  out.sort((a, b) => b.latest.localeCompare(a.latest));
+  return out;
+}
+
+async function loadCompanyByEntity(supabase, workspaceId, entries) {
+  const ids = [...new Set(entries.flatMap(([, rows]) => (rows ?? []).map(r => r?.entity_id).filter(Boolean)))];
+  const map = new Map();
+  if (!ids.length) return map;
+  try {
+    for (let i = 0; i < ids.length; i += 200) {
+      const q = supabase.from('contacts').select('id, company_id').eq('workspace_id', workspaceId);
+      if (typeof q?.in !== 'function') return map;
+      const { data } = await q.in('id', ids.slice(i, i + 200));
+      for (const c of data ?? []) if (c?.id && c?.company_id) map.set(c.id, c.company_id);
+    }
+  } catch { /* best-effort: falls back to entity_id lane */ }
+  return map;
+}
 const THIN = 200;   // scoreCall's own floor: under this a document holds no real transcript
 const TRANSCRIPT_SEPARATOR = '———— Transcript ————';
 const ROW_COLUMNS = 'id, entity_id, source, external_id, observed_at, owner_user_id, title:value->>description, summary:value->>summary, url:raw->>url, transcript_url:raw->>transcript_url';
@@ -114,11 +162,22 @@ async function room(supabase, workspaceId, rows) {
   return { externals, internals, contacts };
 }
 
+async function markConversationSkipped(supabase, workspaceId, ref, reason) {
+  try {
+    await supabase.from('conversations')
+      .update({ read_status: 'skipped', read_error: reason, updated_at: new Date().toISOString() })
+      .eq('workspace_id', workspaceId).eq('ref', ref).eq('read_status', 'unread');
+  } catch { /* best-effort */ }
+}
+
 /** One meeting, everything live ingest would have read from it. False when there was nothing to read. */
 async function readMeeting(supabase, workspaceId, ref, rows, deps, reader = null, onceOnly = true) {
   const { source, observed_at: occurredAt, owner_user_id: owner = null, title, url, transcript_url } = rows[0];
   const text = await meetingText(supabase, workspaceId, ref, rows, deps);
-  if (!text) return false;
+  if (!text) {
+    await markConversationSkipped(supabase, workspaceId, ref, 'no_transcript');
+    return false;
+  }
   const { externals, internals, contacts } = await (deps.room ?? room)(supabase, workspaceId, rows);
   const ourNames = internals.map(p => p.name).filter(Boolean);
   const extract = deps.extract ?? extractMeetingSignals;
@@ -148,7 +207,10 @@ async function readMeeting(supabase, workspaceId, ref, rows, deps, reader = null
       ? await (deps.readV2 ?? readWithEngineV2)(supabase, workspaceId, { sourceRef: ref, title, occurredAt, source, text, contactIds: internals.map(p => p.id), force: !onceOnly })
       : null;
     if (v2?.unread) return false;
-  } else return false;
+  } else {
+    await markConversationSkipped(supabase, workspaceId, ref, 'no_participants');
+    return false;
+  }
   const transcript = transcriptOf(text);
   if (externals.length && transcript.length >= THIN) {
     await (deps.score ?? scoreCall)({
@@ -173,7 +235,7 @@ async function readMeeting(supabase, workspaceId, ref, rows, deps, reader = null
 /** Read every unread filed meeting in the window, newest first. Returns counts. */
 // `refs` reads only those meetings, and `onceOnly: false` reads them even though a document cites
 // them: the retry sweep's live reads cut short (GET-1174), which only it finds.
-export async function readFiledMeetings(supabase, workspaceId, { days = 90, ownerUserId = null, excludeOwners = null, guard = async () => {}, onProgress = null, concurrency = CONCURRENCY, deps = {}, refs = null, onceOnly = true, dryRun = false } = {}) {
+export async function readFiledMeetings(supabase, workspaceId, { days = 90, ownerUserId = null, excludeOwners = null, guard = async () => {}, onProgress = null, concurrency = backfillReadConcurrency(), deps = {}, refs = null, onceOnly = true, dryRun = false } = {}) {
   const since = new Date(Date.now() - days * 86_400_000).toISOString();
   const [filed, readRefs, ownSources, excluded] = await Promise.all([
     (deps.loadRows ?? loadFiledMeetingRows)(supabase, workspaceId, since, ROW_COLUMNS),
@@ -182,33 +244,38 @@ export async function readFiledMeetings(supabase, workspaceId, { days = 90, owne
     // The people reading on their own plan (GET-1307), with their notetakers: their runner reads their calls.
     Promise.all([...(excludeOwners ?? [])].map(async (o) => [o, await (deps.ownNotetakers ?? ownNotetakers)(supabase, workspaceId, o)])),
   ]);
-  const queue = [...unreadFiledMeetings(filed, refs ? new Set() : readRefs).entries()]
+  const entries = [...unreadFiledMeetings(filed, refs ? new Set() : readRefs).entries()]
     .filter(([ref]) => !refs || refs.has(ref))
     .filter(([, rows]) => meetingIsTheirs(rows, ownerUserId, ownSources))
-    .filter(([, rows]) => !excluded.some(([o, src]) => meetingIsTheirs(rows, o, src)))
-    .sort(([, a], [, b]) => String(b[0].observed_at).localeCompare(String(a[0].observed_at)));
-  const stats = { total: queue.length, done: 0, read: 0, failed: 0, skipped: 0 };
+    .filter(([, rows]) => !excluded.some(([o, src]) => meetingIsTheirs(rows, o, src)));
+  const stats = { total: entries.length, done: 0, read: 0, failed: 0, skipped: 0 };
   // What would be read, and nothing read: the runner's waiting count (GET-1306).
   if (dryRun) return stats;
+  const companyByEntity = await (deps.loadCompanyByEntity ?? loadCompanyByEntity)(supabase, workspaceId, entries);
+  const lanes = groupAccountLanes(entries, companyByEntity);
   const report = () => Promise.resolve(onProgress?.({ ...stats })).catch(() => {});
   await report();
   let sinceGuard = 0, stop = null;
-  await Promise.all(Array.from({ length: Math.max(1, concurrency) }, async () => {
-    while (!stop && queue.length) {
-      if (++sinceGuard > GUARD_EVERY) {
-        sinceGuard = 0;
-        try { await guard('meetings'); } catch (err) { stop = err; break; }   // the job pauses, nothing is lost
+  await Promise.all(Array.from({ length: Math.min(Math.max(1, concurrency), Math.max(1, lanes.length)) }, async () => {
+    while (!stop && lanes.length) {
+      const lane = lanes.shift();
+      if (!lane) break;
+      for (const [ref, rows] of lane.items) {
+        if (stop) break;
+        if (++sinceGuard > GUARD_EVERY) {
+          sinceGuard = 0;
+          try { await guard('meetings'); } catch (err) { stop = err; break; }   // the job pauses, nothing is lost
+        }
+        try {
+          if (await readMeeting(supabase, workspaceId, ref, rows, deps, ownerUserId, onceOnly)) stats.read++;   // memory (GET-1152): whose read
+          else stats.skipped++;
+        } catch (err) {
+          stats.failed++;
+          console.error(`[READ_FILED] ${workspaceId} ${ref} failed:`, err?.message || err);
+        }
+        stats.done++;
+        await report();
       }
-      const [ref, rows] = queue.shift();
-      try {
-        if (await readMeeting(supabase, workspaceId, ref, rows, deps, ownerUserId, onceOnly)) stats.read++;   // memory (GET-1152): whose read
-        else stats.skipped++;
-      } catch (err) {
-        stats.failed++;
-        console.error(`[READ_FILED] ${workspaceId} ${ref} failed:`, err?.message || err);
-      }
-      stats.done++;
-      await report();
     }
   }));
   if (stop) throw stop;

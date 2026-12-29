@@ -97,9 +97,10 @@ test('dealFunnel on the scoped walks is the primary pipeline\'s ladder, in its o
   assert.deepEqual(scoped.rows.map((r) => r.entered), [4, 4, 2]);
   assert.equal(scoped.deals, 4);
   assert.equal(scoped.moved, 4);
-  // Every deal left Prospecting; three of four left Discovery (U never did).
+  // Every deal moved on from Prospecting; two of four went on from Discovery (A and B). C was lost there,
+  // and a loss is an outcome, not a step forward (GET-1930); U never moved.
   assert.equal(scoped.rows[0].conversion_pct, 100);
-  assert.equal(scoped.rows[1].conversion_pct, 75);
+  assert.equal(scoped.rows[1].conversion_pct, 50);
 });
 
 test('dealFunnel is unchanged by an empty scope: nothing to walk, nothing to rank', () => {

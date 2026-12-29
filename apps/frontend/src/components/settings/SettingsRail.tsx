@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import {
-  User, Bell, Shield, Plug, Users, Webhook, KeyRound, FolderGit2, Slack, SlidersHorizontal,
+  User, Bell, Shield, ShieldCheck, Plug, Users, Webhook, KeyRound, FolderGit2, Slack, SlidersHorizontal,
   Atom, Brain, Sparkles, CalendarClock, Building2, Cpu, History, PieChart, Activity, CreditCard, Tags, Wrench, Zap, ScrollText,
   ChevronDown, ScanText, Server, Inbox, Waypoints, CircleUser, Gauge, WandSparkles, Radar, LockKeyhole, type LucideIcon} from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -14,14 +14,14 @@ import { RAIL_STROKE, railActive, railGroupLabel, railIcon, railIconActive, rail
 
 const ICONS: Record<string, LucideIcon> = {
   preferences: SlidersHorizontal, profile: CircleUser, capture: Radar, notifications: Bell, security: Shield, review: Inbox,
-  integrations: Plug, "company-sources": Users, webhooks: Webhook, "team-skills": Sparkles, "api-keys": KeyRound, repo: FolderGit2, repository: FolderGit2, config: Slack,
+  integrations: Plug, webhooks: Webhook, "import-history": History, "team-skills": Sparkles, "api-keys": KeyRound, repo: FolderGit2, repository: FolderGit2, approvals: ShieldCheck, config: Slack,
   memory: Atom, skills: Sparkles, sequences: CalendarClock, extraction: ScanText, instance: Server,
   context: Brain, signals: Zap, general: Building2, permissions: LockKeyhole, members: Users, "activity-log": ScrollText, models: Cpu, changes: History, spend: PieChart, adoption: Activity, billing: CreditCard, "billing-usage": CreditCard,
   categories: Tags, admin: Wrench, "data-model": Waypoints,
   usage: Gauge, "ai-models": Cpu, ai: WandSparkles, inference: WandSparkles, "inference-logs": ScrollText,
 };
-// Integrations' first tab is the person's own tools.
-const TAB_ICONS: Record<string, LucideIcon> = { integrations: User };
+// A tab whose icon differs from its rail row's (none since Integrations became one page, GET-1934).
+const TAB_ICONS: Record<string, LucideIcon> = {};
 
 const activeRow = cn(railActive, railLabelActive);
 const FOLD_KEY = "root.settings.folded";

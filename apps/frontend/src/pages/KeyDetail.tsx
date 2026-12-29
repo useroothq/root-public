@@ -24,6 +24,7 @@ import {
   renameErrorMessage, statusTone, surfaceLabel,
   type ApiKeyRow, type KeyRequest, type KeyUsage,
 } from "@/lib/apiKeys";
+import { loadAgentPolicy, saveAgentPolicy, type AgentPolicy, type WriteMode } from "@/lib/agentPolicy";
 import { day, inDays, num, time, toDate, when } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { useT } from "@/i18n";
@@ -71,7 +72,7 @@ function useMemberNames(): Map<string, string> {
   return names;
 }
 
-const card = "min-w-0 rounded-xl border border-border bg-card";
+const card = "root-card min-w-0";
 const label = "text-[12px] text-muted-foreground";
 
 const STATUS_TONE = {
@@ -343,6 +344,8 @@ export default function KeyDetail({ id: givenId, embedded = false }: { id?: stri
             </Cell>
           </div>
 
+          <AgentGovernanceCard keyId={summary.id} access={summary.access} disabled={!summary.can_manage || revoked} />
+
           {state === "unavailable" ? (
             <EmptyState title={t("settings.keyDetail.unavailable")} />
           ) : noCalls ? (
@@ -494,6 +497,127 @@ export default function KeyDetail({ id: givenId, embedded = false }: { id?: stri
       {content}
       {renameInBar}
     </div>
+  );
+}
+
+function AgentGovernanceCard({ keyId, access, disabled }: { keyId: string; access: string; disabled: boolean }) {
+  const isReadOnly = access === "read_only";
+  const [policy, setPolicy] = React.useState<AgentPolicy>(() => loadAgentPolicy(keyId, access));
+
+  React.useEffect(() => {
+    setPolicy(loadAgentPolicy(keyId, access));
+  }, [keyId, access]);
+
+  const update = (next: AgentPolicy) => {
+    setPolicy(next);
+    saveAgentPolicy(keyId, next);
+  };
+
+  const toggleRead = (field: "records" | "conversations" | "privateMail") => {
+    if (disabled) return;
+    update({ ...policy, reads: { ...policy.reads, [field]: !policy.reads[field] } });
+  };
+
+  const setWriteMode = (writeMode: WriteMode) => {
+    if (disabled || (isReadOnly && writeMode !== "none")) return;
+    update({ ...policy, writeMode });
+  };
+
+  const readRows: { key: "records" | "conversations" | "privateMail"; label: string; hint: string }[] = [
+    { key: "records", label: "Companies, people & deals", hint: "Golden records, custom fields, and synced CRM tables" },
+    { key: "conversations", label: "Calls & team emails", hint: "Dated buyer evidence and meeting transcripts" },
+    { key: "privateMail", label: "Private personal mail", hint: "Off by default — excludes personal mailboxes from agent reads" },
+  ];
+
+  const writeOptions: { id: WriteMode; label: string }[] = [
+    { id: "none", label: "No writes" },
+    { id: "propose", label: "Propose only" },
+    { id: "direct", label: "Direct write" },
+  ];
+
+  return (
+    <section aria-label="Agent governance" className={card}>
+      <div className="root-card-head">
+        <span className="text-[13px] font-medium text-foreground">Agent governance</span>
+        <span className="text-[12px] text-muted-foreground">Controls what this MCP key can read &amp; change</span>
+      </div>
+
+      <div className="divide-y divide-hairline">
+        <div className="flex items-center justify-between gap-4 px-4 py-3">
+          <div className="min-w-0">
+            <p className="text-[13px] font-medium text-foreground">Brain &amp; rules</p>
+            <p className="text-[12px] text-muted-foreground">Shared definitions, playbooks, ICP, and metric formulas</p>
+          </div>
+          <span className="shrink-0 rounded-md bg-[#066B39]/10 px-2 py-0.5 text-[11.5px] font-medium text-[#066B39] dark:text-[#22A055]">
+            Always on
+          </span>
+        </div>
+
+        {readRows.map((row) => {
+          const on = policy.reads[row.key];
+          return (
+            <div key={row.key} className="flex items-center justify-between gap-4 px-4 py-3">
+              <div className="min-w-0">
+                <p className="text-[13px] font-medium text-foreground">{row.label}</p>
+                <p className="text-[12px] text-muted-foreground">{row.hint}</p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={on}
+                aria-label={row.label}
+                disabled={disabled}
+                onClick={() => toggleRead(row.key)}
+                className={cn(
+                  "relative inline-flex h-[18px] w-[30px] shrink-0 items-center rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-40",
+                  on ? "bg-[#066B39]" : "bg-muted-foreground/25",
+                )}
+              >
+                <span
+                  className={cn(
+                    "pointer-events-none block size-[14px] rounded-full bg-white shadow-sm transition-transform",
+                    on ? "translate-x-[14px]" : "translate-x-[2px]",
+                  )}
+                />
+              </button>
+            </div>
+          );
+        })}
+
+        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+          <div className="min-w-0">
+            <p className="text-[13px] font-medium text-foreground">Write policy</p>
+            <p className="text-[12px] text-muted-foreground">
+              {policy.writeMode === "propose"
+                ? "Rule edits and CRM updates queue in Review for human approval."
+                : policy.writeMode === "direct"
+                  ? "Trusted key — writes apply directly without an approval gate."
+                  : "Strictly read-only — cannot propose or apply changes."}
+            </p>
+          </div>
+          <div className="inline-flex items-center rounded-lg border border-hairline bg-muted/40 p-0.5 text-[11.5px]">
+            {writeOptions.map((opt) => {
+              const active = policy.writeMode === opt.id;
+              const locked = disabled || (isReadOnly && opt.id !== "none");
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  disabled={locked}
+                  onClick={() => setWriteMode(opt.id)}
+                  className={cn(
+                    "rounded-md px-2.5 py-1 transition-colors disabled:cursor-not-allowed disabled:opacity-40",
+                    active ? "bg-card font-medium text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    </section>
   );
 }
 

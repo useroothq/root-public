@@ -35,7 +35,7 @@
 // first — the same both-directions `works_at` walk the outcome ledger needed.
 
 import { isTouch } from './activityKinds.mjs';
-import { filterDerivedForViewer, TEAM_VIEWER, CLOSE_RECORD_PROPERTY, summarizeClosePaths, winRate, loadMetricSettings, monthsBefore, isBrandName, gtmBrain } from '@useroothq/core';
+import { filterDerivedForViewer, TEAM_VIEWER, CLOSE_RECORD_PROPERTY, summarizeClosePaths, winRate, loadMetricSettings, monthsBefore, isBrandName, gtmBrain, primaryLossReason, primaryReasonFact, summarizePrimaryReasons, evidenceOf, competitorIn, nameKey, PRIMARY_REASON_PROPERTY, loadOurSide, dealSource, summarizeWinsBySource, SOURCE_PROPERTY } from '@useroothq/core';
 import { pageAll } from './pageAll.mjs';
 import { ensureLedger } from './revenueReport.mjs';
 
@@ -154,7 +154,18 @@ export const repCause = (text) => {
  * verbatim lines that justify each grouping. `supports` says what the volume can carry — a
  * taxonomy over sixty losses is a finding, and over nine it is anecdote with a chart on it.
  */
-export async function buildWinLossPayload(supabase, workspaceId, { months = 6, viewer = TEAM_VIEWER, ledger = ensureLedger, brainFiles = null } = {}) {
+/** A name that is no vendor: "unknown", "other", "none". */
+const VAGUE_COMPETITOR = /^\s*(unknown|other|others|none|n\/a|competitor|a competitor)\s*$/i;
+
+/** One line on what a competitor did to the deals that did not close. Pure. */
+export function competitorVerdict(losses, mentionedLost) {
+  const n = (k, word) => `${k} lost deal${k === 1 ? '' : 's'}`.replace('lost deal', word);
+  if (losses > 0) return `The main reason on ${n(losses, 'lost deal')}${mentionedLost ? `, named on ${n(mentionedLost, 'lost deal')}` : ''}`;
+  if (mentionedLost > 0) return `Came up on ${n(mentionedLost, 'lost deal')}, the main reason on none`;
+  return 'Named only on deals we won';
+}
+
+export async function buildWinLossPayload(supabase, workspaceId, { months = 6, viewer = TEAM_VIEWER, ledger = ensureLedger, brainFiles = null, competitorFiles = null } = {}) {
   // The closed-deal list this reads is derived (outcomeLedger). Only the revenue report built it, so
   // win/loss on a workspace nobody had run that report on read 0 closed deals (GET-1815). Build it
   // here too when it is missing or a day old; never fatal.
@@ -192,9 +203,9 @@ export async function buildWinLossPayload(supabase, workspaceId, { months = 6, v
   if (!closed.length) {
     return {
       window: { from: fromIso, to: new Date(to).toISOString(), months },
-      headline, taxonomy: { additive: false, causes: [], unclassified: null }, rep_stated: null,
+      headline, primary_reasons: null, wins_by_source: null, deals: [], taxonomy: { additive: false, causes: [], unclassified: null }, rep_stated: null,
       objections: [], competitors: [], traces: {},
-      supports: { headline: false, taxonomy: false, objections: false, competitors: false, traces: false, report: false },
+      supports: { headline: false, primary_reasons: false, losses_by_competitor: false, wins_by_source: false, taxonomy: false, objections: false, competitors: false, traces: false, report: false },
       provenance: { caveats: ['No closed deals in this window, so there is no win/loss cohort to read.'] },
     };
   }
@@ -279,8 +290,16 @@ export async function buildWinLossPayload(supabase, workspaceId, { months = 6, v
       const open = new Date(d.opened_at ?? d.closed_at).getTime();
       const close = new Date(d.closed_at).getTime();
       if (!(t >= open - PRE_OPEN_DAYS * DAY && t <= close + DAY)) continue;
+      const meta = n.value?.metadata ?? {};
       claimsByDeal.get(dealId).push({
+        id: n.id,
         category: cat,
+        // The buyer's words and where they were said (GET-1837): the main reason carries both.
+        quote: meta.quote ? String(meta.quote).slice(0, 400) : null,
+        source_ref: meta.source_ref ?? null,
+        stance: meta.stance ?? null,
+        role: meta.role ?? null,
+        said_at: meta.occurred_at ?? n.valid_from,
         content: String(n.value?.content ?? '').slice(0, 400),
         status: n.value?.metadata?.status ?? null,
         hardness: n.value?.metadata?.hardness ?? null,
@@ -288,6 +307,11 @@ export async function buildWinLossPayload(supabase, workspaceId, { months = 6, v
         // and null is the honest answer — see the grouping below.
         // "Unknown" or "Unnamed tools" is no vendor's name: read as unnamed (GET-1815).
         entity: isBrandName(n.value?.metadata?.entity) ? n.value.metadata.entity : null,
+        // Who said it: our side's words are never a lost deal's main reason (GET-1844).
+        side: meta.side ?? null,
+        speaker: meta.speaker ? String(meta.speaker) : null,
+        voiced_by: meta.voiced_by_contact_id ?? null,
+        entity_id: n.entity_id,
         at: n.valid_from,
       });
     }
@@ -584,10 +608,200 @@ export async function buildWinLossPayload(supabase, workspaceId, { months = 6, v
       }
     : null;
 
+
+  // ── Why we lost: ONE main reason per deal (GET-1837) ─────────────────────
+  //
+  // The taxonomy above flags every cause a deal ever touched, so on a real book nearly every loss
+  // carried an open objection and a competitor and nothing told the deals apart. Each deal that did
+  // not close has ONE main reason, a fact on the deal (`deal.primary_reason`, written by the daily
+  // close-records job, lossReason.mjs in core): what the buyer stated nearest the close, else no
+  // decision when the conversation stopped, else the strongest background mention. This report only
+  // reads and groups those facts. A deal the job has not reached yet is read live from the same
+  // evidence the taxonomy used, with the same function, and says so (`from: 'live'`).
+  const compFiles = (competitorFiles ?? await gtmBrain.listFiles(supabase, workspaceId, {}, { folder: 'competitors' }).catch(() => []))
+    .filter((f) => f && f.status !== 'archived');
+  const brainNameOf = new Map();             // nameKey → the Brain's title, from its title and aliases
+  for (const f of compFiles) {
+    const title = String(f.title ?? f.name ?? '').trim();
+    if (!title) continue;
+    for (const n of [title, ...(Array.isArray(f.fields?.aliases) ? f.fields.aliases : [])]) if (nameKey(n)) brainNameOf.set(nameKey(n), title);
+  }
+  const aliasNames = compFiles.flatMap((f) => [String(f.title ?? f.name ?? '').trim(), ...(Array.isArray(f.fields?.aliases) ? f.fields.aliases : [])]).filter(Boolean);
+  const display = (name) => (name ? brainNameOf.get(nameKey(name)) ?? String(name).slice(0, 60) : null);
+  let ourSide = null;                        // our team, read once and only when a deal is read live (GET-1844)
+
+  const factOf = new Map();                  // deal id → its deal.primary_reason value
+  const lostDealIds = [...new Set(didNotClose.map((d) => d.deal_id).filter(Boolean))];
+  for (let i = 0; i < lostDealIds.length; i += 200) {
+    const { data } = await supabase.from('claims').select('entity_id, value')
+      .eq('workspace_id', workspaceId).eq('property', PRIMARY_REASON_PROPERTY).is('invalid_at', null)
+      .in('entity_id', lostDealIds.slice(i, i + 200));
+    for (const r of data ?? []) if (r.value && r.value.reason_kind) factOf.set(r.entity_id, r.value);
+  }
+  // A stored fact's quote was written with no reader. Read it through this reader's rule (GET-985): the
+  // claim it rests on, filtered for the viewer, gives the quote and the text they may see.
+  const srcIds = [...new Set([...factOf.values()].map((f) => f.claim_id).filter(Boolean))];
+  const readableSrc = new Map();
+  for (let i = 0; i < srcIds.length; i += 200) {
+    const { data } = await supabase.from('claims').select('id, entity_id, property, value')
+      .eq('workspace_id', workspaceId).in('id', srcIds.slice(i, i + 200));
+    for (const r of await filterDerivedForViewer(supabase, workspaceId, data ?? [], viewer)) readableSrc.set(r.id, r);
+  }
+  const forReader = (f) => {
+    if (!f.claim_id) return f;
+    const src = readableSrc.get(f.claim_id);
+    // The claim is gone: keep the reason, drop the words.
+    if (!src) return { ...f, quote: null, text: null };
+    return { ...f, quote: src.value?.metadata?.quote ?? null, text: src.value?.content ? String(src.value.content).slice(0, 400) : f.text };
+  };
+  const touchesOf = (d) => {
+    const out = [];
+    for (const m of peopleOf.get(d.entity_id) ?? []) for (const o of obsByEntity.get(m) ?? []) if (isTouch(o)) out.push(new Date(at(o)).toISOString());
+    return out;
+  };
+  if (didNotClose.some((d) => !(d.deal_id && factOf.has(d.deal_id)))) {
+    ourSide = await loadOurSide(supabase, workspaceId).catch(() => ({ names: [], ids: [] }));
+  }
+  const primaryRows = didNotClose.map((d) => {
+    const stored = d.deal_id ? factOf.get(d.deal_id) : null;
+    if (stored) {
+      const f = forReader(stored);
+      return { d, reason: { ...f, competitor: f.competitor ? { ...f.competitor, name: display(f.competitor.name) } : null }, from: 'fact' };
+    }
+    const s = d.deal_id ? stated.get(d.deal_id) : null;
+    const p = primaryLossReason({
+      outcome: d.outcome, openedAt: d.opened_at, closedAt: d.closed_at,
+      claims: (claimsByDeal.get(d.entity_id) ?? []).map((c) => ({ ...c, at: c.said_at ?? c.at })),
+      touches: touchesOf(d), repReason: s?.lost_reason_stated ?? s?.lost_reason_note ?? null, competitorNames: aliasNames,
+      ourNames: ourSide?.names ?? [], ourIds: ourSide?.ids ?? [],
+    });
+    return { d, reason: primaryReasonFact(p, { outcome: d.outcome, closedAt: d.closed_at, competitorFiles: compFiles, now: new Date(to) }), from: 'live' };
+  });
+  const primarySummary = summarizePrimaryReasons(primaryRows.map((r) => ({ deal_id: r.d.deal_id, value_usd: r.d.value_usd, reason: r.reason })));
+  const primary_reasons = {
+    additive: true,
+    total: primarySummary.total,
+    reasons: primarySummary.reasons,
+    // Every reason with its count and each competitor by name on its own line (GET-1851): the answer to
+    // "who are we losing to" reads straight off it ("no decision 18, Halvara 7, budget 5").
+    split: primarySummary.split,
+    crm_agreement: primarySummary.crm,
+    unnamed_competitor_losses: primarySummary.unnamed_competitor_losses,
+    from_facts: primaryRows.filter((r) => r.from === 'fact').length,
+    read_live: primaryRows.filter((r) => r.from === 'live').length,
+  };
+  // Where the wins came from (GET-1857): each won account's earliest stated source, else outbound when
+  // our email was the first touch, else unknown. One source per win, so the counts add up to the wins.
+  const wonIds = [...new Set(won.map((d) => d.entity_id))];
+  // Every deal that did not close, newest close first, with its one reason: "why did we lose our last 5".
+  const DEALS_CAP = 100;
+  const recentLosses = [...primaryRows]
+    .sort((a, b) => String(b.d.closed_at).localeCompare(String(a.d.closed_at)))
+    .slice(0, DEALS_CAP);
+  const accountIds = [...new Set([...wonIds, ...recentLosses.map(({ d }) => d.entity_id)])];
+  const wonDealIds = [...new Set(won.map((d) => d.deal_id).filter(Boolean))];
+  const [srcObs, accounts, wonDealRows] = await Promise.all([
+    wonIds.length ? pageAll(() => supabase.from('observations')
+      .select('id, entity_id, value, observed_at, created_at, source_ref, raw')
+      .eq('workspace_id', workspaceId).eq('property', SOURCE_PROPERTY).in('entity_id', wonIds)
+      .order('observed_at', { ascending: true }).order('id', { ascending: true })) : [],
+    accountIds.length ? pageAll(() => supabase.from('companies').select('id, name').eq('workspace_id', workspaceId).in('id', accountIds).order('id', { ascending: true })) : [],
+    wonDealIds.length ? Promise.resolve(supabase.from('model_deals').select('entity_id, properties').eq('workspace_id', workspaceId).in('entity_id', wonDealIds)).then((r) => (r?.error ? [] : r?.data ?? [])).catch(() => []) : [],
+  ]);
+  const nameOf = new Map((accounts ?? []).map((c) => [c.id, c.name]));
+  const srcBy = new Map();
+  for (const o of srcObs ?? []) { if (!srcBy.has(o.entity_id)) srcBy.set(o.entity_id, []); srcBy.get(o.entity_id).push(o); }
+  const touchesOfAccount = (id) => [...(peopleOf.get(id) ?? [id])].flatMap((m) => obsByEntity.get(m) ?? []);
+  const crmSrcByDeal = new Map();
+  for (const r of wonDealRows ?? []) {
+    const p = r.properties && typeof r.properties === 'object' ? r.properties : {};
+    const v = [p.hs_analytics_source, p.deal_source, p.lead_source, p.source].find((x) => typeof x === 'string' && x.trim());
+    crmSrcByDeal.set(r.entity_id, v ? v.trim() : null);
+  }
+  const wins_by_source = summarizeWinsBySource(won.map((d) => ({
+    deal_id: d.deal_id ?? null, entity_id: d.entity_id, name: nameOf.get(d.entity_id) ?? null, value_usd: d.value_usd,
+    source: dealSource({ stated: srcBy.get(d.entity_id) ?? [], touches: touchesOfAccount(d.entity_id) }),
+  })));
+  if (wonDealRows?.length) {
+    const byCrm = {};
+    let recorded = 0, missing = 0;
+    for (const d of won) {
+      if (!d.deal_id || !crmSrcByDeal.has(d.deal_id)) continue;
+      const v = crmSrcByDeal.get(d.deal_id);
+      if (v) { recorded++; byCrm[v] = (byCrm[v] ?? 0) + 1; } else missing++;
+    }
+    wins_by_source.crm_sources = { recorded, missing, by_source: byCrm };
+  }
+
+  const dealsOut = recentLosses
+    .map(({ d, reason, from }) => ({ deal_id: d.deal_id ?? null, entity_id: d.entity_id, name: nameOf.get(d.entity_id) ?? null, outcome: d.outcome, opened_at: d.opened_at ?? null, closed_at: d.closed_at,
+      value_usd: Number(d.value_usd) || null, primary_reason: { ...reason, from, evidence: evidenceOf(reason) } }));
+
+  // Losses BY COMPETITOR NAME, beside how often each was mentioned. The Brain counts mentions, and
+  // the most talked-about competitor is often not the one we lose to.
+  // Include competitor names already tagged in workspace claims alongside Brain competitor files so
+  // mentions filed under general/objection are still counted for known competitors.
+  const knownCompNames = [...new Set([
+    ...aliasNames,
+    ...[...claimsByDeal.values()].flat()
+      .filter((cl) => cl.category === 'competitor')
+      .map((cl) => display(cl.entity ?? competitorIn(`${cl.content ?? ''} ${cl.quote ?? ''}`, aliasNames)))
+      .filter((n) => n && !VAGUE_COMPETITOR.test(n)),
+  ])];
+  const mentionedIn = (rows) => {
+    const m = new Map();
+    for (const d of rows) {
+      for (const cl of claimsByDeal.get(d.entity_id) ?? []) {
+        const text = `${cl.content ?? ''} ${cl.quote ?? ''}`;
+        const name = cl.category === 'competitor'
+          ? display(cl.entity ?? competitorIn(text, knownCompNames))
+          : (knownCompNames.length ? display(competitorIn(text, knownCompNames)) : null);
+        if (!name) continue;
+        const k = nameKey(name);
+        const g = m.get(k) ?? { name, deals: new Set() };
+        g.deals.add(d.entity_id);
+        m.set(k, g);
+      }
+    }
+    return m;
+  };
+  const lostMentions = mentionedIn(didNotClose), wonMentions = mentionedIn(won);
+  const lossesByKey = new Map(primarySummary.by_competitor.map((c) => [nameKey(c.name), c]));
+  const fileOf = new Map(compFiles.map((f) => [nameKey(String(f.title ?? f.name ?? '')), f]));
+  const compKeys = new Set([...lossesByKey.keys(), ...lostMentions.keys(), ...fileOf.keys()].filter(Boolean));
+  const losses_by_competitor = [...compKeys].map((k) => {
+    const l = lossesByKey.get(k), f = fileOf.get(k);
+    const name = l?.name ?? lostMentions.get(k)?.name ?? String(f?.title ?? f?.name ?? k);
+    const brainMentions = Number.isFinite(Number(f?.fields?.mentions)) ? Number(f.fields.mentions) : null;
+    const losses = l?.losses ?? 0;
+    const mentionedLost = lostMentions.get(k)?.deals.size ?? 0;
+    return {
+      name, losses, share_of_lost_pct: l?.share_pct ?? (losses ? null : 0), value_usd: l?.value_usd ?? null,
+      mentioned_in_lost_deals: mentionedLost,
+      mentioned_in_won_deals: wonMentions.get(k)?.deals.size ?? 0,
+      brain_file: f?.path ?? null,
+      brain_mentions: brainMentions,
+      // Where the record and the Brain's file disagree: the agent proposes an update to the file.
+      ...(losses > 0 && !f ? { brain_note: 'Lost deals to it, and the Brain has no file for it' } : {}),
+      ...(f && losses === 0 && mentionedLost > 0 ? { brain_note: 'Mentioned on lost deals, never the reason we lost' } : {}),
+      // The line to say, in words (GET-1851): a competitor named often that decided nothing is part
+      // of the answer to "who do we lose to", not a footnote.
+      verdict: competitorVerdict(losses, mentionedLost),
+      deal_ids: l?.deal_ids ?? [],
+      quotes: l?.quotes ?? [],
+    };
+  }).filter((c) => !VAGUE_COMPETITOR.test(c.name) && (c.losses > 0 || c.mentioned_in_lost_deals > 0 || c.mentioned_in_won_deals > 0))
+    .sort((a, b) => b.losses - a.losses || b.mentioned_in_lost_deals - a.mentioned_in_lost_deals || a.name.localeCompare(b.name))
+    .slice(0, 12);
+  competitors.losses_by_competitor = losses_by_competitor;
+
   const enough = closed.length >= MIN_CLOSED;
   const supports = {
     report: enough,
     headline: true,
+    primary_reasons: didNotClose.length > 0,
+    losses_by_competitor: losses_by_competitor.some((c) => c.losses > 0),
+    wins_by_source: wins_by_source.known > 0,
     taxonomy: enough && causes.length > 0,
     objections: objections.length > 0,
     competitors: enough && competitors.named.length > 0,
@@ -599,7 +813,7 @@ export async function buildWinLossPayload(supabase, workspaceId, { months = 6, v
 
   const { data: crmRow } = await supabase.from('crm_sync_configs')
     .select('provider').eq('workspace_id', workspaceId).limit(1).maybeSingle();
-  const CRM_LABEL = { hubspot: 'HubSpot', pipedrive: 'Pipedrive', salesforce: 'Salesforce', attio: 'Attio', gohighlevel: 'GoHighLevel' };
+  const CRM_LABEL = { hubspot: 'HubSpot', pipedrive: 'Pipedrive', gohighlevel: 'GoHighLevel' };
   const crmKey = String(crmRow?.provider ?? '').toLowerCase();
 
   return {
@@ -608,6 +822,9 @@ export async function buildWinLossPayload(supabase, workspaceId, { months = 6, v
     // reason all come from it, and a source column that says both reads as two systems.
     crm: crmKey ? (CRM_LABEL[crmKey] ?? crmKey) : 'the CRM',
     headline,
+    primary_reasons,
+    wins_by_source,
+    deals: dealsOut,
     taxonomy,
     rep_stated,
     objections,
@@ -620,6 +837,13 @@ export async function buildWinLossPayload(supabase, workspaceId, { months = 6, v
       derived: 'cause flags, silence before close, shares of lost pipeline',
       inferred: 'nothing — a cause is asserted only where a claim or a silence was recorded',
       caveats: [
+        `Lead with \`primary_reasons\` for "why did we lose": one main reason per deal that did not close, so the counts add up to ${didNotClose.length}. \`deals\` lists each deal, newest close first, with its reason, the buyer's quote and its source. \`taxonomy.causes\` are mention flags that overlap; use them as background, never as the reason.`,
+        'For "who are we losing to" or "why do we lose", give `primary_reasons.split` line by line with each count: every reason, and each competitor by name. Never fold them into "no competitor" or "other": no decision, budget and timing are different answers.',
+        'Each reason carries `evidence`: `stated` (the buyer said it), `inferred` (judged from the buyer\'s own hints across the deal, still the reason: say "likely, from what they said" and quote the hint), `silence` (no decision: it went quiet), `background` (only an earlier mention, weaker). A deal the CRM marks lost is lost: never suggest it may still be alive because the reason was inferred.',
+        'For "who do we lose to", read `competitors.losses_by_competitor`: deals whose main reason was that competitor, by name, beside how often it was mentioned. Where it disagrees with the Brain (a `brain_note`), propose an update to that competitor\'s Brain file with the loss count and quotes.',
+        'Say each competitor\'s `verdict` by name with both counts, including one that came up on lost deals but was the main reason on none ("Pathmint came up on 9 lost deals and decided none"): that is part of who we lose to, so never leave it out.',
+        'For "where do our customers come from" or "which channel works", read `wins_by_source`: every win in one source, so the counts add up to the wins, with `split` line by line, each partner by name, and the deals under each. `basis: stated` is what a call or an email said (quote it); `first_touch` is only that our email came first, weaker; `unknown` is no source on record: say how many, never guess them. Check `wins_by_source.crm_sources` to report whether the CRM source field recorded those channels or left them blank.',
+        '`headline.no_decision` is the CRM\'s own outcome. The `no_decision` main reason also counts lost deals that went quiet with no stated reason.',
         ...(enough ? [] : [`Only ${closed.length} closed deals in this window, below the ${MIN_CLOSED} this report needs. Do not write it: the win/loss snapshot in the revenue report is the honest read at this volume.`]),
         ...(supports.values_in_usd ? [] : ['No deal values on the record, so every figure is a deal COUNT rather than money.']),
         ...(paths ? [] : ['No close records yet: the daily pass (or the closeRecords backfill) has not run on this workspace, so the loss paths cannot be shown. The taxonomy above stands on its own.']),

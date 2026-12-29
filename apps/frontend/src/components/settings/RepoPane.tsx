@@ -5,8 +5,9 @@
 // fine-grained token, the shared popup) and a one-line hint. Members read it; an owner or admin
 // connects and disconnects. The API is /api/context/repo (lib/workspaceRepo).
 import { useState, type ReactNode } from "react";
+import { useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowUpRight, Clock, FolderGit2, GitBranch, Github, RefreshCw } from "lucide-react";
+import { AlertTriangle, ArrowUpRight, Clock, FolderGit2, GitBranch, Github, RefreshCw, ShieldCheck } from "lucide-react";
 import { toast } from "@/components/ui/sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -15,9 +16,10 @@ import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { SettingsGroup, SettingsRow } from "@/components/settings/SettingsKit";
+import { SettingsBadge, SettingsGroup, SettingsRow } from "@/components/settings/SettingsKit";
 import { knowledgeRequest } from "@/lib/knowledge";
-import { companyFolder, firstSyncLine, newRepoUrl, repoUrl, syncModeOf, workspaceRepoKey, type FirstSync, type WorkspaceRepoState } from "@/lib/workspaceRepo";
+import { brainFileHref } from "@/lib/brain";
+import { companyFolder, firstSyncLine, newRepoUrl, repoUrl, syncModeOf, workspaceRepoKey, type FirstSync, type WorkspaceRepoConflict, type WorkspaceRepoState } from "@/lib/workspaceRepo";
 import { useAuth } from "@/contexts/AuthContext";
 import { when } from "@/lib/format";
 import { useT } from "@/i18n";
@@ -26,12 +28,13 @@ const TOKEN_HELP = "https://github.com/settings/personal-access-tokens/new";
 
 export function RepositoriesPane({ token, workspaceId }: { token: string; workspaceId: string }) {
   const t = useT();
+  const navigate = useNavigate();
   const cache = useQueryClient();
   const key = workspaceRepoKey(workspaceId);
   const q = useQuery({
     queryKey: key, enabled: !!workspaceId && !!token,
     // A plan without the repo, or an API that cannot read it, reads as not connected.
-    queryFn: () => knowledgeRequest<WorkspaceRepoState>(workspaceId, token, "/repo").catch(() => ({ repo: null, can_manage: false })),
+    queryFn: () => knowledgeRequest<WorkspaceRepoState>(workspaceId, token, "/repo").catch(() => ({ repo: null, can_manage: false, conflicts: [], sync_authority: "app_review" as const })),
   });
   const [form, setForm] = useState({ repo: "", branch: "", token: "" });
   // A clean home for the Brain (GET-1543): a new private repo (made on GitHub's own page), or an existing
@@ -44,6 +47,8 @@ export function RepositoriesPane({ token, workspaceId }: { token: string; worksp
 
   const repo = q.data?.repo ?? null;
   const manage = !!q.data?.can_manage;
+  const conflicts: WorkspaceRepoConflict[] = q.data?.conflicts ?? [];
+  const syncAuthority = q.data?.sync_authority ?? "app_review";
   const refresh = () => cache.invalidateQueries({ queryKey: key });
   const req = <T,>(path: string, method: string, body?: unknown) =>
     knowledgeRequest<T>(workspaceId, token, path, { method, ...(body ? { body: JSON.stringify(body) } : {}) });
@@ -51,18 +56,30 @@ export function RepositoriesPane({ token, workspaceId }: { token: string; worksp
   const connect = async () => {
     setBusy("connect");
     try {
-      const r = await req<{ first_sync?: FirstSync }>("/repo", "POST", { repo: form.repo.trim(), token: form.token.trim(), branch: form.branch.trim() || null });
+      const r = await req<{ first_sync?: FirstSync & { background?: boolean } }>("/repo", "POST", { repo: form.repo.trim(), token: form.token.trim(), branch: form.branch.trim() || null });
       setForm({ repo: "", branch: "", token: "" });
       setConnectOpen(false);
       await refresh();
-      toast.success(firstSyncLine(r?.first_sync ?? null));
+      if (r?.first_sync?.background) {
+        toast.success("Connected — syncing your repo in the background.");
+      } else {
+        toast.success(firstSyncLine(r?.first_sync ?? null));
+      }
     } catch (e) { toast.error((e as Error).message || t("settings.repository.connectFailed")); }
     finally { setBusy(null); }
   };
   const syncNow = async () => {
     setBusy("sync");
-    try { await req("/repo/sync", "POST"); await refresh(); toast.success(t("settings.repository.synced")); }
-    catch (e) { toast.error((e as Error).message || t("settings.repository.syncFailedToast")); }
+    try {
+      const r = await req<{ conflicts?: WorkspaceRepoConflict[] }>("/repo/sync", "POST");
+      await refresh();
+      const count = r?.conflicts?.length ?? 0;
+      if (count > 0) {
+        toast.error(t("settings.repository.syncConflictToast", { count }));
+      } else {
+        toast.success(t("settings.repository.synced"));
+      }
+    } catch (e) { toast.error((e as Error).message || t("settings.repository.syncFailedToast")); }
     finally { setBusy(null); }
   };
   const disconnect = async () => {
@@ -95,13 +112,34 @@ export function RepositoriesPane({ token, workspaceId }: { token: string; worksp
             <SettingsRow icon={<Github />} label={link(repoUrl(repo), repo.repo)}
               hint={repo.sync_status === "error"
                 ? <span className="text-risk">{t("settings.repository.syncFailed", { error: repo.last_error ?? t("settings.repository.unknownError") })}</span>
-                : t("settings.repository.connectedHint")}>
-              <Button size="sm" variant="outline" disabled={!!busy} onClick={() => void syncNow()}>
-                <RefreshCw className={busy === "sync" ? "animate-spin" : undefined} />{busy === "sync" ? t("settings.repository.syncing") : t("settings.repository.syncNow")}
-              </Button>
+                : repo.sync_status === "conflict" || conflicts.length > 0
+                  ? <span className="text-amber-700 dark:text-amber-300">{repo.last_error || t("settings.repository.conflictHint", { count: conflicts.length })}</span>
+                  : t("settings.repository.connectedHint")}>
+              <div className="flex items-center gap-2">
+                {repo.sync_status === "error" && <SettingsBadge tone="risk">{t("settings.repository.statusFailed")}</SettingsBadge>}
+                {(repo.sync_status === "conflict" || conflicts.length > 0) && repo.sync_status !== "error" && (
+                  <SettingsBadge tone="warning">{t("settings.repository.statusConflict")}</SettingsBadge>
+                )}
+                {repo.sync_status === "ok" && conflicts.length === 0 && (
+                  <SettingsBadge tone="positive">{t("settings.repository.statusOk")}</SettingsBadge>
+                )}
+                <Button size="sm" variant="outline" disabled={!!busy} onClick={() => void syncNow()}>
+                  <RefreshCw className={busy === "sync" ? "animate-spin" : undefined} />
+                  {busy === "sync"
+                    ? t("settings.repository.syncing")
+                    : repo.sync_status === "error" || repo.sync_status === "conflict"
+                      ? t("settings.repository.retrySync")
+                      : t("settings.repository.syncNow")}
+                </Button>
+              </div>
             </SettingsRow>
             <SettingsRow icon={<GitBranch />} label={t("settings.repository.branch")}>
               <span className="font-mono text-[12.5px] text-ink-2">{repo.branch}</span>
+            </SettingsRow>
+            <SettingsRow icon={<ShieldCheck />} label={t("settings.repository.authorityLabel")} hint={t("settings.repository.authorityHint")}>
+              <span className="text-[12.5px] font-medium text-ink-2">
+                {t(`settings.approvals.syncAuthorities.${syncAuthority}`)}
+              </span>
             </SettingsRow>
             <SettingsRow icon={<FolderGit2 />} label={t("settings.repository.folders")}>
               <span className="flex flex-wrap items-center gap-3">{link(repoUrl(repo, "brain"), "brain/")}{link(repoUrl(repo, folder), `${folder}/`)}</span>
@@ -117,6 +155,34 @@ export function RepositoriesPane({ token, workspaceId }: { token: string; worksp
           </SettingsRow>
         )}
       </SettingsGroup>
+
+      {conflicts.length > 0 && (
+        <SettingsGroup
+          title={t("settings.repository.conflictsTitle")}
+          description={t("settings.repository.conflictsDesc")}
+          action={<SettingsBadge tone="warning">{conflicts.length}</SettingsBadge>}
+        >
+          {conflicts.map((c) => (
+            <SettingsRow
+              key={c.proposal_id}
+              icon={<AlertTriangle className="text-amber-600 dark:text-amber-400" />}
+              label={<span className="font-mono text-[12.5px]">{c.path.replace(/^brain\//, "")}</span>}
+              hint={
+                <span>
+                  {c.commit_author ? `${c.commit_author}: ` : ""}
+                  {c.commit_message || t("settings.repository.conflictDefaultMsg")}
+                  {" · "}
+                  {t("settings.repository.conflictAuthoritative", { side: c.authoritative === "repo" ? "GitHub" : "Brain" })}
+                </span>
+              }
+            >
+              <Button size="sm" variant="outline" onClick={() => navigate(brainFileHref(c.path))}>
+                {t("settings.repository.resolveConflict")}
+              </Button>
+            </SettingsRow>
+          ))}
+        </SettingsGroup>
+      )}
 
       {/* Connect: the shared popup. A fine-grained token for this one repo. */}
       <Dialog open={connectOpen} onOpenChange={(o) => { if (!busy) setConnectOpen(o); }}>

@@ -275,7 +275,7 @@ export async function loadDealCandidates(
 // ─── The hook ────────────────────────────────────────────────────────────────
 
 /** Activity sources that ARE a CRM. Their engagements are mirrored, never questioned. */
-export const CRM_SOURCES = new Set(['hubspot', 'pipedrive', 'attio', 'salesforce']);
+export const CRM_SOURCES = new Set(['hubspot', 'pipedrive']);
 
 /** Activity types worth filing against a deal. Enrichment runs, score updates and the like are not. */
 export const CRM_AGENT_ACTIVITY_TYPES = new Set([

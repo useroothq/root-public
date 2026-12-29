@@ -547,7 +547,7 @@ export async function retireOffGroupClaims(supabase, workspaceId, sourceRef, { c
  * Whether a call can be read again by the worker's routing re-read sweep: the meeting sources it
  * can re-run by id, and email. Anything else takes a new relationship from its next read. Pure.
  */
-export const canRereadCall = (sourceRef) => /^source:\/\/(fireflies|granola|wispr|fellow|ringcentral|gmail)\//i.test(String(sourceRef ?? ''));
+export const canRereadCall = (sourceRef) => /^source:\/\/(fireflies|granola|wispr|fellow|gmail)\//i.test(String(sourceRef ?? ''));
 
 /** The relationship of an account or person from its ids (the account and its people). Null when none, or no table yet. */
 export async function loadRelationship(supabase, workspaceId, ids = []) {

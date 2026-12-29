@@ -93,7 +93,7 @@ const CHANNEL_LABEL = { email: 'Email', linkedin: 'LinkedIn', meeting: 'Meetings
 // The product names a reader recognises. Internal keys ("v1_compat") fall through to a
 // sentence-cased version of themselves rather than appearing raw.
 const SOURCE_LABEL = {
-  gmail: 'Gmail', linkedin: 'LinkedIn', hubspot: 'HubSpot', attio: 'Attio', fireflies: 'Fireflies',
+  gmail: 'Gmail', linkedin: 'LinkedIn', hubspot: 'HubSpot', fireflies: 'Fireflies',
   fathom: 'Fathom', recall: 'Root', granola: 'Granola', wispr: 'Wispr Flow', fellow: 'Fellow', google_calendar: 'Google Calendar', instantly: 'Instantly',
   heyreach: 'HeyReach', lead_list: 'Lead list', 'closed-deals-import': 'Closed-deals import',
 };

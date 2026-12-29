@@ -24,8 +24,9 @@ if (!HAS_HOSTED && process.env.CLERK_SECRET_KEY) {
 }
 
 let loading = null;
-/** The hosted module (src/hosted/index.mjs), or null on an open-source build. Loaded once. */
+/** The hosted module (src/hosted/index.mjs), or null on an open-source or SELF_HOSTED=true build. Loaded once. */
 export function loadHosted() {
+  if (process.env.SELF_HOSTED === 'true') return Promise.resolve(null);
   loading ??= HAS_HOSTED ? import(HOSTED_ENTRY.href) : Promise.resolve(null);
   return loading;
 }

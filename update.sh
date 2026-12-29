@@ -47,6 +47,12 @@ update_to_release() {
   fi
   echo "  release: ${ver} (${COMMIT})"
 
+  if [ -f root.env ] && ! grep -Eq '^WORKER_SECRET=.+' root.env; then
+    sed -i.bak '/^WORKER_SECRET=$/d' root.env && rm -f root.env.bak
+    printf '\nWORKER_SECRET=%s\n' "$(node -e "process.stdout.write(require('crypto').randomBytes(32).toString('hex'))")" >> root.env
+    echo "→ Added WORKER_SECRET to root.env"
+  fi
+
   # Layer docker-compose.release.yaml on whatever stack this install runs. The shell value
   # wins over root.env for both variables, so root.env itself is left as it is.
   files="${COMPOSE_FILE:-$( (sed -n 's/^COMPOSE_FILE=//p' root.env 2>/dev/null || true) | tail -n1 | tr -d "\"' \r")}"

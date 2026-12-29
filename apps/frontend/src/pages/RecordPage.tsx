@@ -4,7 +4,7 @@
 // calls), its Notes and its Tasks (GET-1168).
 import { useMemo } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { Archive, ArrowLeft, Link2, RotateCcw, Sparkles } from "lucide-react";
+import { Archive, ArrowLeft, Link2, RotateCcw } from "lucide-react";
 import { toast } from "sonner";
 import { EditableCell } from "@/components/table/EditableCell";
 import { TYPE_ICON, objectIcon } from "@/components/table/fieldIcons";
@@ -93,7 +93,6 @@ export default function RecordPage() {
               <div key={f.key} className="grid min-h-9 grid-cols-[140px_minmax(0,1fr)] items-center gap-2">
                 <span className="inline-flex items-center gap-1.5 truncate px-2 text-[12.5px] text-muted-foreground" title={f.description}>
                   <T className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />{f.label}
-                  {f.filled_by === "ai" && <Sparkles className="h-3 w-3 shrink-0 text-violet-500" aria-label={t("recordPage.object.filledByAi")} />}
                 </span>
                 <EditableCell field={f} value={record.values[f.key]}
                   onSave={(f.edit_policy ?? "editable") === "editable" ? async (v) => { await setValue(record.id, f.key, v); await actions.refresh(); } : undefined} />

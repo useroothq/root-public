@@ -83,7 +83,7 @@ first time). `npx @useroothq/cli update` then runs `./update.sh` for you.
 The same install without the CLI, from a clone:
 
 ```bash
-git clone https://github.com/useroothq/root.git && cd root
+git clone https://github.com/useroothq/root-public.git && cd root-public
 cp root.env.example root.env
 # edit root.env: APP_DOMAIN, API_DOMAIN, MCP_DOMAIN, OPENROUTER_API_KEY (or ANTHROPIC_API_KEY)
 node scripts/selfhost-keys.mjs root.env
@@ -127,10 +127,7 @@ it as a custom connector, but only on a domain: they run in the cloud and cannot
 On a localhost install, give Claude Code the certificate first (`NODE_EXTRA_CA_CERTS`, see
 [Trying it on a laptop](#trying-it-on-a-laptop)).
 
-Then ask the agent to set Root up. It reads `whoami` and walks the onboarding: the company website,
-the GTM Brain (you decide what goes in), then email and meeting notes, which you can also skip and
-connect later in the app. The GTM audit, its roadmap and readout are part of Root Cloud, so a
-self-hosted install does not offer them.
+Then ask the agent to set Root up. It reads `whoami` and walks through your Company Brain, connections, and first audit. Every feature (Voice of Customer, Customer Memory, Company Brain, audits, and metrics) works on self-host with no licence or feature gate.
 
 ### Ports
 
@@ -156,6 +153,7 @@ use that on an install that already has data.
 | `SUPABASE_ANON_KEY`, `VITE_SUPABASE_ANON_KEY` | JWT with `role: anon`, signed with the secret. Public; built into the frontend. |
 | `SUPABASE_SERVICE_ROLE_KEY` | JWT with `role: service_role`. Server-side only. |
 | `ENCRYPTION_KEY` | 32-byte hex. Encrypts OAuth tokens at rest. |
+| `WORKER_SECRET` | 32-byte hex shared between API and worker for internal calls and notification sweeps. |
 | `SELFHOST_SETUP_TOKEN` | One-time secret. Only the sign-up that presents it becomes the owner. Useless once the owner exists. |
 | `SUPABASE_URL` | `http://supabase:8000`, the internal gateway. |
 | `VITE_SUPABASE_URL` | `https://$APP_DOMAIN`. |
@@ -190,14 +188,7 @@ create their login there. What a login gets is decided by the API:
 - With `DISABLE_SIGNUPS=true` (the default), any other login that does not hold an
   invitation gets no account: no team, no workspace, nothing that spends your
   AI keys. The login page shows no "Create account" link.
-- A teammate joins with a join token: Settings → Members → Create invite gives a
-  `npx @useroothq/cli join <token>` command (add `--url https://$API_DOMAIN`). They
-  run it, the browser opens on the approval page, they create a login there (the
-  sign-up page stays reachable from it), approve, and land in your workspace. The
-  token is the proof; nothing is decided by their email address. (Email invites into
-  the app are a Cloud plan feature and are refused on self-host. An email invitation
-  that exists anyway is joined only through its link's token, never by matching the
-  address.)
+- A teammate joins with a join token or invite link from **Settings → Team**. For CLI join tokens, they run `npx @useroothq/cli join <token> --url https://$API_DOMAIN`, create a login in the browser, and land in your workspace. For email invitations, copy the generated invite link (or set `RESEND_API_KEY` to send it by email). The token is the proof; nothing is decided by email address alone under autoconfirm.
 
 Without SMTP, GoTrue confirms every address at sign-up without sending anything, so
 an address proves nothing: anyone can sign up as `someone@yourcompany.com`. The API
@@ -243,14 +234,14 @@ keep working for sign-in and keep whatever they already joined.
 
 ## AI models
 
-Root runs its background AI work on your own keys: reading calls and email, writing
-summaries and reports, and the Insights board. Each job has its own model:
+Root runs its background AI work on your own keys across two jobs, plus an optional shared
+fallback:
 
 | Job | Setting | Default |
 |---|---|---|
-| Reading calls and email | `EXTRACTION_MODEL` | `claude-haiku-4-5-20251001` |
-| Writing summaries and reports | `WRITING_MODEL` | `z-ai/glm-5.2` (falls back to the reading model) |
-| Insights board | `INSIGHT_BOARD_MODEL` | `anthropic/claude-haiku-4.5` |
+| Ingestion (calls, emails & facts) | `INGESTION_MODEL` | `openai/gpt-6-luna` on OpenRouter (`claude-haiku-4-5-20251001` if Anthropic-only) |
+| Writing (briefs, insights & Brain) | `WRITING_MODEL` | `z-ai/glm-5.2` on OpenRouter (`claude-haiku-4-5-20251001` if Anthropic-only) |
+| Backup if primary fails *(optional)* | `FALLBACK_MODEL` | `INGESTION_MODEL` for writing, unset for ingestion |
 
 How a model id is served:
 
@@ -260,16 +251,17 @@ How a model id is served:
   (`OPENROUTER_API_KEY`), or whatever `LLM_BASE_URL` names, keyed by `LLM_API_KEY`. That
   covers OpenAI, Groq, Together, Fireworks, LiteLLM, and a local Ollama
   (`LLM_BASE_URL=http://host.docker.internal:11434/v1`, no key; on Linux, add
-  `extra_hosts: ["host.docker.internal:host-gateway"]` to the api and worker services).
+  `extra_hosts: ["host.docker.internal:host-gateway"]` to the api and worker services). If you use
+  `LLM_BASE_URL`, set `INGESTION_MODEL` and `WRITING_MODEL` to model ids that endpoint serves.
 
-So OpenRouter alone is one key for everything (the defaults work as they are), Anthropic alone
-is one key (set the models to `claude-…` ids), and you can mix them.
+So OpenRouter alone or Anthropic alone both work out of the box with one key, and you can mix them.
 **Settings → Instance setup** shows which model runs each job, whether its key is set, and
 recommended setups to copy. Change the settings in `root.env`, then
 `docker compose --env-file root.env up -d`.
 
-A Claude Pro or Max subscription cannot run these jobs: Anthropic allows it only inside its own
-apps. Your agent in Claude Code does use it, since it talks to Root over MCP.
+To run background jobs on your own ChatGPT or Claude subscription instead of an API key, set
+`ROOT_AI_RUNS_ON=codex` (or `claude`) in `root.env` and install a local runner with
+`npx @useroothq/cli runner install`. Your agent over MCP always runs on its own client model.
 
 Search embeddings are separate and optional: `OPENAI_API_KEY` (OpenAI `text-embedding-3-small`).
 Without it, search falls back to structured retrieval.
@@ -277,18 +269,19 @@ Without it, search falls back to structured retrieval.
 ## Integrations
 
 Most integrations need nothing from you as the operator: each person pastes a key from that
-tool into **Integrations**, and it works on any install. Two use OAuth, and OAuth needs an app
-registered in your name with that vendor, so they stay off until you set one up.
+tool into **Integrations**, and it works on any install. Gmail and Google Calendar use OAuth, and
+OAuth needs an app registered in your name with Google, so they stay off until you set one up.
 **Settings → Instance setup** shows which are ready on your install.
 
 | Integration | What it needs |
 |---|---|
 | HubSpot | Nothing. A HubSpot admin creates a private app and pastes its access token. |
-| Attio | Nothing. An Attio admin creates an access token and pastes it. |
-| Fireflies, Granola, Fathom | Nothing. Each person pastes their own API key. |
-| Wispr Flow | Nothing. Each person signs in. The install needs a public HTTPS address (`API_DOMAIN`) for the sign-in to return to, or set `WISPR_REDIRECT_URI`. |
-| Gmail and Google Calendar | Your Google OAuth app (below). |
-| Salesforce | Your Salesforce connected app (below). |
+| Fireflies, Granola, Fathom, Fellow | Nothing. Paste an API key in Connections (polled every 15 minutes on self-host, or via webhook). |
+| Linear, GitHub, Calendly, Cal.com, PostHog, SMTP/IMAP | Nothing. Paste an API key, PAT, or mail credentials in Connections. |
+| Wispr Flow | Nothing. Sign in through Connections. Needs a public HTTPS `API_DOMAIN` or `WISPR_REDIRECT_URI`. |
+| Gmail and Google Calendar | Your Google OAuth app (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, below). |
+| Slack | Your Slack OAuth app (`SLACK_CLIENT_ID`, `SLACK_CLIENT_SECRET`). |
+| Meeting bot (Recall) | Optional Recall.ai keys (`RECALL_REGION`, `RECALL_API_KEY`, `RECALL_WEBHOOK_VERIFICATION_SECRET`). |
 
 ### Gmail and Google Calendar
 
@@ -311,25 +304,9 @@ If it does, set Google up on a domain install.
 
 Members then see **Connect with Google** on the Integrations page.
 
-### Salesforce
-
-1. In Salesforce **Setup → App Manager → New Connected App** (or *External Client App* in
-   newer orgs). Enable OAuth settings.
-2. Callback URL: `https://<API_DOMAIN>/api/workflow-providers/salesforce/oauth/callback`.
-   Scopes: *Manage user data via APIs (api)* and *Perform requests at any time
-   (refresh_token, offline_access)*. Require PKCE.
-3. Put the consumer key and secret in `root.env` as `SALESFORCE_CLIENT_ID` and
-   `SALESFORCE_CLIENT_SECRET`, and `SALESFORCE_REDIRECT_URI` as the callback above. For a
-   sandbox, set `SALESFORCE_LOGIN_URL=https://test.salesforce.com`.
-4. `docker compose --env-file root.env up -d`. An owner or admin connects it from
-   **Shared integrations**.
-
 ## What is not bundled
 
-- Supabase Storage. The only user is `runtime:sandbox` skill output upload, which is
-  best-effort: without Storage the run still returns its text output, just no
-  download link. Sandbox skills are part of the Cloud-only Workspace layer anyway.
-- Realtime and edge functions. The app uses neither.
+- Supabase Storage, Realtime, and edge functions. Root does not require any of them.
 - Studio (the Supabase dashboard). Use `docker compose --env-file root.env exec db psql -U postgres`.
 - OAuth sign-in providers (Google, GitHub) on GoTrue. Email and password only, unless
   you add the `GOTRUE_EXTERNAL_*` settings yourself.

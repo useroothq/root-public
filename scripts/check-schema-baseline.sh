@@ -104,7 +104,7 @@ apply_migrations() {
 # functions belong to root_sql_reader, and a fresh install that left them with the applying
 # role would run customer SQL as that role.
 EXTRA_SCHEMAS="-n root_sql -n root_sql_private"
-KEEP_WHOLE="2026_12_01_root_branding.sql"
+KEEP_WHOLE="2026_12_01_root_branding.sql 2026_12_07_sql_accounts_headcount.sql 2026_12_07_sql_facts.sql 2026_12_07_sql_facts_themes.sql 2026_12_08_sql_accounts_cs_team_source.sql"
 dump() { docker exec "$NAME" pg_dump -U postgres --schema-only --no-owner -n public $EXTRA_SCHEMAS -d "$1"; }
 dump_public() { docker exec "$NAME" pg_dump -U postgres --schema-only --no-owner -n public -d "$1"; }
 # Reference rows the migrations insert (workflow_providers, source_authority, ...). Part of the

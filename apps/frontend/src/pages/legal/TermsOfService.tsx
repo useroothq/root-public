@@ -41,9 +41,9 @@ export default function TermsOfService() {
           </Section>
 
           <Section t={t} title="2. Description of Service">
-            <p style={S.body(t)}>Root is the GTM Context API for agents — a hosted memory and signal layer for AI agents running sales and marketing workflows. The Service enables users to:</p>
+            <p style={S.body(t)}>Root turns your calls, emails, Slack threads, and CRM data into shared customer memory, voice of customer themes, and a markdown company brain. The Service enables users to:</p>
             <ul style={{ listStyle: "none", padding: 0, display: "flex", flexDirection: "column", gap: "6px" }}>
-              {["Store and retrieve structured memory about contacts and companies via MCP or REST API","Ingest signals from connected tools (email, LinkedIn, CRM, analytics)","Run AI-powered memory synthesis, enrichment, and research","Expose persistent context to AI agents via the Root MCP server","Collaborate across workspaces with unlimited team members"].map(i => <Li key={i} t={t}>{i}</Li>)}
+              {["Store and retrieve structured memory about contacts and companies via MCP, SQL, or REST API","Ingest signals from connected tools (email, calendar, call recorders, CRM, Slack)","Synthesize customer themes, briefs, and proposed Brain updates","Expose scoped customer memory to your agents via the Root MCP server","Collaborate across workspaces with unlimited team members"].map(i => <Li key={i} t={t}>{i}</Li>)}
             </ul>
           </Section>
 

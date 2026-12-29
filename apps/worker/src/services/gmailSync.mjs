@@ -18,6 +18,7 @@
 import { getSupabaseClient, isFreeEmailDomain } from '@useroothq/core';
 import { keyedPool, fileConcurrency } from '../utils/keyedPool.mjs';
 import { ingestGmail } from '../webhooks/handlers/composio.mjs';
+import { matchWorkspaceExclusion } from '../lib/workspaceExclusions.mjs';
 import { googleClientFor, hasGoogleTransport, noClientError, nativeConnections } from '../utils/googleClient.mjs';
 import { isNativeGoogle } from '../utils/googleNative.mjs';
 import { withoutLapsedTrials } from '../lib/trialGate.mjs';
@@ -244,7 +245,7 @@ async function fillAccountEmail(supabase, composio, conn) {
  * Scan one connected mailbox. `days` > 1 is a history backfill (composioBackfill.mjs); the
  * schedule uses 1. Returns counts; never throws on a single message.
  */
-export async function syncGmailConnection(supabase, conn, { days = 1, addresses = null, discover = false, onProgress = null } = {}) {
+export async function syncGmailConnection(supabase, conn, { days = 1, sinceMs = null, until = null, addresses = null, discover = false, onProgress = null } = {}) {
   // Composio or the install's own Google OAuth app (GET-765): the same reads either way.
   if (!hasGoogleTransport(conn)) return { ok: false, error: 'no composio_connection_id' };
   const composio = await googleClientFor(supabase, conn);
@@ -261,7 +262,13 @@ export async function syncGmailConnection(supabase, conn, { days = 1, addresses 
   const note = (list) => {
     if (list.partialError) partialError = list.partialError;
     unreadable += list.unreadable || 0;
-    return list;
+    const floor = sinceMs ?? Date.parse(conn.created_at);
+    if (!floor) return list;
+    return list.filter(item => {
+      const at = gmailMessageToData(item).messageTimestamp;
+      const time = (/^\d{12,}$/.test(String(at)) ? Number(at) : Date.parse(at));
+      return time >= floor && (!until || time < Date.parse(until));
+    });
   };
   try {
     // Never search for the mailbox's own address (GET-557): it is on every message in the mailbox,
@@ -274,13 +281,15 @@ export async function syncGmailConnection(supabase, conn, { days = 1, addresses 
       signedAs = ownNames(sent);
       const scope = await internalScope(supabase, conn.workspace_id, own, conn.owner_user_id ?? null);
       invited = inviters(note(await listMessages(composio, conn, { days, query: inviteQuery(days) })), scope);
-      candidates = [...new Set([...sentCounterparts(sent, scope), ...invited.keys()])];
+      candidates = [...new Set([...sentCounterparts(sent, scope), ...invited.keys()])]
+        .filter((a) => !matchWorkspaceExclusion(conn.workspace_id, { emails: [a], names: [invited.get(a)].filter(Boolean) }));
       addresses = [...new Set([...(addresses ?? []), ...candidates])];
     }
     const searching = Array.isArray(addresses);
     if (addresses?.length) {
       own ??= String(await fillAccountEmail(supabase, composio, conn) || conn.account_email || '').toLowerCase();
       addresses = addresses.filter(a => String(a || '').toLowerCase() !== own);
+      addresses = addresses.filter(a => !matchWorkspaceExclusion(conn.workspace_id, { emails: [a] }));
     }
     if (searching) {
       // SEARCH, DON'T DOWNLOAD (GET-557). A backfill only files mail with the people it is
@@ -318,7 +327,10 @@ export async function syncGmailConnection(supabase, conn, { days = 1, addresses 
   // Before filing, so the people exist when their mail is matched: who wrote back, or sent an invite.
   if (discover && candidates.length) {
     const replied = repliedAmong(items, candidates);
-    for (const [email, name] of invited) if (!replied.get(email)) replied.set(email, name);
+    for (const [email, name] of invited) {
+      if (matchWorkspaceExclusion(conn.workspace_id, { emails: [email], names: [name].filter(Boolean) })) continue;
+      if (!replied.get(email)) replied.set(email, name);
+    }
     totals.people_created = await createConversationPeople(supabase, conn.workspace_id, notOurselves(replied, signedAs));
   }
   // How far the filing is, of the messages the read listed (GET-1196): the sync's percent.
@@ -331,6 +343,10 @@ export async function syncGmailConnection(supabase, conn, { days = 1, addresses 
     fn: async (data) => {
       if (!data.id) return;
       if (seen.has(String(data.id)) || done.has(String(data.id))) { totals.skipped_seen++; return; }
+      const mailEmails = [data.sender, data.from, data.to, data.cc, data.bcc]
+        .flatMap((v) => String(v ?? '').match(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/gi) ?? []);
+      const excl = matchWorkspaceExclusion(conn.workspace_id, { emails: mailEmails, title: data.subject || '' });
+      if (excl) { totals.skipped_seen++; return; }
       try {
         totals.logged += await ingestGmail(supabase, scanConn, data, { triggerSlug: 'GMAIL_SCAN' }) || 0;
         done.add(String(data.id));
@@ -357,7 +373,7 @@ export async function syncAllGmail() {
   const supabase = getSupabaseClient();
   const { data: conns, error } = await supabase
     .from('workflow_provider_connections')
-    .select('id, workspace_id, owner_user_id, account_email, composio_connection_id, workflow_providers!inner(name)')
+    .select('id, created_at, workspace_id, owner_user_id, account_email, composio_connection_id, workflow_providers!inner(name)')
     .eq('is_verified', true)
     .eq('managed_by', 'composio')
     .not('composio_connection_id', 'is', null)

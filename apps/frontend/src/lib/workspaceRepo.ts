@@ -8,7 +8,27 @@ export type WorkspaceRepo = {
   repo: string; branch: string; base_path: string; auto_sync: boolean; webhook: boolean;
   sync_status: string; last_error: string | null; last_synced_at: string | null; last_synced_via: string | null; connected_at: string;
 };
-export type WorkspaceRepoState = { repo: WorkspaceRepo | null; can_manage: boolean };
+/** One surfaced GitHub sync conflict awaiting human resolution (GET-1977). */
+export type WorkspaceRepoConflict = {
+  proposal_id: string;
+  path: string;
+  authoritative: "brain" | "repo";
+  commit_sha?: string | null;
+  commit_author?: string | null;
+  commit_message?: string | null;
+  commit_at?: string | null;
+  app_revision?: string | null;
+  repo_revision?: string | null;
+  detected_at?: string | null;
+  reason?: string | null;
+};
+export type SyncAuthority = "app_review" | "repo_tracked" | "app_mirror";
+export type WorkspaceRepoState = {
+  repo: WorkspaceRepo | null;
+  can_manage: boolean;
+  conflicts?: WorkspaceRepoConflict[];
+  sync_authority?: SyncAuthority;
+};
 
 /** Settings › Repository's `?section=` id, and its address. */
 export const REPOSITORY_SECTION = "repository";

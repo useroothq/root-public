@@ -10,7 +10,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { COMPANY_PARAM, isPersonalList } from "@/components/shell/spaces";
 import People from "./People";
 
-export default function Accounts() {
+export default function Accounts({ hideSidebar = false }: { hideSidebar?: boolean } = {}) {
   const navigate = useNavigate();
   const { search } = useLocation();
   // A Company Brain record keeps its space (GET-1147), so its page stays as it is.
@@ -18,7 +18,7 @@ export default function Accounts() {
 
   return (
     <div className="h-full flex flex-col bg-background overflow-hidden">
-      <People embedded personal={isPersonalList(search)} company={!isPersonalList(search)} onOpen={c => openPerson(c.id)} />
+      <People embedded hideSidebar={hideSidebar} personal={isPersonalList(search)} company={!isPersonalList(search)} onOpen={c => openPerson(c.id)} />
     </div>
   );
 }

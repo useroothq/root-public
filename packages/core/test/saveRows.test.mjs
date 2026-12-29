@@ -206,37 +206,6 @@ test('engine: save_rows runs in a flow, logs where the rows went, and leaves its
   assert.equal(h.count, 2);
 });
 
-// The real recipe's shape, through the engine (GET-1529). The bug lived here: every lead recipe ends
-// in data steps and a bare save, and the save only ever looked at an AI step's answer, so it saved
-// nothing. A test that hand-filled `rows` could never see it.
-async function withExa(results, fn) {
-  const prevFetch = globalThis.fetch, prevKey = process.env.EXA_API_KEY;
-  process.env.EXA_API_KEY = 'e';
-  globalThis.fetch = async () => ({ ok: true, status: 200, text: async () => JSON.stringify({ results }) });
-  try { return await fn(); } finally { globalThis.fetch = prevFetch; if (prevKey === undefined) delete process.env.EXA_API_KEY; else process.env.EXA_API_KEY = prevKey; }
-}
-const FOUND = [{ title: 'Harborline', url: 'https://harborline.example' }, { title: 'Fernpoint', url: 'https://fernpoint.example' }];
-const RECIPE = [{ id: 'companies', type: 'find_companies', config: { query: 'fleet software', max: 5 } }, { id: 'save', type: 'save_rows', config: { table: 'ICP buyers' } }];
-
-test('engine (GET-1529): data steps then a bare save saves the rows they found', async () => {
-  const writes = [];
-  registerStepHandler('record_write', async (a) => { writes.push(a); return { ok: true, id: `rec-${writes.length}`, name: a.name }; });
-  const out = await withExa(FOUND, () => runSteps({ id: 'wf1', name: 'Buyers', steps: RECIPE }, null, { stage: 'clock', ctx: { supabase: fakeDb({}), workspaceId: 'ws1', runId: 'r1', writeAllInLoop: true } }));
-  assert.deepEqual(writes.map(w => w.name), ['Harborline', 'Fernpoint']);
-  const line = out.log.find(x => x.type === 'save_rows');
-  assert.equal(line.status, 'ok');
-  assert.equal(line.count, 2);
-  assert.notEqual(line.detail, 'No rows to save');
-});
-
-test('engine (GET-1530): the agent\'s test of that recipe saves its rows too, marked a test', async () => {
-  const writes = [];
-  registerStepHandler('record_write', async (a) => { writes.push(a); return { ok: true, id: `rec-${writes.length}`, name: a.name }; });
-  await withExa(FOUND, () => runSteps({ id: 'wf1', name: 'Buyers', steps: RECIPE }, null, { stage: 'clock', ctx: { supabase: fakeDb({}), workspaceId: 'ws1', runId: 'r2', test: true, holdSends: true, writeAllInLoop: true } }));
-  assert.deepEqual(writes.map(w => w.name), ['Harborline', 'Fernpoint']);
-  assert.ok(writes.every(w => w.source.test === true), 'so they wake no other Play');
-});
-
 test('engine (GET-1530): a living table in a test writes, marked a test, without throwing', async () => {
   // upsertRows is its own function; it must read the hold from rc, not a name it doesn't have.
   const writes = [];

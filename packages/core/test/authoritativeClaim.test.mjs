@@ -9,19 +9,19 @@ import { mapToCanonicalAxis, isAuthorityAxis, isConflictAxis, valuesGenuinelyDif
 import { deriveAuthoritativeClaim } from '../dist/db/claims.js';
 
 const FIELD_MAP = [
-  { source: 'salesforce', match_kind: 'state_field', source_key: 'lifecycle_stage', match: 'closed lost', match_type: 'eq', canonical_property: 'lifecycle', canonical_value: 'churned', event_validity: null },
-  { source: 'salesforce', match_kind: 'state_field', source_key: 'lifecycle_stage', match: 'churn', match_type: 'prefix', canonical_property: 'lifecycle', canonical_value: 'churned', event_validity: null },
-  { source: 'salesforce', match_kind: 'state_field', source_key: 'lifecycle_stage', match: 'closed won', match_type: 'eq', canonical_property: 'lifecycle', canonical_value: 'customer', event_validity: null },
+  { source: 'hubspot', match_kind: 'state_field', source_key: 'lifecycle_stage', match: 'closed lost', match_type: 'eq', canonical_property: 'lifecycle', canonical_value: 'churned', event_validity: null },
+  { source: 'hubspot', match_kind: 'state_field', source_key: 'lifecycle_stage', match: 'churn', match_type: 'prefix', canonical_property: 'lifecycle', canonical_value: 'churned', event_validity: null },
+  { source: 'hubspot', match_kind: 'state_field', source_key: 'lifecycle_stage', match: 'closed won', match_type: 'eq', canonical_property: 'lifecycle', canonical_value: 'customer', event_validity: null },
   { source: 'stripe', match_kind: 'event', source_key: 'invoice.paid', match: null, match_type: 'eq', canonical_property: 'lifecycle', canonical_value: 'customer', event_validity: 1.0 },
 ];
 
 test('mapToCanonical projects source vocab onto the lifecycle axis', () => {
   assert.deepEqual(
-    mapToCanonicalAxis(FIELD_MAP, 'salesforce', 'state_field', 'lifecycle_stage', 'Churned'),
+    mapToCanonicalAxis(FIELD_MAP, 'hubspot', 'state_field', 'lifecycle_stage', 'Churned'),
     { canonical_property: 'lifecycle', canonical_value: 'churned', event_validity: 1.0 },
   ); // prefix + casefold
   assert.equal(
-    mapToCanonicalAxis(FIELD_MAP, 'salesforce', 'state_field', 'lifecycle_stage', 'Closed Won').canonical_value,
+    mapToCanonicalAxis(FIELD_MAP, 'hubspot', 'state_field', 'lifecycle_stage', 'Closed Won').canonical_value,
     'customer',
   );
   assert.equal(
@@ -29,11 +29,11 @@ test('mapToCanonical projects source vocab onto the lifecycle axis', () => {
     'customer',
   );
   assert.equal(mapToCanonicalAxis(FIELD_MAP, 'apollo', 'state_field', 'job_title', 'VP Sales'), null);
-  assert.equal(mapToCanonicalAxis(FIELD_MAP, 'salesforce', 'state_field', 'lifecycle_stage', 'Prospect'), null);
+  assert.equal(mapToCanonicalAxis(FIELD_MAP, 'hubspot', 'state_field', 'lifecycle_stage', 'Prospect'), null);
 });
 
 const AUTHORITY = {
-  salesforce: { authority: 0.5, eventGroundTruth: false },
+  hubspot: { authority: 0.5, eventGroundTruth: false },
   stripe: { authority: 0.95, eventGroundTruth: true },
 };
 
@@ -43,9 +43,9 @@ const obs = (id, source, value, ageDays, sc = 1.0) => ({
   method: 'inference', source_confidence: sc, observed_at: daysAgo(ageDays), ingested_at: daysAgo(ageDays),
 });
 
-test('the headline case: live Stripe payment beats a stale Salesforce churn', () => {
+test('the headline case: live Stripe payment beats a stale HubSpot churn', () => {
   const out = deriveAuthoritativeClaim(
-    [obs('sf', 'salesforce', 'churned', 12), obs('st', 'stripe', 'customer', 0)],
+    [obs('sf', 'hubspot', 'churned', 12), obs('st', 'stripe', 'customer', 0)],
     AUTHORITY,
   );
   assert.equal(out.value, 'customer');            // Stripe wins
@@ -58,7 +58,7 @@ test('the headline case: live Stripe payment beats a stale Salesforce churn', ()
 test('the contrast case: a stale/invalid payment does NOT beat a fresh churn', () => {
   // Stripe payment 70d ago with a low event-validity (lapsed subscription) → weak.
   const out = deriveAuthoritativeClaim(
-    [obs('sf', 'salesforce', 'churned', 0), obs('st', 'stripe', 'customer', 70, 0.3)],
+    [obs('sf', 'hubspot', 'churned', 0), obs('st', 'stripe', 'customer', 70, 0.3)],
     AUTHORITY,
   );
   assert.equal(out.value, 'churned');             // SF wins → would surface as a conflict

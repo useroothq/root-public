@@ -11,7 +11,7 @@
 // and the stage probability come from the raw HubSpot properties the view carries.
 
 import { runReadonlySql, SQL_MAX_LIMIT } from '@useroothq/core';
-import { rowsToObjects, loadDealEvidence, buyerTimingRows, HISTORY_SQL } from './gtmAudit/snapshot.mjs';
+import { rowsToObjects, loadDealEvidence, buyerTimingRows, HISTORY_SQL, loadCloseDateRows } from './gtmAudit/snapshot.mjs';
 import { pageAll } from './pageAll.mjs';
 import { SYNCED_SOURCE } from './agentCrm.mjs';
 
@@ -32,6 +32,7 @@ export function syncedDealsSnapshot(rows, { now = Date.now() } = {}) {
     amount: num(r.amount), currency: r.currency ?? null,
     stage: r.stage ?? null, stage_label: r.stage_label ?? null,
     close_date: r.close_date ?? null, opened_at: r.opened_at ?? null, owner_id: r.owner_id ?? null,
+    account_entity_id: r.account_entity_id ?? null,
     archived: r.archived === true,
     stage_probability: num(r.stage_probability),
     forecast_category: text(r.forecast_category), next_step: text(r.next_step)?.split(/\r?\n/)[0] ?? null, next_step_at: text(r.next_step_at),
@@ -80,6 +81,27 @@ export async function loadTimingEvidence(supabase, workspaceId, rows, { sql }) {
  * The synced deals, or null when the warehouse holds none (no CRM synced, the warehouse not set up, or a read
  * that failed): the caller then keeps the account forecast.
  */
+/**
+ * The close-date history of the decided deals in a synced snapshot (GET-1930): the timing evidence only reads
+ * open deals, but learning coverage from past quarters needs each decided deal's close date as it stood on a
+ * past quarter's first day. Only deals decided in the last 27 months. Null when the read fails.
+ */
+export async function loadDecidedCloseHistory(supabase, workspaceId, snapshot, { now = Date.now() } = {}) {
+  const floor = Date.UTC(new Date(now).getUTCFullYear(), new Date(now).getUTCMonth() - 27, 1);
+  const ids = (snapshot?.deals ?? [])
+    .filter((d) => CLOSED.has(d.stage) && d.id && !String(d.id).startsWith('crm:'))
+    .filter((d) => { const t = Date.parse(d.close_date ?? ''); return !Number.isFinite(t) || t >= floor; })
+    .map((d) => d.id);
+  if (!ids.length) return [];
+  try {
+    const rows = await loadCloseDateRows(supabase, workspaceId, ids);
+    return rows.filter((r) => r.entity_id && r.observed_at)
+      .map((r) => ({ deal_id: r.entity_id, close_date: val(r.value) ?? null, changed_at: r.observed_at }));
+  } catch {
+    return null;
+  }
+}
+
 export async function loadSyncedDeals(supabase, workspaceId, { now = Date.now(), scope = {} } = {}) {
   try {
     const sql = (query) => runReadonlySql(supabase, { workspaceId, query, limit: SQL_MAX_LIMIT, scope });

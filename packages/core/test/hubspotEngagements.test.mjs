@@ -5,9 +5,12 @@
 // activities (type, when, direction, status, duration, owner, who and which deal), never with a body,
 // subject, title, summary, recording or transcript. Conversations come from Gmail, calendar and the
 // note-takers, where they are complete.
+//
+// GET-1852: the one exception is a note's own text (hs_note_body). A rep typed it onto the deal; it is
+// deal context a person entered, and often the only place a paused deal's dated plan is written.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { hubspotEngagementToActivity, HUBSPOT_ENGAGEMENT_PROPS, HUBSPOT_CONTENT_PROPS } from '../dist/integrations/crm/index.js';
+import { hubspotEngagementToActivity, HUBSPOT_ENGAGEMENT_PROPS, HUBSPOT_CONTENT_PROPS, HUBSPOT_REP_NOTE_PROPS, plainNoteText, NOTE_TEXT_MAX } from '../dist/integrations/crm/index.js';
 
 const T = '2026-08-12T14:00:00.000Z';
 
@@ -18,7 +21,6 @@ const CONTENT = [
   'hs_email_subject', 'hs_email_text', 'hs_email_html', 'hs_body_preview',
   'hs_meeting_title', 'hs_meeting_body', 'hs_internal_meeting_notes', 'hs_meeting_summary', 'hs_meeting_recording_url',
   'hs_has_meeting_transcript', 'hs_meeting_transcription_id', 'hs_has_call_with_transcript',
-  'hs_note_body',
 ];
 
 test('no content property is ever requested from HubSpot', () => {
@@ -31,6 +33,14 @@ test('no content property is ever requested from HubSpot', () => {
     assert.ok(props.includes('hubspot_owner_id'), `${object} needs its owner`);
   }
   for (const p of CONTENT) assert.ok(HUBSPOT_CONTENT_PROPS.has(p), `${p} should be listed as content`);
+});
+
+test('the note text is the one exception, and only notes ask for it', () => {
+  assert.deepEqual([...HUBSPOT_REP_NOTE_PROPS], ['hs_note_body']);
+  assert.ok(HUBSPOT_ENGAGEMENT_PROPS.notes.includes('hs_note_body'));
+  for (const [object, props] of Object.entries(HUBSPOT_ENGAGEMENT_PROPS)) {
+    if (object !== 'notes') assert.ok(!props.includes('hs_note_body'), object);
+  }
 });
 
 // Even if a portal or a proxy sends content anyway, the mapping drops it.
@@ -103,11 +113,26 @@ test('meetings: a past meeting with no outcome counts as held; a future one as s
   assert.equal(hubspotEngagementToActivity('meetings', { id: '10', properties: { hs_timestamp: '2099-01-01T00:00:00Z' } }).type, 'meeting_scheduled');
 });
 
-test('notes: the fact that a note was logged, and when; never the note', () => {
-  const m = hubspotEngagementToActivity('notes', { id: '11', properties: { ...loaded, hs_timestamp: T, hubspot_owner_id: '9' } });
+test('notes: that a note was logged, when, and the text the rep typed; nothing else', () => {
+  const m = hubspotEngagementToActivity('notes', { id: '11', properties: {
+    ...loaded, hs_note_body: '<p>Budget frozen until their new fiscal year.</p><p>Call booked for 3 April &amp; a recap after.</p>',
+    hs_timestamp: T, hubspot_owner_id: '9',
+  } });
   assert.equal(m.type, 'note_added');
   assert.equal(m.description, 'Note');
-  noContent(m);
+  assert.equal(m.summary, 'Budget frozen until their new fiscal year.\nCall booked for 3 April & a recap after.');
+  const blob = JSON.stringify({ ...m, summary: null });
+  for (const v of ['redline', 'Agenda', 'secret', 'Pricing call', 'rec.example', 'AI summary', 'Harborline']) assert.ok(!blob.includes(v), `content leaked: ${v}`);
+  assert.equal(m.text, null);
+  assert.equal(m.docType, null);
+  assert.equal(hubspotEngagementToActivity('notes', { id: '13', properties: { hs_timestamp: T } }).summary, null, 'no body, no text');
+});
+
+test('note text: HTML to plain text, empty to null, capped', () => {
+  assert.equal(plainNoteText('<div>One</div><div>Two&nbsp;three</div>'), 'One\nTwo three');
+  assert.equal(plainNoteText('<p> </p>'), null);
+  assert.equal(plainNoteText(null), null);
+  assert.equal(plainNoteText('x'.repeat(NOTE_TEXT_MAX + 50)).length, NOTE_TEXT_MAX);
 });
 
 test('no timestamp → null', () => {

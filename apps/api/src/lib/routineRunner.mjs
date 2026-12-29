@@ -16,6 +16,7 @@ import { requireUsage } from './meters.mjs';
 import { getMeetings } from './calendar.mjs';
 import { nextRunAt } from './routineSchedule.mjs';
 import { isTeamWorkflow, runTeamWorkflow } from './teamWorkflowRun.mjs';
+import { isLinearSyncWorkflow, runLinearSyncWorkflow } from './linearWorkflowTemplate.mjs';
 
 const DAY = 86_400_000;
 
@@ -64,6 +65,8 @@ export function routineQuestion(routine, { meeting = null, entityId = null } = {
 export async function runRoutine(routine, { dedupeKey, meeting = null, entityId = null } = {}) {
   // A retired RevBox job (GET-1763) never runs: no run row, no model call.
   if (routine?.revbox_id) return { status: 'skipped', skipped: 'revbox_retired' };
+  // Auto-provisioned Linear Reality Sync workflow: runs linearReconcile + Jev with real step traces.
+  if (isLinearSyncWorkflow(routine)) return runLinearSyncWorkflow(getSupabaseClient(), routine, { trigger: 'schedule', dedupeKey });
   // An in-app workflow (GET-1438) runs on its own runtime: its model on OpenRouter, usage recorded,
   // the spend cap checked. It claims the occurrence with the same dedupe key.
   if (isTeamWorkflow(routine)) return runTeamWorkflow(routine, { trigger: 'schedule', dedupeKey });

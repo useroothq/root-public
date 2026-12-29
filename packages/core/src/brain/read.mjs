@@ -17,7 +17,7 @@
 // changes it, and acting on it is how it gets tested.
 
 import { listFiles } from './files.mjs';
-import { splitSections, VOICE_PATH, MARKET_PATH, COMPANY_PATH, VALUE_PROP_PATH, ICP_PATH } from './markdown.mjs';
+import { splitSections, parseFile, VOICE_PATH, MARKET_PATH, COMPANY_PATH, VALUE_PROP_PATH, ICP_PATH } from './markdown.mjs';
 
 const KIND_OF = { signals: 'signal', pillars: 'pillar', personas: 'persona', objections: 'objection', competitors: 'competitor' };
 const clip = (s, n) => { const t = String(s ?? '').replace(/\s+/g, ' ').trim(); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
@@ -194,4 +194,12 @@ export async function brainCellsText(db, ws, rows = [], { budget = 5000 } = {}) 
   if (!out.length) return null;
   const text = out.join('\n\n');
   return text.length > budget ? `${text.slice(0, budget - 1)}…` : text;
+}
+
+/** The ICP in the Brain, icp/core.md first. -> text | null */
+export async function brainIcpText(supabase, ws) {
+  const { data, error } = await supabase.from('workspace_context_files').select('path, body').eq('workspace_id', ws).like('path', 'brain/icp/%').limit(20);
+  if (error) return null;
+  const files = (data ?? []).filter((f) => stripFront(f.body) && parseFile(f.body ?? '').meta.status !== 'archived').sort((a, b) => (a.path === 'brain/icp/core.md' ? -1 : b.path === 'brain/icp/core.md' ? 1 : a.path.localeCompare(b.path)));
+  return files.length ? files.map((f) => stripFront(f.body)).join('\n\n').slice(0, 6000) : null;
 }

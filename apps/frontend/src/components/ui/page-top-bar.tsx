@@ -28,22 +28,22 @@ export function PageTopBar({ icon, crumbs, after, actions, className, ...props }
   return (
     <header
       className={cn(
-        "flex h-12 shrink-0 items-center gap-2 border-b border-hairline pl-4 pr-3 text-[13px]",
+        "flex h-11 shrink-0 items-center gap-2 border-b border-hairline pl-4 pr-3 text-[13px]",
         className,
       )}
       {...props}
     >
       <nav aria-label={t("shell.breadcrumb")} className="flex min-w-0 items-center gap-2">
-        {icon && <span className="flex shrink-0 text-muted-foreground/60 [&_svg]:size-[15px] [&_svg]:stroke-[1.75]">{icon}</span>}
+        {icon && <span className="flex shrink-0 text-muted-foreground/75 [&_svg]:size-[15px] [&_svg]:stroke-[1.75]">{icon}</span>}
         {crumbs.map((c, i) => {
           const last = i === crumbs.length - 1;
           return (
             <React.Fragment key={i}>
-              {i > 0 && <span aria-hidden className="text-muted-foreground/30">/</span>}
+              {i > 0 && <span aria-hidden className="text-muted-foreground/35">/</span>}
               {last || !c.href ? (
                 <span
                   aria-current={last ? "page" : undefined}
-                  className={cn("truncate", last ? "text-foreground" : "text-muted-foreground/70")}
+                  className={cn("truncate", last ? "font-medium text-foreground" : "text-muted-foreground/75")}
                 >
                   {c.label}
                 </span>

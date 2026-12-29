@@ -34,12 +34,13 @@ export function isExternalModelVersion(v: unknown): boolean {
 }
 
 // One plan at levels (GET-1445): every level has the whole product, so Root scores for every
-// workspace on a plan (a level, or the trial). No plan, or a dead subscription, brings its own scorer.
+// workspace on a plan (a level, or the trial). Free (GET-1869), or a dead subscription, brings its own scorer.
 const DEAD_STATUSES = new Set(['canceled', 'incomplete_expired', 'past_due']);
 
 export function planDefaultScorer(sub: { plan_id?: string | null; status?: string | null } | null): IcpScorer {
   if (!sub || DEAD_STATUSES.has(String(sub.status ?? ''))) return 'external';
-  return normalizePlanId(sub.plan_id) ? 'root' : 'external';
+  const id = normalizePlanId(sub.plan_id);
+  return id && id !== 'free' ? 'root' : 'external';
 }
 
 export interface IcpScorerSetting { scorer: IcpScorer; source: 'workspace' | 'plan'; }

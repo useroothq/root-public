@@ -6,7 +6,7 @@ export const workflows = {
     window: "Window",
     time: "Time",
     version: "Version",
-    workflow: "Play",
+    workflow: "Workflow",
     trigger: "Trigger",
     output: "Output",
     report: "Report",

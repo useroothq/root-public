@@ -457,7 +457,7 @@ export async function personStagesForAccounts(supabase, workspaceId, companyIds)
  * The CRM identifier kinds: a person carrying one of these is linked to a record in the CRM.
  * (The contacts view's `ei.kind IN (…)` list also has stripe, which is billing, not a CRM.)
  */
-export const CRM_ID_KINDS = ['hubspot', 'salesforce', 'pipedrive', 'attio', 'crm'];
+export const CRM_ID_KINDS = ['hubspot', 'pipedrive', 'crm'];
 
 /**
  * Which of these people are linked to a CRM record (GET-788). A meeting note-taker creates every

@@ -26,7 +26,7 @@ function stubs(overrides = {}) {
 const ctx = (s) => ({ supabase: {}, workspaceId: 'ws', viewer: VIEWER, builders: s.builders, now: Date.parse('2026-12-01T09:00:00Z') });
 
 test('the kinds are the ones an agent can ask for', () => {
-  assert.deepEqual([...REPORT_KINDS].sort(), ['audit', 'crm_coverage', 'customer_success', 'forecast', 'metric', 'revenue', 'roadmap', 'win_loss']);
+  assert.deepEqual([...REPORT_KINDS].sort(), ['audit', 'capacity', 'complaints', 'coverage', 'crm_coverage', 'customer_success', 'forecast', 'metric', 'revenue', 'roadmap', 'win_loss']);
 });
 
 test('an unknown kind is refused with the valid list, not a 500', async () => {
@@ -90,4 +90,19 @@ test('metric without a measure is refused with the list of measures', async () =
   assert.equal(r.status, 400);
   assert.equal(r.body.error, 'measure_required');
   assert.ok(r.body.valid.includes('touches'));
+});
+
+// GET-1837: top complaints, counted by distinct customer, this quarter by default.
+test('complaints reads as the caller, this quarter unless a window is named', async () => {
+  const s = stubs({ complaints: async (...args) => { s.calls.push(['complaints', ...args]); return { period: { label: args[2].since }, complaints: [] }; } });
+  const r = await readReport('complaints', {}, ctx(s));
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.body.params, { since: 'quarter' });
+  assert.equal(s.calls[0][3].viewer, VIEWER);
+  await readReport('complaints', { since: 'month' }, ctx(s));
+  assert.equal(s.calls[1][3].since, 'month');
+  await readReport('complaints', { since: 'drop table' }, ctx(s));
+  assert.equal(s.calls[2][3].since, 'quarter', 'an unreadable window falls back to the quarter');
+  await readReport('complaints', { since: '2026-10-01' }, ctx(s));
+  assert.equal(s.calls[3][3].since, '2026-10-01');
 });

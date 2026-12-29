@@ -35,3 +35,22 @@ export async function writeHeartbeat() {
     console.warn('[HEARTBEAT] not written:', err?.message || err);
   }
 }
+
+/**
+ * Prune worker_runs rows older than `keepDays` (default 30) so the once-a-minute heartbeat
+ * does not grow unbounded (~525k rows/year) on self-hosted Postgres instances (GET-1999).
+ */
+export async function pruneWorkerRuns(supabase = getSupabaseClient(), { keepDays = 30, now = Date.now() } = {}) {
+  const cutoff = new Date(now - keepDays * 86_400_000).toISOString();
+  const { error, count } = await supabase
+    .from('worker_runs')
+    .delete({ count: 'exact' })
+    .lt('started_at', cutoff);
+  if (error) {
+    console.warn('[WORKER_RUNS_PRUNE] failed:', error.message);
+    return { deleted: 0, error: error.message };
+  }
+  const deleted = count ?? 0;
+  if (deleted > 0) console.log(`[WORKER_RUNS_PRUNE] pruned ${deleted} rows older than ${keepDays}d`);
+  return { deleted };
+}

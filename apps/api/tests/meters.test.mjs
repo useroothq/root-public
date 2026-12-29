@@ -203,7 +203,7 @@ test('billing off still shows the level and balances, and nothing pauses (GET-14
     assert.equal(body.enforced, false);
     assert.equal(body.usage.includedUsd, 95);
     assert.equal(body.usage.paused, false, 'spent past the allowance, but not paused');
-    assert.deepEqual(body.levels.map((l) => l.id), ['level_1', 'level_2', 'white_glove', 'enterprise']);
+    assert.deepEqual(body.levels.map((l) => l.id), ['team', 'white_glove', 'enterprise']);
     assert.equal((await requireUsage(fakeDb(t), WS, { meters: async () => m })).ok, true);
   } finally { process.env.STRIPE_SECRET_KEY = saved; }
 });
@@ -230,7 +230,7 @@ test('GET /api/billing/state body is the contract', async () => {
   const m = await computeTeamMeters(fakeDb(t), TEAM, { now: NOW });
   const body = billingStateBody(m, { aiSource: 'subscription', portalAvailable: true });
   assert.deepEqual(Object.keys(body).filter((k) => k !== 'unlimited' && k !== 'enforced').sort(),
-    ['aiSource', 'conversations', 'credits', 'level', 'levels', 'period', 'portalAvailable', 'trial', 'usage'].sort());
+    ['aiSource', 'conversations', 'credits', 'free', 'level', 'levels', 'period', 'portalAvailable', 'trial', 'usage'].sort());
   assert.deepEqual(body.level, { id: 'level_1', name: 'Starter', priceUsd: 79, includedUsageUsd: 20, includedCredits: 3000, includedConversations: 500 });
   assert.deepEqual(Object.keys(body.conversations), ['included', 'used', 'remaining', 'paused', 'unlimited', 'byKind', 'resetsAt']);
   assert.equal(body.conversations.included, 500);
@@ -242,7 +242,7 @@ test('GET /api/billing/state body is the contract', async () => {
   assert.deepEqual(Object.keys(body.credits.byCategory), ['enrichment', 'signals', 'research']);
   assert.equal(body.aiSource, 'subscription');
   assert.equal(body.portalAvailable, true);
-  assert.equal(body.levels.length, 4);
+  assert.equal(body.levels.length, 3);
   assert.deepEqual(Object.keys(body.levels[0]), ['id', 'name', 'priceUsd', 'includedConversations', 'includedUsageUsd', 'includedCredits']);
 });
 
@@ -302,7 +302,7 @@ test('conversations: the read ledger counts this month, leaves out own-model, ba
     read('t1', 'gmail', '2026-11-03T10:00:00Z', { last_message_at: '2026-11-02T10:00:00Z' }),
     read('s1', 'slack', '2026-11-04T10:00:00Z', { said_at: '2026-11-04T09:00:00Z' }),
     read('m1', 'fellow', '2026-11-05T10:00:00Z', { kind: 'meeting' }),
-    read('c1', 'ringcentral', '2026-11-05T11:00:00Z', { kind: 'call' }),
+    read('c1', 'aircall', '2026-11-05T11:00:00Z', { kind: 'call' }),
     read('o1', 'gmail', '2026-11-06T10:00:00Z', { own_model: 'true' }),                 // their own plan
     read('b1', 'gmail', '2026-11-06T10:00:00Z', { backfill: 'true' }),                  // the history backfill
     read('h1', 'fellow', '2026-11-06T10:00:00Z', { said_at: '2026-08-01T10:00:00Z' }),  // said months ago

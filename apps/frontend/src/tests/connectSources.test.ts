@@ -1,20 +1,10 @@
-// Connect a source from the chat (GET-1676): the first-run gate lets /connect/:slug through, the slugs
-// the API hands out all resolve, and a signed-out visitor comes back to the same link.
+// Connect a source from the chat (GET-1676): the slugs the API hands out all resolve, and a signed-out visitor comes back to the same link.
 //
 // Run: node --test apps/frontend/src/tests/connectSources.test.ts
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { firstRunAllows, isConnectPath, resolveConnectSlug, signInPathFor } from "../lib/connectSources.ts";
+import { isConnectPath, resolveConnectSlug, signInPathFor } from "../lib/connectSources.ts";
 import { CONNECT_CHOICES } from "../../../api/src/lib/setupSteps.mjs";
-
-test("the first-run gate lets a connect link through, and nothing else but /welcome", () => {
-  assert.equal(firstRunAllows("/welcome"), true);
-  assert.equal(firstRunAllows("/connect/gmail"), true);
-  assert.equal(firstRunAllows("/connect/notetaker/"), true);
-  for (const p of ["/", "/settings", "/connect", "/connect/", "/connect/gmail/extra", "/brain", "/welcome/x"]) {
-    assert.equal(firstRunAllows(p), false, p);
-  }
-});
 
 test("every link the API hands out resolves to a source or a choice", () => {
   const groups = CONNECT_CHOICES as Record<string, { open: string; choices: [string, string][] }>;

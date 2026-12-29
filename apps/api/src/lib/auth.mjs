@@ -44,7 +44,9 @@ export function invalidateAuthCache(authUserId) {
 }
 
 /**
- * What a new team starts on: THE 7-DAY TRIAL (GET-1445), $10 of usage and 1,000 credits, no card.
+ * What a new team starts on: Free, with THE 14-DAY TEAM TRIAL (GET-1869) counted from `now` (its
+ * signup), no card. When it ends the row resolves to Free (planLevels resolvePlan). One per team:
+ * subscriptions.team_id is unique, so a retry or a second request cannot start another.
  *
  * There is no Stripe subscription behind it. Buying a level goes through Stripe, and
  * stripeWebhook.mjs moves this row onto the level. A deployment that cannot take a payment
@@ -152,7 +154,7 @@ export async function ensureUserAndTeam(authUser, skipTeamCreation = false, opts
 
   if (!user && !skipTeamCreation) {
     let pendingInvitation = opts.invitation?.team_id ? opts.invitation : null;
-    if (!pendingInvitation) {
+    if (!pendingInvitation && email) {
       const { data: byEmail } = await supabase
         .from('team_invitations')
         .select('team_id, email')
@@ -368,7 +370,11 @@ export async function ensureUserAndTeam(authUser, skipTeamCreation = false, opts
         .maybeSingle();
       if (!existingSub) {
         try {
-          await supabase.from('subscriptions').insert(newFreeSubscription(team.id));
+          // The trial counts from the team's signup (GET-1869): a team healed weeks later is on Free,
+          // never handed a fresh 14 days.
+          const { data: t } = await supabase.from('teams').select('created_at').eq('id', team.id).maybeSingle();
+          const signedUp = t?.created_at ? new Date(t.created_at) : new Date();
+          await supabase.from('subscriptions').insert(newFreeSubscription(team.id, { now: signedUp }));
           console.log(`[ensureUserAndTeam] Heal: created missing subscription for team ${team.id}`);
         } catch { /* duplicate is fine */ }
       }

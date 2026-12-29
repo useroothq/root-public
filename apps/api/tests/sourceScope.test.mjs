@@ -20,10 +20,6 @@ test('Fellow is a company source even though it is a note-taker', () => {
   assert.equal(sourceScope('fellow', 'meetings'), 'company');
 });
 
-test('RingCentral is a company source: one service-user JWT reads the whole company call log', () => {
-  assert.equal(sourceScope('ringcentral', 'meetings'), 'company');
-});
-
 test('the catalogue and the source rule agree on every provider', async () => {
   // Two places derive "whose tool is this": the catalogue (onboarding lists, the DB column)
   // and sourceScope (the Sources pages, permissions). They must never disagree.
@@ -38,7 +34,7 @@ test('the catalogue and the source rule agree on every provider', async () => {
 
 test('CRMs, outbound tools, Slack and billing are company sources', () => {
   for (const [name, cat] of [
-    ['hubspot', 'crm'], ['attio', 'crm'], ['salesforce', 'crm'], ['instantly', 'outbound'],
+    ['hubspot', 'crm'], ['pipedrive', 'crm'], ['instantly', 'outbound'],
     ['heyreach', 'outbound'], ['slack', 'communication'], ['stripe', null], ['apollo', 'enrichment'],
   ]) assert.equal(sourceScope(name, cat), 'company', name);
 });

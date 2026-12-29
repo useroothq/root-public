@@ -170,11 +170,17 @@ export async function adoptCodex(supabase, workspaceId, runner, { selfHosted = i
   return !error;
 }
 
-/** The last Codex runner gone: the workspace's AI goes back to our models, so nothing waits on nobody (GET-1743). */
+/**
+ * The last runner of the agent the workspace runs on gone: its AI goes back to our models, so nothing
+ * waits on nobody (GET-1743). Codex or Claude, whichever was chosen (GET-1862).
+ */
 export async function settleAiRunsOn(supabase, workspaceId) {
-  const { data } = await supabase.from('own_model_runners').select('id').eq('workspace_id', workspaceId).eq('agent', 'codex').limit(1);
+  const { data: ws } = await supabase.from('workspaces').select('ai_runs_on').eq('id', workspaceId).maybeSingle();
+  const agent = ws?.ai_runs_on;
+  if (agent !== 'codex' && agent !== 'claude') return false;
+  const { data } = await supabase.from('own_model_runners').select('id').eq('workspace_id', workspaceId).eq('agent', agent).limit(1);
   if (data?.length) return false;
-  const { error } = await supabase.from('workspaces').update({ ai_runs_on: 'ours' }).eq('id', workspaceId).eq('ai_runs_on', 'codex');
+  const { error } = await supabase.from('workspaces').update({ ai_runs_on: 'ours' }).eq('id', workspaceId).eq('ai_runs_on', agent);
   return !error;
 }
 

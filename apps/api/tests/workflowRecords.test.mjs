@@ -17,12 +17,8 @@ import http from 'node:http';
 import express from 'express';
 import { registerStepHandler, fireRecordEvent, runRecordWorkflow } from '@useroothq/core';
 import { fieldsRouter } from '../src/routes/api/fields.mjs';
-import { workflowHooksRouter } from '../src/routes/workflowHooks.mjs';
 import { recordWriter, writeSourcedValue } from '../src/lib/recordWrites.mjs';
-import { workflowWebhookToken, workflowWebhookUrl, processDelivery } from '../src/lib/workflowWebhook.mjs';
 import { recordWriteArgs } from '../src/routes/automationSteps.mjs';
-import { checkFlow, FLOW_TRIGGER_KEYS, STEP_TYPES } from '../src/lib/flows.mjs';
-import { LIVE_TRIGGERS } from '../src/routes/api/automations.mjs';
 
 process.env.ENCRYPTION_KEY ||= 'test-key-for-workflow-webhooks-0123456789';
 
@@ -130,21 +126,6 @@ async function serve(mount) {
     .then(async r => ({ status: r.status, body: await r.json().catch(() => null) }));
   return { base, call, close: () => server.close() };
 }
-
-// ── The flow schema ─────────────────────────────────────────────────────────
-
-test('the record triggers and steps are part of the flow schema, and fire today', () => {
-  for (const k of ['record_created', 'record_field_changed', 'webhook_in']) {
-    assert.ok(FLOW_TRIGGER_KEYS.has(k), k);
-    assert.ok(LIVE_TRIGGERS.has(k), k);
-  }
-  assert.ok(STEP_TYPES.has('update_record'));
-  assert.ok(STEP_TYPES.has('create_record'));
-  const ok = checkFlow({ steps: [{ id: 'u', type: 'update_record', config: { values: [{ field: 'status', value: 'Claimed' }] } }], trigger_config: { object: 'lead', mapping: [{ field: 'name', path: 'lead.name' }, { nope: 1 }] } });
-  assert.equal(ok.ok, true);
-  assert.deepEqual(ok.triggerConfig.mapping, [{ field: 'name', path: 'lead.name' }]);
-  assert.equal(checkFlow({ steps: [{ id: 'u', type: 'update_record' }], trigger_config: { mapping: 'x' } }).ok, false);
-});
 
 // ── GET-1215: the record writer ─────────────────────────────────────────────
 
@@ -254,137 +235,6 @@ const webhookRoutine = (extra = {}) => ({
   ...extra,
 });
 const lead = (email = 'pat@fernpoint.example', extra = {}) => ({ portal: 'Portal X', lead: { name: 'Pat Fernpoint', email, rooms: 3, state: 'New', ...extra } });
-
-test('the address carries a token per workflow and version; a new version retires the old one', () => {
-  const t1 = workflowWebhookToken(WS, WF, 1);
-  assert.equal(t1.length, 40);
-  assert.notEqual(t1, workflowWebhookToken(WS, WF, 2));
-  assert.notEqual(t1, workflowWebhookToken(OTHER_WS, WF, 1));
-  process.env.PUBLIC_API_URL = 'https://api.ownable.example';
-  assert.equal(workflowWebhookUrl(webhookRoutine()), `https://api.ownable.example/hooks/workflows/${WF}/${t1}`);
-});
-
-async function hookApp(mem, { runOne } = {}) {
-  const posted = [];
-  registerStepHandler('slack', async (a) => { posted.push(a); return { ok: true }; });
-  const writer = recordWriter({ db: () => mem.client, writeValue: memoryWrite(mem), fire: (ws, e) => { fireRecordEvent(mem.client, ws, e).catch(() => {}); } });
-  registerStepHandler('record_write', (args) => writer.write(args));
-  const srv = await serve(app => app.use('/hooks/workflows', workflowHooksRouter({ db: () => mem.client, writer, runOne, stopped: async (_db, rows) => rows })));
-  return { ...srv, posted };
-}
-
-test('no valid token, no entry: a wrong token, an unknown workflow and one that takes no webhooks all answer 404', async (t) => {
-  const mem = memoryDb({ ...seed(), agent_routines: [webhookRoutine(), { ...webhookRoutine(), id: '55555555-5555-4555-8555-555555555555', trigger_kind: 'clock', trigger_config: {} }] });
-  const app = await hookApp(mem);
-  t.after(app.close);
-  const good = workflowWebhookToken(WS, WF, 1);
-  for (const path of [
-    `/hooks/workflows/${WF}/${'0'.repeat(40)}`,
-    `/hooks/workflows/${WF}/${good.slice(0, 39)}`,
-    `/hooks/workflows/${WF}/${workflowWebhookToken(WS, WF, 2)}`,
-    `/hooks/workflows/66666666-6666-4666-8666-666666666666/${good}`,
-    `/hooks/workflows/55555555-5555-4555-8555-555555555555/${workflowWebhookToken(WS, '55555555-5555-4555-8555-555555555555', 1)}`,
-    `/hooks/workflows/not-a-uuid/${good}`,
-  ]) {
-    const r = await app.call('POST', path, lead());
-    assert.equal(r.status, 404, path);
-    assert.deepEqual(r.body, { error: 'not_found' });
-  }
-  assert.equal(mem.tables.entities.length, 0);
-  assert.equal(mem.tables.workflow_webhook_deliveries.length, 0);
-});
-
-test('Done (GET-1212): a JSON lead POSTed to the address becomes a Lead with the mapped fields, and the next step runs on it', async (t) => {
-  const mem = memoryDb({ ...seed(), agent_routines: [webhookRoutine()] });
-  const app = await hookApp(mem);
-  t.after(app.close);
-  const r = await app.call('POST', `/hooks/workflows/${WF}/${workflowWebhookToken(WS, WF, 1)}`, lead());
-  assert.equal(r.status, 202, JSON.stringify(r.body));
-  assert.equal(r.body.created, true);
-  const rec = mem.tables.entities.find(e => e.id === r.body.record_id);
-  assert.deepEqual([rec.workspace_id, rec.type, rec.object], [WS, 'record', 'lead']);
-  const values = Object.fromEntries(mem.tables.claims.filter(c => c.entity_id === rec.id).map(c => [c.property, c.value]));
-  assert.deepEqual(values, { name: 'Pat Fernpoint', 'field.email': 'pat@fernpoint.example', 'field.rooms': 3, 'field.source': 'Portal X', 'field.status': 'New' });
-  // The step after the trigger ran, on that record, with what the webhook sent.
-  await until(() => app.posted.length);
-  assert.equal(app.posted[0].text, 'New lead Pat Fernpoint (3 rooms) from Portal X');
-  const run = await until(() => mem.tables.agent_routine_runs.find(x => x.status === 'ok'));
-  assert.equal(run.routine_id, WF);
-  assert.equal(run.state.trigger.kind, 'webhook_in');
-  assert.equal(run.state.trigger.record.id, rec.id);
-  assert.deepEqual(run.step_log.map(l => [l.type, l.status]), [['slack', 'ok']]);
-  // The delivery is logged with what it made and the run it started.
-  const d = await until(() => mem.tables.workflow_webhook_deliveries.find(x => x.run_id));
-  assert.equal(d.status, 'ok');
-  assert.equal(d.record_id, rec.id);
-  assert.equal(d.created, true);
-  assert.equal(d.run_id, run.id);
-  assert.equal(d.workspace_id, WS);
-});
-
-test('a second delivery with the same key updates that record instead of making another', async (t) => {
-  const mem = memoryDb({ ...seed(), agent_routines: [webhookRoutine()] });
-  const app = await hookApp(mem);
-  t.after(app.close);
-  const url = `/hooks/workflows/${WF}/${workflowWebhookToken(WS, WF, 1)}`;
-  const first = await app.call('POST', url, lead());
-  const second = await app.call('POST', url, lead('PAT@fernpoint.example', { rooms: 4 }));
-  assert.equal(second.status, 202);
-  assert.equal(second.body.created, false);
-  assert.equal(second.body.record_id, first.body.record_id);
-  assert.equal(mem.tables.entities.filter(e => e.object === 'lead').length, 1);
-  assert.equal(mem.tables.claims.find(c => c.entity_id === first.body.record_id && c.property === 'field.rooms').value, 4);
-  await until(() => mem.tables.agent_routine_runs.filter(x => x.status === 'ok').length === 2);
-  assert.equal(mem.tables.agent_routine_runs.length, 2, 'one run per delivery');
-});
-
-test('a value that does not fit its field is left out and named; the lead still lands', async (t) => {
-  const mem = memoryDb({ ...seed(), agent_routines: [webhookRoutine()] });
-  const app = await hookApp(mem);
-  t.after(app.close);
-  const r = await app.call('POST', `/hooks/workflows/${WF}/${workflowWebhookToken(WS, WF, 1)}`, lead(undefined, { rooms: 'lots' }));
-  assert.equal(r.status, 202);
-  assert.deepEqual(r.body.skipped, [{ field: 'rooms', error: 'not_a_number' }]);
-});
-
-test('a workflow that is off logs the delivery as failed (to retry later) and says so', async (t) => {
-  const mem = memoryDb({ ...seed(), agent_routines: [webhookRoutine({ enabled: false })] });
-  const app = await hookApp(mem);
-  t.after(app.close);
-  const r = await app.call('POST', `/hooks/workflows/${WF}/${workflowWebhookToken(WS, WF, 1)}`, lead());
-  assert.equal(r.status, 409);
-  assert.equal(r.body.error, 'workflow_off');
-  assert.equal(mem.tables.entities.length, 0);
-  const d = mem.tables.workflow_webhook_deliveries[0];
-  assert.equal(d.status, 'failed');
-  assert.equal(d.error, 'The workflow is off.');
-  assert.deepEqual(d.payload, lead());
-
-  // Retried once it is on: the same body, a new attempt, the record made, the run keyed to the attempt.
-  const ran = [];
-  const routine = { ...mem.tables.agent_routines[0], enabled: true };
-  const writer = recordWriter({ db: () => mem.client, writeValue: memoryWrite(mem), fire: () => {} });
-  const out = await processDelivery({ db: () => mem.client, writer, routine, delivery: d, payload: d.payload, attempt: 2, runOne: async (_s, _w, _a, ev) => { ran.push(ev.deliveryId); return true; } });
-  assert.equal(out.status, 202);
-  assert.equal(d.status, 'ok');
-  assert.equal(d.attempts, 2);
-  await until(() => ran.length);
-  assert.deepEqual(ran, [`${d.id}:2`]);
-});
-
-test('a body that is not JSON, or too large, is refused before anything is written', async (t) => {
-  const mem = memoryDb({ ...seed(), agent_routines: [webhookRoutine()] });
-  const app = await hookApp(mem);
-  t.after(app.close);
-  const url = `/hooks/workflows/${WF}/${workflowWebhookToken(WS, WF, 1)}`;
-  const big = await app.call('POST', url, { blob: 'x'.repeat(300 * 1024) });
-  assert.equal(big.status, 413);
-  const none = await fetch(app.base + url, { method: 'POST' }).then(r => r.status);
-  assert.equal(none, 400);
-  const text = await fetch(app.base + url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '"hello"' }).then(r => r.status);
-  assert.equal(text, 400);
-  assert.equal(mem.tables.entities.length, 0);
-});
 
 test('a webhook never makes a deal, and a person needs an email', async () => {
   const mem = memoryDb(seed());

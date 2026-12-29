@@ -36,7 +36,6 @@ const MACHINE_DOMAINS = new Map([
   ['zohosubscriptions.com',  'machine'],   // billing
   ['accounts.google.com',    'machine'],   // account + security notices
   ['fellow.app',             'relay'],     // meetings — the Fellow integration owns these
-  ['ringcentral.com',        'relay'],     // calls — the RingCentral integration owns these
   ['justcall.io',            'relay'],     // calls
   ['intercom-mail.com',      'relay'],     // support conversations
 ]);

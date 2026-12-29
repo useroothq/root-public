@@ -61,6 +61,7 @@ export async function sendEmail({
         'Content-Type': 'application/json',
         Authorization: `Bearer ${key}`,
       },
+      signal: AbortSignal.timeout(10_000),
       body: JSON.stringify({
         from,
         to: Array.isArray(to) ? to : [to],

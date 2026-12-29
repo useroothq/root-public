@@ -167,8 +167,8 @@ export async function updateHygieneProposalStatus(
 // are written as proposals. The enrich function is injected because the worker
 // and the API each have their own (apps/* can't be imported into core).
 
-const PROVIDERS = ['hubspot', 'pipedrive', 'attio'];
-const ID_COLUMN: Record<string, string> = { hubspot: 'hubspot_id', pipedrive: 'pipedrive_id', attio: 'attio_id' };
+const PROVIDERS = ['hubspot', 'pipedrive'];
+const ID_COLUMN: Record<string, string> = { hubspot: 'hubspot_id', pipedrive: 'pipedrive_id' };
 const NET_NEW_LIMIT = 25;
 const ICP_LIMIT = 100;
 const RECONCILE_CANDIDATE_LIMIT = 100;  // entities reconciled per run (bounded — see telemetry)

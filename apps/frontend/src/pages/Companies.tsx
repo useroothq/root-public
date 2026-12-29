@@ -256,7 +256,7 @@ export default function Companies({ embedded = false, leadingTab = null }: { emb
   }, [id, workspaceId, hasToken]);
 
   // Re-pull the account detail in place (no spinner blank) after an in-view edit like
-  // adding a stakeholder to the org chart.
+  // adding a stakeholder to the org chart, or while a freshly triggered brief is writing.
   const refreshDetail = async () => {
     if (!id || !token) return;
     try {
@@ -268,6 +268,29 @@ export default function Companies({ embedded = false, leadingTab = null }: { emb
       else setCdError(tr("records.company.serverReturned", { status: r.status }));
     } catch { setCdError(tr("records.company.couldNotLoad")); }
   };
+
+  const briefWriting = ((cd as { briefs?: { status?: string; refreshing?: boolean }[] } | null)?.briefs ?? []).some((b) => b.status === "writing" || b.refreshing);
+  useEffect(() => {
+    if (!id || !hasToken || !briefWriting) return;
+    let ticks = 0;
+    const timer = window.setInterval(() => {
+      ticks += 1;
+      if (ticks > 12) { window.clearInterval(timer); return; }
+      void refreshDetail();
+    }, 3000);
+    return () => window.clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id, workspaceId, hasToken, briefWriting]);
+
+  useEffect(() => {
+    const onRefreshed = (e: Event) => {
+      const detail = (e as CustomEvent<{ id?: string; object?: string }>).detail;
+      if (detail?.object === "company" && detail?.id === id) void refreshDetail();
+    };
+    window.addEventListener("root-record-brief-refreshed", onRefreshed);
+    return () => window.removeEventListener("root-record-brief-refreshed", onRefreshed);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id, workspaceId, hasToken]);
 
   // The API plan's top bar (GET-621): Accounts / <this account>, refreshed in place.
   const barName: string | null = id ? ((cd as { company?: { name?: string } } | null)?.company?.name ?? (location.state as { accountName?: string } | null)?.accountName ?? detail?.name ?? null) : null;
@@ -506,7 +529,7 @@ export default function Companies({ embedded = false, leadingTab = null }: { emb
         <div className="flex-1 min-h-0 border-t border-l border-border overflow-auto">
           <div style={{ minWidth: ROW_MIN }}>
           {/* Table header — sticky top; Company frozen left */}
-          <div className="flex items-center px-4 py-2.5 bg-muted/50 border-b border-border sticky top-0 z-20">
+          <div className="flex items-center px-4 py-1.5 bg-muted/50 border-b border-border sticky top-0 z-20 text-[11.5px]">
             <SortHdr col="name"         label="Company" sticky />
             <SortHdr col="stage"        label="Stage"     firstDir="desc" />
             <PlainHdr label="Top people" widthKey="topContacts" />
@@ -528,7 +551,7 @@ export default function Companies({ embedded = false, leadingTab = null }: { emb
             const open = expanded.has(co.id);
             return (
             <React.Fragment key={co.id}>
-            <div className="flex items-center px-4 py-3 border-b border-border/60 hover:bg-muted/50 transition-colors group">
+            <div className="flex items-center px-4 py-1.5 border-b border-border/60 hover:bg-muted/50 transition-colors group">
               <div className="flex items-center flex-shrink-0 min-w-0 pr-3 sticky left-0 z-10 bg-background group-hover:bg-muted/50" style={{width:colW("name")}}>
                 {/* The chevron is its own hit target: expanding an account and OPENING it
                     are different intents, and conflating them means you can never look at

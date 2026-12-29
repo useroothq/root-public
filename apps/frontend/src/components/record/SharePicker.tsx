@@ -4,7 +4,7 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { useApi } from "@/components/logdrawer/LogsDrawer";
+import { useApi } from "@/lib/useApi";
 import { PropRow } from "@/components/record/RecordLayout";
 
 export function SharePicker({ contactId, shared }: { contactId: string; shared: boolean }) {

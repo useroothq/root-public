@@ -26,5 +26,9 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
       - run: pnpm check:brand
+      - run: node scripts/check-hosted-imports.mjs
+      - run: node scripts/check-metric-defs.mjs
       - run: pnpm typecheck
+      - run: pnpm test
       - run: pnpm build
+      - run: node scripts/check-public-build.mjs

@@ -86,7 +86,7 @@ test('an edit in the repo becomes a new version, by its author, with the commit 
   const out = await pullContextRepo(sb, repoRow, { afterChange: f => changed.push(f.kind) });
   const { brain, ...flat } = out;
   assert.deepEqual(flat, { pulled: 1, created: 0, pushed_back: 0, unchanged: 0 });
-  assert.deepEqual(brain, { pulled: 0, created: 0, suggested: 0, kept_both: 0, pushed: 0, unchanged: 0, folder: 'empty', removed: 0, restored: 0 }, 'no brain here: nothing synced under brain/');
+  assert.deepEqual(brain, { pulled: 0, created: 0, suggested: 0, proposed_from_repo: 0, kept_both: 0, pushed: 0, unchanged: 0, failed: 0, conflicts: [], authority: 'app_review', folder: 'empty', removed: 0, restored: 0 }, 'no brain here: nothing synced under brain/');
   const f = sb.tables.workspace_context_files[0];
   assert.equal(f.body, 'new from Claude Code'); assert.equal(f.git_sha, 'b2');
   const v = sb.tables.workspace_context_file_versions[0];

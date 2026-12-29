@@ -18,7 +18,6 @@ const SOURCE_LABEL: Record<string, string> = {
   fathom: 'Fathom',
   recall: 'Root',
   fellow: 'Fellow',
-  ringcentral: 'RingCentral',
 };
 
 /** The note-taker's logo, as the app serves it (apps/frontend/public/provider-logos). */

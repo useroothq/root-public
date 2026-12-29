@@ -7,7 +7,7 @@
 // not bring it back. Now the yes is remembered on the job (`start_on_payment`) and the job
 // stays waiting; the subscription webhook starts it the moment the plan is live.
 
-import { accessBlocked } from '@useroothq/core';
+import { onFreePlan } from '@useroothq/core';
 import { billingEnabled } from './billingHooks.mjs';
 import { planIsLive, planMayBackfill, getPlanFromSubscription, isSelfHosted } from './plans.mjs';
 
@@ -55,13 +55,18 @@ export async function workspaceSyncMode(supabase, workspaceId, { selfHosted = is
 }
 
 /**
- * Blocked entirely: a no-card trial that ran out (GET-1087), or a canceled plan past its 7 more
- * days (GET-1455). Syncing stops. Free rows and self-host never match. The same answer as the
- * worker's gate: accessBlocked.
+ * On Free (GET-1869): its Team trial ended, its plan ended, or it never had one. Root's paid
+ * processing stops (syncing, the backfill). Self-host never matches. The same answer as the worker's
+ * gate: onFreePlan.
  */
 export async function workspaceTrialLapsed(supabase, workspaceId, { selfHosted = isSelfHosted() } = {}) {
   if (selfHosted) return false;
-  return accessBlocked(await workspaceSubscription(supabase, workspaceId));
+  // Fails open: a lookup glitch, or a workspace we cannot place in a team, must not stop a paying
+  // workspace's sync. A team with no subscription row is on Free.
+  try {
+    const sub = await workspaceSubscription(supabase, workspaceId, { strict: true, unknown: NO_TEAM });
+    return sub === NO_TEAM ? false : onFreePlan(sub);
+  } catch { return false; }
 }
 
 /**
@@ -75,11 +80,15 @@ export async function workspacePlanLive(supabase, workspaceId) {
 }
 
 /**
- * Whether this workspace is on the Free plan (GET-682). There is no Free since GET-1445: always
- * false. SHIM kept for the onboarding and backfill-preview answers (`on_free`) until GET-1447.
+ * Whether this workspace is on Free (GET-1869), for the onboarding and backfill-preview answers
+ * (`on_free`). False where billing is off, and on a lookup glitch.
  */
-export async function workspaceOnFree() {
-  return false;
+export async function workspaceOnFree(supabase, workspaceId) {
+  if (!billingEnabled() || !supabase || !workspaceId) return false;
+  try {
+    const sub = await workspaceSubscription(supabase, workspaceId, { strict: true, unknown: NO_TEAM });
+    return sub === NO_TEAM ? false : onFreePlan(sub);
+  } catch { return false; }
 }
 
 /**
@@ -92,11 +101,16 @@ export async function workspacePlanCredits(supabase, workspaceId) {
   return getPlanFromSubscription(sub)?.creditsPerMonth ?? null;
 }
 
-async function workspaceSubscription(supabase, workspaceId) {
-  const { data: ws } = await supabase.from('workspaces').select('team_id').eq('id', workspaceId).maybeSingle();
-  if (!ws?.team_id) return null;
-  const { data: sub } = await supabase.from('subscriptions').select('*').eq('team_id', ws.team_id).maybeSingle();
-  return sub;
+// `unknown` is what a workspace with no team answers (null by default; the Free checks pass
+// NO_TEAM so they can tell "not in a team" from "a team with no subscription row").
+const NO_TEAM = Symbol('no_team');
+async function workspaceSubscription(supabase, workspaceId, { strict = false, unknown = null } = {}) {
+  const { data: ws, error: wsErr } = await supabase.from('workspaces').select('team_id').eq('id', workspaceId).maybeSingle();
+  if (wsErr && strict) throw new Error(wsErr.message);
+  if (!ws?.team_id) return unknown;
+  const { data: sub, error } = await supabase.from('subscriptions').select('*').eq('team_id', ws.team_id).maybeSingle();
+  if (error && strict) throw new Error(error.message);
+  return sub ?? null;
 }
 
 /**

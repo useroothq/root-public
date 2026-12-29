@@ -1,9 +1,9 @@
 // Billing, Usage and AI in preview (GET-1447): the GET-1446 contract, served on the real paths.
 // Shapes: apps/frontend/src/lib/billingApi.ts. Pick a state with PREVIEW_BILLING:
 //   level (default)  Team, 312 of 2,000 conversations read this month
-//   trial            the 7-day trial, 4 days left
-//   ended            the trial is over and no level was picked (the wall)
-//   low              Starter with this month's 500 conversations read (reading paused)
+//   trial            the 14-day Team trial, 4 days left
+//   ended            the trial is over and nothing was bought: on Free (GET-1869)
+//   low              Team with this month's 2,000 conversations read (reading paused)
 //   unlimited        Enterprise: no limit enforced, nothing to top up
 //   off              billing off on this deployment (billing_disabled)
 // Invented world only: no real customer anywhere.
@@ -12,10 +12,9 @@ const DAY = 86_400_000;
 const iso = (ms) => new Date(ms).toISOString();
 const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
-// The levels on sale (GET-1795): Starter, Team, and Managed set up with us.
+// The plans on sale (GET-1869): Team, and Managed set up with us. Free is no level.
 export const PREVIEW_LEVELS = [
-  { id: "level_1", name: "Starter", priceUsd: 79, includedConversations: 500, includedUsageUsd: 20, includedCredits: 3000 },
-  { id: "level_2", name: "Team", priceUsd: 199, includedConversations: 2000, includedUsageUsd: 80, includedCredits: 4000 },
+  { id: "team", name: "Team", priceUsd: 149, includedConversations: 2000, includedUsageUsd: 80, includedCredits: 4000 },
   { id: "white_glove", name: "Managed", priceUsd: 3000, includedConversations: null, includedUsageUsd: 500, includedCredits: 50000 },
 ];
 
@@ -30,7 +29,7 @@ export function billingState(kind = "level", now = Date.now()) {
   const start = iso(now - 12 * DAY);
   const end = iso(now + 18 * DAY);
   const base = {
-    level: PREVIEW_LEVELS[1], trial: null, period: { start, end },
+    level: PREVIEW_LEVELS[0], trial: null, free: false, period: { start, end },
     usage: { includedUsd: 40, topupUsd: 10, usedUsd: 23.4, remainingUsd: 26.6, expiresAt: iso(now + 48 * DAY), paused: false,
       byCategory: { reading: 11.2, backfill: 6.8, workflows: 3.1, brain: 1.6, signals: 0.7 } },
     credits: { included: 4000, topup: 0, used: 1460, remaining: 2540, expiresAt: iso(now + 48 * DAY), paused: false,
@@ -53,7 +52,7 @@ export function billingState(kind = "level", now = Date.now()) {
   }
   if (kind === "trial" || kind === "ended") {
     return {
-      ...base, level: null, portalAvailable: false, subscription: null,
+      ...base, level: null, free: kind === "ended", portalAvailable: false, subscription: null,
       trial: { active: kind === "trial", endsAt: iso(now + (kind === "trial" ? 3.4 : -1) * DAY), usageUsd: 10, credits: 1000, conversations: 500 },
       conversations: conv(500, kind === "trial" ? 64 : 140, now, { resetsAt: iso(now + (kind === "trial" ? 3.4 : -1) * DAY) }),
       period: { start: iso(now - 3 * DAY), end: iso(now + 4 * DAY) },
@@ -64,9 +63,9 @@ export function billingState(kind = "level", now = Date.now()) {
   }
   if (kind === "low") {
     return {
-      ...base, level: PREVIEW_LEVELS[0],
-      conversations: conv(500, 500, now),
-      usage: { ...base.usage, includedUsd: 20, topupUsd: 0, usedUsd: 20, remainingUsd: 0, paused: true },
+      ...base,
+      conversations: conv(2000, 2000, now),
+      usage: { ...base.usage, includedUsd: 80, topupUsd: 0, usedUsd: 80, remainingUsd: 0, paused: true },
       credits: { ...base.credits, included: 2000, used: 1720, remaining: 280 },
     };
   }

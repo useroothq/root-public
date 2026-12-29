@@ -5,7 +5,7 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useLocation, useSearchParams } from "react-router-dom";
 import {
-  BarChart3, Building2, Inbox, Home as HomeIcon, KeyRound, Plug, Radio, Webhook, Workflow, UserRound, Brain,
+  BarChart3, Building2, FileText, Inbox, Home as HomeIcon, KeyRound, Plug, Radio, Webhook, Workflow, UserRound, Brain,
 } from "lucide-react";
 import { PageTopBar, type Crumb } from "@/components/ui/page-top-bar";
 import { apiTopBarRoute } from "@/components/shell/ApiTopBar";
@@ -44,8 +44,40 @@ export function useOwnTopBarActions(): ((el: HTMLElement | null) => void) | unde
   return useContext(TopBarContext)?.setActionsSlot;
 }
 
-/** Pages with no top bar (GET-1630): the Brain's own panel header names the page. */
-export const ownsHeader = (pathname: string) => pathname === "/brain" || pathname.startsWith("/brain/");
+export function useActiveRecordCrumb(): string | null {
+  const crumbs = useContext(TopBarContext)?.override?.crumbs;
+  if (!crumbs || crumbs.length < 2) return null;
+  const last = crumbs[crumbs.length - 1]?.label;
+  return typeof last === "string" && last.trim() ? last.trim() : null;
+}
+
+/** Pages with no legacy sub-bar (our unified Notion × Dovetail top header owns every route). */
+export const ownsHeader = (pathname: string) =>
+  pathname === "/" ||
+  pathname === "/voice" ||
+  pathname.startsWith("/voice/") ||
+  pathname === "/inbox" ||
+  pathname.startsWith("/inbox/") ||
+  pathname === "/documents" ||
+  pathname.startsWith("/documents/") ||
+  pathname === "/workflows" ||
+  pathname.startsWith("/workflows/") ||
+  pathname === "/activities" ||
+  pathname.startsWith("/activities/") ||
+  pathname === "/brain" ||
+  pathname.startsWith("/brain/") ||
+  pathname === "/relationships" ||
+  pathname.startsWith("/relationships/") ||
+  pathname === "/companies" ||
+  pathname.startsWith("/companies/") ||
+  pathname === "/people" ||
+  pathname.startsWith("/people/") ||
+  pathname === "/data" ||
+  pathname.startsWith("/data/") ||
+  pathname === "/changelog" ||
+  pathname.startsWith("/changelog/") ||
+  pathname === "/agents" ||
+  pathname.startsWith("/agents/");
 
 /** A page's own breadcrumb, e.g. [{label:"Companies", href:"/companies"}, {label: company.name}]. */
 export function useTopBarCrumbs(crumbs: Crumb[] | null) {
@@ -65,7 +97,8 @@ const SECTIONS: { prefix: string; icon: typeof HomeIcon; label: string }[] = [
   { prefix: "/people", icon: UserRound, label: "People" },
   { prefix: "/brain", icon: Brain, label: "Brain" },
   { prefix: "/inbox", icon: Inbox, label: "Inbox" },
-  { prefix: "/workflows", icon: Workflow, label: "Plays" },
+  { prefix: "/documents", icon: FileText, label: "Documents" },
+  { prefix: "/workflows", icon: Workflow, label: "Workflows" },
   { prefix: "/integrations", icon: Plug, label: "Integrations" },
   // The pages both plans share (GET-660): the API plan's bar names them the same way.
   { prefix: "/company-sources", icon: Plug, label: "Integrations" },

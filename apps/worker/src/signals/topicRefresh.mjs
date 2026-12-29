@@ -12,7 +12,7 @@
 // Older history is the backfill command's (backfillMemoryTopics.mjs), never the sweep's, so a
 // workspace's first topics never quietly spend credits on years of calls.
 
-import { createMessage, getSupabaseClient, memoryTopics } from '@useroothq/core';
+import { createMessage, getSupabaseClient, memoryTopics, factThemes } from '@useroothq/core';
 import { mayReadWorkspace } from '../lib/creditGate.mjs';
 
 const { consolidateRecord, pendingRecords, topicWorkspaces } = memoryTopics;
@@ -47,6 +47,9 @@ async function run(supabase, workspaceId, entityId) {
   try {
     const c = await consolidateRecord(supabase, workspaceId, entityId, { ask: topicsAsker(workspaceId) });
     if (c.facts || c.failed_batches) console.log(`[MEMORY_TOPICS] ${workspaceId} ${entityId}`, JSON.stringify(c));
+    // The record's facts under the Pulse tags its points now carry (friction, bug, ...) join those themes
+    // too (GET-1840). Never throws.
+    if (c.facts) await factThemes.themeRecordTags(supabase, workspaceId, entityId);
     return c;
   } finally {
     running.delete(entityId);
@@ -57,13 +60,15 @@ async function run(supabase, workspaceId, entityId) {
 export async function queueTopics(supabase, workspaceId, entityIds, deps = {}) {
   const ids = [...new Set((entityIds ?? []).filter(Boolean))];
   if (!workspaceId || !ids.length) return 0;
-  try {
-    // Only where topics are in use: the first build is a person's choice (a Profile, the command).
-    const used = await (deps.topicWorkspaces ?? topicWorkspaces)(supabase);
-    if (!used.includes(workspaceId)) return 0;
-  } catch (err) {
-    console.warn('[MEMORY_TOPICS] queue:', err.message);
-    return 0;
+  if (!deps.allowBootstrap) {
+    try {
+      // Only where topics are in use: the first build is a person's choice (a Profile, the command).
+      const used = await (deps.topicWorkspaces ?? topicWorkspaces)(supabase);
+      if (!used.includes(workspaceId)) return 0;
+    } catch (err) {
+      console.warn('[MEMORY_TOPICS] queue:', err.message);
+      return 0;
+    }
   }
   for (const id of ids) {
     if (pending.has(id)) continue;

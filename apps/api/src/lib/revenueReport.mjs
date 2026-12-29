@@ -39,7 +39,7 @@
 import { pageAll } from './pageAll.mjs';
 import { buildOutcomeLedger } from './outcomeLedger.mjs';
 import { scopeToPipeline, latestPipelineIdByDeal, effectivePipelineRef, MIN_SAMPLE } from './pipelineScope.mjs';
-import { readPrimaryPipelineRef, winRate, createdToWon, loadMetricSettings } from '@useroothq/core';
+import { readPrimaryPipelineRef, winRate, createdToWon, avgDealSize, daysToClose, loadMetricSettings, stageConversion, pipelineCreated, loadOpenedDealOutcomes, loadEntityCountryMap, loadDealCurrencyMap } from '@useroothq/core';
 import { isMeeting, isEmail, isCall, isTouch, oneEach } from './activityKinds.mjs';
 import { listWorkspaceDeals } from './workspaceDeals.mjs';
 import { workspaceFocusCountry, applyFocusCountry } from './focusCountry.mjs';
@@ -56,7 +56,7 @@ const NOT_A_CONVERSATION_SOURCE = new Set([
 const SOURCE_LABEL = {
   hubspot: 'HubSpot', gmail: 'Gmail', google: 'Gmail', fellow: 'Fellow', fireflies: 'Fireflies',
   fathom: 'Fathom', recall: 'Root', granola: 'Granola', wispr: 'Wispr Flow', linkedin: 'LinkedIn', calendar: 'Google Calendar',
-  smtp: 'Email (IMAP)', slack: 'Slack', pipedrive: 'Pipedrive', salesforce: 'Salesforce',
+  smtp: 'Email (IMAP)', slack: 'Slack', pipedrive: 'Pipedrive',
 };
 const HOUR = 3600000;
 
@@ -146,84 +146,9 @@ function stageTimeline(claims) {
 // funnel on precisely the workspaces with the most history. The payload says which pipeline
 // the funnel describes (`funnel_pipeline`, `funnel_scoped`) and the caveats say that
 // unknown counts as primary.
-const TERMINAL_RE = /closed[\s_-]*won|closed[\s_-]*lost|won$|lost$|disqualif|churn|abandon/i;
 
-export function dealFunnel(dealStageObs) {
-  // One ordered walk per deal, consecutive repeats collapsed. A re-sync writes the current
-  // stage again, and counting that as re-entering the stage would inflate every row.
-  const walks = new Map();
-  for (const o of dealStageObs) {
-    const label = typeof o.value === 'string' ? o.value : (o.value?.value ?? null);
-    const t = new Date(o.observed_at ?? o.created_at ?? 0).getTime();
-    if (!label || !Number.isFinite(t)) continue;
-    const w = walks.get(o.entity_id) ?? [];
-    if (w.length && w[w.length - 1].label === label) continue;
-    w.push({ label, at: t });
-    walks.set(o.entity_id, w);
-  }
-
-  // Rank each stage by where it typically appears. A median index is robust to the one deal
-  // that skipped three steps, which an average is not.
-  const positions = new Map();
-  for (const w of walks.values()) {
-    const seen = new Set();
-    w.forEach((step, i) => {
-      if (seen.has(step.label)) return;
-      seen.add(step.label);
-      if (!positions.has(step.label)) positions.set(step.label, []);
-      positions.get(step.label).push(i);
-    });
-  }
-  const rankOf = new Map();
-  for (const [label, idxs] of positions) {
-    const v = idxs.slice().sort((a, b) => a - b);
-    rankOf.set(label, v[v.length >> 1]);
-  }
-
-  const ladder = [...rankOf.entries()]
-    .filter(([label]) => !TERMINAL_RE.test(label))
-    .sort((a, b) => a[1] - b[1])
-    .map(([label]) => label);
-
-  const stats = new Map(ladder.map((l) => [l, { entered: 0, advanced: 0, days: [] }]));
-  let moved = 0;
-  for (const w of walks.values()) {
-    if (new Set(w.map((x) => x.label)).size > 1) moved += 1;
-    const maxRank = Math.max(...w.map((x) => rankOf.get(x.label) ?? -1));
-    const seen = new Set();
-    w.forEach((step, i) => {
-      const st = stats.get(step.label);
-      if (!st || seen.has(step.label)) return;
-      seen.add(step.label);
-      st.entered += 1;
-      if (maxRank > (rankOf.get(step.label) ?? -1)) st.advanced += 1;
-      // Time to the NEXT distinct stage. Sub-day gaps are dropped for the same reason the
-      // cycle length drops them: a seeded portal walks a deal through six stages in one
-      // second, and "0 days in Discovery" is a statement rather than a gap.
-      const next = w[i + 1];
-      if (next) {
-        const d = (next.at - step.at) / DAY;
-        if (d >= 1) st.days.push(d);
-      }
-    });
-  }
-
-  return {
-    moved,
-    deals: walks.size,
-    rows: ladder.map((label) => {
-      const st = stats.get(label);
-      return {
-        canonical: null,
-        stage: label,
-        entered: st.entered,
-        advanced: moved > 0 ? st.advanced : null,
-        conversion_pct: moved > 0 ? pct(st.advanced, st.entered) : null,
-        median_days: round1(median(st.days)),
-      };
-    }).filter((r) => r.entered > 0),
-  };
-}
+/** The deal funnel: core's stage conversion, the one definition (GET-1930). */
+export const dealFunnel = stageConversion;
 
 /**
  * Rebuild the outcome ledger when it is missing or stale. Never fatal: a report that can
@@ -267,10 +192,24 @@ export async function ensureLedger(supabase, workspaceId, { maxAgeMs = 24 * 60 *
  * the data can actually carry. Nothing here narrates; nothing here formats. Raw numbers with
  * a stated unit, because the renderer formats once and correctly.
  */
-export async function buildRevenueReportPayload(supabase, workspaceId, { months = 6 } = {}) {
+function visibleByScope(scope) {
+  const book = Array.isArray(scope?.book) ? new Set(scope.book) : null;
+  const hidden = Array.isArray(scope?.hidden) && scope.hidden.length ? new Set(scope.hidden) : null;
+  if (!book && !hidden) return () => true;
+  return (...ids) => {
+    const present = ids.filter(Boolean);
+    if (!present.length) return true;
+    if (hidden && present.some((id) => hidden.has(id))) return false;
+    if (book && !present.every((id) => book.has(id))) return false;
+    return true;
+  };
+}
+
+export async function buildRevenueReportPayload(supabase, workspaceId, { months = 6, scope = {} } = {}) {
   const to = Date.now();
   const from = to - months * 30 * DAY;
   const fromIso = new Date(from).toISOString();
+  const isVisible = visibleByScope(scope);
 
   // The ledger is this report's input, and NOTHING builds it on a schedule — its only caller
   // is an HTTP route with `?rebuild=1`, so `deal_outcomes` was empty in every production
@@ -287,13 +226,16 @@ export async function buildRevenueReportPayload(supabase, workspaceId, { months 
   // The market the workspace works (GET-318) — the same setting the lists follow, so a report and
   // the list it came from cannot disagree about which deals count.
   const focusCountry = await workspaceFocusCountry(supabase, workspaceId);
-  const [outcomes, { data: stages }, recordedPrimaryRef] = await Promise.all([
+  const [rawOutcomes, rawOpenedOutcomes, { data: stages }, recordedPrimaryRef] = await Promise.all([
     pageAll(() => applyFocusCountry(supabase.from('deal_outcomes')
-      .select('entity_id, outcome, opened_at, closed_at, value_usd, features_at, country')
+      .select('entity_id, deal_id, outcome_key, outcome, opened_at, closed_at, value_usd, features_at, country')
       .eq('workspace_id', workspaceId)
       .gte('closed_at', fromIso), focusCountry)
       .order('closed_at', { ascending: true })
       .order('entity_id', { ascending: true })),
+    // Separate opened-in-window cohort for pipelineCreated so older deals closing in-window do not
+    // inflate created pipeline (GET-1937; read via core).
+    loadOpenedDealOutcomes(supabase, workspaceId, { fromIso, focusCountry }),
     supabase.from('workspace_stages')
       .select('key, label, canonical, sort_order, kind')
       .eq('workspace_id', workspaceId)
@@ -301,18 +243,20 @@ export async function buildRevenueReportPayload(supabase, workspaceId, { months 
     readPrimaryPipelineRef(supabase, workspaceId),
   ]);
 
-  const deals = outcomes ?? [];
+  const deals = (rawOutcomes ?? []).filter((d) => isVisible(d.deal_id, d.entity_id));
+  const openedOutcomes = (rawOpenedOutcomes ?? []).filter((d) => isVisible(d.deal_id, d.entity_id));
   const stageRows = stages ?? [];
 
   // Every account that either closed in the window or is still open, so the funnel and the
   // recovery set are read off the same history.
   // The deals' own stage walks, which is where real movement lives. Preferred over the
   // account-level claims below wherever a workspace's CRM sends deals.
-  const dealEnts = await pageAll(() => supabase.from('entities')
+  const rawDealEnts = await pageAll(() => supabase.from('entities')
     .select('id').eq('workspace_id', workspaceId).eq('type', 'deal').order('id', { ascending: true }));
+  const dealEnts = rawDealEnts.filter((e) => isVisible(e.id));
   const dealStageObs = dealEnts.length
     ? await pageAll(() => supabase.from('observations')
-        .select('entity_id, value, observed_at, created_at')
+        .select('entity_id, value, raw, observed_at, created_at')
         .eq('workspace_id', workspaceId).eq('property', 'stage')
         .order('observed_at', { ascending: true }).order('id', { ascending: true }))
     : [];
@@ -349,7 +293,9 @@ export async function buildRevenueReportPayload(supabase, workspaceId, { months 
   // a won account reads closed_won), and counting them printed a funnel of contacts as though it
   // were deals (GET-1822). Companies only.
   const companyIds = new Set((await pageAll(() => supabase.from('entities')
-    .select('id').eq('workspace_id', workspaceId).eq('type', 'company').order('id', { ascending: true }))).map((e) => e.id));
+    .select('id').eq('workspace_id', workspaceId).eq('type', 'company').order('id', { ascending: true })))
+    .filter((e) => isVisible(e.id))
+    .map((e) => e.id));
   const byEntity = new Map();
   for (const c of (stageClaims ?? []).filter((x) => companyIds.has(x.entity_id))) {
     if (!byEntity.has(c.entity_id)) byEntity.set(c.entity_id, []);
@@ -376,7 +322,7 @@ export async function buildRevenueReportPayload(supabase, workspaceId, { months 
   // a CRM-sized workspace and dropped the NEWEST rows: the very window being reported on.
   const earliestOpen = Math.min(from, ...deals.map((d) => new Date(d.opened_at ?? d.closed_at).getTime()).filter(Number.isFinite));
   const lookbackIso = new Date(Math.max(to - 36 * 30 * DAY, earliestOpen - 30 * DAY)).toISOString();
-  const [obs, edgesIn, edgesOut] = await Promise.all([
+  const [rawObs, rawEdgesIn, edgesOut] = await Promise.all([
     pageAll(() => supabase.from('observations')
       .select('id, entity_id, property, source, kind, external_id, observed_at, created_at')
       .eq('workspace_id', workspaceId)
@@ -390,6 +336,21 @@ export async function buildRevenueReportPayload(supabase, workspaceId, { months 
       .order('id', { ascending: true })),
     Promise.resolve([]),
   ]);
+
+  // Scope interactions and works_at edges so hidden accounts and private contacts never contribute
+  // to activity counts or fallback funnel coverage (GET-1937).
+  const employerByPerson = new Map();
+  for (const e of rawEdgesIn ?? []) {
+    if (!employerByPerson.has(e.from_entity_id)) employerByPerson.set(e.from_entity_id, []);
+    employerByPerson.get(e.from_entity_id).push(e.to_entity_id);
+  }
+  const obs = (rawObs ?? []).filter((o) => {
+    if (!isVisible(o.entity_id)) return false;
+    const employers = employerByPerson.get(o.entity_id);
+    if (employers?.length && employers.every((co) => !isVisible(co))) return false;
+    return true;
+  });
+  const edgesIn = (rawEdgesIn ?? []).filter((e) => isVisible(e.from_entity_id, e.to_entity_id));
 
   const obsByEntity = new Map();
   for (const o of obs ?? []) {
@@ -540,8 +501,10 @@ export async function buildRevenueReportPayload(supabase, workspaceId, { months 
 
   // The deals' funnel wins when there is one: it is the team's own stage names with real
   // movement behind them, where the account-level version is a snapshot of where records sit.
-  const funnelRows = (crmFunnel?.rows?.length ?? 0) >= 2 ? crmFunnel.rows : accountFunnel;
-  const funnelSource = (crmFunnel?.rows?.length ?? 0) >= 2 ? 'crm_deals' : 'account_stage_claims';
+  // Also preserve single-stage CRM funnels when observed transitions (e.g., Proposal open -> won) occurred (GET-1937).
+  const useCrmFunnel = (crmFunnel?.rows?.length ?? 0) >= 2 || ((crmFunnel?.rows?.length ?? 0) === 1 && (crmFunnel?.moved ?? 0) > 0);
+  const funnelRows = useCrmFunnel ? crmFunnel.rows : accountFunnel;
+  const funnelSource = useCrmFunnel ? 'crm_deals' : 'account_stage_claims';
   // Whether the funnel above was narrowed to the primary pipeline's deals. False with no
   // primary ref, because nothing was filtered, and false on the account-claim fallback, which
   // knows nothing about pipelines even when the workspace has named one.
@@ -557,19 +520,7 @@ export async function buildRevenueReportPayload(supabase, workspaceId, { months 
     ? funnelRows.map((r) => ({ ...r, advanced: null, conversion_pct: null }))
     : funnelRows;
 
-  // ── §01 / §03 Created pipeline by outcome ─────────────────────────────────
-  const cohortOf = (o) => (o === 'won' || o === 'lost' || o === 'no_decision' ? o : null);
-  const createdValue = sum(deals.map((d) => Number(d.value_usd)));
-  const byOutcome = ['won', 'lost', 'no_decision'].map((k) => {
-    const rows = deals.filter((d) => cohortOf(d.outcome) === k);
-    const value = sum(rows.map((r) => Number(r.value_usd)));
-    return {
-      outcome: k,
-      deals: rows.length,
-      value_usd: value || null,
-      share_pct: pct(value, createdValue),
-    };
-  }).filter((r) => r.deals > 0);
+  // ── §01 / §03 Created pipeline by outcome (computed after open deals load below) ─
 
   // ── §05 / §06 Cohort behaviour ────────────────────────────────────────────
   //
@@ -682,28 +633,44 @@ export async function buildRevenueReportPayload(supabase, workspaceId, { months 
       ...extra,
     };
   };
+  let openWorkspaceDeals = [];
   if (dealEnts.length) {
     // GET-269: a workspace with CRM deals leaks DEALS, not people's stage claims. Each open deal
     // is judged on its own people (the roster) and its account; days in stage come from its own
     // stage history.
     const lastStageAt = new Map();
     for (const o of dealStageObs) lastStageAt.set(o.entity_id, new Date(o.observed_at ?? o.created_at).getTime());
-    for (const d of await listWorkspaceDeals(supabase, workspaceId, { status: 'open' })) {
-      const roster = d.roster_ids.length ? d.roster_ids : [...(peopleAt.get(d.company_id) ?? [])];
-      const activity = [...(obsByEntity.get(d.company_id) ?? []), ...roster.flatMap((m) => obsByEntity.get(m) ?? [])];
+    // Normalized country from entity_list_rows via core when focus_country is active (GET-1937).
+    const countryByEntity = focusCountry ? await loadEntityCountryMap(supabase, workspaceId) : new Map();
+    const rawOpenDeals = await listWorkspaceDeals(supabase, workspaceId, { status: 'open', requireCompany: false });
+    openWorkspaceDeals = rawOpenDeals.filter((d) => {
+      if (!isVisible(d.id, d.company_id)) return false;
+      if (!focusCountry) return true;
+      const c = countryByEntity.get(d.id) ?? (d.company_id ? countryByEntity.get(d.company_id) : null) ?? null;
+      return c == null || c === focusCountry;
+    });
+    for (const d of openWorkspaceDeals) {
+      // Filter deal roster by visibility scope so hidden contacts never inflate stakeholder count
+      // or hide single_threaded leakage flags (GET-1937).
+      const visibleRoster = d.roster_ids.filter((id) => isVisible(id));
+      const roster = visibleRoster.length ? visibleRoster : (d.company_id ? [...(peopleAt.get(d.company_id) ?? [])] : []);
+      const activity = [
+        ...(d.company_id ? (obsByEntity.get(d.company_id) ?? []) : []),
+        ...roster.flatMap((m) => obsByEntity.get(m) ?? []),
+      ];
       const since = lastStageAt.get(d.id);
-      open.push(openFrom(d.company_id, activity, {
+      open.push(openFrom(d.company_id ?? d.id, activity, {
         deal_id: d.id,
         deal_name: d.name,
         stage: d.stage ?? 'Open',
         stage_canonical: null,
         days_in_stage: since ? round1((to - since) / DAY) : null,
-        stakeholders: d.roster_count || contactCount.get(d.company_id) || (peopleAt.get(d.company_id)?.size ?? 0),
+        stakeholders: visibleRoster.length || (d.company_id ? (contactCount.get(d.company_id) || (peopleAt.get(d.company_id)?.size ?? 0)) : 0),
       }));
     }
   } else {
     for (const [id, claims] of byEntity) {
-      if (closedIds.has(id)) continue;
+      if (closedIds.has(id) || !isVisible(id)) continue;
       const tl = stageTimeline(claims).map((s) => ({ ...s, canon: canon(s.stage) })).filter((s) => s.canon);
       if (!tl.length) continue;
       const last = tl[tl.length - 1];
@@ -716,6 +683,50 @@ export async function buildRevenueReportPayload(supabase, workspaceId, { months 
       }));
     }
   }
+
+  // ── §01 / §03 Created pipeline by outcome (GET-1930, GET-1937) ────────────
+  // Deals OPENED during the window (decided + still-open), never the closed-at cohort.
+  // Keyed by deal identity (`deal_id` / `outcome_key`), never account `entity_id`, so multiple
+  // deals at one account never overwrite each other. Resolve each decided CRM deal's native
+  // currency claim so cross-currency amounts are never silently summed.
+  const decidedDealIds = [...new Set([...deals, ...openedOutcomes].filter((d) => d.deal_id && Number(d.value_usd) > 0).map((d) => d.deal_id))];
+  const currencyByDeal = await loadDealCurrencyMap(supabase, workspaceId, decidedDealIds);
+  const currencyOfOutcome = (d) => (Number(d.value_usd) > 0 ? ((d.deal_id ? currencyByDeal.get(d.deal_id) : null) || 'USD') : null);
+
+  const openedById = new Map();
+  for (const d of openedOutcomes) {
+    const t = d.opened_at ? Date.parse(d.opened_at) : NaN;
+    if (Number.isFinite(t) && (t < from || t > to)) continue;
+    const key = d.deal_id ?? d.outcome_key ?? `${d.entity_id}|${d.opened_at ?? ''}|${d.closed_at ?? ''}`;
+    openedById.set(key, { value_usd: d.value_usd, outcome: d.outcome, currency: currencyOfOutcome(d) });
+  }
+  for (const d of openWorkspaceDeals) {
+    if (openedById.has(d.id)) continue;
+    const t = d.opened_at ? Date.parse(d.opened_at) : NaN;
+    if (Number.isFinite(t) && t >= from && t <= to) {
+      const cur = d.currency ? String(d.currency).trim().toUpperCase() : null;
+      openedById.set(d.id, { value_usd: d.value, outcome: 'open', currency: Number(d.value) > 0 ? (cur || 'USD') : null });
+    }
+  }
+  const openedDeals = [...openedById.values()];
+  const createdCurrencies = [...new Set(openedDeals.filter((d) => Number(d.value_usd) > 0 && d.currency).map((d) => d.currency))].sort();
+  const wonCurrencies = [...new Set(deals.filter((d) => d.outcome === 'won' && Number(d.value_usd) > 0).map(currencyOfOutcome).filter(Boolean))].sort();
+  const lostCurrencies = [...new Set(deals.filter((d) => d.outcome === 'lost' && Number(d.value_usd) > 0).map(currencyOfOutcome).filter(Boolean))].sort();
+  const noDecisionCurrencies = [...new Set(deals.filter((d) => d.outcome === 'no_decision' && Number(d.value_usd) > 0).map(currencyOfOutcome).filter(Boolean))].sort();
+  const allCurrencies = [...new Set([...createdCurrencies, ...wonCurrencies, ...lostCurrencies, ...noDecisionCurrencies])].sort();
+  const createdMixedCurrency = createdCurrencies.length > 1;
+  const wonMixedCurrency = wonCurrencies.length > 1;
+  const lostMixedCurrency = lostCurrencies.length > 1;
+  const noDecisionMixedCurrency = noDecisionCurrencies.length > 1;
+  const ratioMixedCurrency = allCurrencies.length > 1;
+  const createdNonUsd = createdCurrencies.length === 1 && createdCurrencies[0] !== 'USD';
+  const wonNonUsd = wonCurrencies.length === 1 && wonCurrencies[0] !== 'USD';
+  const anyNonUsd = allCurrencies.length === 1 && allCurrencies[0] !== 'USD';
+  const created = pipelineCreated(
+    createdMixedCurrency ? openedDeals.map((d) => ({ value_usd: null, outcome: d.outcome })) : openedDeals,
+  );
+  const createdValue = createdMixedCurrency ? 0 : (created.created_usd ?? 0);
+  const byOutcome = created.by_outcome;
 
   // Each pattern is a named, observable failure mode with a threshold drawn from the won
   // cohort where one exists, so the rule is the team's own behaviour rather than a
@@ -751,16 +762,25 @@ export async function buildRevenueReportPayload(supabase, workspaceId, { months 
     wins: deals.filter((d) => d.outcome === 'won').length,
     losses: deals.filter((d) => d.outcome === 'lost').length,
     no_decision: deals.filter((d) => d.outcome === 'no_decision').length,
-    no_decision_value_usd: sum(deals.filter((d) => d.outcome === 'no_decision').map((d) => Number(d.value_usd))) || null,
-    lost_value_usd: sum(deals.filter((d) => d.outcome === 'lost').map((d) => Number(d.value_usd))) || null,
+    no_decision_value_usd: noDecisionMixedCurrency ? null : (sum(deals.filter((d) => d.outcome === 'no_decision').map((d) => Number(d.value_usd))) || null),
+    lost_value_usd: lostMixedCurrency ? null : (sum(deals.filter((d) => d.outcome === 'lost').map((d) => Number(d.value_usd))) || null),
   };
 
   // ── §01 The headline ──────────────────────────────────────────────────────
-  const wonValue = sum(deals.filter((d) => d.outcome === 'won').map((d) => Number(d.value_usd)));
+  const wonDeals = deals.filter((d) => d.outcome === 'won');
+  const lostDeals = deals.filter((d) => d.outcome === 'lost');
+  const wonValue = wonMixedCurrency ? 0 : sum(wonDeals.map((d) => Number(d.value_usd)));
+  const avgWon = wonMixedCurrency ? { value_usd: null, deals_with_value: 0 } : avgDealSize(wonDeals);
+  const wonCycle = daysToClose(wonDeals);
+  const lostCycle = daysToClose(lostDeals);
   const headline = {
     pipeline_created_usd: createdValue || null,
     closed_won_usd: wonValue || null,
-    created_to_won_pct: createdToWon({ won_usd: wonValue, created_usd: createdValue }).value_pct,
+    avg_deal_size_usd: avgWon.value_usd,
+    deals_with_value: avgWon.deals_with_value,
+    days_to_close_won: wonCycle.value_days,
+    days_to_close_lost: lostCycle.value_days,
+    created_to_won_pct: ratioMixedCurrency ? null : createdToWon({ won_usd: wonValue, created_usd: createdValue }).value_pct,
     // Deal COUNT win rate, which is the honest one when values are missing or thin. The registry's (GET-1660).
     win_rate_pct: winRate({ won: winloss.wins, lost: winloss.losses, no_decision: winloss.no_decision }, settings).value_pct,
     open_opportunities: open.length || null,
@@ -771,14 +791,16 @@ export async function buildRevenueReportPayload(supabase, workspaceId, { months 
   //
   // The skill is told never to write a section this says false. That is the difference
   // between a thin report that admits what is missing and a full one that invented it.
-  const hasValues = deals.some((d) => Number(d.value_usd) > 0);
+  const hasUsdDecided = !wonMixedCurrency && !lostMixedCurrency && !noDecisionMixedCurrency && !anyNonUsd && deals.some((d) => Number(d.value_usd) > 0);
+  const hasUsdCreated = !createdMixedCurrency && !createdNonUsd && openedDeals.some((d) => Number(d.value_usd) > 0);
+  const hasValues = !ratioMixedCurrency && (hasUsdDecided || hasUsdCreated);
   const supports = {
     headline: deals.length > 0 || open.length > 0,
     coverage: (obs ?? []).length > 0,
-    funnel: funnel.length >= 2,
+    funnel: funnel.length >= 2 || (funnelSource === 'crm_deals' && funnel.length === 1 && (crmFunnel?.moved ?? 0) > 0),
     // Conversion and median-days rows only mean something once an account has been seen to
     // move between stages.
-    funnel_conversion: hasStageHistory && funnel.length >= 2 && !funnelThin,
+    funnel_conversion: hasStageHistory && (funnel.length >= 2 || (funnelSource === 'crm_deals' && funnel.length === 1 && (crmFunnel?.moved ?? 0) > 0)) && !funnelThin,
     created_by_outcome: byOutcome.length > 0,
     // Behaviour needs both cohorts, and enough of each to separate a pattern from noise.
     // Five is still thin — the caveat below says so up to ten — but four won deals against
@@ -836,7 +858,12 @@ export async function buildRevenueReportPayload(supabase, workspaceId, { months 
           ? [`Only ${funnelDeals} deals carry the stage history behind this funnel, under the ${MIN_SAMPLE} it takes to call a rate a pattern. Its conversion figures are directional, not conclusive; state the deal count beside any of them.`]
           : []),
         ...(hasStageHistory ? [] : ['No stage HISTORY is recorded — every account carries a single stage claim, so the funnel reports how many accounts sit at each stage and cannot report conversion between them. A CRM sync that writes only the current stage produces this.']),
-        ...(hasValues ? [] : ['No deal values in the record: every figure is a deal COUNT, and dollars need a CRM or Stripe connected.']),
+        ...(ratioMixedCurrency
+          ? [`Deals in this revenue window are in multiple currencies (${allCurrencies.join(', ')}) and are never converted: cross-currency totals and ratios are withheld.`]
+          : anyNonUsd
+            ? [`Deal amounts are in ${allCurrencies[0]} as the CRM holds them, not converted: monetary fields carry ${allCurrencies[0]}.`]
+            : []),
+        ...(hasValues || ratioMixedCurrency || anyNonUsd ? [] : ['No deal values in the record: every figure is a deal COUNT, and dollars need a CRM or Stripe connected.']),
         ...(cohorts.won.n < 10
           ? [`Only ${cohorts.won.n} won deals and ${notWon.n} that did not close in this window. Every behavioural comparison is directional, not conclusive — state the counts beside any percentage drawn from them.`]
           : []),

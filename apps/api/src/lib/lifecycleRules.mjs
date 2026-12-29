@@ -86,7 +86,7 @@ async function resolveFacts(supabase, workspaceId, companyIds) {
       const days = Math.floor((now - t) / 86400000);
       f.days_since_activity = Math.min(f.days_since_activity ?? Infinity, days);
     }
-    if (/meeting|call|transcript|fireflies|fathom|granola|wispr|fellow|ringcentral/i.test(`${o.source ?? ''} ${o.kind ?? ''}`)) {
+    if (/meeting|call|transcript|fireflies|fathom|granola|wispr|fellow/i.test(`${o.source ?? ''} ${o.kind ?? ''}`)) {
       f.has_meeting = 'yes';
     }
   }

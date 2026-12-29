@@ -8,8 +8,8 @@ const meters = (remaining, { paused = false, unlimited = false } = {}) => ({ unl
 
 test('estimate units become usage dollars at list price', () => {
   assert.equal(backfillUsageUsd(0), 0);
-  assert.equal(backfillUsageUsd(3000), 30);    // 1,500 conversations ≈ $30
-  assert.equal(backfillUsageUsd(7), 0.07);
+  assert.equal(backfillUsageUsd(3000), 4.5);    // 1,500 conversations ≈ $4.50 on gpt-6-luna
+  assert.equal(backfillUsageUsd(7), 0.01);
 });
 
 test('a backfill is counted at the source and priced, no model call', async () => {
@@ -20,7 +20,7 @@ test('a backfill is counted at the source and priced, no model call', async () =
   assert.deepEqual(seen, [['ws1', ['dana@harborline.example'], { days: 90 }]]);
   assert.equal(q.conversations, 110);
   assert.equal(q.credits, 220);
-  assert.equal(q.usageUsd, 2.2);
+  assert.equal(q.usageUsd, 0.33);
   assert.equal(q.basis, 'counted');
 });
 

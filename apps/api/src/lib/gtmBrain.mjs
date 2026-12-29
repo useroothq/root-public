@@ -9,6 +9,7 @@ import { gtmBrain, can, visibleBook, inBook, privateHiddenIds } from '@useroothq
 import { rebuildScoringIfUnlearned } from './icpContextFile.mjs';
 import { writeFoundation } from '../routes/v2/foundations.mjs';
 import { learnedIcpModel } from './icpScorer.mjs';
+import { appUrl } from './oauth.mjs';
 
 const { BrainError } = gtmBrain;
 
@@ -57,21 +58,38 @@ export function fileRow(f) {
   return rest;
 }
 
+/** Resolve an optional brain slug/id to { brain, brainId, isDefaultBrain, brainName }. */
+export async function resolveBrainCtx(supabase, workspaceId, brainRef = null) {
+  const brain = await gtmBrain.resolveBrain(supabase, workspaceId, brainRef);
+  return {
+    brain: brain ?? null,
+    brainId: brain?.id ?? null,
+    isDefaultBrain: brain ? brain.is_default !== false : true,
+    brainName: brain?.name ?? null,
+  };
+}
+
 /**
  * The brain's front page for a viewer: the top files, the folders with their files and counts, the
  * links between files (the graph), the open suggestions as diffs, the latest changes, and where their
  * own instructions are.
  */
-export async function brainOverview(supabase, workspaceId, viewer = {}) {
-  await gtmBrain.prepareBrain(supabase, workspaceId, { writers: brainWriters(supabase, workspaceId) });
+export async function brainOverview(supabase, workspaceId, viewer = {}, brainOpts = {}) {
+  const bOpts = {
+    brainId: brainOpts.brainId ?? null,
+    isDefaultBrain: brainOpts.isDefaultBrain ?? true,
+    brainName: brainOpts.brainName ?? null,
+  };
+  await gtmBrain.prepareBrain(supabase, workspaceId, { writers: brainWriters(supabase, workspaceId), ...bOpts });
   const [{ files, folders }, proposals, recent, links] = await Promise.all([
-    gtmBrain.listTree(supabase, workspaceId, viewer),
-    gtmBrain.listProposals(supabase, workspaceId, { limit: 200, viewer }),
-    gtmBrain.recentChanges(supabase, workspaceId, viewer, { limit: 30 }),
-    gtmBrain.brainLinks(supabase, workspaceId, viewer).catch(() => []),
+    gtmBrain.listTree(supabase, workspaceId, viewer, bOpts),
+    gtmBrain.listProposals(supabase, workspaceId, { limit: 200, viewer, ...bOpts }),
+    gtmBrain.recentChanges(supabase, workspaceId, viewer, { limit: 30, ...bOpts }),
+    gtmBrain.brainLinks(supabase, workspaceId, viewer, bOpts).catch(() => []),
   ]);
   const personal = viewer.userId ? await gtmBrain.personalFile(supabase, workspaceId, viewer.userId).catch(() => null) : null;
   return {
+    ...(brainOpts.brain ? { brain: brainOpts.brain } : {}),
     files, folders, links, root: gtmBrain.BRAIN_PATH, personal: personal?.path ?? null,
     proposals: proposals.map(proposalOut), proposed: proposals.length, recent,
   };
@@ -81,10 +99,11 @@ export async function brainOverview(supabase, workspaceId, viewer = {}) {
  * A file with what the right pane shows: links, backlinks, versions, and its open suggestion. A new
  * file that is only a suggestion yet comes back `pending` with no text, its suggestion attached (GET-1425).
  */
-export async function fileView(supabase, workspaceId, ref, viewer = {}) {
-  const file = (await gtmBrain.getFile(supabase, workspaceId, ref, viewer)) ?? (await gtmBrain.suggestedFile(supabase, workspaceId, ref, viewer));
+export async function fileView(supabase, workspaceId, ref, viewer = {}, brainOpts = {}) {
+  const bOpts = { brainId: brainOpts.brainId ?? null, isDefaultBrain: brainOpts.isDefaultBrain ?? true };
+  const file = (await gtmBrain.getFile(supabase, workspaceId, ref, viewer, bOpts)) ?? (await gtmBrain.suggestedFile(supabase, workspaceId, ref, viewer, bOpts));
   if (!file) return null;
-  const proposals = await gtmBrain.listProposals(supabase, workspaceId, { path: file.path, viewer });
+  const proposals = await gtmBrain.listProposals(supabase, workspaceId, { path: file.path, viewer, ...bOpts });
   return { ...file, proposals: proposals.map(proposalOut) };
 }
 
@@ -92,9 +111,10 @@ export async function fileView(supabase, workspaceId, ref, viewer = {}) {
  * A change from someone who may not write directly, as a suggestion: their edit is the proposal, so
  * no evidence beyond their word is asked of a person. -> { proposal } | { skipped }
  */
-export async function suggestChange(supabase, workspaceId, input, actor) {
+export async function suggestChange(supabase, workspaceId, input, actor, brainOpts = {}) {
+  const bOpts = { brainId: brainOpts.brainId ?? null, isDefaultBrain: brainOpts.isDefaultBrain ?? true };
   // A person's own edit is what they meant: it is never redirected to another file (GET-1429 matches agents' and the loop's).
-  return gtmBrain.propose(supabase, workspaceId, { ...input, evidence: input.evidence ?? {} }, actor, { origin: 'person', requireEvidence: false, reason: input.reason ?? 'Suggested edit', match: false });
+  return gtmBrain.propose(supabase, workspaceId, { ...input, evidence: input.evidence ?? {} }, actor, { origin: 'person', requireEvidence: false, reason: input.reason ?? 'Suggested edit', match: false, ...bOpts });
 }
 
 /**
@@ -133,44 +153,15 @@ export async function setupContext(supabase, workspaceId) {
 }
 
 /**
- * Start a server research run on the worker now (GET-1508) instead of at its next 15 second pass. Fire
- * and forget: the worker acks at once and works the run in the background. Without ROOT_WORKER_URL and
- * WORKER_SECRET, or with the worker down, nothing breaks: the 15 second pass picks the run up.
- * -> whether the worker took it.
+ * A setup item goes into the Brain only once the user approved it in the chat (GET-1675): the agent
+ * shows the step's draft, asks the step's question, and sends what they kept with `confirmed: true`.
+ * -> null when it may go in, else the 409 body that tells the agent what to do. Pure.
  */
-export async function kickSetupRun(runId, { env = process.env, fetchImpl = fetch } = {}) {
-  const url = String(env.ROOT_WORKER_URL ?? '').trim(), secret = env.WORKER_SECRET;
-  if (!runId || !url || !secret) return false;
-  try {
-    const r = await fetchImpl(`${url.replace(/\/+$/, '')}/internal/brain-setup/kick`, {
-      method: 'POST', headers: { 'x-worker-secret': secret, 'content-type': 'application/json' },
-      body: JSON.stringify({ runId }), signal: AbortSignal.timeout(3_000),
-    });
-    return !!r?.ok;
-  } catch { return false; }
-}
-
-/** Where the setup stands: the latest run, its steps, and what the server can do itself. */
-export async function setupState(supabase, workspaceId) {
-  const [run, ctx, repo] = await Promise.all([
-    gtmBrain.latestRun(supabase, workspaceId),
-    setupContext(supabase, workspaceId),
-    supabase.from('workspace_context_repos').select('github_repo').eq('workspace_id', workspaceId).maybeSingle().then(r => r?.data?.github_repo ?? null, () => null),
-  ]);
-  // What the person handed over at "Create your Brain" (GET-1518): the repo and the links the research reads first.
-  const kept = run ? await gtmBrain.runSources(supabase, run.id) : {};
-  const links = kept.links ?? [];
-  // The server's research runs on our models only (see POST /api/brain/setup).
-  const aiSource = 'credits';
-  return {
-    run: run ? { id: run.id, mode: run.mode, status: run.status, created_at: run.created_at, finished_at: run.finished_at } : null,
-    steps: gtmBrain.runSteps(run?.steps ?? []).map(({ own_call, ...s }) => s),
-    website: ctx.website, company: ctx.company, ai_source: aiSource,
-    // The repo read at onboarding (GET-1543) when the run has one, else the synced repo.
-    sources: { repo: kept.repo?.name ?? repo, links: Array.isArray(links) ? links : [] },
-    // A web search on the server (competitors, hiring and stack, keywords) needs EXA_API_KEY.
-    web_search: !!String(process.env.EXA_API_KEY ?? '').trim(),
-  };
+export function setupConfirmGate(body) {
+  const step = body?.step && gtmBrain.stepOf(body.step) ? body.step : null;
+  if (!step || body.confirmed === true) return null;
+  return { error: 'confirm_first', step,
+    detail: `Nothing goes into the Brain before the user approves it. Show them this step's draft in the chat and ask. ${gtmBrain.STEP_CONFIRM[step].ask} Then propose only what they kept, with confirmed: true.` };
 }
 
 /** The plan an agent works from (brain { action: "setup" }), starting an agent run when none is open. */
@@ -179,7 +170,8 @@ export async function agentSetupPlan(supabase, workspaceId, userId) {
   const ctx = await setupContext(supabase, workspaceId);
   await gtmBrain.prepareBrain(supabase, workspaceId, { writers: brainWriters(supabase, workspaceId) });
   const brain = (await gtmBrain.brainDigest(supabase, workspaceId, { userId })).slice(0, 4000);
-  return gtmBrain.agentPlan({ run, website: ctx.website, company: ctx.company, brain });
+  // The link the agent gives the user at the end (GET-1675): they look in the app, they change it in the chat.
+  return gtmBrain.agentPlan({ run, website: ctx.website, company: ctx.company, brain, brainUrl: `${appUrl()}/brain` });
 }
 
 // ── The update loop (PR 3) ──────────────────────────────────────────────────

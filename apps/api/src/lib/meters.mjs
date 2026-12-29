@@ -268,8 +268,8 @@ export async function workspaceMeters(supabase, workspaceId, opts = {}) {
  */
 export function readingGate(m) {
   if (!m || m.unlimited) return { allowed: true, reason: null };
-  if (m.resolved.kind === 'none') return { allowed: false, reason: 'no_plan' };
-  if (m.resolved.kind === 'trial' && m.resolved.ended) return { allowed: false, reason: 'trial_ended' };
+  // Free (GET-1869): Root reads nothing on Free; an ended Team trial says so by its own reason.
+  if (m.resolved.kind === 'free' || m.resolved.kind === 'none') return { allowed: false, reason: m.resolved.trialEndsAt ? 'trial_ended' : 'no_plan' };
   if (m.conversations?.paused) return { allowed: false, reason: 'conversations_paused' };
   if (m.usage?.paused) return { allowed: false, reason: 'usage_ceiling' };
   return { allowed: true, reason: null };
@@ -296,14 +296,14 @@ export async function requireUsage(supabase, workspaceId, { meters = workspaceMe
     console.warn('[meters] usage gate lookup failed, allowing:', err?.message || err);
   }
   if (!m || m.unlimited || !m.usage.paused) return { ok: true, usage: m?.usage ?? null };
-  const noPlan = m.resolved.kind === 'none' || (m.resolved.kind === 'trial' && m.resolved.ended);
-  const error = noPlan ? (m.resolved.kind === 'trial' ? 'trial_ended' : 'no_plan') : 'usage_paused';
+  const noPlan = m.resolved.kind === 'free' || m.resolved.kind === 'none';
+  const error = noPlan ? (m.resolved.trialEndsAt ? 'trial_ended' : 'no_plan') : 'usage_paused';
   if (error === 'usage_paused') logCeiling(m, 'usage gate');
   // The usage meter is a hidden ceiling now (GET-1795): never name dollars to a customer.
   const message = error === 'trial_ended'
-    ? 'Your trial has ended, so reading and workflow runs are paused. Pick a plan and they start again. MCP and the app keep working.'
+    ? 'Your Team trial has ended, so this workspace is on Free. Your GTM Brain, audit and roadmap keep working; reading your calls and email, and runs like this one, are part of Team. Upgrade to Team to start them again.'
     : error === 'no_plan'
-      ? 'Pick a plan to start reading. MCP and the app keep working.'
+      ? 'This workspace is on Free. Your GTM Brain, audit and roadmap work; reading your calls and email, and runs like this one, are part of Team.'
       : 'This month\'s room for AI work is used up, so new runs are paused until next month. Move up a plan or talk to us to start them again. MCP and the app keep working.';
   return {
     ok: false,
@@ -470,12 +470,17 @@ export function creditsBlock(m) {
 /** GET /api/billing/state, the contract GET-1447 renders. Extra fields are additive only. */
 export function billingStateBody(m, { aiSource = 'ours', portalAvailable = false, levels = true } = {}) {
   const level = m.resolved.kind === 'level' ? levelForClient(m.resolved.level) : null;
+  // A running Team trial, or (GET-1869) one that ended and left the workspace on Free.
   const trial = m.resolved.kind === 'trial'
     ? { active: !m.resolved.ended, endsAt: m.resolved.endsAt ?? null, conversations: TRIAL.conversations, usageUsd: TRIAL.usageUsd, credits: TRIAL.credits }
-    : null;
+    : m.resolved.kind === 'free' && m.resolved.trialEndsAt
+      ? { active: false, endsAt: m.resolved.trialEndsAt, conversations: TRIAL.conversations, usageUsd: TRIAL.usageUsd, credits: TRIAL.credits }
+      : null;
   return {
     level,
     trial,
+    // Additive (GET-1869): on Free. Free keeps the GTM Brain, the audit and the roadmap; Team adds the rest.
+    free: m.resolved.kind === 'free' && !m.unlimited,
     period: m.period,
     // Additive (GET-1795): the meter a customer sees. usage and credits stay for older clients.
     conversations: conversationsBlock(m),

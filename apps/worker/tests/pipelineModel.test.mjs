@@ -16,7 +16,7 @@ const realFetch = globalThis.fetch;
 const env = { ...process.env };
 afterEach(() => {
   globalThis.fetch = realFetch;
-  for (const k of ['EXTRACTION_MODEL', 'EXTRACTION_PROVIDER', 'OPENROUTER_API_KEY', 'EXTRACTION_TIMEOUT_MS', 'EXTRACTION_REASONING_HEADROOM', 'EXTRACTION_FALLBACK_MODEL', 'EXTRACTION_FALLBACK_PROVIDER']) {
+  for (const k of ['INGESTION_MODEL', 'FALLBACK_MODEL', 'INGESTION_PROVIDER', 'FALLBACK_PROVIDER', 'EXTRACTION_MODEL', 'EXTRACTION_PROVIDER', 'OPENROUTER_API_KEY', 'LLM_API_KEY', 'LLM_BASE_URL', 'EXTRACTION_TIMEOUT_MS', 'EXTRACTION_REASONING_HEADROOM', 'EXTRACTION_FALLBACK_MODEL', 'EXTRACTION_FALLBACK_PROVIDER']) {
     if (env[k] === undefined) delete process.env[k]; else process.env[k] = env[k];
   }
 });
@@ -30,14 +30,23 @@ function mockOpenRouter(response, { status = 200, capture } = {}) {
 
 // ── model selection ──────────────────────────────────────────────────────────
 
-test('pipelineModel defaults to Haiku, so nothing changes until the setting is set', () => {
+test('pipelineModel / ingestionModel defaults to Haiku without OpenRouter, and gpt-6-luna with OpenRouter', () => {
+  delete process.env.INGESTION_MODEL;
   delete process.env.EXTRACTION_MODEL;
+  delete process.env.OPENROUTER_API_KEY;
+  delete process.env.LLM_API_KEY;
+  delete process.env.LLM_BASE_URL;
   assert.equal(pipelineModel(), 'claude-haiku-4-5-20251001');
+  process.env.OPENROUTER_API_KEY = 'sk-or-test';
+  assert.equal(pipelineModel(), 'openai/gpt-6-luna');
 });
 
-test('pipelineModel reads EXTRACTION_MODEL per call — a config change needs no rebuild', () => {
+test('pipelineModel reads INGESTION_MODEL (and legacy EXTRACTION_MODEL) per call — a config change needs no rebuild', () => {
+  delete process.env.INGESTION_MODEL;
   process.env.EXTRACTION_MODEL = 'z-ai/glm-5.2';
   assert.equal(pipelineModel(), 'z-ai/glm-5.2');
+  process.env.INGESTION_MODEL = 'anthropic/claude-haiku-4.5';
+  assert.equal(pipelineModel(), 'anthropic/claude-haiku-4.5');
 });
 
 // ── OpenRouter response → the Anthropic shape the call sites read ────────────

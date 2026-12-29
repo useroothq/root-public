@@ -213,7 +213,7 @@ test('a lapsed trial stops the sync, before it starts or between sources, and Fr
 });
 
 test('every ongoing pull asks about the trial', () => {
-  for (const f of ['services/gmailSync', 'services/calendarSync', 'pollers/granola', 'pollers/notetakers', 'pollers/smtp', 'pollers/fellow', 'pollers/ringcentral', 'workers/crmSync']) {
+  for (const f of ['services/gmailSync', 'services/calendarSync', 'pollers/granola', 'pollers/notetakers', 'pollers/smtp', 'pollers/fellow', 'workers/crmSync']) {
     assert.match(readFileSync(new URL(`../src/${f}.mjs`, import.meta.url), 'utf8'), /await withoutLapsedTrials\(supabase,/, f);
   }
 });

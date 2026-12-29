@@ -203,9 +203,7 @@ export default function ApiKeys({ embedded = false }: { embedded?: boolean } = {
           </SelectContent>
         </Select>
         <Button type="submit" disabled={creating || !api.ready}>{t("settings.keys.createKey")}</Button>
-        {needName
-          ? <span className="ml-1 text-[12px] text-destructive">{t("settings.keys.nameFirst")}</span>
-          : <span className="ml-1 hidden text-[12px] text-muted-foreground md:inline">{t("settings.keys.copiedOnCreate")}</span>}
+        {needName && <span className="ml-1 text-[12px] text-destructive">{t("settings.keys.nameFirst")}</span>}
         {unshown && <SecretOnce secret={unshown} onDone={() => setUnshown(null)} className="mt-2 w-full" />}
       </form>
 

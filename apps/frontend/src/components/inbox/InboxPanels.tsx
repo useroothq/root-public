@@ -9,7 +9,7 @@ import { ArrowUpRight, Building2, Calendar, CheckSquare, CircleDot, Hourglass, P
 import { useAuth } from "@/contexts/AuthContext";
 import { ApprovalCard, type PendingAction } from "@/components/ApprovalCard";
 import { cn } from "@/lib/utils";
-import { useApi } from "@/components/logdrawer/LogsDrawer";
+import { useApi } from "@/lib/useApi";
 import { Source, toolOfRef } from "@/components/logdrawer/table";
 import { dueDate, isLate, type TaskRecord } from "@/components/tasks/taskModel";
 import { Field, PanelSection, RelationChip, SidePanel } from "./SidePanel";

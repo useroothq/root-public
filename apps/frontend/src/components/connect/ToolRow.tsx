@@ -5,7 +5,7 @@ import { cn } from "@/lib/utils";
 import { toolName } from "@/lib/getStarted";
 
 export const LOGO: Record<string, string> = {
-  hubspot: "hubspot.svg", salesforce: "salesforce.svg", attio: "attio.svg", gmail_oauth: "gmail.svg", gmail: "gmail.svg",
+  hubspot: "hubspot.svg", gmail_oauth: "gmail.svg", gmail: "gmail.svg",
   fireflies: "fireflies.svg", granola: "granola.svg", wispr: "wispr.png", fathom: "fathom.svg",
   google_calendar: "google-calendar.svg",
 };

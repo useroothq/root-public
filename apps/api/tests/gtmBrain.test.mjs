@@ -9,7 +9,7 @@ import http from 'node:http';
 import express from 'express';
 import { memDb } from './memDb.mjs';
 import { brainRouter } from '../src/routes/api/brain.mjs';
-import { brainRights, seatRole, kickSetupRun } from '../src/lib/gtmBrain.mjs';
+import { brainRights, seatRole } from '../src/lib/gtmBrain.mjs';
 
 const WS = '00000000-0000-4000-8000-0000000000aa';
 const seed = () => ({ workspace_members: [
@@ -46,7 +46,7 @@ test('the page: folders with counts; an admin writes a file, a member suggests a
   await withApp(db, async (call) => {
     const out = await call('u-member', 'GET', '/');
     assert.equal(out.status, 200);
-    assert.deepEqual(out.body.folders.map((f) => f.key), ['icp', 'personas', 'products', 'pillars', 'competitors', 'objections', 'signals']);
+    assert.deepEqual(out.body.folders.map((f) => f.key), ['icp', 'personas', 'products', 'pillars', 'competitors', 'objections', 'pain-points', 'product-feedback', 'customer-language', 'signals', 'reports', 'domains', 'motions', 'skills']);
     assert.ok(Array.isArray(out.body.files) && Array.isArray(out.body.links), 'the top files and the links between files come with it');
     assert.equal(out.body.root, 'brain/BRAIN.md');
     assert.equal(out.body.personal, 'brain/people/mira-holt.md', 'each member gets their own instructions');
@@ -54,11 +54,18 @@ test('the page: folders with counts; an admin writes a file, a member suggests a
     assert.equal((await call('stranger', 'GET', '/')).status, 403);
 
     const text = '# RevOps leader\n\nOwns the CRM. Raises [price](../objections/price.md).\n';
-    const added = await call('u-admin', 'PUT', '/file', { path: 'brain/personas/revops-leader.md', text });
-    assert.equal(added.status, 200);
+    // GET-1964: in a multi-reviewer workspace, an admin PUT on a shared file routes to a proposal.
+    const addedProp = await call('u-admin', 'PUT', '/file', { path: 'brain/personas/revops-leader.md', text });
+    assert.equal(addedProp.status, 202);
+    assert.equal(addedProp.body.routed_to_proposal, true);
+    const addedOk = await call('u-member', 'POST', `/proposals/${addedProp.body.proposal.id}/accept`);
+    assert.equal(addedOk.status, 200);
+    const added = await call('u-admin', 'GET', '/file?path=brain/personas/revops-leader.md');
     assert.equal(added.body.file.version, 1);
     assert.deepEqual(added.body.file.links.map((l) => [l.path, l.exists]), [['brain/objections/price.md', false]]);
-    await call('u-admin', 'PUT', '/file', { path: 'brain/objections/price.md', text: '# Price per seat\n' });
+    const priceProp = await call('u-admin', 'PUT', '/file', { path: 'brain/objections/price.md', text: '# Price per seat\n' });
+    assert.equal(priceProp.status, 202);
+    await call('u-member', 'POST', `/proposals/${priceProp.body.proposal.id}/accept`);
     const price = await call('u-viewer', 'GET', '/file?path=brain/objections/price.md');
     assert.deepEqual(price.body.file.backlinks.map((b) => b.path), ['brain/personas/revops-leader.md']);
 
@@ -76,16 +83,18 @@ test('the page: folders with counts; an admin writes a file, a member suggests a
     assert.equal((await call('u-member', 'DELETE', '/file?path=brain/personas/revops-leader.md')).status, 403);
     assert.equal((await call('u-member', 'POST', '/file/move', { from: 'brain/objections/price.md', to: 'brain/objections/pricing.md' })).status, 403);
 
-    const ok = await call('u-member', 'POST', `/proposals/${suggested.body.proposal.id}/accept`);
+    assert.equal((await call('u-member', 'POST', `/proposals/${suggested.body.proposal.id}/accept`)).status, 403, 'author cannot self-approve a shared edit');
+    const ok = await call('u-admin', 'POST', `/proposals/${suggested.body.proposal.id}/accept`);
     assert.equal(ok.status, 200);
     const after = await call('u-member', 'GET', '/file?path=brain/personas/revops-leader.md');
     assert.equal(after.body.file.version, 2);
     assert.match(after.body.file.content, /and the forecast/);
     assert.equal((await call('u-member', 'POST', `/proposals/${suggested.body.proposal.id}/dismiss`)).status, 409);
 
+    // In a multi-reviewer workspace, direct admin rename of a shared file is refused (requires review).
     const moved = await call('u-admin', 'POST', '/file/move', { from: 'brain/objections/price.md', to: 'brain/objections/per-seat-pricing.md' });
-    assert.equal(moved.body.links_fixed, 1);
-    assert.match((await call('u-viewer', 'GET', '/file?path=brain/personas/revops-leader.md')).body.file.content, /per-seat-pricing\.md/);
+    assert.equal(moved.status, 403);
+    assert.equal(moved.body.error, 'proposal_required');
 
     const found = await call('u-viewer', 'GET', '/search?q=forecast');
     assert.equal(found.body.results.length, 1);
@@ -100,40 +109,6 @@ test('the page: folders with counts; an admin writes a file, a member suggests a
     assert.equal((await call('u-member', 'PUT', '/file', { path: 'brain/people/mira-holt.md', text: '# Mine\n\nCall me Mira.\n' })).status, 200);
     assert.equal((await call('u-admin', 'GET', '/file?path=brain/people/mira-holt.md')).status, 404);
     assert.equal((await call('u-admin', 'PUT', '/file', { path: 'brain/people/mira-holt.md', text: 'x' })).status, 404);
-  });
-});
-
-// PR 2: the research setup from the app.
-test('setup: a member starts the server run once; the steps show; a viewer cannot start it', async () => {
-  const db = memDb({ ...seed(), workspaces: [{ id: WS, name: 'Harborline', website: 'https://www.harborline.example/', workflow_ai_source: 'credits' }] });
-  await withApp(db, async (call) => {
-    const before = await call('u-viewer', 'GET', '/setup');
-    assert.equal(before.status, 200);
-    assert.equal(before.body.run, null);
-    assert.equal(before.body.steps.length, 7);
-    assert.equal(before.body.website, 'harborline.example');
-    assert.equal(before.body.ai_source, 'credits');
-    assert.equal((await call('u-viewer', 'POST', '/setup', {})).status, 403);
-    const started = await call('u-member', 'POST', '/setup', {});
-    assert.equal(started.status, 202);
-    assert.equal(started.body.run.mode, 'server');
-    assert.equal(started.body.run.status, 'queued');
-    const again = await call('u-admin', 'POST', '/setup', {});
-    assert.equal(again.body.run.id, started.body.run.id, 'one open run');
-    const skipped = await call('u-member', 'POST', '/setup/steps/keywords', { status: 'skipped' });
-    assert.equal(skipped.body.steps.find((x) => x.id === 'keywords').status, 'skipped');
-    assert.equal((await call('u-member', 'POST', '/setup/steps/keywords', { status: 'nope' })).status, 400);
-  });
-});
-
-test('setup with what the company already wrote down: the links go on the run, and the state shows them and the repo (GET-1518)', async () => {
-  const db = memDb({ ...seed(), workspaces: [{ id: WS, name: 'Harborline', website: 'harborline.example' }],
-    workspace_context_repos: [{ workspace_id: WS, github_repo: 'harborline/gtm', github_branch: 'main' }] });
-  await withApp(db, async (call) => {
-    assert.deepEqual((await call('u-member', 'GET', '/setup')).body.sources, { repo: 'harborline/gtm', links: [] });
-    const started = await call('u-admin', 'POST', '/setup', { links: ['https://harborline.notion.site/ICP', 'http://localhost/x', 'docs.google.com/document/d/Ab1/edit'] });
-    assert.equal(started.status, 202);
-    assert.deepEqual(started.body.sources, { repo: 'harborline/gtm', links: ['https://harborline.notion.site/ICP', 'https://docs.google.com/document/d/Ab1/edit'] });
   });
 });
 
@@ -162,15 +137,15 @@ test('learn: a member runs the learning loops now; a viewer cannot', async () =>
   });
 });
 
-// GET-1425: a file that is only a suggestion opens on it; accepting it works (no file id into the old
-// item_id); open setup suggestions are accepted on the first read of the brain.
-test('a suggestion-only file opens pending and accepts; setup suggestions are accepted on the overview read', async () => {
+// GET-1425 + GET-1978: a file that is only a suggestion opens on it; accepting it works (no file id into the old
+// item_id); open setup suggestions stay pending on overview read unless auto_accept_setup is explicitly enabled.
+test('a suggestion-only file opens pending and accepts; setup suggestions stay pending by default on overview read', async () => {
   const { gtmBrain } = await import('@useroothq/core');
   const db = memDb({ ...seed(), workspaces: [{ id: WS, name: 'Root' }], users: [{ id: 'u-member', name: 'Mira Holt' }] });
   await gtmBrain.migrateBrain(db, WS);
   const src = { sources: [{ url: 'https://harborline.example', title: 'Site' }] };
   const loop = (await gtmBrain.propose(db, WS, { section: 'competitors', title: 'Tallyline', evidence: src }, { userId: 'u-member', kind: 'agent' }, { origin: 'memory' })).proposal;
-  await gtmBrain.propose(db, WS, { path: 'brain/VALUE-PROP.md', title: 'Value prop', body: 'Fewer empty miles.', evidence: src }, { userId: 'u-member', kind: 'agent' }, { origin: 'setup' });
+  const setup = (await gtmBrain.propose(db, WS, { path: 'brain/VALUE-PROP.md', title: 'Value prop', body: 'Fewer empty miles.', evidence: src }, { userId: 'u-member', kind: 'agent' }, { origin: 'setup' })).proposal;
   await withApp(db, async (call) => {
     const pending = await call('u-member', 'GET', '/file?path=brain/competitors/tallyline.md');
     assert.equal(pending.status, 200, 'not a 404: the page shows the suggestion');
@@ -178,30 +153,28 @@ test('a suggestion-only file opens pending and accepts; setup suggestions are ac
     assert.equal((await call('u-member', 'GET', '/file?path=brain/competitors/nobody.md')).status, 404);
 
     const out = await call('u-member', 'GET', '/');
-    assert.deepEqual(out.body.proposals.map((p) => p.origin), ['memory'], 'the setup suggestion was accepted on the read');
-    assert.equal(out.body.files.find((f) => f.path === 'brain/VALUE-PROP.md').pending, undefined);
+    assert.deepEqual(out.body.proposals.map((p) => p.origin).sort(), ['memory', 'setup'], 'setup suggestion stays pending until reviewed (GET-1978)');
+    assert.equal(out.body.files.find((f) => f.path === 'brain/VALUE-PROP.md').pending, true);
     assert.equal(out.body.folders.find((f) => f.key === 'competitors').files[0].pending, true);
 
-    const ok = await call('u-member', 'POST', `/proposals/${loop.id}/accept`);
+    // Setup suggestion requires human review rather than silent system accept.
+    const setupFirst = await call('u-member', 'POST', `/proposals/${setup.id}/accept`);
+    assert.equal(setupFirst.status, 200);
+    assert.equal(setupFirst.body.pending_review, true);
+    const setupSecond = await call('u-admin', 'POST', `/proposals/${setup.id}/accept`);
+    assert.equal(setupSecond.status, 200);
+    assert.equal(setupSecond.body.proposal.status, 'accepted');
+
+    const first = await call('u-member', 'POST', `/proposals/${loop.id}/accept`);
+    assert.equal(first.status, 200);
+    assert.equal(first.body.pending_review, true);
+    const ok = await call('u-admin', 'POST', `/proposals/${loop.id}/accept`);
     assert.equal(ok.status, 200);
     assert.equal(ok.body.proposal.item_id, null);
     const file = await call('u-member', 'GET', '/file?path=brain/competitors/tallyline.md');
     assert.equal(file.body.file.pending, undefined);
     assert.ok(file.body.file.id);
   });
-});
-
-test('a new research run is kicked on the worker at once; without a worker URL or secret nothing is sent (GET-1508)', async () => {
-  const sent = [];
-  const fetchImpl = async (url, init) => { sent.push({ url, secret: init.headers['x-worker-secret'], body: JSON.parse(init.body) }); return { ok: true }; };
-  assert.equal(await kickSetupRun('run1', { env: { ROOT_WORKER_URL: 'http://worker:3001/', WORKER_SECRET: 's' }, fetchImpl }), true);
-  assert.deepEqual(sent, [{ url: 'http://worker:3001/internal/brain-setup/kick', secret: 's', body: { runId: 'run1' } }]);
-  assert.equal(await kickSetupRun('run1', { env: { WORKER_SECRET: 's' }, fetchImpl }), false);
-  assert.equal(await kickSetupRun('run1', { env: { ROOT_WORKER_URL: 'http://worker:3001' }, fetchImpl }), false);
-  assert.equal(await kickSetupRun(null, { env: { ROOT_WORKER_URL: 'http://worker:3001', WORKER_SECRET: 's' }, fetchImpl }), false);
-  assert.equal(sent.length, 1);
-  // A worker that is down never fails the request: the 15 second pass picks the run up.
-  assert.equal(await kickSetupRun('run1', { env: { ROOT_WORKER_URL: 'http://worker:3001', WORKER_SECRET: 's' }, fetchImpl: async () => { throw new Error('ECONNREFUSED'); } }), false);
 });
 
 // GET-1494: the daily pass handed its lead learner nowhere, so thumbs on Play leads never reached it.

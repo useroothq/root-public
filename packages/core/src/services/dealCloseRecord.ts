@@ -22,6 +22,7 @@
 // Pure. The loader that finds a deal's claims, touches and close-date history lives with the
 // worker; this only decides.
 import { pct1 } from '../metrics/rates.mjs';
+import { primaryLossReason } from './lossReason.mjs';
 
 export type CloseOutcome = 'won' | 'lost' | 'no_decision';
 
@@ -67,6 +68,15 @@ export interface CloseEvidenceClaim {
   product?: string | null;   // expansion_signal
   /** Whether its source conversation is attributed to this deal (observation_deals), or only to the roster. */
   filedToDeal?: boolean;
+  /** Where it was said (metadata.source_ref): the call or thread a reader opens. */
+  source_ref?: string | null;
+  /** The competitor's entity, when the extractor resolved one. */
+  competitor_entity_id?: string | null;
+  /** Who said it, to keep our side's words out of the main loss reason (GET-1844). */
+  side?: string | null;
+  speaker?: string | null;
+  voiced_by?: string | null;
+  entity_id?: string | null;
 }
 
 export interface CloseRecordInput {
@@ -80,7 +90,17 @@ export interface CloseRecordInput {
   closeDateChanges: Array<{ at: string; value: string | null }>;
   /** The rep's own word at close, from the CRM. Reported beside the evidence, never as it. */
   repReason?: string | null;
+  /** The competitor names the Brain holds, to name a competitor the extractor left unnamed (GET-1837). */
+  competitorNames?: string[];
+  /** Our team's names and our people's entity ids: their words are never the main loss reason (GET-1844). */
+  ourNames?: string[];
+  ourIds?: string[];
+  /** The reasons the buyer gave, as the reader filed them on the deal (GET-1847): the main loss reason when there is one. */
+  statedReasons?: Array<{ id?: string | null; kind: string; competitor?: string | null; competitor_entity_id?: string | null; quote?: string | null; text?: string | null; source_ref?: string | null; said_at?: string | null }>;
 }
+
+/** The one reason a deal did not close (GET-1837), from lossReason.mjs. */
+export type PrimaryLossReason = ReturnType<typeof primaryLossReason>;
 
 export interface CloseEvent {
   kind: CloseEventKind;
@@ -106,6 +126,12 @@ export interface CloseRecord {
   rep_reason: string | null;
   /** False when a lost deal has no event on record: "we cannot explain this" beats guessing. */
   explained: boolean;
+  /**
+   * The ONE reason a deal that did not close was lost (GET-1837): what the buyer stated nearest the close,
+   * else no decision when it went quiet, else the strongest background mention, with its quote, its source
+   * and the CRM's reason beside it (agrees or contradicts). Absent on a won deal.
+   */
+  primary_reason?: PrimaryLossReason;
   built_at: string;
 }
 
@@ -217,6 +243,11 @@ export function buildCloseRecord(input: CloseRecordInput, now: Date = new Date()
     // A won deal with no event is unremarkable; a lost deal with no event is unexplained, and
     // saying so is the honest answer — a taxonomy with no residual is a taxonomy that guessed.
     explained: !lost || ev.length > 0,
+    ...(lost ? { primary_reason: primaryLossReason({
+      outcome: input.outcome, openedAt: input.openedAt, closedAt: input.closedAt, claims,
+      touches: input.touches, repReason: input.repReason ?? null, competitorNames: input.competitorNames ?? [],
+      ourNames: input.ourNames ?? [], ourIds: input.ourIds ?? [], stated: input.statedReasons ?? [],
+    }) } : {}),
     built_at: now.toISOString(),
   };
 }

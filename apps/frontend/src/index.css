@@ -2,58 +2,73 @@
 @tailwind components;
 @tailwind utilities;
 
+@font-face {
+  font-family: "Zilla Slab";
+  src: url("/fonts/slab.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Inter Tight";
+  src: url("/fonts/tight.ttf") format("truetype");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
 @layer base {
   :root {
+    /* Root Product UI 1.0 tokens: crisp neutral canvas (no beige paper) + Design System 1.0
+       Zilla Slab display headings and evergreen (#066B39) brand accent. */
+    --font-display: "Zilla Slab", Georgia, serif;
+    --root-evergreen: #066B39;
+    --root-forest: #123C28;
+    --root-leaf: #84B68B;
     /* Warm grey (GET-593, the interface refresh canvas). The app frame and sidebar sit
        on a warm grey ground (#F4F4F2); the content panel is white and floats on it
        (see StandardLayout). Ink is a warm near-black, greys carry a faint yellow so
        nothing reads blue. Values are the canvas's hex, converted to HSL. */
     --background: 0 0% 100%;
-    --frame: 220 14% 97.3%;
-    --foreground: 220 9% 14%;
+    --frame: 60 5% 96.5%;
+    --foreground: 75 6% 14%;
     --card: 0 0% 100%;
-    --card-foreground: 220 9% 14%;
+    --card-foreground: 75 6% 14%;
     --popover: 0 0% 100%;
-    --popover-foreground: 220 9% 14%;
-    --primary: 220 9% 14%;
+    --popover-foreground: 75 6% 14%;
+    --primary: 150 89% 22%;
     --primary-foreground: 0 0% 100%;
-    --secondary: 220 14% 96%;
-    --secondary-foreground: 220 9% 14%;
-    --muted: 220 14% 96%;
-    --muted-foreground: 220 4% 47%;
-    --accent: 220 14% 96%;
-    --accent-foreground: 220 9% 14%;
+    --secondary: 60 5% 95.5%;
+    --secondary-foreground: 75 6% 14%;
+    --muted: 60 5% 95.5%;
+    --muted-foreground: 60 3% 44%;
+    --accent: 145 25% 95%;
+    --accent-foreground: 150 89% 22%;
     --destructive: 9 58.6% 43.5%;
     --destructive-foreground: 0 0% 98%;
-    --border: 220 12% 91.5%;
-    --input: 220 10% 88.5%;
-    --ring: 220 9% 14%;
+    --border: 60 6% 89.5%;
+    --input: 60 6% 86.5%;
+    --ring: 150 89% 22%;
 
-    /* Refresh additions. ink-2 = secondary text (#56554F), hairline = row dividers
-       inside a card (#F0EFEC), hover = row hover (#FAFAF9). Status colours are used for
-       dots, small text and numbers only, never large fills. */
-    --ink-2: 220 5% 36%;
-    --hairline: 220 13% 94%;
-    /* The search palette's warm band (GET-662): hover and selection read warm, not grey. */
-    --hover: 220 20% 97.6%;
-    --positive: 145 45.2% 32.9%;
+    /* Refresh additions. ink-2 = secondary text, hairline = row dividers inside a card. */
+    --ink-2: 60 3% 34%;
+    --hairline: 60 6% 92.5%;
+    --hover: 60 6% 96.8%;
+    --positive: 150 89% 22%;
     --warning: 36 80.1% 33.5%;
     --warning-dot: 35 51.2% 49.8%;
     --risk: 9 58.6% 43.5%;
-    --brand: 91 51.4% 50.8%; /* Root's sprout green (GET-1659) */
-    /* Links and record colour (GET-1644): Attio's blue for a URL, an email, a record you can open. */
-    --link: 219 87% 54%;
-    /* brand-ink = link text (was --primary), selected = a selected table row (was --muted),
-       rail-* = the sidebar's ground and bands (were --frame and shell/rail.ts's literals). */
+    --brand: 150 89% 22%; /* Root evergreen #066B39 (design-system 1.0) */
+    --link: 150 89% 22%;
     --brand-foreground: 0 0% 100%;
-    --brand-ink: 220 9% 14%;
-    --selected: 220 14% 96%;
-    --rail-bg: 220 14% 97.3%;
-    --rail-hover: hsl(220 12% 93.8%);
-    --rail-active: hsl(220 12% 92.4%);
-    /* The rail's text and icon inks (GET-1329): solid, not opacity on the grey ground. */
-    --rail-ink: 220 8% 22%;
-    --rail-icon: 220 5% 40%;
+    --brand-ink: 150 89% 22%;
+    --selected: 145 25% 95%;
+    --rail-bg: 60 5% 96.5%;
+    --rail-hover: hsl(60 5% 92.8%);
+    --rail-active: hsl(60 5% 90.8%);
+    --rail-ink: 75 6% 18%;
+    --rail-icon: 60 3% 42%;
 
     /* Motion: small and quick. Popovers, toasts and expanding rows only; hover
        changes the background colour and nothing else. */
@@ -161,11 +176,11 @@
      Numbers that line up in columns use the `tabular-nums` utility. */
   body {
     @apply bg-background text-foreground;
-    font-family: 'Inter Tight Variable', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
-    font-feature-settings: 'calt' 1;
+    font-feature-settings: 'cv02' 1, 'cv03' 1, 'cv04' 1, 'cv11' 1, 'calt' 1;
   }
 
   /* One focus ring, everywhere (standard 10): a 2px ink outline with a 2px gap, shown
@@ -198,14 +213,14 @@
 
   h1, h2, h3, h4, h5, h6,
   .font-heading {
-    font-family: 'Inter Tight Variable', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
     font-weight: 600;
-    letter-spacing: -0.018em;
+    letter-spacing: -0.015em;
   }
 
   p, span, a, button, label, input, textarea, select,
   .font-body {
-    font-family: 'Inter Tight Variable', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   }
 
   /* TEMPLATE/DOCUMENT EDITOR: Allow theme fonts to override global fonts */
@@ -1237,7 +1252,7 @@
    on a dark tile they vanished (Granola most visibly). Invert them in dark mode, except where the
    logo sits on a white tile of its own (automation marks, account logos), where they read as is. */
 .dark img:is(
-  [src*="/provider-logos/granola."], [src*="/provider-logos/attio."], [src*="/provider-logos/apollo."],
+  [src*="/provider-logos/granola."], [src*="/provider-logos/apollo."],
   [src*="/provider-logos/cal_com."], [src*="/provider-logos/notion."], [src*="/provider-logos/openai."],
   [src*="/provider-logos/cursor.svg"]
 ):not(.bg-white):not(.bg-white *) {
@@ -1280,4 +1295,132 @@
     animation-iteration-count: infinite !important;
   }
   .ch-look, .ch-hop { animation: none !important; }
+}
+
+/* Root Product UI 1.0 shared primitives — crisp neutral surfaces, Zilla Slab headings,
+   consistent 44px card headers and segmented controls across Home, Data model, and Agents. */
+@layer components {
+  .root-page-title {
+    font-family: var(--font-display);
+    font-weight: 400;
+    font-size: 26px;
+    line-height: 1.15;
+    letter-spacing: -0.025em;
+    color: hsl(var(--foreground));
+  }
+  .root-card {
+    @apply overflow-hidden rounded-2xl border border-hairline/90 bg-card shadow-[0_1px_2px_rgba(0,0,0,0.025)];
+  }
+  .root-card-head {
+    @apply flex h-[44px] items-center justify-between gap-3 border-b border-hairline px-4;
+  }
+  .root-pill-group {
+    @apply inline-flex items-center rounded-lg border border-hairline bg-muted/40 p-0.5 text-[11.5px];
+  }
+  .root-pill {
+    @apply rounded-md px-2 py-0.5 text-muted-foreground transition-colors hover:text-foreground;
+  }
+  .root-pill-active {
+    @apply bg-card font-medium text-foreground shadow-sm;
+  }
+}
+
+/* Root Product UI 1.0 chrome: crisp neutral canvas with subtle botanical-graphite ink & Evergreen accent. */
+.repo-shell {
+  height: 100vh;
+  height: 100dvh;
+  --background: 0 0% 100%;
+  --foreground: 156 14% 12%;
+  --card: 0 0% 100%;
+  --card-foreground: var(--foreground);
+  --muted: 150 10% 96.5%;
+  --muted-foreground: 155 7% 41%;
+  --border: 150 9% 87%;
+  --hairline: 150 9% 91.5%;
+  --hover: 150 10% 94.5%;
+  --rail-bg: 150 12% 97.6%;
+  --input: var(--border);
+  --ink-2: var(--muted-foreground);
+  --repo-green: #066B39;
+  --repo-forest: #123C28;
+  --repo-leaf: #84B68B;
+  --repo-gold: #D99B16;
+  --repo-blue: #1D6FA5;
+  --repo-violet: #6E56CF;
+}
+.dark .repo-shell {
+  --background: 156 16% 8%;
+  --foreground: 150 12% 93%;
+  --card: 156 14% 10.5%;
+  --muted: 156 14% 13.5%;
+  --muted-foreground: 152 9% 68%;
+  --border: 155 11% 22%;
+  --hairline: 155 11% 17%;
+  --hover: 155 12% 18%;
+  --rail-bg: 156 15% 9.5%;
+  --repo-green: #3DD68C;
+  --repo-forest: #84B68B;
+  --repo-leaf: #56B882;
+  --repo-gold: #F5C451;
+  --repo-blue: #60A5FA;
+  --repo-violet: #A78BFA;
+}
+.repo-header { background: hsl(var(--rail-bg)); }
+.repo-tool, .repo-tools > button:not(:last-child) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  min-width: 28px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: hsl(var(--muted-foreground));
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.repo-tool:hover, .repo-tools > button:hover { background: hsl(var(--hover)); color: hsl(var(--foreground)); }
+.repo-tab {
+  display: inline-flex;
+  position: relative;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  gap: 6px;
+  padding: 0 10px;
+  font-size: 13px;
+  font-weight: 450;
+  color: hsl(var(--muted-foreground));
+  isolation: isolate;
+  outline: none;
+  transition: color 120ms ease;
+}
+.repo-tab:focus { outline: none; }
+.repo-tab:focus-visible { outline: none; box-shadow: inset 0 0 0 1.5px var(--repo-green); border-radius: 6px; }
+.repo-tab:hover { color: hsl(var(--foreground)); }
+.repo-tab svg { color: hsl(var(--muted-foreground)); }
+.repo-tab::before { content: ""; position: absolute; inset: 4px 0; border-radius: 6px; z-index: -1; transition: background-color 120ms ease; }
+.repo-tab:hover::before { background: hsl(var(--hover)); }
+.repo-tab[aria-current="page"] { font-weight: 500; color: hsl(var(--foreground)); }
+.repo-tab[aria-current="page"]::after {
+  content: ""; position: absolute; inset: auto 4px -1px;
+  height: 2px; background: var(--repo-green); border-radius: 2px 2px 0 0;
+}
+.repo-tab[aria-current="page"] svg, .repo-review > span:first-child { color: var(--repo-green); }
+.repo-review { background: color-mix(in srgb, var(--repo-green) 8%, transparent); }
+.repo-home .repo-graph svg { max-height: 22dvh; }
+@media (max-width: 639px) {
+  .repo-tab { flex: 1; padding: 0; }
+  .repo-header .repo-tools { gap: 3px; }
+}
+@media (max-height: 600px) {
+  .repo-home .repo-graph { display: none; }
+  .repo-home { padding-block: 4px; }
+}
+@media (max-height: 500px) {
+  .repo-shell .repo-header > div { height: 40px; }
+  .repo-shell .repo-header nav { height: 34px; }
+  .repo-shell main header { height: 38px; }
+  .repo-home .repo-filters > div:nth-child(2) { display: none; }
+  .repo-home .repo-filters { gap: 2px; }
+  .repo-home .repo-review { padding-block: 3px; }
 }

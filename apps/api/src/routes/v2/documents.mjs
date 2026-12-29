@@ -7,8 +7,8 @@
 
 import { Router } from 'express';
 import {
-  getSupabaseClient, listDocuments, getDocument, searchDocuments, labelEntities,
-  documentRef, documentPath, sectionText, sectionsFromMarkdown, systemLabel, writeDocument, DOCUMENT_KINDS,
+  getSupabaseClient, listDocuments, getDocument, searchDocuments, labelEntities, canReadDocument,
+  documentRef, documentPath, sectionText, sectionsFromMarkdown, systemLabel, writeDocument, DOCUMENT_KINDS, DOCUMENT_VISIBILITIES,
   redactQuotesByRef, derivedViewerForContext, readContextFromReq, readableSourceRefs, TEAM_VIEWER, memoryVisibility,
 } from '@useroothq/core';
 import { resolveFocusFor, viewerVisibleAccountSet, entityVisibleToMember } from '../../lib/visibility.mjs';
@@ -29,6 +29,7 @@ const summary = (d, labels) => ({
   document_id: d.id,
   ref: documentRef(d.id),
   kind: d.kind,
+  visibility: d.visibility ?? 'workspace',
   title: d.title,
   headline: d.headline,
   about: d.subject_entity_id ? labels.get(d.subject_entity_id)?.name ?? null : null,
@@ -63,11 +64,15 @@ documentsV2Router.get('/', async (req, res) => {
       subjectIds = [r.entity_id];
     }
     const kind = DOCUMENT_KINDS.includes(String(req.query.kind)) ? [String(req.query.kind)] : undefined;
+    const visParam = String(req.query.visibility ?? 'all').trim();
+    const visibilityMode = DOCUMENT_VISIBILITIES.includes(visParam) ? visParam : 'all';
+    const viewerId = req.memberUserId ?? req.internalUserId ?? null;
     const limit = Math.min(Number(req.query.limit) || 20, 50);
 
     if (req.query.q) {
-      const hits = (await searchDocuments(supabase, workspaceId, String(req.query.q), { limit, kinds: kind, subjectEntityIds: subjectIds }))
-        .filter(h => !h.document.subject_entity_id || visible(h.document.subject_entity_id));
+      const hits = (await searchDocuments(supabase, workspaceId, String(req.query.q), {
+        limit, kinds: kind, subjectEntityIds: subjectIds, viewerUserId: viewerId, visibility: visibilityMode,
+      })).filter(h => canReadDocument(h.document, viewerId) && (!h.document.subject_entity_id || visible(h.document.subject_entity_id)));
       const labels = await labelEntities(supabase, workspaceId, hits.map(h => h.document.subject_entity_id).filter(Boolean));
       return res.json({
         results: hits.map(h => ({ ...summary(h.document, labels), ref: h.ref, section: h.section_index, heading: h.heading, passage: h.snippet })),
@@ -82,8 +87,10 @@ documentsV2Router.get('/', async (req, res) => {
       since: req.query.since ? String(req.query.since) : null,
       until: req.query.until ? String(req.query.until) : null,
       includeSuperseded: req.query.include_old_versions === 'true',
+      viewerUserId: viewerId,
+      visibility: visibilityMode,
       limit,
-    })).filter(d => !d.subject_entity_id || visible(d.subject_entity_id));
+    })).filter(d => canReadDocument(d, viewerId) && (!d.subject_entity_id || visible(d.subject_entity_id)));
     const labels = await labelEntities(supabase, workspaceId, docs.map(d => d.subject_entity_id).filter(Boolean));
     return res.json({ documents: docs.map(d => summary(d, labels)) });
   } catch (err) {
@@ -98,10 +105,12 @@ documentsV2Router.get('/:id', async (req, res) => {
   try {
     const supabase = getSupabaseClient();
     if (!UUID_RE.test(req.params.id)) return res.status(404).json({ error: 'not_found' });
-    const detail = await getDocument(supabase, req.workspaceId, req.params.id);
+    const viewerId = req.memberUserId ?? req.internalUserId ?? null;
+    const detail = await getDocument(supabase, req.workspaceId, req.params.id, { viewerUserId: viewerId });
     if (!detail) return res.status(404).json({ error: 'not_found' });
     const visible = await visibility(supabase, req);
     const doc = detail.document;
+    if (!canReadDocument(doc, viewerId)) return res.status(404).json({ error: 'not_found' });
     if (doc.subject_entity_id && !visible(doc.subject_entity_id)) return res.status(404).json({ error: 'not_found' });
     logView(req, 'document', req.params.id);
 
@@ -135,8 +144,8 @@ documentsV2Router.get('/:id', async (req, res) => {
         sections: s.section_indexes,
       })), await derivedViewerForContext(supabase, readContextFromReq(req)), { entityOf: () => doc.subject_entity_id ?? null }),
       mentions: detail.mentions.filter(m => visible(m.id)).map(m => ({ entity_id: m.id, name: m.name })),
-      links_to: detail.outgoing.map(d => ({ document_id: d.id, title: d.title })),
-      linked_from: detail.backlinks.map(d => ({ document_id: d.id, title: d.title })),
+      links_to: detail.outgoing.filter(d => canReadDocument(d, viewerId) && (!d.subject_entity_id || visible(d.subject_entity_id))).map(d => ({ document_id: d.id, title: d.title })),
+      linked_from: detail.backlinks.filter(d => canReadDocument(d, viewerId) && (!d.subject_entity_id || visible(d.subject_entity_id))).map(d => ({ document_id: d.id, title: d.title })),
       versions: detail.versions,
     });
   } catch (err) {
@@ -172,6 +181,14 @@ documentsV2Router.post('/', async (req, res) => {
     const kind = String(b.kind ?? '').trim();
     if (!DOCUMENT_KINDS.includes(kind)) {
       return res.status(400).json({ error: 'invalid_kind', allowed: DOCUMENT_KINDS });
+    }
+    const vis = b.visibility == null ? 'workspace' : String(b.visibility).trim();
+    if (!DOCUMENT_VISIBILITIES.includes(vis)) {
+      return res.status(400).json({ error: 'invalid_visibility', allowed: DOCUMENT_VISIBILITIES });
+    }
+    const authorUserId = req.memberUserId ?? req.internalUserId ?? null;
+    if (vis === 'personal' && !authorUserId) {
+      return res.status(400).json({ error: 'author_required', message: 'A personal document belongs to a person: sign in or use a member key.' });
     }
 
     // The document itself: sections with blocks, or markdown split on its headings.
@@ -210,8 +227,8 @@ documentsV2Router.post('/', async (req, res) => {
         subjectEntityId = r.entity_id;
         subjectName = (await labelEntities(supabase, workspaceId, [r.entity_id])).get(r.entity_id)?.name ?? r.name ?? null;
       }
-    } else if (kind !== 'report') {
-      return res.status(400).json({ error: 'account_required', message: `A ${kind.replace('_', ' ')} is about one account: pass \`account\`.` });
+    } else if (kind !== 'report' && vis !== 'personal') {
+      return res.status(400).json({ error: 'account_required', message: `A workspace ${kind.replace('_', ' ')} is about one account: pass \`account\`, or set \`visibility: "personal"\` for a personal brief.` });
     }
 
     // A meeting brief is named by its MEETING (GET-231), the way it is looked for afterwards.
@@ -243,15 +260,25 @@ documentsV2Router.post('/', async (req, res) => {
         };
       });
 
-    // A page is read by everyone who sees its account (G10, 2026-11-17), so it carries only what every
-    // reader may see. A source the team may not open (a teammate's or a private call, an email thread)
-    // keeps no quote longer than the quote rule's short one; the page is built with its author's access
-    // and says so.
-    const teamRefs = await readableSourceRefs(supabase, workspaceId, sources.map(x => x.ref), TEAM_VIEWER).catch(() => new Set());
-    const closed = sources.filter(x => !teamRefs.has(x.ref));
-    const business = await businessRefs(supabase, workspaceId, closed.map(x => x.ref)).catch(() => new Set());
-    for (const x of closed) if (x.quote) x.quote = business.has(x.ref) ? memoryVisibility.shortQuote(x.quote) : null;
-    const privateSources = closed.length;
+    // A workspace page is read by everyone who sees its account (G10, 2026-11-17), so it carries only
+    // what every reader may see. A personal document is strictly private to authorUserId, and its sources
+    // are validated against the author's own readable refs so unauthorized quotes cannot be attached (GET-1941).
+    let privateSources = 0;
+    if (vis === 'workspace') {
+      const teamRefs = await readableSourceRefs(supabase, workspaceId, sources.map(x => x.ref), TEAM_VIEWER).catch(() => new Set());
+      const closed = sources.filter(x => !teamRefs.has(x.ref));
+      const business = await businessRefs(supabase, workspaceId, closed.map(x => x.ref)).catch(() => new Set());
+      for (const x of closed) if (x.quote) x.quote = business.has(x.ref) ? memoryVisibility.shortQuote(x.quote) : null;
+      privateSources = closed.length;
+    } else if (sources.length) {
+      const authorViewer = await derivedViewerForContext(supabase, readContextFromReq(req)).catch(() => null);
+      const allowedRefs = authorViewer
+        ? await readableSourceRefs(supabase, workspaceId, sources.map(x => x.ref), authorViewer).catch(() => new Set())
+        : new Set();
+      for (const x of sources) {
+        if (!allowedRefs.has(x.ref) && x.ref.startsWith('source://')) x.quote = null;
+      }
+    }
 
     const doc = await writeDocument(supabase, workspaceId, {
       kind,
@@ -262,7 +289,8 @@ documentsV2Router.post('/', async (req, res) => {
       periodStart: period?.start ?? null,
       periodEnd: period?.end ?? null,
       generatedFrom: Array.isArray(b.generated_from) ? b.generated_from.map(x => String(x).slice(0, 40)) : null,
-      authorUserId: req.memberUserId ?? req.internalUserId ?? null,
+      authorUserId,
+      visibility: vis,
       skill: b.skill ? String(b.skill).slice(0, 60) : null,
       writtenBy: 'plugin',
       sources,
@@ -276,10 +304,11 @@ documentsV2Router.post('/', async (req, res) => {
       ref: documentRef(doc.id),
       title: doc.title,
       kind: doc.kind,
+      visibility: doc.visibility ?? vis,
       version: doc.version,
       cadence: doc.cadence,
-      // A page opens in Artifacts > Pages' side panel, a report in the report view (GET-1386).
-      url: `${appUrl}${documentPath(doc)}`,
+      // Opens directly in the Documents reader (GET-1941).
+      url: `${appUrl}/documents/${doc.id}`,
       sources: sources.length,
       ...(privateSources ? {
         private_sources: privateSources,

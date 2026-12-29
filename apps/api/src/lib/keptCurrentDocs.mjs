@@ -5,10 +5,9 @@
 // Documents step in mode keep_current that rewrites the document with it. Pushing the brief again
 // updates that workflow; `keep_current: false` switches it off. The link is the Documents step's
 // document_id, so there is no table to keep in sync.
-import { keptCurrentStep, agentColumnsOf, writeUpPrompt } from '@useroothq/core';
+import { keptCurrentStep, writeUpPrompt } from '@useroothq/core';
 import { signalCatalog, triggerForSignal, signalLabel } from '@useroothq/core';
 import { loadSignalCatalog } from '@useroothq/core/features';
-import { flowColumns, insertFlow, automationLimitHit } from '../routes/api/automations.mjs';
 
 const COLS = 'id, name, enabled, steps, trigger_kind, trigger_config, user_id, visibility, updated_at, last_run_at';
 
@@ -69,37 +68,6 @@ export function routineForBrief({ file, brief, catalog }) {
     steps,
     name: `Keep ${file.title} current`,
   };
-}
-
-/**
- * Set (or switch off, brief === false) the workflow that keeps `file` current. Runs as `userId`, an
- * admin: a workflow that writes a company document is always shared. -> { rev_play_id, created } |
- * { off: true } | { error, status }.
- */
-export async function setKeptCurrent(sb, { ws, userId, file, brief, plan, catalog, existing = undefined }) {
-  const link = existing !== undefined ? existing : (await keptCurrentByDocument(sb, ws)).get(file.id) ?? null;
-  if (brief === false) {
-    if (!link) return { off: true };
-    const { error } = await sb.from('agent_routines').update({ enabled: false, updated_at: new Date().toISOString() }).eq('id', link.routine.id).eq('workspace_id', ws);
-    if (error) throw error;
-    return { off: true, rev_play_id: link.routine.id };
-  }
-  if (file.visibility === 'boxes') return { status: 400, error: 'Only a shared document can be kept current. Share it with everyone, operators or specific people.' };
-  const r = routineForBrief({ file, brief, catalog });
-  if (r.error) return { status: 400, error: r.error };
-  const built = flowColumns({ when: r.when, trigger_config: r.trigger_config, steps: r.steps, ...agentColumnsOf(r.steps) }, plan);
-  if (built.fail) return { status: built.fail.status, error: built.fail.body?.message ?? built.fail.body?.error ?? 'invalid_rev_play' };
-  if (link) {
-    const { error } = await sb.from('agent_routines').update({ name: r.name, ...built.cols, enabled: true, updated_at: new Date().toISOString() })
-      .eq('id', link.routine.id).eq('workspace_id', ws);
-    if (error) throw error;
-    return { rev_play_id: link.routine.id, created: false };
-  }
-  const hit = await automationLimitHit(sb, ws, plan.id, {});
-  if (hit !== null) return { status: 402, error: `This plan includes ${hit} shared workflow${hit === 1 ? '' : 's'} and all are in use, so this document can't be kept current yet. Delete one, or upgrade.` };
-  const { data, error } = await insertFlow(sb, { workspaceId: ws, userId, name: r.name, cols: built.cols, enabled: true });
-  if (error) throw error;
-  return { rev_play_id: data.id, created: true };
 }
 
 // ── Who writes to a Wiki page (GET-1184) ─────────────────────────────────────────────────────────

@@ -69,17 +69,14 @@ test("the wall leaves Billing, Usage, Settings and Admin open", () => {
   for (const p of ["/", "/companies", "/workflows"]) assert.equal(trialWallApplies(p), true, p);
 });
 
-test("Change level: catalogue order, current marked, up and down from here, Managed is a conversation", () => {
+test("Change plan: Team is the one self-serve plan; past it, Managed is a conversation (GET-1869)", () => {
   const opts = levelOptions(state().levels, state().level, LEVELS);
-  assert.deepEqual(opts.map((o) => [o.id, o.action]), [
-    ["level_1", "downgrade"], ["level_2", "current"], ["white_glove", "talk"],
-  ]);
+  assert.deepEqual(opts.map((o) => [o.id, o.action]), [["team", "current"], ["white_glove", "talk"]]);
   assert.equal(opts.find((o) => o.id === "white_glove")?.minimumMonths, 3);
-  assert.equal(opts.find((o) => o.id === "level_2")?.priceUsd, 199);
-  // Starter's way up is Team; past Team is a conversation (GET-1795).
-  assert.deepEqual(levelOptions(state().levels, state("low").level, LEVELS).map((o) => o.action), ["current", "upgrade", "talk"]);
-  // On the trial every self-serve level is an upgrade.
-  assert.ok(levelOptions(state("trial").levels, null, LEVELS).filter((o) => o.id.startsWith("level_")).every((o) => o.action === "upgrade"));
+  assert.equal(opts.find((o) => o.id === "team")?.priceUsd, 149);
+  // On the trial, or on Free, Team is an upgrade.
+  assert.deepEqual(levelOptions(state("trial").levels, null, LEVELS).map((o) => o.action), ["upgrade", "talk"]);
+  assert.deepEqual(levelOptions(state("ended").levels, null, LEVELS).map((o) => o.action), ["upgrade", "talk"]);
   // Enterprise is drawn apart, never in the list.
   assert.ok(!levelOptions([...state().levels, { id: "enterprise", name: "Enterprise", priceUsd: null, includedUsageUsd: null, includedCredits: null }], null, LEVELS).some((o) => o.id === "enterprise"));
 });

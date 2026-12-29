@@ -25,11 +25,12 @@ import { wikiWriters } from '../../lib/keptCurrentDocs.mjs';
 import { Router } from 'express';
 import {
   getSupabaseClient, getDocument, listContextLibrary, loadContextFile, createContextFile, updateContextFile,
-  deleteContextFile, validateContextFile, listContextVersions, restoreContextVersion,
+  deleteContextFile, validateContextFile, listContextVersions, restoreContextVersion, gtmBrain,
 } from '@useroothq/core';
 import { viewerVisibleAccountSet } from '../../lib/visibility.mjs';
 import { mirrorAboutFile } from '../../lib/aboutContextFile.mjs';
 import { loadContextRepo, repoOut, connectContextRepo, disconnectContextRepo, pullContextRepo, pushContextFile } from '../../lib/contextRepo.mjs';
+import { listBrainSyncConflicts } from '../../lib/brainRepo.mjs';
 import { markIcpFile, mirrorIcpFile } from '../../lib/icpContextFile.mjs';
 import { listLivingFiles, setLivingFile } from '../../lib/livingFiles.mjs';
 import { logView } from '../../lib/viewLog.mjs';
@@ -80,7 +81,7 @@ export function knowledgeRoute(fn) {
 export async function accessibleContextDocument(sb, req, id) {
   if (!uuid.test(id)) invalid('Invalid document identifier.');
   const set = await viewerVisibleAccountSet(sb, req.workspaceId, req.internalUserId, { isAdmin: req.viewerScope === 'admin' });
-  const doc = (await getDocument(sb, req.workspaceId, id))?.document ?? null;
+  const doc = (await getDocument(sb, req.workspaceId, id, { viewerUserId: req.internalUserId ?? null }))?.document ?? null;
   if (!doc || (doc.subject_entity_id && !set.unrestricted && !set.ids.has(doc.subject_entity_id))) invalid('Document not found.', 404);
   return doc;
 }
@@ -188,18 +189,27 @@ contextRouter.post('/files/:fileId/versions/:versionId/restore', knowledgeRoute(
 
 const repoAdmin = (req) => ['owner', 'admin'].includes(req.workspaceRole);
 contextRouter.get('/repo', knowledgeRoute(async (req, res, sb) => {
-  res.json({ repo: repoOut(await loadContextRepo(sb, req.workspaceId)), can_manage: repoAdmin(req) });
+  const [repo, conflicts, policy] = await Promise.all([
+    loadContextRepo(sb, req.workspaceId),
+    listBrainSyncConflicts(sb, req.workspaceId),
+    gtmBrain.loadApprovalPolicy(sb, req.workspaceId),
+  ]);
+  res.json({ repo: repoOut(repo), can_manage: repoAdmin(req), conflicts, sync_authority: policy.sync_authority });
 }));
 contextRouter.post('/repo', knowledgeRoute(async (req, res, sb) => {
   if (!repoAdmin(req)) invalid('Only a workspace owner or admin can connect the repo.', 403);
   const { repo, token, branch, base_path } = req.body ?? {};
-  res.json(await connectContextRepo(sb, req.workspaceId, req.internalUserId, { repo, token, branch, base_path }, { afterChange: f => afterRepoChange(sb, req.workspaceId, f) }));
+  res.json(await connectContextRepo(sb, req.workspaceId, req.internalUserId, { repo, token, branch, base_path }, { afterChange: f => afterRepoChange(sb, req.workspaceId, f), background: true }));
 }));
 contextRouter.post('/repo/sync', knowledgeRoute(async (req, res, sb) => {
   const cfg = await loadContextRepo(sb, req.workspaceId);
   if (!cfg) invalid('No repo connected.', 404);
   const pulled = await pullContextRepo(sb, cfg, { via: 'manual', afterChange: f => afterRepoChange(sb, req.workspaceId, f) });
-  res.json({ pulled, repo: repoOut(await loadContextRepo(sb, req.workspaceId)) });
+  const [repo, conflicts] = await Promise.all([
+    loadContextRepo(sb, req.workspaceId),
+    listBrainSyncConflicts(sb, req.workspaceId),
+  ]);
+  res.json({ pulled, repo: repoOut(repo), conflicts });
 }));
 contextRouter.delete('/repo', knowledgeRoute(async (req, res, sb) => {
   if (!repoAdmin(req)) invalid('Only a workspace owner or admin can disconnect the repo.', 403);

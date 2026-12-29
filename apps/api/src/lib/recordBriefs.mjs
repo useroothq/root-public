@@ -16,8 +16,8 @@
 // text. See packages/core/src/db/recordBriefs.ts for what a brief is.
 
 import {
-  loadRecordBriefs, briefSpecs, staleBriefs, writeRecordBrief, topicFacts,
-  loadDealCandidates, insightBoardModel, listClaimLinks, WHERE_IT_STANDS,
+  loadRecordBriefs, briefSpecs, briefFactHash, staleBriefs, writeRecordBrief, topicFacts,
+  loadDealCandidates, listClaimLinks, WHERE_IT_STANDS,
   listNotes, listAccountNotes, listTeamPositions, teamReadContext,
 } from '@useroothq/core';
 import { createMessage, messageText } from './llm.mjs';
@@ -31,7 +31,7 @@ async function ask(prompt, workspaceId) {
   try {
     const msg = await createMessage({
       meter: { workspaceId },
-      feature: 'record-brief', model: insightBoardModel(), max_tokens: 2500,
+      feature: 'record-brief', tier: 'writing', max_tokens: 2500,
       accept: (t) => String(t ?? '').trim().length > 0,
       messages: [{ role: 'user', content: prompt }],
     });
@@ -105,24 +105,221 @@ export async function briefEntities(supabase, workspaceId, { companyId = null, p
   }
 }
 
-/** Write the briefs of one record whose facts changed. Returns how many were written. */
-export async function rewriteRecordBriefs(supabase, workspaceId, entityId, { object, name, loadNotes, loadEntities }) {
-  const [notes, rows] = await Promise.all([loadNotes(), loadRecordBriefs(supabase, workspaceId, entityId)]);
-  const facts = topicFacts(notes ?? []);
+/**
+ * When a Company or Person has no extracted `note.*` claims yet (e.g. Gmail-only history like
+ * Hbrandes), pull recent `interaction.%` observations from the record (and its linked people
+ * via entity_list_rows) so its "Where it stands" brief is still generated cleanly.
+ */
+async function loadInteractionFacts(supabase, workspaceId, entityId, object) {
+  try {
+    const ids = [entityId];
+    if (object === 'company') {
+      const { data: people } = await Promise.resolve(
+        supabase
+          .from('entity_list_rows')
+          .select('entity_id')
+          .eq('workspace_id', workspaceId)
+          .eq('kind', 'person')
+          .eq('company_id', entityId)
+          .limit(30),
+      ).catch(() => ({ data: [] }));
+      for (const p of people ?? []) if (p?.entity_id && !ids.includes(p.entity_id)) ids.push(p.entity_id);
+    }
+    const { data: obs } = await Promise.resolve(
+      supabase
+        .from('observations')
+        .select('id, source, property, value, raw, observed_at')
+        .eq('workspace_id', workspaceId)
+        .in('entity_id', ids)
+        .like('property', 'interaction.%')
+        .order('observed_at', { ascending: false })
+        .limit(18),
+    ).catch(() => ({ data: [] }));
+    const out = [];
+    for (const o of obs ?? []) {
+      const v = o?.value && typeof o.value === 'object' ? o.value : {};
+      const r = o?.raw && typeof o.raw === 'object' ? o.raw : {};
+      const title = String(v.subject || v.title || r.subject || r.title || '').trim();
+      const body = String(v.summary || v.snippet || v.description || r.snippet || r.summary || r.text || '').trim().slice(0, 420);
+      const label = String(o.property || '').replace(/^interaction\./, '').replace(/_/g, ' ');
+      const text = [title ? `${label}: ${title}` : label, body].filter(Boolean).join(' — ').trim();
+      if (text.length < 10) continue;
+      out.push({
+        id: o.id,
+        content: text,
+        text,
+        intel: true,
+        is_active: true,
+        category: 'general',
+        created_at: o.observed_at || null,
+        said_at: o.observed_at || null,
+        source: o.source || 'email',
+        metadata: { source: o.source || 'email', from_observation: true },
+      });
+    }
+    return out;
+  } catch (err) {
+    console.warn('[RECORD_BRIEF] interaction fallback failed:', err.message);
+    return [];
+  }
+}
+
+/** Resolve the current relationship of a person or company so briefs use the right framing. */
+async function resolveBriefRelationship(supabase, workspaceId, entityId, object) {
+  try {
+    if (object === 'person') {
+      const { data: cr } = await supabase
+        .from('contact_relationships')
+        .select('group_key, status')
+        .eq('workspace_id', workspaceId)
+        .eq('contact_id', entityId)
+        .maybeSingle();
+      if (cr?.group_key && cr.status !== 'ignored') return String(cr.group_key).toLowerCase();
+      const { data: c } = await supabase
+        .from('contacts')
+        .select('company_id, pipeline_stage')
+        .eq('workspace_id', workspaceId)
+        .eq('id', entityId)
+        .maybeSingle();
+      if (c?.pipeline_stage === 'closed_won') return 'client';
+      if (c?.company_id) {
+        const { data: coClaim } = await supabase
+          .from('claims')
+          .select('value')
+          .eq('workspace_id', workspaceId)
+          .eq('entity_id', c.company_id)
+          .eq('property', 'relationship_group')
+          .is('invalid_at', null)
+          .maybeSingle();
+        const raw = coClaim?.value && typeof coClaim.value === 'object' && 'value' in coClaim.value ? coClaim.value.value : coClaim?.value;
+        if (raw) return String(raw).toLowerCase();
+      }
+      return 'prospect';
+    }
+    if (object === 'company') {
+      const { data: coClaim } = await supabase
+        .from('claims')
+        .select('value')
+        .eq('workspace_id', workspaceId)
+        .eq('entity_id', entityId)
+        .eq('property', 'relationship_group')
+        .is('invalid_at', null)
+        .maybeSingle();
+      const raw = coClaim?.value && typeof coClaim.value === 'object' && 'value' in coClaim.value ? coClaim.value.value : coClaim?.value;
+      if (raw) return String(raw).toLowerCase();
+      const { data: edges } = await supabase
+        .from('relationships')
+        .select('from_entity_id')
+        .eq('workspace_id', workspaceId)
+        .eq('type', 'works_at')
+        .is('valid_to', null)
+        .eq('to_entity_id', entityId)
+        .limit(20);
+      const pids = (edges ?? []).map((e) => e.from_entity_id).filter(Boolean);
+      if (pids.length) {
+        const { data: crs } = await supabase
+          .from('contact_relationships')
+          .select('group_key, status')
+          .eq('workspace_id', workspaceId)
+          .in('contact_id', pids);
+        const found = (crs ?? []).find((r) => r?.group_key && r.status !== 'ignored' && r.group_key !== 'teammate');
+        if (found?.group_key) return String(found.group_key).toLowerCase();
+      }
+    }
+  } catch (err) {
+    console.warn('[RECORD_BRIEF] relationship lookup failed:', err?.message ?? err);
+  }
+  return 'prospect';
+}
+
+function mergeNotesUnique(...lists) {
+  const seen = new Set();
+  const out = [];
+  for (const list of lists) {
+    for (const item of list ?? []) {
+      if (!item?.id || seen.has(item.id)) continue;
+      seen.add(item.id);
+      out.push(item);
+    }
+  }
+  return out;
+}
+
+/** Write the briefs of one record whose facts or relationship changed. Returns how many were written. */
+export async function rewriteRecordBriefs(
+  supabase,
+  workspaceId,
+  entityId,
+  { object, name, loadNotes, loadEntities, relationship = null, extraNotes = [], force = false },
+) {
+  const [notes, rows, resolvedRel] = await Promise.all([
+    loadNotes(),
+    loadRecordBriefs(supabase, workspaceId, entityId),
+    relationship ? Promise.resolve(relationship) : resolveBriefRelationship(supabase, workspaceId, entityId, object),
+  ]);
+  let facts = topicFacts(mergeNotesUnique(notes, extraNotes));
+  // Always blend direct email/meeting interactions when extracted note.* facts are absent or sparse (< 3)
+  // so records with real email history (like Hbrandes) are never summarized from a single stray note.
+  if (facts.length < 3 && (object === 'company' || object === 'person')) {
+    const interactionFacts = await loadInteractionFacts(supabase, workspaceId, entityId, object);
+    facts = topicFacts(mergeNotesUnique(facts, interactionFacts));
+  }
   const links = await factLinksAmong(supabase, workspaceId, facts);
-  const specs = briefSpecs({ object, name, facts, links });
-  const todo = staleBriefs(specs, rows).slice(0, MAX_PER_PASS);
+  const specs = briefSpecs({ object, name, facts, links, relationship: resolvedRel });
+  const todo = (force ? specs : staleBriefs(specs, rows, Date.now(), resolvedRel)).slice(0, MAX_PER_PASS);
   if (!todo.length) return 0;
   const entities = await loadEntities();
   let n = 0;
   for (const spec of todo) {
     const r = await writeRecordBrief(supabase, workspaceId, entityId, {
       spec, subject: { object, name }, facts, entities, model: insightBoardModel(),
+      relationship: resolvedRel,
       ask: (prompt) => ask(prompt, workspaceId),
     }).catch((err) => { console.warn('[RECORD_BRIEF] save failed:', err.message); return 'failed'; });
     if (r === 'built') n += 1;
   }
   return n;
+}
+
+/** Clear retry throttle so an explicit relationship change or manual refresh rewrites the brief immediately. */
+export function resetBriefRetry(entityId) {
+  if (entityId) lastTry.delete(entityId);
+}
+
+/**
+ * Bulk-rewrite stale or missing briefs across active Companies and People in a workspace.
+ * Runs in bounded concurrency so existing workspaces can bring every brief up to date on demand.
+ */
+export async function refreshWorkspaceBriefs(supabase, workspaceId, { force = false, limit = 60 } = {}) {
+  const [{ data: companies }, { data: people }] = await Promise.all([
+    supabase.from('companies').select('id').eq('workspace_id', workspaceId).limit(limit),
+    supabase.from('contacts').select('id').eq('workspace_id', workspaceId).limit(limit),
+  ]);
+  const targets = [
+    ...(companies ?? []).map((c) => ({ id: c.id, object: 'company' })),
+    ...(people ?? []).map((p) => ({ id: p.id, object: 'person' })),
+  ];
+  let written = 0;
+  let checked = 0;
+  for (const t of targets) {
+    checked += 1;
+    resetBriefRetry(t.id);
+    if (inFlight.has(t.id)) continue;
+    inFlight.add(t.id);
+    try {
+      const opts = await briefInputs(supabase, workspaceId, t.id, t.object);
+      if (opts) {
+        const n = await rewriteRecordBriefs(supabase, workspaceId, t.id, { ...opts, force });
+        written += n;
+      }
+    } catch (err) {
+      console.warn(`[RECORD_BRIEF] bulk refresh ${t.object}:${t.id} failed:`, err?.message ?? err);
+    } finally {
+      inFlight.delete(t.id);
+      lastTry.set(t.id, Date.now());
+    }
+  }
+  return { checked, written };
 }
 
 function scheduleRewrite(supabase, workspaceId, entityId, opts) {
@@ -136,23 +333,27 @@ function scheduleRewrite(supabase, workspaceId, entityId, opts) {
     .finally(() => inFlight.delete(entityId));
 }
 
-/**
- * The brief this viewer sees on one record (GET-1811: one per record; a topic brief written before
- * that is no longer served). `visibleNotes` is already privacy-scoped; `loadNotes` returns the record's full
- * fact set and `loadEntities` the records a brief may name (both read only for a rewrite).
- *
- * Each row: { key, title, question, status, refreshed_at, body, entities }. status is
- * 'ok' | 'failed' | 'writing' (the facts call for it, not written yet) | 'restricted' (the viewer
- * may not read every fact behind it; no body). Returns [] when the record has no facts.
- */
-export async function recordBriefsFor(supabase, workspaceId, entityId, { object, name, visibleNotes, loadNotes, loadEntities, schedule = scheduleRewrite }) {
-  const rows = await loadRecordBriefs(supabase, workspaceId, entityId);
-  const visible = topicFacts(visibleNotes ?? []);
-  const seen = new Set((visibleNotes ?? []).map((n) => n.id));
+export async function recordBriefsFor(supabase, workspaceId, entityId, { object, name, visibleNotes, loadNotes, loadEntities, relationship = null, schedule = scheduleRewrite }) {
+  const [rows, resolvedRel] = await Promise.all([
+    loadRecordBriefs(supabase, workspaceId, entityId),
+    relationship ? Promise.resolve(relationship) : resolveBriefRelationship(supabase, workspaceId, entityId, object),
+  ]);
+  let visible = topicFacts(visibleNotes ?? []);
+  let usingFallback = false;
+  if (visible.length < 3 && (object === 'company' || object === 'person')) {
+    const interactionFacts = await loadInteractionFacts(supabase, workspaceId, entityId, object);
+    if (interactionFacts.length) {
+      visible = topicFacts(mergeNotesUnique(visible, interactionFacts));
+      usingFallback = true;
+    }
+  }
+  const seen = new Set([...(visibleNotes ?? []).map((n) => n.id), ...visible.map((n) => n.id)]);
   // What the viewer's facts call for. The rewrite works from the full set; this is the page's list.
-  const specs = briefSpecs({ object, name, facts: visible });
+  const specs = briefSpecs({ object, name, facts: visible, relationship: resolvedRel });
   if (!specs.length && !rows.length) return [];
-  schedule(supabase, workspaceId, entityId, { object, name, loadNotes, loadEntities });
+  schedule(supabase, workspaceId, entityId, {
+    object, name, loadNotes, loadEntities, relationship: resolvedRel, extraNotes: visibleNotes ?? [],
+  });
 
   const byKey = new Map(rows.map((r) => [r.key, r]));
   const order = specs.map((s) => s.key);
@@ -160,17 +361,36 @@ export async function recordBriefsFor(supabase, workspaceId, entityId, { object,
   // facts would not have called for it.
   if (byKey.has(WHERE_IT_STANDS) && !order.includes(WHERE_IT_STANDS)) order.unshift(WHERE_IT_STANDS);
   const out = [];
+  let activeTeamIds = null;
   for (const key of order) {
     const r = byKey.get(key);
     const spec = specs.find((s) => s.key === key);
     if (!r) {
-      out.push({ key, title: spec.title, question: spec.question, status: 'writing', refreshed_at: null, body: null, entities: {} });
+      out.push({ key, title: spec.title, question: spec.question, status: 'writing', refreshing: true, refreshed_at: null, body: null, entities: {} });
       continue;
     }
-    const whole = (r.fact_ids ?? []).every((id) => seen.has(id));
+    const missing = usingFallback ? [] : (r.fact_ids ?? []).filter((id) => !seen.has(id));
+    let whole = missing.length === 0;
+    const isPersonalScope = ['network', 'friend', 'personal'].includes(String(resolvedRel ?? '').toLowerCase());
+    // A fact_id missing from visibleNotes may simply have been retired/superseded (or moved to a
+    // Network/personal scope where teamReadContext returns no team facts). Only restrict when an
+    // ACTIVE team fact behind the brief is hidden from this viewer.
+    if (!whole && isPersonalScope) {
+      whole = true;
+    } else if (!whole && typeof loadNotes === 'function') {
+      if (activeTeamIds === null) {
+        const teamNotes = await loadNotes().catch(() => null);
+        activeTeamIds = Array.isArray(teamNotes) ? new Set(teamNotes.map((n) => n.id)) : new Set();
+      }
+      if (activeTeamIds.size > 0 && missing.every((id) => !activeTeamIds.has(id))) whole = true;
+    }
+    const expectedHash = spec ? briefFactHash(spec.factIds, spec.links, resolvedRel) : null;
+    const isStale = !!(expectedHash && r.fact_hash !== expectedHash);
     out.push({
       key, title: spec?.title ?? r.title, question: spec?.question ?? r.question,
-      status: !whole ? 'restricted' : r.status, refreshed_at: r.refreshed_at,
+      status: !whole ? 'restricted' : r.status,
+      refreshing: isStale && whole,
+      refreshed_at: r.refreshed_at,
       body: whole && r.status === 'ok' ? r.body : null,
       entities: whole ? (r.entities ?? {}) : {},
     });
@@ -264,7 +484,7 @@ export async function briefForViewer(supabase, workspaceId, entityId, { object =
   if (restrictedViewer && factIds.length) {
     let visibleNotes = [];
     if (object === 'person') {
-      visibleNotes = await listNotes(supabase, workspaceId, entityId, {}, readCtx).catch(() => []);
+      visibleNotes = await listNotes(supabase, workspaceId, { entityId, limit: 200 }, readCtx).catch(() => []);
     } else {
       let companyId = entityId;
       if (object === 'deal') {
@@ -403,9 +623,19 @@ const chunk = (xs, n = 200) => { const o = []; for (let i = 0; i < xs.length; i 
  */
 export async function refreshSettledBriefs(supabase, { now = Date.now(), rewrite = rewriteRecordBriefs, inputs = briefInputs } = {}) {
   const since = new Date(now - LOOKBACK_MS).toISOString();
-  const facts = must(await supabase.from('claims').select('workspace_id, entity_id, computed_at')
-    .like('property', 'note.%').is('invalid_at', null).gte('computed_at', since)
-    .order('computed_at', { ascending: false }).limit(5000));
+  const [claimFacts, obsRows] = await Promise.all([
+    supabase.from('claims').select('workspace_id, entity_id, computed_at')
+      .like('property', 'note.%').is('invalid_at', null).gte('computed_at', since)
+      .order('computed_at', { ascending: false }).limit(5000).then(must),
+    // Also trigger brief updates when new emails or meetings arrive (observations interaction.*),
+    // not only when Engine V2 files note.* claims.
+    Promise.resolve(
+      supabase.from('observations').select('workspace_id, entity_id, observed_at')
+        .like('property', 'interaction.%').gte('observed_at', since)
+        .order('observed_at', { ascending: false }).limit(2000),
+    ).then((r) => (r?.error ? [] : (r?.data ?? []).map((o) => ({ workspace_id: o.workspace_id, entity_id: o.entity_id, computed_at: o.observed_at }))), () => []),
+  ]);
+  const facts = [...claimFacts, ...obsRows];
   if (!facts.length) return 0;
   // Only entities with a fact not yet looked at, so a quiet minute costs one query.
   const latest = new Map();
@@ -463,7 +693,19 @@ export async function refreshSettledBriefs(supabase, { now = Date.now(), rewrite
   for (const part of chunk(targets)) {
     for (const b of must(await supabase.from('record_briefs').select('entity_id, refreshed_at').eq('key', WHERE_IT_STANDS).in('entity_id', part))) briefs.set(b.entity_id, b.refreshed_at);
   }
-  const due = settledRecords({ facts, people, companies, deals, briefs, now, done: handled }).slice(0, MAX_RECORDS_PER_PASS);
+  const dueAll = settledRecords({ facts, people, companies, deals, briefs, now, done: handled });
+  // Defer brief rewrites while a workspace has an active historical import/backfill running so we
+  // don't burn DB IOPS and LLM calls on half-loaded data; briefs write cleanly once the import finishes.
+  const activeImportWorkspaces = new Set();
+  const wsIds = [...new Set(dueAll.map((r) => r.workspaceId).filter(Boolean))];
+  if (wsIds.length) {
+    try {
+      const { data: activeJobs } = await supabase.from('contact_enrichment_jobs')
+        .select('workspace_id').in('workspace_id', wsIds).in('status', ['pending', 'running']);
+      for (const j of activeJobs ?? []) if (j?.workspace_id) activeImportWorkspaces.add(j.workspace_id);
+    } catch { /* best-effort: never block briefs if job check fails */ }
+  }
+  const due = dueAll.filter((r) => !activeImportWorkspaces.has(r.workspaceId)).slice(0, MAX_RECORDS_PER_PASS);
   let n = 0;
   for (const r of due) {
     if (inFlight.has(r.entityId)) continue;

@@ -23,7 +23,7 @@
 // valid API key has connected the tool, whatever the import then does.
 
 import { backfillOwnerFor, workspaceSyncMode } from './backfillStart.mjs';
-import { getSupabaseClient, syncCrmProvider, adoptCrmStages, writePrimaryPipelineRef, settleClaimQueue, hasLearnedIcpScorer, salesforceAccess, crmCursorAfterRun, HUBSPOT_CLOSED_DEAL_MONTHS } from '@useroothq/core';
+import { getSupabaseClient, syncCrmProvider, adoptCrmStages, writePrimaryPipelineRef, settleClaimQueue, hasLearnedIcpScorer, crmCursorAfterRun, HUBSPOT_CLOSED_DEAL_MONTHS } from '@useroothq/core';
 import { runClosedDeals } from './closedDealsRecord.mjs';
 import { decrypt } from '../providers/crypto.mjs';
 import { enqueueWorkspaceHistoryBackfill } from './historyBackfill.mjs';
@@ -80,7 +80,7 @@ export async function adoptStagesAfterSync(supabase, workspaceId, provider, toke
 /** Providers whose connect starts live ingest only — no history, no workspace backfill. */
 // PostHog (GET-751): its own history is the usage pull (pollers/posthog.mjs, within the hour of a
 // connect), and its users are not conversations for the backfill to look for.
-const LIVE_ONLY_ON_CONNECT = new Set(['fellow', 'ringcentral', 'posthog']);
+const LIVE_ONLY_ON_CONNECT = new Set(['fellow', 'posthog']);
 
 const DAY = 86400000;
 /** How far back an operator's named-accounts import reads conversations (only with sync_engagements on). */
@@ -93,8 +93,8 @@ const IMPORT_MONTHS = 12;
  */
 const BACKFILL_ON_CONNECT_MAX_ACCOUNTS = 500;
 
-/** The providers `syncCrmProvider` can actually pull. Salesforce since GET-853. */
-const CRM_PROVIDERS = new Set(['hubspot', 'pipedrive', 'attio', 'salesforce']);
+/** The providers `syncCrmProvider` can actually pull. */
+const CRM_PROVIDERS = new Set(['hubspot', 'pipedrive']);
 
 export function isCrmProvider(name) {
   return CRM_PROVIDERS.has(String(name || '').toLowerCase());
@@ -105,7 +105,6 @@ function tokenFor(provider, creds) {
   const first = Object.values(creds).find(Boolean);
   if (provider === 'hubspot')   return creds.access_token || creds.api_key   || first;
   if (provider === 'pipedrive') return creds.api_token    || creds.api_key   || first;
-  if (provider === 'attio')     return creds.api_key      || creds.access_token || first;
   return first;
 }
 
@@ -190,8 +189,7 @@ export async function importFromCrm(
       if (typeof v !== 'string') continue;
       try { creds[k] = decrypt(v); } catch { creds[k] = v; }
     }
-    // Salesforce is OAuth with short-lived tokens and a per-org host: refresh, then pack both.
-    const token = provider === 'salesforce' ? await salesforceAccess(creds) : tokenFor(provider, creds);
+    const token = tokenFor(provider, creds);
     if (!token) {
       await log(supabase, workspaceId, provider, 'sync_failed',
         `${provider}: credential field missing`, { trigger: 'connect' });

@@ -75,6 +75,14 @@ export function canReadMessage(row, viewer) {
   if (holders.includes(viewer.userId)) return true;                 // 3. a copy in their mailbox
   const emails = viewer.emails instanceof Set ? viewer.emails : new Set(list(viewer.emails));
   if (messageParticipants(raw).some((a) => emails.has(a))) return true; // 4. on the email
+  // Account-wide access never overrides a private mailbox. Older copies without
+  // a mailbox address (including BCC) stay restricted when the owner has a private box.
+  const privacy = viewer.contentOpen?.mailboxes;
+  if (privacy && (!row?.property && !row?.activity_type || String(row.property ?? row.activity_type).includes('email'))) {
+    if (messageParticipants(raw).some(a => privacy.addresses.has(a))) return false;
+    if (raw?.source_mailbox && privacy.addresses.has(lower(raw.source_mailbox))) return false;
+    if (!raw?.source_mailbox && [owner, ...holders].some(id => privacy.owners.has(id))) return false;
+  }
   return contentOpenOn(viewer, row?.entity_id);                     // 5. the workspace opened content (GET-1254)
 }
 
@@ -309,7 +317,15 @@ async function loadContentOpen(supabase, workspaceId) {
       const { data: w, error: e } = await supabase.from('workspaces').select('partner_calls_business').eq('id', workspaceId).maybeSingle();
       partnerIsBusiness = !e && w?.partner_calls_business === true;
     } catch { /* counted as private */ }
-    return { personal: crmPersonal.size ? new Set([...ids, ...crmPersonal]) : ids, partnerIsBusiness };
+    const members = await supabase.from('workspace_members').select('user_id,personal_mailboxes').eq('workspace_id', workspaceId);
+    if (members.error || !members.data) return null;
+    const mailboxes = { owners: new Set(), addresses: new Set() };
+    for (const m of members.data) {
+      if (!m.personal_mailboxes?.length) continue;
+      mailboxes.owners.add(m.user_id);
+      for (const address of m.personal_mailboxes) mailboxes.addresses.add(lower(address));
+    }
+    return { mailboxes, personal: crmPersonal.size ? new Set([...ids, ...crmPersonal]) : ids, partnerIsBusiness };
   } catch {
     return null;
   }
@@ -393,7 +409,8 @@ export function derivedSources(row) {
   const hint = [meta.signal_type, v.source_type, r.source_type]
     .some((t) => typeof t === 'string' && MESSAGE_SIGNAL_RE.test(t));
   // A fact read out of a call by engine v2 names its call by ref, not by observation id (GET-1269).
-  const ref = [meta.source_ref, v.source_ref, r.source_ref].find((x) => typeof x === 'string' && isMeetingRef(x)) ?? null;
+  // Internal meeting tasks store the call ref in value.source_id (GET-1943).
+  const ref = [meta.source_ref, v.source_ref, r.source_ref, v.source_id, r.source_id].find((x) => typeof x === 'string' && isMeetingRef(x)) ?? null;
   const owner = [meta.owner_user_id, v.owner_user_id].find((x) => typeof x === 'string' && x) ?? null;
   return { ids: [...new Set(ids)], messageHint: hint, meetingRef: ref, meetingOwner: owner };
 }
@@ -411,7 +428,7 @@ export function meetingRowRef(row) {
 }
 
 /** Note-taker and call tools whose `source://<tool>/<id>` names a call (its words are raw). */
-export const MEETING_TOOLS = new Set(['fireflies', 'fathom', 'granola', 'wispr', 'fellow', 'recall', 'ringcentral', 'gong', 'zoom', 'google_meet', 'meeting',
+export const MEETING_TOOLS = new Set(['fireflies', 'fathom', 'granola', 'wispr', 'fellow', 'recall', 'gong', 'zoom', 'google_meet', 'meeting',
   'otter', 'avoma', 'tldv', 'chorus', 'meet']);
 
 /** `source://wispr/abc` → is it a call? */

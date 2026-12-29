@@ -2,9 +2,10 @@
 // Invented company names only (Harborline, Fernpoint).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildRoadmap, compareRoadmaps, roadmapForReading, buildReadout, FIXES, NOW_PER_OWNER } from '../src/lib/gtmAudit/roadmap.mjs';
+import { buildRoadmap, compareRoadmaps, roadmapForReading, buildReadout, FIXES, NOW_PER_OWNER, READOUT_FORMATS } from '../src/lib/gtmAudit/roadmap.mjs';
 import { AREAS } from '../src/lib/gtmAudit/rules.mjs';
 import { runGtmRoadmap } from '../src/lib/gtmAudit/index.mjs';
+import { writeAuditToBrain, readoutMarkdown } from '../src/lib/gtmAudit/brainAudit.mjs';
 import { roadmapGate, setupSteps } from '../src/lib/setupSteps.mjs';
 
 const NOW = Date.parse('2026-12-08T09:00:00Z');
@@ -190,8 +191,9 @@ test('whoami offers the roadmap last, once: after the first audit, before one is
   assert.deepEqual(setupSteps({ ...s, audit_roadmaps: 0 }).map(x => x.id), ['roadmap']);
   assert.deepEqual(setupSteps({ ...s, audit_roadmaps: 1 }).map(x => x.id), []);
   assert.deepEqual(setupSteps({ ...s, audit_roadmaps: null }).map(x => x.id), [], 'not countable: not offered');
-  // No email and no note-taker: the audit reading is enough, and the connect steps come first.
-  assert.deepEqual(setupSteps({ ...s, email_connected: false, notetaker_connected: false, audit_roadmaps: 0 }).map(x => x.id), ['connect_email', 'connect_notetaker', 'roadmap']);
+  // No email and no note-taker: the audit reading is enough. Connecting them waits until onboarding
+  // is done (GET-1865), so the roadmap is the only step.
+  assert.deepEqual(setupSteps({ ...s, email_connected: false, notetaker_connected: false, audit_roadmaps: 0 }).map(x => x.id), ['roadmap']);
   assert.equal(setupSteps({ ...s, audit_readings: 0, audit_roadmaps: 0 }).some(x => x.id === 'roadmap'), false, 'no audit yet: no roadmap');
   assert.equal(setupSteps({ ...s, audit_roadmaps: 0 }, { tools: ['whoami'] }).length, 0);
 });
@@ -269,4 +271,86 @@ test('the readout: every area in its band, the roadmap by status, one fix per ar
   assert.match(ro.since_last_time, /1 improved.*Give every deal and company an owner/);
   assert.equal(ro.formats.deck.length, 5);
   assert.ok(ro.formats.interactive && ro.formats.summary);
+});
+
+// ── the audit in the GTM Brain (GET-1884) ──
+
+test('a kept roadmap writes its readout into the Brain as brain/audits/<day>.md', async () => {
+  const m = memoryStore();
+  const writes = [];
+  m.store.writeAuditToBrain = (s, ws, readout, opts) => writeAuditToBrain(s, ws, readout, { ...opts, write: async (db, w, file, actor, o) => { writes.push({ w, file, actor, o }); } });
+  const r = await runGtmRoadmap(null, 'ws', { setup: READY, now: NOW, load: async () => SNAP, store: m.store });
+  assert.deepEqual(r.body.kept.brain, { saved: true, path: 'brain/audits/2026-12-08.md' });
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].actor.kind, 'system');
+  assert.match(writes[0].file.text, /^---\ntitle: GTM audit 2026-12-08/);
+  assert.match(writes[0].file.text, /## Scorecard/);
+  assert.match(writes[0].file.text, /### Now/);
+  assert.match(writes[0].file.text, /## Since last time/);
+});
+
+test('the first kept audit writes METRICS.md with the defaults when the team has none (GET-1891)', async () => {
+  const m = memoryStore();
+  const writes = [];
+  m.store.writeAuditToBrain = (s, ws, readout, opts) => writeAuditToBrain(s, ws, readout, { ...opts, hasMetrics: async () => false, write: async (db, w, file) => { writes.push(file); } });
+  const r = await runGtmRoadmap(null, 'ws', { setup: READY, now: NOW, load: async () => SNAP, store: m.store });
+  assert.equal(r.body.kept.brain.metrics, 'brain/METRICS.md');
+  assert.deepEqual(writes.map((f) => f.path), ['brain/audits/2026-12-08.md', 'brain/METRICS.md']);
+  assert.match(writes[1].text, /no_decision_counts_as_loss: true/);
+});
+
+test('an existing METRICS.md is never overwritten by the audit', async () => {
+  const m = memoryStore();
+  const writes = [];
+  m.store.writeAuditToBrain = (s, ws, readout, opts) => writeAuditToBrain(s, ws, readout, { ...opts, hasMetrics: async () => true, write: async (db, w, file) => { writes.push(file); } });
+  const r = await runGtmRoadmap(null, 'ws', { setup: READY, now: NOW, load: async () => SNAP, store: m.store });
+  assert.equal(r.body.kept.brain.metrics, undefined);
+  assert.equal(writes.length, 1);
+});
+
+test('the report is the default format, built without asking (GET-1891)', () => {
+  assert.equal(READOUT_FORMATS.default, 'interactive');
+});
+
+test('an audit the Brain cannot take still answers, and says why', async () => {
+  const m = memoryStore();
+  m.store.writeAuditToBrain = (s, ws, readout, opts) => writeAuditToBrain(s, ws, readout, { ...opts, write: async () => { const e = new Error('brain_not_ready'); e.code = 'brain_not_ready'; throw e; } });
+  const r = await runGtmRoadmap(null, 'ws', { setup: READY, now: NOW, load: async () => SNAP, store: m.store });
+  assert.equal(r.body.ready, true);
+  assert.equal(r.body.kept.brain.saved, false);
+  assert.match(r.body.kept.brain.reason, /not set up yet/);
+});
+
+test('a roadmap that was not kept writes nothing into the Brain', async () => {
+  const m = memoryStore({ saveFails: true });
+  let called = false;
+  m.store.writeAuditToBrain = async () => { called = true; return { saved: true }; };
+  await runGtmRoadmap(null, 'ws', { setup: READY, now: NOW, load: async () => SNAP, store: m.store });
+  assert.equal(called, false);
+});
+
+test('the readout markdown: every area with its colour, lanes, first fixes in full, nothing invented', () => {
+  const md = readoutMarkdown({
+    headline: '1 red, 0 yellow, 1 green across 2 areas.', rubric_version: '2026.12.2',
+    areas: [{ label: 'Pipeline discipline', rag: 'red', line: '5 of 20 open deals are past their close date' }, { label: 'Lead flow', rag: null, line: 'Not checked yet.' }],
+    roadmap: { now: [{ title: 'Run a weekly pipeline review', area: 'Pipeline discipline', owner: 'Head of sales', effort: { level: 2 }, why: 'Most deals slip here.' }], next: [], later: [] },
+    fixes_in_full: [{ title: 'Run a weekly pipeline review', area: 'Pipeline discipline', owner: 'Head of sales', effort: { level: 2 }, status: 'now', what_changes: ['Review every open deal weekly'], done_when: ['No open deal past its close date'] }],
+    open_questions: [{ ask: 'Where is the forecast built?', who: 'Head of sales' }],
+    since_last_time: 'This is the first readout.',
+  }, { day: '2026-12-08' });
+  assert.match(md, /- \*\*Pipeline discipline\*\*: Red\. 5 of 20/);
+  assert.match(md, /- \*\*Lead flow\*\*: Not checked\. Not checked yet\./);
+  assert.match(md, /Owner: Head of sales\. Effort ●●/);
+  assert.match(md, /### Next\n\nNothing here\./);
+  assert.match(md, /Done when:\n\n- No open deal past its close date/);
+  assert.match(md, /Where is the forecast built\? \(ask Head of sales\)/);
+  assert.match(md, /rubric_version: 2026\.12\.2/);
+});
+
+test('the readout says how to draw it: scorecard tiles, a timeline, before and after', () => {
+  const ro = buildReadout({ scorecard: [], interview: {} }, { fixes: [] });
+  assert.ok(Array.isArray(ro.formats.visuals) && ro.formats.visuals.length === 4);
+  assert.match(ro.formats.visuals.join(' '), /tile.*red, yellow, green/i);
+  assert.match(ro.formats.visuals.join(' '), /now, next and later/);
+  assert.match(ro.formats.visuals.join(' '), /Before and after/);
 });

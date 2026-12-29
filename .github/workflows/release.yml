@@ -55,10 +55,10 @@ jobs:
 
       - name: This is the public tree
         run: |
-          leaks=$(find . -path ./node_modules -prune -o \( -path '*/src/cloud' -o -name CLAUDE.md -o -name SLACK.md \
-            -o -name fn.sql -o -name copy.bara.sky -o -name public-export.json -o -name export-preview.mjs \
+          leaks=$(find . -path ./node_modules -prune -o \( -path '*/src/hosted' -o -path '*/src/cloud' -o -path '*/test/hosted' -o -name CLAUDE.md \
+            -o -name copy.bara.sky -o -name public-export.json -o -name export-preview.mjs \
             -o -name check-public-build.mjs -o -path ./.github/workflows/public-export.yml \
-            -o -path ./docs/unit-economics.md -o -path ./docs/biggest-ideas.md -o -path ./docs/customer-success.md \) -print)
+            -o -path ./scripts/seed-multi-brain.mjs -o -path ./docs/engine -o -path ./brand \) -print)
           if [ -n "$leaks" ]; then
             echo "::error::private files in the checkout, refusing to publish images:"; echo "$leaks"; exit 1
           fi

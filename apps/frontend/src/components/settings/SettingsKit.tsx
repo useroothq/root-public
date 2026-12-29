@@ -14,26 +14,31 @@ import { Check } from "lucide-react";
  *  is one width, 1080px, the width of Members and Data model (GET-1297); `wide` stays so callers
  *  need not change. The settings top bar names the section, so the page draws no title or grey line
  *  of its own (polish pass, GET-657); the title labels the region. */
-export function SettingsPage({ title, children }: {
+export function SettingsPage({ title, description, children }: {
   title?: string; description?: string; children: ReactNode; wide?: boolean;
 }) {
   return (
-    <section aria-label={title} className="w-full max-w-[1080px] px-4 py-8 sm:px-10 sm:py-11">
+    <section aria-label={title} className="w-full max-w-[720px] px-6 py-7 sm:px-9 sm:py-8">
+      {(title || description) && (
+        <header className="mb-6">
+          {title && <h1 className="text-[20px] font-semibold tracking-[-0.02em] text-foreground">{title}</h1>}
+          {description && <p className="mt-1 text-[13px] leading-relaxed text-muted-foreground">{description}</p>}
+        </header>
+      )}
       {children}
     </section>
   );
 }
 
-/** A section after Twenty's settings (GET-1158): a 15px title with a grey line under it (and an
- *  action on the right), then the rows in one hairline card with a divider between them.
- *  `bodyClassName` for tables / free-form bodies. */
+/** A section inspired by Google/Antigravity settings: a compact 13px semibold heading with an
+ *  optional 1-line hint above a clean hairline card divided between rows. */
 export function SettingsGroup({ title, description, action, children, className, bodyClassName }: {
   title?: ReactNode; description?: ReactNode; action?: ReactNode; children: ReactNode; className?: string; bodyClassName?: string;
 }) {
   return (
-    <section className={cn("mb-11 last:mb-0", className)}>
+    <section className={cn("mb-7 last:mb-0", className)}>
       {(title || action) && (
-        <div className="mb-4 flex items-end justify-between gap-4">
+        <div className="mb-2.5 flex items-end justify-between gap-4">
           <div className="min-w-0">
             {title && <h2 className={sectionTitleCls}>{title}</h2>}
             {description && <p className={sectionHintCls}>{description}</p>}
@@ -41,7 +46,7 @@ export function SettingsGroup({ title, description, action, children, className,
           {action && <div className="flex shrink-0 items-center gap-2">{action}</div>}
         </div>
       )}
-      <div className={cn("relative divide-y divide-border/60 overflow-hidden rounded-xl border border-border/70 bg-card", bodyClassName)}>
+      <div className={cn("relative divide-y divide-border/50 overflow-hidden rounded-xl border border-border/60 bg-background", bodyClassName)}>
         {children}
       </div>
     </section>
@@ -64,12 +69,12 @@ export function SettingsRow({ label, hint, htmlFor, leading, icon, children, cla
 }) {
   const Label = htmlFor ? "label" : "div";
   return (
-    <div className={cn("flex min-h-[60px] flex-wrap items-center gap-x-4 gap-y-2 px-5 py-3.5", className)}>
+    <div className={cn("flex min-h-[56px] flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3", className)}>
       {leading}
       {icon && <SettingsIcon>{icon}</SettingsIcon>}
       <Label {...(htmlFor ? { htmlFor } : {})} className="flex min-w-[140px] flex-1 flex-col gap-0.5">
         <span className="text-[13.5px] font-medium text-foreground">{label}</span>
-        {hint && <span className="text-[12.5px] leading-snug text-muted-foreground">{hint}</span>}
+        {hint && <span className="text-[12px] leading-snug text-muted-foreground">{hint}</span>}
       </Label>
       {children !== undefined && <div className="flex max-w-full flex-wrap items-center gap-2">{children}</div>}
     </div>
@@ -77,12 +82,12 @@ export function SettingsRow({ label, hint, htmlFor, leading, icon, children, cla
 }
 
 /** A section's title and its grey line, shared by SettingsGroup and SettingsField. */
-export const sectionTitleCls = "text-[15px] font-semibold tracking-[-0.01em] text-foreground";
-export const sectionHintCls = "mt-1 text-[13px] text-muted-foreground";
+export const sectionTitleCls = "text-[13px] font-semibold tracking-[-0.01em] text-foreground";
+export const sectionHintCls = "mt-0.5 text-[12px] leading-snug text-muted-foreground";
 
-/** The small outline button a section heading carries (+ New signal, + Add). */
+/** The small pill button a section heading carries (+ New signal, + Add). */
 export const headingButtonCls =
-  "inline-flex h-8 items-center gap-1.5 rounded-lg border border-border/70 bg-card px-2.5 text-[12.5px] font-medium text-foreground " +
+  "inline-flex h-8 items-center gap-1.5 rounded-full border border-border/60 bg-background px-3 text-[12.5px] font-medium text-foreground " +
   "transition-colors duration-fast hover:bg-hover disabled:opacity-40 [&_svg]:h-3.5 [&_svg]:w-3.5 [&_svg]:text-muted-foreground";
 
 /** A card's empty state: a quiet icon, one line, and the action that fills it. */

@@ -9,7 +9,7 @@ import { getSupabaseClient, runHygieneForConfig, hygieneDue } from '@useroothq/c
 import { enrichContact } from '../utils/enrichContact.mjs';
 import { decrypt } from '../utils/encryption.mjs';
 
-const PROVIDERS = ['hubspot', 'pipedrive', 'attio'];
+const PROVIDERS = ['hubspot', 'pipedrive'];
 
 function decryptAll(encryptedCreds) {
   const out = {};
@@ -24,7 +24,6 @@ function tokenForProvider(provider, creds) {
   const firstNonEmpty = Object.values(creds).find(v => typeof v === 'string' && v.length > 0);
   if (provider === 'hubspot')   return creds.access_token || creds.api_key || firstNonEmpty || null;
   if (provider === 'pipedrive') return creds.api_token   || creds.api_key || firstNonEmpty || null;
-  if (provider === 'attio')     return creds.api_key     || creds.access_token || firstNonEmpty || null;
   return firstNonEmpty || null;
 }
 

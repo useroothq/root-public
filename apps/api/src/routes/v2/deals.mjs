@@ -10,7 +10,7 @@ import { sendOutlookList, sendAccountOutlook } from './accounts.mjs';
 export const dealsV2Router = Router();
 
 // ─── /v2/deals — the deals themselves ────────────────────────────────────────
-// Read-only. A deal is a CRM deal (a `deal` entity, synced from HubSpot / Pipedrive / Attio), or
+// Read-only. A deal is a CRM deal (a `deal` entity, synced from HubSpot / Pipedrive), or
 // the IMPLIED deal of an account that has no CRM deal (`implied: true`, id `implied:<account id>`
 // — the one the app opens as "<Account> deal"). See lib/publicApi.mjs.
 //

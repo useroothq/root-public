@@ -420,7 +420,7 @@ export const records = {
     import: "Import",
     importCrm: "Import your CRM",
     close: "Close",
-    guideBody: "HubSpot, Salesforce or Attio. It stays in sync. Or upload a CSV.",
+    guideBody: "HubSpot. It stays in sync. Or upload a CSV.",
     later: "Later",
     dialogBody: "Connect it once and it stays in sync. Or upload a CSV.",
     crmKeptInSync: "CRM, kept in sync",

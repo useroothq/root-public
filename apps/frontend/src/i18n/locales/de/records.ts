@@ -420,7 +420,7 @@ export const records: Strings<typeof En> = {
     import: "Importieren",
     importCrm: "CRM importieren",
     close: "Schließen",
-    guideBody: "HubSpot, Salesforce oder Attio. Bleibt synchron. Oder eine CSV hochladen.",
+    guideBody: "HubSpot. Bleibt synchron. Oder eine CSV hochladen.",
     later: "Später",
     dialogBody: "Einmal verbinden, dann bleibt es synchron. Oder eine CSV hochladen.",
     crmKeptInSync: "CRM, bleibt synchron",

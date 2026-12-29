@@ -1,8 +1,8 @@
-// GET /api/plan?workspaceId= (GET-1445): which plan the workspace is on: a level, the trial, or none,
-// and what it includes each month. No prices: they are not public yet. Every plan has the whole
-// product and unlimited teammates, so there are no limits to report.
+// GET /api/plan?workspaceId= (GET-1445, GET-1864): which plan the workspace is on (Free, the Team
+// trial, or a level) and what it includes: the Team features it has (`features`), and the trial's
+// days. No prices. Unlimited teammates on every plan.
 import { Router } from 'express';
-import { getSupabaseClient, resolvePlan, allowanceOf } from '@useroothq/core';
+import { getSupabaseClient, resolvePlan, allowanceOf, planIncludes, TEAM_FEATURES } from '@useroothq/core';
 import { verifySupabaseAuth } from '../../middleware/supabaseAuth.mjs';
 import { ensureUserAndTeam } from '../../lib/auth.mjs';
 import { isWorkspaceMember } from '../../lib/authz.mjs';
@@ -19,7 +19,11 @@ export function planAnswer(subscription, now = Date.now()) {
     name: planName(planId),
     includedUsageUsd: usageUsd,
     includedCredits: credits,
-    trial: resolved.kind === 'trial' ? { endsAt: resolved.endsAt, ended: resolved.ended } : null,
+    // The Team trial: running, or ended (the workspace is on Free now, GET-1869).
+    trial: resolved.kind === 'trial' ? { endsAt: resolved.endsAt, ended: false }
+      : resolved.trialEndsAt ? { endsAt: resolved.trialEndsAt, ended: true } : null,
+    // What Team adds, and whether this workspace has each (GET-1864).
+    features: Object.fromEntries(TEAM_FEATURES.map((f) => [f, planIncludes(resolved, f)])),
   };
 }
 

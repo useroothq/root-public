@@ -29,6 +29,7 @@ registerRunSink(async (row) => {
 
 export {
   createMessage, messageText, parseJsonArray, ModelUnavailableError,
+  ingestionModel, ingestionFallbackModel, fallbackModel,
   pipelineModel, pipelineFallbackModel, writingModel, writingFallbackModel, tierModels,
   modelEndpoint, modelRoute, modelSetupStatus,
 } from '@useroothq/core';

@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { getSupabaseClient, metricCatalog, loadMetricSettings, metricsBrainTemplate, METRICS_BRAIN_PATH } from '@useroothq/core';
+import { getSupabaseClient, metricCatalog, loadMetricSettings, hasBrainFile, metricsBrainTemplate, METRICS_BRAIN_PATH, TARGETS_BRAIN_PATH, targetsBrainTemplate, CAPACITY_BRAIN_PATH, capacityBrainTemplate } from '@useroothq/core';
 
 export const metricsV2Router = Router();
 
@@ -17,14 +17,15 @@ export const metricsV2Router = Router();
 /** The definitions read, transport-free so it can be tested without a database. */
 export async function readDefinitions(db, workspaceId, { load = loadMetricSettings } = {}) {
   const settings = await load(db, workspaceId);
-  let exists = false;
-  try {
-    const r = await db.from('workspace_context_files').select('id').eq('workspace_id', workspaceId).eq('path', METRICS_BRAIN_PATH).limit(1).maybeSingle();
-    exists = !!r?.data;
-  } catch { /* a missing table reads as no file */ }
+  const exists = await hasBrainFile(db, workspaceId, METRICS_BRAIN_PATH);
+  // The period targets and sales capacity roster (GET-1930), the same way: the file, or its template.
+  const targets = await hasBrainFile(db, workspaceId, TARGETS_BRAIN_PATH);
+  const capacity = await hasBrainFile(db, workspaceId, CAPACITY_BRAIN_PATH);
   return {
     settings,
     settings_file: { path: METRICS_BRAIN_PATH, exists, ...(exists ? {} : { template: metricsBrainTemplate() }) },
+    targets_file: { path: TARGETS_BRAIN_PATH, exists: targets, ...(targets ? {} : { template: targetsBrainTemplate() }) },
+    capacity_file: { path: CAPACITY_BRAIN_PATH, exists: capacity, ...(capacity ? {} : { template: capacityBrainTemplate() }) },
     metrics: metricCatalog(settings),
   };
 }

@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { codexRouter, aiRunsOnOf, RunnerUnavailableError } from '../dist/llm/runnerRoute.mjs';
-import { createMessage, registerWorkspaceRouter, withWorkspace } from '../dist/llm/modelDoor.mjs';
+import { createMessage, registerWorkspaceRouter, withWorkspace, writingModel, ingestionModel } from '../dist/llm/modelDoor.mjs';
 import { memDb } from './helpers/memDb.mjs';
 
 const WS = 'ws-1';
@@ -14,7 +14,7 @@ const answering = (db, answer = 'from codex') => async () => {
   for (const c of db.tables.own_model_calls) if ((c.status ?? 'pending') === 'pending') Object.assign(c, { status: 'done', answer, model: 'gpt-5-codex', usage: { input_tokens: 3, output_tokens: 2 } });
 };
 
-test('the setting reads ours unless it says codex', () => {
+test('the setting reads ours unless it says codex or claude', () => {
   assert.equal(aiRunsOnOf('codex'), 'codex');
   assert.equal(aiRunsOnOf(undefined), 'ours');
   assert.equal(aiRunsOnOf('openrouter'), 'ours');
@@ -77,5 +77,54 @@ test('the door sends a workspace\'s call to its router, from the argument or the
     assert.deepEqual(asked, ['one', 'two']);
   } finally {
     registerWorkspaceRouter(null);
+  }
+});
+
+test('a workspace on Claude queues for its Claude runner, never a Codex one (GET-1862)', async () => {
+  const runners = [
+    { workspace_id: WS, user_id: 'u-codex', agent: 'codex', last_seen_at: '2026-12-08T10:00:00Z' },
+    { workspace_id: WS, user_id: 'u-claude', agent: 'claude', last_seen_at: '2026-12-08T09:00:00Z' },
+  ];
+  const db = seed('claude', runners);
+  let seen = null;
+  const route = codexRouter(db, { wait: async () => { seen = { ...db.tables.own_model_calls[0] }; await answering(db, 'from claude')(); }, waitMs: 5000 });
+  const ask = await route(WS);
+  assert.equal(ask.runner.agent, 'claude');
+  const got = await ask({ feature: 'email-read', messages: [{ role: 'user', content: 'x' }] });
+  assert.equal(got.text, 'from claude');
+  assert.equal(seen.owner_user_id, 'u-claude');
+  assert.equal(aiRunsOnOf('claude'), 'claude');
+});
+
+test('a workspace on Claude with only a Codex runner fails and says Claude', async () => {
+  const ask = await codexRouter(seed('claude'))(WS);
+  await assert.rejects(ask({ messages: [] }), /runs its AI on Claude, and no Claude runner is connected/);
+});
+
+test('ROOT_AI_RUNS_ON=claude (instance: claude) routes workspaces on ours to the Claude runner (GET-1997)', async () => {
+  const runners = [{ workspace_id: WS, user_id: 'u-claude', agent: 'claude', last_seen_at: '2026-12-08T09:00:00Z' }];
+  const db = seed('ours', runners);
+  const ask = await codexRouter(db, { instance: 'claude', wait: answering(db, 'from claude instance'), waitMs: 5000 })(WS);
+  assert.ok(ask, 'instance=claude must route even when workspaces.ai_runs_on is ours');
+  assert.equal(ask.runner.agent, 'claude');
+  const got = await ask({ feature: 'brief', messages: [{ role: 'user', content: 'hi' }] });
+  assert.equal(got.text, 'from claude instance');
+});
+
+test('writingModel() defaults to Anthropic ingestion model on Anthropic-only installs (GET-1997)', () => {
+  const saved = {};
+  for (const k of ['OPENROUTER_API_KEY', 'LLM_API_KEY', 'LLM_BASE_URL', 'ANTHROPIC_API_KEY', 'WRITING_MODEL', 'INGESTION_MODEL', 'EXTRACTION_MODEL']) {
+    saved[k] = process.env[k];
+    delete process.env[k];
+  }
+  try {
+    process.env.ANTHROPIC_API_KEY = 'sk-ant-test';
+    assert.equal(writingModel(), ingestionModel());
+    assert.match(writingModel(), /^claude-/);
+  } finally {
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
   }
 });

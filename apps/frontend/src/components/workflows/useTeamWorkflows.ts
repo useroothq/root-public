@@ -36,7 +36,7 @@ export function useTeamWorkflowList() {
   const [error, setError] = useState<string | null>(null);
   const load = useCallback(async () => {
     const r = await call<ListResponse>("").catch(() => null);
-    if (!r?.ok) { setError(r?.body?.message ?? "Could not load plays."); setData(d => d ?? { workflows: [], counts: { all: 0, company: 0, personal: 0 }, usage: { cap_reached: false }, can_build: false }); return; }
+    if (!r?.ok) { setError(r?.body?.message ?? "Could not load workflows."); setData(d => d ?? { workflows: [], counts: { all: 0, company: 0, personal: 0 }, usage: { cap_reached: false }, can_build: false }); return; }
     setError(null); setData(r.body);
   }, [call]);
   useEffect(() => { void load(); }, [load]);

@@ -30,7 +30,7 @@ export const STALE_MS = 30 * 60 * 1000;
 const EMAIL_SOURCES = new Set(['gmail', 'smtp']);
 const FINISHED = new Set(['done', 'failed']);
 // Connecting a CRM rereads every source against its accounts, so they all really are syncing.
-const CRMS = new Set(['hubspot', 'salesforce', 'attio', 'pipedrive']);
+const CRMS = new Set(['hubspot', 'pipedrive']);
 
 const progress = (done, total, label) => {
   if (!(total > 0) || !(done >= 0) || done >= total) return null;

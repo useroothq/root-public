@@ -11,7 +11,7 @@
 
 import { useEffect, useState } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
-import { getPlan, hasFeature, normalizePlanId, type PlanFeatures, type PlanId, type Plan } from '@/config/plans';
+import { getPlan, hasFeature, includesTeam, normalizePlanId, type PlanFeatures, type PlanId, type Plan } from '@/config/plans';
 
 const apiUrl = import.meta.env.VITE_API_URL ?? '';
 
@@ -80,6 +80,9 @@ export interface UsePlanResult {
   can: (feature: keyof PlanFeatures) => boolean;
   /** `can`, but it also tells you whether to hide or to sell. See FeatureAccess. */
   access: (feature: keyof PlanFeatures) => FeatureAccess;
+  /** On Free (GET-1869): the Inbox, Companies, People and the data model show the Team panel.
+   *  False while loading and on self-host, so nothing is paywalled by a slow answer. */
+  onFree: boolean;
 }
 
 export function usePlan(): UsePlanResult {
@@ -135,6 +138,7 @@ export function usePlan(): UsePlanResult {
     plan,
     loading,
     selfHosted,
+    onFree: !loading && !selfHosted && !!data && !includesTeam(planId),
     can: (feature) => selfHosted || hasFeature(planId, feature),
     access: (feature) => {
       // Before the first /api/usage response, everything is open — the same rule `can`

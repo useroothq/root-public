@@ -27,7 +27,7 @@ import { embed } from '../embed.js';
 const TAG_MAX = 40;
 const MENTION_KINDS = new Set(['competitor', 'company', 'product', 'tool']);
 const SUMMARY_MAX = 600;
-const CALL_TOOLS = new Set(['fireflies', 'fathom', 'granola', 'wispr', 'fellow', 'recall', 'ringcentral', 'gong', 'zoom', 'google_meet', 'meeting', 'call']);
+const CALL_TOOLS = new Set(['fireflies', 'fathom', 'granola', 'wispr', 'fellow', 'recall', 'gong', 'zoom', 'google_meet', 'meeting', 'call']);
 
 /** 'Quarter-end  Close!' → 'quarter-end-close'. Null for nothing. Pure. */
 export function normalizeTag(input) {
@@ -98,11 +98,17 @@ export function resolveTopic(topic, vocab = []) {
   return topic;
 }
 
+const GENERIC_SPEAKER_LABEL = /^speaker\s*\d*$/i;
+
 /** The card for one engine v2 read: { ref, title, occurredAt, ownerUserId, output }. Pure. */
 export function cardFromRun({ ref, title = null, occurredAt = null, ownerUserId = null, output }) {
   const tool = toolOf(ref) ?? 'call';
   const roster = Array.isArray(output?.roster) ? output.roster : [];
-  const participants = roster.filter((p) => p && (p.id || p.name))
+  // Drop unresolved generic diarizer ghost labels ("Speaker 3", "Speaker 4") when real speakers
+  // were already identified on the call so cards never list fake external participants.
+  const identified = roster.filter((p) => p && (p.id || (p.name && !(p.side === 'unknown' && GENERIC_SPEAKER_LABEL.test(String(p.name).trim())))));
+  const chosen = identified.length ? identified : roster.filter((p) => p && (p.id || p.name));
+  const participants = chosen
     .map((p) => ({ entity_id: p.id ?? null, name: p.name ?? null, side: p.side === 'us' ? 'us' : 'them' }));
   const account = roster.find((p) => p?.side !== 'us' && p?.company_id)?.company_id ?? null;
   const next = output?.call?.next_step?.what ? sentence(output.call.next_step.what) : null;
@@ -168,10 +174,10 @@ export async function saveConversationCard(supabase, workspaceId, card) {
 export async function markConversationFailed(supabase, workspaceId, { ref, title = null, occurredAt = null, ownerUserId = null, error = null }) {
   const tool = toolOf(ref) ?? 'call';
   const now = new Date().toISOString();
-  const prev = must(await supabase.from('conversations').select('ref').eq('workspace_id', workspaceId).eq('ref', ref).maybeSingle());
+  const prev = must(await supabase.from('conversations').select('ref, tool, kind').eq('workspace_id', workspaceId).eq('ref', ref).maybeSingle());
   const status = { read_status: 'failed', read_error: error ? String(error).slice(0, 300) : null, updated_at: now };
   const row = prev
-    ? { workspace_id: workspaceId, ref, ...status }
+    ? { workspace_id: workspaceId, ref, tool: prev.tool ?? tool, kind: prev.kind ?? kindOf(prev.tool ?? tool), ...status }
     : { workspace_id: workspaceId, ref, tool, kind: kindOf(tool), title: title ? String(title).trim() || null : null,
         occurred_at: occurredAt, owner_user_id: ownerUserId, ...status };
   must(await supabase.from('conversations').upsert(row, { onConflict: 'workspace_id,ref' }));

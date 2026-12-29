@@ -24,7 +24,7 @@ function useSettled<T>(value: T, ms = 250): T {
   return settled;
 }
 
-export function SyncedRecords({ provider, objectType, label, keys: knownKeys }: {
+export function SyncedRecords({ provider, objectType, label, keys: knownKeys = [] }: {
   provider: string; objectType: string; label: string; providerName: string; line: SyncLine | null;
   /** The keys the index already knows, so the columns are right before the first page lands. */
   keys: string[];

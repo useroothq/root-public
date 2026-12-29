@@ -25,7 +25,8 @@ import {
   emptyTaskProvenance, provenanceFromModel, dealForTask, companyOfContact,
   isAutoNotification, AUTO_NOTIFICATION_REASON, notACommitment, saveAboutUsClaims,
 } from '@useroothq/core';
-import { ownModelActive, roomPlan, groupCriteria, usageTag } from '@useroothq/core';
+import { ownModelActive, roomPlan, groupCriteria, usageTag, themeCatalog } from '@useroothq/core';
+import { themesAsker } from '../lib/themesAsker.mjs';
 import { routeCall } from '../signals/relationship.mjs';
 import { read, parseArray, acceptsArray } from './read.mjs';
 import { theirSideOf, sideBlocks, groundQuote } from './grounding.mjs';
@@ -550,6 +551,12 @@ export async function readGmailThread({ supabase, workspaceId, thread, dryRun = 
       { type: 'email_thread', source: SOURCE, sourceRef, occurredAt: lastAt(thread), links: causes });
   }
   await saveCauseLinks(supabase, workspaceId, causes, { dryRun });
+  // Their themes (GET-1859), the way the reader themes a call's facts: an email's facts have no
+  // embedding, and a fact in no theme is never counted on the complaints board. Never fails the read.
+  if (!dryRun) await (deps.themeFacts ?? themeCatalog.themeFactsByReader)(supabase, workspaceId, themesAsker(workspaceId), facts.map(f => f.claimId).filter(Boolean));
+  // A customer's complaint about our product (a bug, friction, slow setup) is kept as a claim about
+  // us, not a fact: it gets its theme too, so the complaints board counts it.
+  if (!dryRun && out.aboutUs?.length) await (deps.themeAboutUs ?? themeCatalog.themeAboutUsByReader)(supabase, workspaceId, themesAsker(workspaceId), { sourceRef });
 
   // The insight pass is retired (GET-1302); the marker still records a count, always 0.
   const insights = 0;

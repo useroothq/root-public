@@ -22,8 +22,8 @@ const env = (k) => (process.env[k] || '').trim();
 const must = ({ data, error }) => { if (error) throw error; return data ?? []; };
 
 async function write(system, user, feature, meter) {
-  const msg = await createMessage({ meter, feature, tier: 'writing', model: env('SELF_PAGES_MODEL') || 'claude-sonnet-5', max_tokens: 4000,
-    system, messages: [{ role: 'user', content: user }], fallback: false });
+  const msg = await createMessage({ meter, feature, tier: 'writing', max_tokens: 4000,
+    system, messages: [{ role: 'user', content: user }] });
   const text = (msg.content?.find?.((b) => b.type === 'text')?.text ?? '').trim();
   if (!pageTitle(text)) throw new Error('no page in the answer');
   return text;

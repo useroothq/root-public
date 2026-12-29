@@ -21,7 +21,6 @@ import { ColorPicker, CurrencyInput } from "@/components/table/Tag";
 import { TAG_CLS, cleanOptionColors, optionColor, type TagColor } from "@/lib/fieldTags";
 import { OBJECT_ICON, TYPE_ICON } from "@/components/table/fieldIcons";
 import { SchemaDiagram } from "@/components/dataModel/SchemaDiagram";
-import { FieldPrompt } from "@/components/dataModel/FieldPrompt";
 import { DataModelHistory } from "@/components/dataModel/DataModelHistory";
 import { ImportCsvDialog } from "@/components/dataModel/ImportCsv";
 import { useFieldAdmin, useFields, type LinkDef, type ObjectDef } from "@/hooks/useFields";
@@ -162,15 +161,15 @@ function Section({ title, description, action, children }: { title: string; desc
 /** The left-aligned settings column every page uses (SettingsPage's). */
 const pageCls = "w-full px-4 py-8 sm:px-10 sm:py-11";
 /** Where a CRM is connected: Settings › Integrations, the Shared tab, with HubSpot's connect open. */
-const CONNECT_HUBSPOT = "/settings?section=company-sources&connect=hubspot";
+const CONNECT_HUBSPOT = "/settings?section=integrations&connect=hubspot";
 
 const count = (n: number | null | undefined) => (n == null ? "—" : n.toLocaleString(appLocale()));
 const live = (o: ObjectDef) => o.fields.filter((f) => !f.archived_at).length;
 
-export function DataModel({ workspaceId }: { workspaceId: string }) {
+export function DataModel({ workspaceId, forcedView }: { workspaceId: string; forcedView?: View }) {
   const t = useT();
   const [params, setParams] = useSearchParams();
-  const view: View = params.get("view") === "visualizer" ? "visualizer" : params.get("view") === "history" ? "history" : "schema";
+  const view: View = forcedView ?? (params.get("view") === "visualizer" ? "visualizer" : params.get("view") === "history" ? "history" : "schema");
   const open = params.get("object");
   const navigate = useNavigate();
   const go = (next: { view?: View; object?: string | null }) => {
@@ -219,7 +218,7 @@ export function DataModel({ workspaceId }: { workspaceId: string }) {
 
   return (
     <div className="flex min-h-full flex-col">
-      <ViewTabs view={view} onChange={(v) => go({ view: v, object: v === "schema" ? open : null })} />
+      {!forcedView && <ViewTabs view={view} onChange={(v) => go({ view: v, object: v === "schema" ? open : null })} />}
 
       {view === "history" ? (
         <div className={cn(pageCls, "max-w-[1080px]")}>
@@ -316,8 +315,7 @@ export function DataModel({ workspaceId }: { workspaceId: string }) {
       )}
       {state.error && <p className="px-4 text-[13px] text-muted-foreground sm:px-10">{t("dataModel.couldNotLoad")}</p>}
 
-      {current && <AddFieldDialog object={current.key} objectLabel={lc(current.plural)} open={adding === "field"} onOpenChange={(o) => setAdding(o ? "field" : null)}
-        onCreated={(f) => { if (f.filled_by === "ai") setEditing(f); }} />}
+      {current && <AddFieldDialog object={current.key} objectLabel={lc(current.plural)} open={adding === "field"} onOpenChange={(o) => setAdding(o ? "field" : null)} />}
       {adding === "object" && <AddObjectDialog onClose={() => setAdding(null)} onCreated={(key) => go({ view: "schema", object: key })}
         onCsv={() => { setAdding(null); setImporting("new"); }} />}
       {importing && <ImportCsvDialog into={importing === "new" ? undefined : importing} onClose={() => setImporting(null)} />}
@@ -584,7 +582,7 @@ function EditFieldDialog({ object, field, targetFields = [], onClose, onSave, on
   const t = useT();
   const [label, setLabel] = useState(field.label);
   const [description, setDescription] = useState(field.description ?? "");
-  const [filledBy, setFilledBy] = useState<FilledBy>((field.filled_by ?? "person") as FilledBy);
+  const [filledBy, setFilledBy] = useState<FilledBy>((field.filled_by === "crm" ? "crm" : "person") as FilledBy);
   const [policy, setPolicy] = useState<EditPolicy>((field.edit_policy ?? "editable") as EditPolicy);
   const [options, setOptions] = useState((field.options ?? []).join("\n"));
   // Option colours and a currency (GET-1236).
@@ -615,12 +613,10 @@ function EditFieldDialog({ object, field, targetFields = [], onClose, onSave, on
     ...(where ?? {}),
   });
   const save = () => run(() => onSave(body()), t("dataModel.saved"));
-  // An AI field's description is its prompt (GET-1165): written, tested, then run over past calls.
-  const ai = filledBy === "ai" && !isComputed(field);
 
   return (
     <Dialog open onOpenChange={(o) => { if (!o) onClose(); }}>
-      <DialogContent className={ai ? "max-w-[560px]" : "max-w-[440px]"}>
+      <DialogContent className="max-w-[440px]">
         <DialogHeader><DialogTitle>{field.label}</DialogTitle></DialogHeader>
         <div className="flex flex-col gap-3 text-[12px] text-muted-foreground">
           <label className="flex flex-col gap-1">{t("dataModel.name")}<input value={label} onChange={(e) => setLabel(e.target.value)} maxLength={60} className={inputCls} /></label>
@@ -657,16 +653,14 @@ function EditFieldDialog({ object, field, targetFields = [], onClose, onSave, on
               <CurrencyInput value={currency} onChange={setCurrency} className={inputCls} />
             </label>
           )}
-          <label className="flex flex-col gap-1">{ai ? t("dataModel.prompt") : t("dataModel.description")}
-            <textarea rows={ai ? 4 : 2} value={description} onChange={(e) => setDescription(e.target.value)} maxLength={ai ? 2000 : 500}
-              placeholder={ai ? t("dataModel.promptPlaceholder") : undefined}
+          <label className="flex flex-col gap-1">{t("dataModel.description")}
+            <textarea rows={2} value={description} onChange={(e) => setDescription(e.target.value)} maxLength={500}
               className={cn(inputCls, "h-auto py-2")} />
           </label>
-          {ai && <FieldPrompt object={object} field={field} prompt={description} onSaveFirst={() => onSave(body())} />}
           <div className="grid grid-cols-2 gap-3">
             <label className="flex flex-col gap-1">{t("dataModel.col.filledBy")}
               <select value={filledBy} onChange={(e) => setFilledBy(e.target.value as FilledBy)} className={inputCls}>
-                {(Object.keys(FILLED_BY_LABEL) as FilledBy[]).map((k) => <option key={k} value={k}>{FILLED_BY_LABEL[k]}</option>)}
+                {(["person", "crm"] as FilledBy[]).map((k) => <option key={k} value={k}>{FILLED_BY_LABEL[k]}</option>)}
               </select>
             </label>
             <label className="flex flex-col gap-1">{t("dataModel.col.editPolicy")}

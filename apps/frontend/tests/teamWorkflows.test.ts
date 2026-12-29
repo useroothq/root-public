@@ -1,7 +1,7 @@
 // In-app workflows (GET-1438): who gets the editor, and the words the list and page show.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { canBuildWorkflows, triggerWords, usd, tokens, durationWords, rowsForTab, statusTone, type TeamWorkflow } from "../src/components/workflows/teamWorkflows.ts";
+import { canBuildWorkflows, parseEmailList, triggerWords, usd, tokens, durationWords, rowsForTab, statusTone, type TeamWorkflow } from "../src/components/workflows/teamWorkflows.ts";
 
 test("every plan and self-host build workflows in the app (GET-1445, GET-1722); no plan and unknown keep the read-only page", () => {
   assert.equal(canBuildWorkflows({ kind: "level", selfHosted: false }), true);
@@ -41,4 +41,9 @@ test("tabs, status dot and the visibility helper lines", () => {
   assert.equal(statusTone(w("company")), "ok");
   assert.equal(statusTone(w("company", "live", "error")), "failing");
   assert.equal(statusTone(w("company", "draft")), "none");
+});
+
+test("parseEmailList splits comma/semicolon/whitespace recipients cleanly (GET-1944)", () => {
+  assert.deepEqual(parseEmailList("A@Example.com, b@example.com; c@example.com\n"), ["a@example.com", "b@example.com", "c@example.com"]);
+  assert.deepEqual(parseEmailList("   "), []);
 });

@@ -20,11 +20,11 @@
 /** The connected system a record came from, named the way a person would say it. */
 const SYSTEM_LABELS: Record<string, string> = {
   gmail: 'Gmail', google_calendar: 'Calendar', calendar: 'Calendar',
-  fireflies: 'Fireflies', fathom: 'Fathom', recall: 'Root', granola: 'Granola', wispr: 'Wispr Flow', fellow: 'Fellow', ringcentral: 'RingCentral',
+  fireflies: 'Fireflies', fathom: 'Fathom', recall: 'Root', granola: 'Granola', wispr: 'Wispr Flow', fellow: 'Fellow',
   linkedin: 'LinkedIn', slack: 'Slack',
-  hubspot: 'HubSpot', salesforce: 'Salesforce', apollo: 'Apollo', close: 'Close',
+  hubspot: 'HubSpot', apollo: 'Apollo', close: 'Close',
   instantly: 'Instantly', smartlead: 'Smartlead', heyreach: 'HeyReach', lemlist: 'Lemlist',
-  attio: 'Attio', pipedrive: 'Pipedrive', calendly: 'Calendly', cal_com: 'Cal.com',
+  pipedrive: 'Pipedrive', calendly: 'Calendly', cal_com: 'Cal.com',
   notion: 'Notion', airtable: 'Airtable', rb2b: 'RB2B',
   agent: 'Agent', user: 'Manual', import: 'Import', csv: 'CSV', system: 'System',
   // The unknown-provenance markers a CRM backfill leaves behind. They are Root's
@@ -88,9 +88,9 @@ const PROPERTY_SCORES: [RegExp, number][] = [
 
 // Some systems carry more human signal than others, whatever the property says.
 export const SOURCE_BONUS: Record<string, number> = {
-  Fireflies: 12, Fathom: 12, Granola: 12, 'Wispr Flow': 12, Fellow: 12, RingCentral: 12,   // call recorders — they carry the call
+  Fireflies: 12, Fathom: 12, Granola: 12, 'Wispr Flow': 12, Fellow: 12,   // call recorders — they carry the call
   Gmail: 8, LinkedIn: 8, Slack: 6,
-  HubSpot: 2, Salesforce: 2, Attio: 2, Pipedrive: 2, Close: 2,
+  HubSpot: 2, Pipedrive: 2, Close: 2,
   Agent: 2, Manual: 4,
   Calendar: -12,                        // mostly recurring placeholders
   Apollo: -10, Instantly: -6, Smartlead: -6, HeyReach: -6, Lemlist: -6,

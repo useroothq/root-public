@@ -749,7 +749,8 @@ export async function runKeys(opts, deps) {
   const { exec, log } = deps;
   const dry = !!opts.dryRun;
   const dir = resolveDir(opts.dir, deps.cwd);
-  if (!stackMode(dir)) throw new Stop(`No Root install in ${dir}. Set one up with: npx @useroothq/cli selfhost`);
+  const mode = stackMode(dir);
+  if (!mode) throw new Stop(`No Root install in ${dir}. Set one up with: npx @useroothq/cli selfhost`);
   const envPath = join(dir, "root.env");
   const before = readFileSync(envPath, "utf8");
 
@@ -799,7 +800,11 @@ export async function runKeys(opts, deps) {
     return { dir, changed, restarted: false };
   }
 
-  writeSelfhostEnv(envPath, { edit: envEdit({ providerKeys, google }) });
+  const existingCompose = getEnv(before, "COMPOSE_FILE");
+  const composeFile = !isUnset(existingCompose)
+    ? existingCompose
+    : (mode === "release" ? RELEASE_COMPOSE_FILE : DEFAULT_COMPOSE_FILE);
+  writeSelfhostEnv(envPath, { composeFile, edit: envEdit({ providerKeys, google }) });
   log(`Set ${changed.join(", ")} in ${envPath}.`);
 
   // Compose only hands new environment to a container when it is recreated, so `up -d` is the

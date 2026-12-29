@@ -6,11 +6,8 @@
 // untouched. userData is a fixture /me body pointing at the mock API's
 // workspace; the Bearer token is a stub the mock server ignores.
 //
-// It also renders the ROLE SWITCHER — a small fixed pill (bottom-right) that
-// flips userData.workspace_role between admin (manager view) and member (rep
-// view), persisted in localStorage, so the manager-only Reporting tab and the
-// rep-only My Studio tab can both be experienced on one localhost.
-import { useMemo, useState, type ReactNode } from "react";
+// Reads `root.preview.role` from localStorage (`admin` default, or `member`).
+import { useMemo, type ReactNode } from "react";
 import { AuthContext, type AuthContextType } from "./AuthContext";
 
 const ROLE_KEY = "root.preview.role";
@@ -24,12 +21,7 @@ function readRole(): "admin" | "member" {
 }
 
 export function PreviewAuthProvider({ children }: { children: ReactNode }) {
-  const [role, setRole] = useState<"admin" | "member">(readRole);
-
-  const pickRole = (r: "admin" | "member") => {
-    setRole(r);
-    try { localStorage.setItem(ROLE_KEY, r); } catch { /* ignore */ }
-  };
+  const role = readRole();
 
   // The workspace the mock API serves; keep the id in sync with preview/world.mjs.
   try { localStorage.setItem("selectedWorkspaceId", "ws-preview"); } catch { /* ignore */ }
@@ -37,8 +29,18 @@ export function PreviewAuthProvider({ children }: { children: ReactNode }) {
   // Manager previews as Avery (u1); rep previews as Jordan (u2) — matching the
   // fixture world's owners/assignees so "my commitments" style filters work.
   const previewUser = role === "admin"
-    ? { id: "u1", email: "avery@useroothq.com", name: "Avery Castellan" }
-    : { id: "u2", email: "jordan@useroothq.com", name: "Jordan Reyes" };
+    ? {
+        id: "u1",
+        email: "avery@useroothq.com",
+        name: "Avery Castellan",
+        avatar: "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=96&h=96&fit=crop&crop=faces",
+      }
+    : {
+        id: "u2",
+        email: "jordan@useroothq.com",
+        name: "Jordan Reyes",
+        avatar: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=96&h=96&fit=crop&crop=faces",
+      };
 
   const value = useMemo<AuthContextType>(() => ({
     user: { id: previewUser.id, email: previewUser.email },
@@ -49,7 +51,7 @@ export function PreviewAuthProvider({ children }: { children: ReactNode }) {
     userData: {
       user: {
         id: previewUser.id, email: previewUser.email, name: previewUser.name,
-        profile_picture_url: null, is_admin: false,
+        profile_picture_url: previewUser.avatar, is_admin: false,
         account_setup_completed_at: "2026-11-01T00:00:00Z",
       },
       team: { id: "team-preview", name: "Root" },
@@ -76,23 +78,6 @@ export function PreviewAuthProvider({ children }: { children: ReactNode }) {
   return (
     <AuthContext.Provider value={value}>
       {children}
-      {/* Preview chrome: the role switcher. Fixed, tiny, and never in the way. */}
-      <div className="fixed bottom-3 right-3 z-[9999] flex items-center gap-1 rounded-full border border-border bg-background/95 backdrop-blur px-1.5 py-1 shadow-lg">
-        <span className="pl-1.5 pr-0.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground/60">Preview as</span>
-        {([["admin", "Manager"], ["member", "Rep"]] as const).map(([r, label]) => (
-          <button
-            key={r}
-            onClick={() => pickRole(r)}
-            className={
-              role === r
-                ? "px-2 py-0.5 rounded-full text-[11px] font-semibold bg-foreground text-background"
-                : "px-2 py-0.5 rounded-full text-[11px] font-medium text-muted-foreground hover:text-foreground"
-            }
-          >
-            {label}
-          </button>
-        ))}
-      </div>
     </AuthContext.Provider>
   );
 }

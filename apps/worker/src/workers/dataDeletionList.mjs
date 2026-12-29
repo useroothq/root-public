@@ -1,4 +1,5 @@
-// Data that is due to be deleted (GET-1455), LIST ONLY. Once a day this lists every workspace whose
+// Data that is due to be deleted (GET-1455), LIST ONLY. Since GET-1869 nothing is ever due: an
+// ended trial or plan drops to Free and keeps its data, so dataDeletionDue is always false. Once a day this lists every workspace whose
 // team is blocked (a lapsed trial, or a canceled plan past its 7 more days) and whose 30 days after
 // the block are up. It deletes nothing: real deletion, with an email a few days before, is a separate
 // change Bennet turns on. Self-host never runs it.

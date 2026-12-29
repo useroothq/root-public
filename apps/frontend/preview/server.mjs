@@ -10,16 +10,14 @@
 // Unmatched /api|/v2 paths 404 with a console line, so gaps are visible instead
 // of silently blanking a page.
 import http from "node:http";
-import { loadPlaybooks, playbookCard } from '../../api/src/lib/workflowPlaybooks.mjs';
 import { systemSkills, skillText, fullText, teamSkillsOnly } from '../../api/src/lib/systemSkills.mjs';
 import { handleFieldsPreview, addPreviewObjects, addPreviewLinks } from "./fields.mjs";
 import { brainRoutes } from "./fixtures/brain.mjs";
-import { playRoutes } from "./fixtures/plays.mjs";
 import { builtInLinks, builtInObjects, dataModelRoutes } from "./fixtures/dataModel.mjs";
 import { contextRepoRoutes } from "./fixtures/contextRepo.mjs";
 import { billingRoutes } from "./fixtures/billing.mjs";
+import { integrationRoutes } from "./fixtures/integrations.mjs";
 import { setShared, isShared, accountInCrm, seesRecord } from "./shareState.mjs";
-import { listRevPlayTemplates } from "../../../packages/core/dist/services/revPlayTemplates.mjs";
 import {
   WS, USERS, COMPANIES, CONTACTS, FLAGS, TASKS, PORTFOLIO, GRAPH,
   companyDetail, personRecord, icpRecord,
@@ -34,8 +32,8 @@ import {
 
 
 // ── Memory, permissions and mail (2026-11-17) ──
-const previewPermissions = { account_access: "everyone", message_content: "participants", personal_addresses: "private", share_memory: true, partner_calls_business: false, can_edit: true };
-const previewMail = { personal_addresses: "private", chosen: true, share_meetings: false, mailboxes: [
+const previewPermissions = { account_access: "everyone", message_content: "account", personal_addresses: "private", share_memory: true, partner_calls_business: false, can_edit: true };
+const previewMail = { personal_addresses: "private", chosen: true, share_meetings: true, mailboxes: [
   { email: "jordan@root.example", personal: false }, { email: "jordan.reyes@mail.example", personal: true },
 ] };
 const PREVIEW_TOPICS = [
@@ -233,7 +231,7 @@ const routes = [
   ["GET", /^\/api\/fields\/records\/icp_buyer$/, () => ({ records: ICP_BUYER_ROWS, total: ICP_BUYER_ROWS.length })],
   // The GTM Brain (GET-1400): fixtures/brain.mjs.
   ...brainRoutes,
-  ...playRoutes,
+  ...integrationRoutes,
   // The Data model's synced tables (GET-1617): fixtures/dataModel.mjs.
   ...dataModelRoutes,
   // The workspace's GitHub repo, Settings › Repository (GET-1441): fixtures/contextRepo.mjs.
@@ -284,6 +282,9 @@ const routes = [
   }],
   ["POST", /^\/v2\/assignments\/([^/]+)\/remove$/, (m) => { const a = PREVIEW_ASSIGNED.find(x => x.id === m[1]); if (a) a.status = "removed"; const s = PREVIEW_SKILLS.find(x => x.id === m[1]); if (s) s.status = "removed"; return a ?? s ?? {}; }],
   ["GET", /^\/v2\/changes$/, () => ({ changes: PREVIEW_CHANGES })],
+  // Home right sidebar: who's in the repo, and whether your agent is connected.
+  ["GET", /^\/api\/workspaces\/[^/]+\/members$/, () => ({ members: USERS.map((u) => ({ user_id: u.id, role: u.role, users: { id: u.id, name: u.name, email: u.email, profile_picture_url: null } })) })],
+  ["GET", /^\/api\/connect\/home-status$/, () => ({ agent: { connected: true, client: "Claude" }, audit: { done: true } })],
   ["POST", /^\/v2\/changes\/([^/]+)\/rollback$/, (m) => { const c = PREVIEW_CHANGES.find(x => x.id === m[1]); if (c) { c.rolled_back_at = new Date().toISOString(); const a = PREVIEW_ASSIGNED.find(x => x.id === c.assignment_id); if (a) a.status = "removed"; } return {}; }],
   ["GET", /^\/api\/usage\/team\/[^/]+$/, () => {
     const at = (h) => new Date(Date.now() - h * 3600e3).toISOString();
@@ -378,6 +379,82 @@ const routes = [
   // owner, so "mine" always has rows; the CS page scopes by the CS owner, never the AE.
   ["GET", /^\/api\/companies\/list$/, (_m, q) => companiesList(readScope(q.get("scope")))],
   ["GET", /^\/api\/companies\/deals$/, (_m, q) => dealsPayload(readScope(q.get("scope")), q.get("status") ?? "all")],
+  ["GET", /^\/api\/network$/, () => {
+    const INSIGHTS = [
+      { id: "ins:onboarding-speed", kind: "insight", tag: "Win driver", name: "Two-week go-live beat incumbent", quote: "We were live in two weeks. The last vendor took a quarter.", source: "Call · Harborline & Northwind", companyIdx: [0, 1, 2, 5] },
+      { id: "ins:crm-drift", kind: "pain", tag: "Pain point", name: "CRM stages drift from call reality", quote: "Reps update HubSpot Friday afternoon from memory.", source: "Call · Meridian & Cobalt", companyIdx: [0, 2, 4, 6, 8] },
+      { id: "ins:manual-rollup", kind: "pain", tag: "Pain point", name: "Manual Monday forecast rollups", quote: "RevOps spends 6 hours every Monday reconciling spreadsheets.", source: "Call · Summit & Redwood", companyIdx: [1, 3, 5, 7, 9] },
+      { id: "ins:missing-sso", kind: "pain", tag: "Objection", name: "Missing SSO blocked security sign-off", quote: "Security won't sign off without SAML SSO on tier one.", source: "Call · Beacon & Atlas", companyIdx: [2, 6, 10, 12] },
+      { id: "ins:pricing-floor", kind: "pain", tag: "Objection", name: "Per-seat pricing pushback on small pilots", quote: "For one team this is more than we pay for the CRM.", source: "Call · Juniper & Halcyon", companyIdx: [3, 4, 11, 13] },
+      { id: "ins:governed-agents", kind: "insight", tag: "Buying signal", name: "Wants MCP agents with human approval", quote: "Our reps use Claude all day, we just need diffs approved before CRM writes.", source: "Call · Meridian & Vantage", companyIdx: [0, 7, 14, 15] },
+      { id: "ins:multi-thread", kind: "insight", tag: "Win driver", name: "RevOps + VP Sales co-championing", quote: "Once RevOps and VP Sales saw the same pipeline definitions, legal moved fast.", source: "Call · Summit & Beacon", companyIdx: [1, 8, 12, 16] },
+      { id: "ins:data-hygiene", kind: "pain", tag: "Pain point", name: "Duplicate contacts across HubSpot & Gong", quote: "Every call creates a second contact record with a personal Gmail.", source: "Email · Pinecrest & Orbital", companyIdx: [4, 9, 13, 17] },
+      { id: "ins:exec-briefs", kind: "insight", tag: "Buying signal", name: "Automated weekly board & exec briefs", quote: "Leadership wants one clean brief with call quotes, not 14 dashboards.", source: "Call · Ridgeline & Elmstreet", companyIdx: [5, 10, 18, 19] },
+      { id: "ins:champion-churn", kind: "pain", tag: "Risk signal", name: "Champion moved roles mid-cycle", quote: "Dana is moving to lead Strategy next month; need to thread in the new VP.", source: "Call · Cobalt & Fairmont", companyIdx: [2, 11, 15, 18] },
+    ];
+    const nodes = [
+      ...INSIGHTS.map((ins) => ({
+        id: ins.id,
+        kind: ins.kind,
+        name: ins.name,
+        tag: ins.tag,
+        quote: ins.quote,
+        source: ins.source,
+        facts: ins.companyIdx.length + 2,
+      })),
+      ...COMPANIES.map((c) => ({
+        id: c.id,
+        kind: "company",
+        name: c.name,
+        domain: c.domain ?? null,
+        industry: c.industry ?? null,
+        facts: Math.max(2, (c.activity_count ?? 3) % 14 + 2),
+      })),
+      ...CONTACTS.map((p) => ({
+        id: p.id,
+        kind: "person",
+        name: [p.first_name, p.last_name].filter(Boolean).join(" ") || p.email,
+        domain: p.domain ?? null,
+        title: p.job_title ?? null,
+        company_id: p.company_id ?? null,
+        facts: Math.max(1, (p.interaction_count ?? 2) % 9 + 1),
+      })),
+      ...DEALS.slice(0, 18).map((d) => ({
+        id: `deal:${d.id}`,
+        dealId: d.id,
+        companyId: d.company_id,
+        kind: "deal",
+        name: d.name,
+        stage: d.stage ?? null,
+        value: d.value ?? null,
+        status: d.status ?? "open",
+        facts: 3,
+      })),
+    ];
+    const edges = [];
+    for (const ins of INSIGHTS) {
+      for (const idx of ins.companyIdx) {
+        const co = COMPANIES[idx % COMPANIES.length];
+        if (!co) continue;
+        edges.push({ a: ins.id, b: co.id, type: "mentions", label: ins.tag.toLowerCase(), weight: 4 });
+        const peopleAtCo = CONTACTS.filter((p) => p.company_id === co.id).slice(0, 1);
+        for (const p of peopleAtCo) {
+          edges.push({ a: p.id, b: ins.id, type: "talked_about", label: "mentioned in call", weight: 3 });
+        }
+      }
+    }
+    for (const p of CONTACTS) {
+      if (p.company_id) {
+        edges.push({ a: p.id, b: p.company_id, type: "works_at", label: p.job_title || "works at", weight: 2 });
+      }
+    }
+    for (const d of DEALS.slice(0, 18)) {
+      if (d.company_id) {
+        edges.push({ a: `deal:${d.id}`, b: d.company_id, type: "deal_on", label: d.stage || "deal", weight: 3 });
+      }
+    }
+    return { nodes, edges, center: null, types: ["mentions", "talked_about", "works_at", "deal_on"] };
+  }],
   ["GET", /^\/api\/crm-pipelines$/, () => crmPipelines()],
   // The CRM sync's config, for the Pipeline's "Synced 12m ago" (GET-604).
   ["GET", /^\/api\/crm\/sync-config$/, (_m, q) => ({ config: { provider: q.get("provider") ?? "hubspot", last_synced_at: new Date(Date.now() - 12 * 60_000).toISOString() } })],
@@ -476,14 +553,14 @@ const routes = [
   // Automations (GET-598: its baseline was a loader). The routes' shapes with nothing built
   // yet, so the page shows its templates; the connected tools let the template cards resolve.
   // GET-616: a few of the workspace's own, so the list, its last-run states and History draw.
-  ["GET", /^\/api\/automations$/, () => ({ plan: "Custom", limit: null, used: PREVIEW_AUTOMATIONS.length, automations: PREVIEW_AUTOMATIONS, catalogue: [], destinations: [], triggers: [], templates: listRevPlayTemplates() })],
+  ["GET", /^\/api\/automations$/, () => ({ plan: "Custom", limit: null, used: PREVIEW_AUTOMATIONS.length, automations: PREVIEW_AUTOMATIONS, catalogue: [], destinations: [], triggers: [], templates: [] })],
   ["GET", /^\/api\/automations\/runs$/, (_m, q) => previewAutomationRuns(q)],
   ["GET", /^\/api\/workflows$/, () => previewWorkflowList()],
   // The Library tab's cards (GET-1376), from the repo's playbook files.
   // Pages agents and workflows wrote (GET-1379): Artifacts > Pages lists them, /artifacts/pages/:id reads one.
   ["GET", /^\/api\/docs$/, (_m, q) => ({ docs: previewDocs().filter((d) => !q.get("kind") || q.get("kind").split(",").includes(d.kind)) })],
   ["GET", /^\/api\/docs\/([^/]+)$/, (m) => previewDoc(m[1]) ?? { error: "not_found" }],
-  ["GET", /^\/api\/workflows\/playbooks$/, () => ({ playbooks: loadPlaybooks().map(playbookCard) })],
+  ["GET", /^\/api\/workflows\/playbooks$/, () => ({ playbooks: [] })],
   ["GET", /^\/api\/workflows\/runs$/, (_m, q) => previewAutomationRuns(q)],
   ["GET", /^\/api\/workflows\/runs\/([^/]+)$/, (m) => previewWorkflowRun(m[1])],
   ["PATCH", /^\/api\/workflows\/([^/]+)$/, async (m, _q, req) => {
@@ -1033,6 +1110,12 @@ const server = http.createServer(async (req, res) => {
 
   if (path === "/health") return json(res, { ok: true, preview: true });
 
+  // Agent setup uses the same key-list shape as production; no secret is returned.
+  if (req.method === "GET" && path === "/api/workspace/api-keys") return json(res, { api_keys: [
+    { id: "key-claude-mcp", name: "Claude · MCP", key_prefix: "rt_live_9c4a", capability: "read_write", created_at: "2026-11-01T00:00:00Z", last_used_at: new Date(Date.now() - 18 * 60_000).toISOString(), revoked_at: null, expires_at: null },
+    { id: "key-forecast-ro", name: "Cursor · Forecast", key_prefix: "rt_live_2f1e", capability: "read_only", created_at: "2026-11-12T00:00:00Z", last_used_at: new Date(Date.now() - 3 * 3600_000).toISOString(), revoked_at: null, expires_at: null },
+  ] });
+
   for (const [method, re, handler] of routes) {
     if (req.method !== method) continue;
     const m = path.match(re);
@@ -1210,7 +1293,7 @@ function previewWorkflowList() {
     else d.setUTCDate(d.getUTCDate() + 1);
     return d.toISOString();
   };
-  return { plan: "Custom", limit: null, used: PREVIEW_AUTOMATIONS.length, catalogue: [], destinations: [], triggers: [], templates: listRevPlayTemplates(),
+  return { plan: "Custom", limit: null, used: PREVIEW_AUTOMATIONS.length, catalogue: [], destinations: [], triggers: [], templates: [],
     // PREVIEW_EMPTY_WORKFLOWS=1 shows the empty state (screenshots of the first-run page).
     automations: (process.env.PREVIEW_EMPTY_WORKFLOWS === "1" ? [] : PREVIEW_AUTOMATIONS).map((a) => ({ ...a, can_edit: true, next_run_at: next(a),
       recent_runs: runs.filter((r) => r.routine_id === a.id).slice(0, 3).map(({ id, status, started_at, finished_at, error }) => ({ id, status, started_at, finished_at, error })) })) };

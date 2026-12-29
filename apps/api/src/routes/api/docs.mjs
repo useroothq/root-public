@@ -10,7 +10,7 @@
 
 import { Router } from 'express';
 import {
-  getSupabaseClient, listDocuments, getDocument,
+  getSupabaseClient, listDocuments, getDocument, searchDocuments, canReadDocument,
   renameDocument, editDocumentSection, reviseDocumentMarkdown, deleteDocument, labelEntities, DOCUMENT_KINDS,
 } from '@useroothq/core';
 import { verifySupabaseAuth } from '../../middleware/supabaseAuth.mjs';
@@ -49,27 +49,39 @@ function withWorkspace(handler) {
 // The Pages view's own reads (GET /api/docs/tree, GET /api/docs/search) are gone with it (GET-1379):
 // pages live in Artifacts, which lists them with GET /api/docs and reads one with GET /api/docs/:id.
 
-// GET /api/docs?workspaceId=&subject=&kind=&series=&cadence=&since= — a flat, filtered list.
-// What an account page asks for ("the documents about this account"), and Artifacts > Pages (every
-// page agents and workflows wrote, by kind).
+// GET /api/docs?workspaceId=&subject=&kind=&visibility=&q=&series=&cadence=&since= — a flat, filtered list.
 docsRouter.get('/', verifySupabaseAuth, withWorkspace(async (req, res, supabase) => {
   const visible = await visibilityFor(supabase, req);
+  const viewerId = req.internalUserId ?? req.memberUserId ?? null;
   const subject = String(req.query.subject ?? '').trim();
   if (subject && (!UUID_RE.test(subject) || !visible(subject))) return res.json({ docs: [] });
   const kinds = String(req.query.kind ?? '').split(',').map(s => s.trim()).filter(k => DOCUMENT_KINDS.includes(k));
-  const docs = await listDocuments(supabase, req.workspaceId, {
-    kinds: kinds.length ? kinds : undefined,
-    subjectEntityIds: subject ? [subject] : undefined,
-    series: req.query.series ? String(req.query.series) : null,
-    cadence: req.query.cadence ? String(req.query.cadence) : null,
-    since: req.query.since ? String(req.query.since) : null,
-    limit: Math.min(Number(req.query.limit) || 100, 500),
-  });
-  const shown = docs.filter(d => !d.subject_entity_id || visible(d.subject_entity_id));
+  const visParam = String(req.query.visibility ?? 'all').trim();
+  const visibility = visParam === 'personal' || visParam === 'workspace' ? visParam : 'all';
+  const query = String(req.query.q ?? '').trim();
+  const rawDocs = query
+    ? (await searchDocuments(supabase, req.workspaceId, query, {
+        kinds: kinds.length ? kinds : undefined,
+        subjectEntityIds: subject ? [subject] : undefined,
+        viewerUserId: viewerId,
+        visibility,
+        limit: Math.min(Number(req.query.limit) || 50, 100),
+      })).map(h => h.document)
+    : await listDocuments(supabase, req.workspaceId, {
+        kinds: kinds.length ? kinds : undefined,
+        subjectEntityIds: subject ? [subject] : undefined,
+        series: req.query.series ? String(req.query.series) : null,
+        cadence: req.query.cadence ? String(req.query.cadence) : null,
+        since: req.query.since ? String(req.query.since) : null,
+        viewerUserId: viewerId,
+        visibility,
+        limit: Math.min(Number(req.query.limit) || 100, 500),
+      });
+  const shown = rawDocs.filter(d => canReadDocument(d, viewerId) && (!d.subject_entity_id || visible(d.subject_entity_id)));
   const labels = await labelEntities(supabase, req.workspaceId, shown.map(d => d.subject_entity_id).filter(Boolean));
   const authors = await authorsOf(supabase, shown.map(d => d.author_user_id));
   return res.json({
-    docs: shown.map(d => ({ ...d, subject: d.subject_entity_id ? labels.get(d.subject_entity_id) ?? null : null, author: authors.get(d.author_user_id) ?? null })),
+    docs: shown.map(d => ({ ...d, visibility: d.visibility ?? 'workspace', subject: d.subject_entity_id ? labels.get(d.subject_entity_id) ?? null : null, author: authors.get(d.author_user_id) ?? null })),
   });
 }));
 
@@ -89,37 +101,49 @@ export async function authorsOf(supabase, ids) {
 // GET /api/docs/:id?workspaceId= — the document, its evidence, its links, its versions.
 docsRouter.get('/:id', verifySupabaseAuth, withWorkspace(async (req, res, supabase) => {
   if (!UUID_RE.test(req.params.id)) return res.status(404).json({ error: 'not_found' });
-  let detail = await getDocument(supabase, req.workspaceId, req.params.id);
+  const viewerId = req.internalUserId ?? req.memberUserId ?? null;
+  let detail = await getDocument(supabase, req.workspaceId, req.params.id, { viewerUserId: viewerId });
   if (!detail) {
     // A chat turn written before GET-197 carries the NOTE id it was saved under. The backfill
     // records that id on the document, so an old "Open in Docs" link still lands on the page.
     const { data: moved } = await supabase.from('documents').select('id')
       .eq('workspace_id', req.workspaceId).eq('legacy_claim_id', req.params.id).maybeSingle();
-    if (moved) detail = await getDocument(supabase, req.workspaceId, moved.id);
+    if (moved) detail = await getDocument(supabase, req.workspaceId, moved.id, { viewerUserId: viewerId });
   }
   if (!detail) return res.status(404).json({ error: 'not_found' });
+  if (!canReadDocument(detail.document, viewerId)) return res.status(404).json({ error: 'not_found' });
   const visible = await visibilityFor(supabase, req);
   const subjectId = detail.document.subject_entity_id;
   if (subjectId && !visible(subjectId)) return res.status(404).json({ error: 'not_found' });
+  const canShowDoc = (d) => canReadDocument(d, viewerId) && (!d.subject_entity_id || visible(d.subject_entity_id));
   return res.json({
     ...detail,
+    document: { ...detail.document, visibility: detail.document.visibility ?? 'workspace' },
     mentions: detail.mentions.filter(m => visible(m.id)),
-    outgoing: detail.outgoing.filter(d => !d.subject_entity_id || visible(d.subject_entity_id)),
-    backlinks: detail.backlinks.filter(d => !d.subject_entity_id || visible(d.subject_entity_id)),
+    outgoing: detail.outgoing.filter(canShowDoc),
+    backlinks: detail.backlinks.filter(canShowDoc),
+    related: (detail.related ?? []).filter(canShowDoc),
     can_manage: await canManage(supabase, req, detail.document),
   });
 }));
 
-// Who may rename or delete: a workspace owner/admin, or whoever the document was written for.
+// Who may rename or delete: for personal documents, strictly the author; for workspace documents,
+// an owner/admin or whoever the document was written for.
 async function canManage(_supabase, req, doc) {
+  const viewerId = req.internalUserId ?? req.memberUserId ?? null;
+  if ((doc.visibility ?? 'workspace') === 'personal') {
+    return !!doc.author_user_id && doc.author_user_id === viewerId;
+  }
   if (req.viewerScope === 'admin') return true;
-  return !!doc.author_user_id && doc.author_user_id === req.internalUserId;
+  return !!doc.author_user_id && doc.author_user_id === viewerId;
 }
 
 async function loadManaged(supabase, req, res) {
   if (!UUID_RE.test(req.params.id)) { res.status(404).json({ error: 'not_found' }); return null; }
-  const detail = await getDocument(supabase, req.workspaceId, req.params.id);
+  const viewerId = req.internalUserId ?? req.memberUserId ?? null;
+  const detail = await getDocument(supabase, req.workspaceId, req.params.id, { viewerUserId: viewerId });
   if (!detail) { res.status(404).json({ error: 'not_found' }); return null; }
+  if (!canReadDocument(detail.document, viewerId)) { res.status(404).json({ error: 'not_found' }); return null; }
   if (!(await canManage(supabase, req, detail.document))) { res.status(403).json({ error: 'forbidden' }); return null; }
   return detail;
 }

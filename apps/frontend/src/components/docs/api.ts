@@ -25,9 +25,12 @@ export type EntityLabel = {
   linkedin?: string | null;
 };
 
+export type DocVisibility = "workspace" | "personal";
+
 export type DocSummary = {
   id: string;
   kind: DocKind;
+  visibility?: DocVisibility;
   series: string | null;
   cadence: DocCadence | null;
   title: string;
@@ -147,6 +150,26 @@ export function useDoc(id: string | null) {
     enabled: ready && Boolean(id),
     queryFn: () => call<DocDetail>(`/api/docs/${id}`),
     retry: (count, err) => (err as { status?: number })?.status !== 404 && count < 2,
+  });
+}
+
+/** Every visible document for the Documents page (GET-1941), filtered by visibility, kind, and optional search query. */
+export function useDocuments(
+  { visibility = "all", kind = "all", q = "" }: { visibility?: "all" | DocVisibility; kind?: string; q?: string } = {},
+) {
+  const { call, ready, workspaceId } = useApi();
+  const trimmedQ = q.trim();
+  return useQuery({
+    queryKey: ["docs", "list", workspaceId, visibility, kind, trimmedQ] as const,
+    enabled: ready,
+    staleTime: 20_000,
+    queryFn: async () => {
+      const qs = new URLSearchParams({ limit: "200" });
+      if (visibility !== "all") qs.set("visibility", visibility);
+      if (kind && kind !== "all") qs.set("kind", kind);
+      if (trimmedQ) qs.set("q", trimmedQ);
+      return (await call<{ docs: DocSummary[] }>(`/api/docs?${qs}`)).docs;
+    },
   });
 }
 

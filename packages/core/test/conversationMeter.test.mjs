@@ -15,7 +15,7 @@ test('each conversation counts once, whatever its kind or length', () => {
     row({ external_id: 'gmail_t1', last_message_at: '2026-12-05T09:00:00Z' }),
     row({ source: 'slack', external_id: 'slack_read_a' }),
     row({ source: 'fellow', external_id: 'read_source://fellow/1', kind: 'meeting', said_at: '2026-12-04T15:00:00Z' }),
-    row({ source: 'ringcentral', external_id: 'read_source://ringcentral/9', kind: 'call' }),
+    row({ source: 'aircall', external_id: 'read_source://aircall/9', kind: 'call' }),
     // The same thread twice (two workspaces' pages, an overlap): still one.
     row({ external_id: 'gmail_t1' }),
   ];
@@ -78,16 +78,16 @@ test('the hidden ceiling: $0.15 a conversation plus the level\'s usage room, non
   assert.equal(u.spends.reduce((s, x) => s + x.amount, 0), 15, 'three $1 calls at 5x, the own-model run free');
 });
 
-test('the catalogue: Starter 500, Team 2,000 at $199, Managed set per customer', () => {
+test('the catalogue: Team 2,000 at $149, Managed set per customer', () => {
   const by = Object.fromEntries(LEVELS.map((l) => [l.id, l]));
   assert.equal(by.level_1.name, 'Starter');
   assert.equal(by.level_1.includedConversations, 500);
-  assert.equal(by.level_2.name, 'Team');
-  assert.equal(by.level_2.priceUsd, 199);
-  assert.equal(by.level_2.includedConversations, 2_000);
+  assert.equal(by.team.name, 'Team');
+  assert.equal(by.team.priceUsd, 149);
+  assert.equal(by.team.includedConversations, 2_000);
   assert.equal(by.white_glove.includedConversations, null);
   assert.equal(planDisplayName('white_glove'), 'Managed');
-  assert.deepEqual(LEVELS.filter((l) => l.selfServe).map((l) => l.id), ['level_1', 'level_2']);
+  assert.deepEqual(LEVELS.filter((l) => l.selfServe).map((l) => l.id), ['team']);
   assert.equal(TRIAL.conversations, 500);
   assert.equal(allowanceOf({ kind: 'trial' }).conversations, 500);
   assert.equal(allowanceOf(resolvePlan({ status: 'active', plan_id: 'level_2' })).conversations, 2_000);

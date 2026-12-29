@@ -1,9 +1,11 @@
 // The GTM Brain (GET-1400, GET-1410): markdown files under brain/ with links, versions and suggested diffs.
 export * from './sections.mjs';
 export * from './markdown.mjs';
+export * from './governance.mjs';
+export * from './skills.mjs';
 export * from './files.mjs';
+export * from './brains.mjs';
 export * from './setup.mjs';
-export * from './setupRun.mjs';
 export * from './ownSources.mjs';
 export * from './learn.mjs';
 export * from './icpCriteria.mjs';
@@ -14,5 +16,6 @@ export * from './sync.mjs';
 export * from './match.mjs';
 export * from './merge.mjs';
 export * from './tidy.mjs';
+export * from './domains.mjs';
 // The ICP's segments (GET-1551), for the scorecard builder in the API.
 export { brainSegments, headcountRange, brainCellsText } from './read.mjs';

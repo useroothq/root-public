@@ -24,9 +24,8 @@ const PERSONAL_BY_NAME = new Set(['gmail_oauth', 'google_calendar', 'smtp', 'lin
 const PERSONAL_CATEGORIES = new Set(['meetings']);
 // Company by name, ahead of the category. Fellow is a note-taker, but one Super Admin key
 // reads every meeting in the Fellow workspace and a workspace-scoped webhook receives every
-// call, so it is one connection for the whole team (product decision, 2026-09-15). RingCentral is the
-// company phone system: one service-user JWT reads the whole company call log (GET-289).
-const COMPANY_BY_NAME = new Set(['fellow', 'ringcentral']);
+// call, so it is one connection for the whole team (product decision, 2026-09-15).
+const COMPANY_BY_NAME = new Set(['fellow']);
 
 /** 'personal' | 'company' for a provider (name + catalogue category). */
 export function sourceScope(providerName, category = null) {

@@ -153,6 +153,7 @@ const httpServer = http.createServer(async (req, res) => {
       server.close();
     });
     try {
+      for (const [k, v] of Object.entries(CORS_HEADERS)) res.setHeader(k, v);
       await server.connect(transport);
       await transport.handleRequest(req, res, body);
     } catch (err) {

@@ -25,7 +25,7 @@ const ENCRYPTION_KEY = process.env.ENCRYPTION_KEY
 // Decrypt a stored credential. Delegates to the SHARED crypto so it handles BOTH the CBC
 // values older CRM sync-configs stored AND the GCM values the Integrations connect flow
 // stores (encryptCredentials in providers/crypto.mjs). The old CBC-only version here
-// returned a GCM value AS-IS — a garbage key — which is why an Attio/HubSpot connected via
+// returned a GCM value AS-IS — a garbage key — which is why a HubSpot connected via
 // the Integrations page synced 0 records (401: "API key wrong length").
 function decryptCred(encryptedValue) {
   return decryptShared(encryptedValue);
@@ -44,7 +44,7 @@ export async function resolveCrmTokenForProvider(supabase, workspaceId, provider
   const firstCred = Object.values(creds).find(Boolean);
   if (provider === 'hubspot')   return creds.access_token || creds.api_key || firstCred || null;
   if (provider === 'pipedrive') return creds.api_token   || creds.api_key || firstCred || null;
-  return creds.api_key || creds.access_token || firstCred || null;  // attio + default
+  return creds.api_key || creds.access_token || firstCred || null;
 }
 
 async function fetchHubSpotRecords(accessToken, type, search) {
@@ -91,90 +91,6 @@ async function fetchPipedriveRecords(apiToken, type, search) {
   });
 }
 
-// Salesforce uses SOQL against the org-specific `instance_url` returned at OAuth time.
-async function fetchSalesforceRecords(creds, type, search) {
-  const accessToken = creds.access_token;
-  const instanceUrl = creds.instance_url;
-  if (!accessToken || !instanceUrl) throw new Error('Salesforce credentials missing access_token or instance_url');
-
-  const base = instanceUrl.replace(/\/$/, '');
-  const apiVersion = 'v59.0';
-
-  // Light SOQL-injection guard: escape single quotes
-  const esc = (s) => String(s || '').replace(/'/g, "\\'");
-
-  const queries = {
-    contact: search
-      ? `SELECT Id, FirstName, LastName, Email, Phone, Account.Name, Owner.Name FROM Contact WHERE Name LIKE '%${esc(search)}%' OR Email LIKE '%${esc(search)}%' LIMIT 100`
-      : `SELECT Id, FirstName, LastName, Email, Phone, Account.Name, Owner.Name FROM Contact ORDER BY LastModifiedDate DESC LIMIT 100`,
-    company: search
-      ? `SELECT Id, Name, Website, Industry, BillingCity, BillingCountry, Phone FROM Account WHERE Name LIKE '%${esc(search)}%' LIMIT 100`
-      : `SELECT Id, Name, Website, Industry, BillingCity, BillingCountry, Phone FROM Account ORDER BY LastModifiedDate DESC LIMIT 100`,
-    deal: search
-      ? `SELECT Id, Name, Amount, StageName, CloseDate, Owner.Name FROM Opportunity WHERE Name LIKE '%${esc(search)}%' LIMIT 100`
-      : `SELECT Id, Name, Amount, StageName, CloseDate, Owner.Name FROM Opportunity ORDER BY LastModifiedDate DESC LIMIT 100`,
-  };
-  const soql = queries[type];
-  if (!soql) throw new Error(`Unsupported Salesforce record type: ${type}`);
-
-  const url = `${base}/services/data/${apiVersion}/query?q=${encodeURIComponent(soql)}`;
-  const res = await fetch(url, { headers: { Authorization: `Bearer ${accessToken}` } });
-  if (!res.ok) {
-    // Surface token expiry distinctly so callers can refresh
-    if (res.status === 401) throw new Error('Salesforce 401 — token expired or revoked');
-    throw new Error(`Salesforce ${res.status}`);
-  }
-  const d = await res.json();
-  return (d.records || []).map(r => {
-    if (type === 'contact') return {
-      id: r.Id,
-      name: [r.FirstName, r.LastName].filter(Boolean).join(' ') || '(No name)',
-      email: r.Email || null,
-      company: r.Account?.Name || null,
-      ownerName: r.Owner?.Name || null,
-    };
-    if (type === 'company') return {
-      id: r.Id,
-      name: r.Name || '(No name)',
-      domain: r.Website || null,
-      industry: r.Industry || null,
-      city: r.BillingCity || null,
-      country: r.BillingCountry || null,
-    };
-    return {
-      id: r.Id,
-      name: r.Name || '(No name)',
-      dealValue: r.Amount != null ? Number(r.Amount) : null,
-      dealCurrency: '$',
-      dealStage: r.StageName || null,
-      ownerName: r.Owner?.Name || null,
-    };
-  });
-}
-
-async function fetchAttioRecords(apiKey, type, search) {
-  const obj = type === 'contact' ? 'people' : type === 'company' ? 'companies' : 'deals';
-  const body = { limit: 100, ...(search ? { filter: { any: [{ name: { $contains: search } }] } } : {}) };
-  const res = await fetch(`https://api.attio.com/v2/objects/${obj}/records/query`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-  if (!res.ok) throw new Error(`Attio ${res.status}`);
-  const d = await res.json();
-  return (d.data || []).map(r => {
-    const v = (field) => r.values?.[field]?.[0]?.value ?? r.values?.[field]?.[0]?.target?.record?.record_id ?? null;
-    const str = (field) => { const val = r.values?.[field]?.[0]; return val?.value || val?.first_name || null; };
-    if (type === 'contact') {
-      const first = r.values?.name?.[0]?.first_name || '';
-      const last = r.values?.name?.[0]?.last_name || '';
-      return { id: r.id?.record_id || r.id, name: [first, last].filter(Boolean).join(' ') || '(No name)', email: r.values?.email_addresses?.[0]?.email_address || null, company: r.values?.primary_affiliation?.[0]?.target?.record?.record_id || null, ownerName: null };
-    }
-    if (type === 'company') return { id: r.id?.record_id || r.id, name: r.values?.name?.[0]?.value || '(No name)', domain: r.values?.domains?.[0]?.domain || null, industry: r.values?.categories?.[0]?.value || null, city: null, country: null };
-    return { id: r.id?.record_id || r.id, name: r.values?.name?.[0]?.value || '(No name)', dealValue: r.values?.value?.[0]?.value?.amount || null, dealCurrency: r.values?.value?.[0]?.value?.currency_code || '$', dealStage: r.values?.stage?.[0]?.value || null, ownerName: null };
-  });
-}
-
 // ── Import helpers ────────────────────────────────────────────────────────────
 
 async function fetchDealContactEmails(provider, creds, dealId) {
@@ -210,22 +126,6 @@ async function fetchDealContactEmails(provider, creds, dealId) {
     return (d.data || []).flatMap(p => {
       const email = p.email?.find(e => e.primary)?.value || p.email?.[0]?.value;
       return email ? [{ email, name: p.name || '' }] : [];
-    });
-  }
-
-  if (provider === 'salesforce') {
-    const access = creds.access_token;
-    const inst = creds.instance_url;
-    if (!access || !inst) return [];
-    const soql = `SELECT Contact.Id, Contact.FirstName, Contact.LastName, Contact.Email FROM OpportunityContactRole WHERE OpportunityId = '${String(dealId).replace(/'/g, "\\'")}' LIMIT 25`;
-    const r = await fetch(`${inst.replace(/\/$/, '')}/services/data/v59.0/query?q=${encodeURIComponent(soql)}`, {
-      headers: { Authorization: `Bearer ${access}` },
-    });
-    if (!r.ok) return [];
-    const d = await r.json();
-    return (d.records || []).flatMap(row => {
-      const c = row.Contact || {};
-      return c.Email ? [{ email: c.Email, name: [c.FirstName, c.LastName].filter(Boolean).join(' ') }] : [];
     });
   }
 
@@ -482,11 +382,7 @@ crmRouter.post('/sync-now', verifySupabaseAuth, requireCrmSync, async (req, res)
     let token;
     if (provider === 'hubspot')   token = creds.access_token || creds.api_key || firstCred;
     else if (provider === 'pipedrive') token = creds.api_token || creds.api_key || firstCred;
-    else if (provider === 'attio')     token = creds.api_key || creds.access_token || firstCred;
-    else if (provider === 'salesforce') {
-      // Salesforce pull stays on the legacy path until the shared module covers it.
-      return res.status(400).json({ error: 'salesforce_not_yet_supported_in_v2_sync' });
-    } else {
+    else {
       return res.status(400).json({ error: `unsupported_provider: ${provider}` });
     }
     if (!token) return res.status(400).json({ error: 'missing_credentials' });
@@ -596,13 +492,6 @@ crmRouter.get('/records', verifySupabaseAuth, async (req, res) => {
       const token = creds.api_token || creds.api_key || firstCred;
       if (!token) return res.status(400).json({ error: 'missing_credentials' });
       records = await fetchPipedriveRecords(token, type, search);
-    } else if (provider === 'attio') {
-      const token = creds.api_key || creds.access_token || firstCred;
-      if (!token) return res.status(400).json({ error: 'missing_credentials' });
-      records = await fetchAttioRecords(token, type, search);
-    } else if (provider === 'salesforce') {
-      if (!creds.access_token || !creds.instance_url) return res.status(400).json({ error: 'missing_credentials' });
-      records = await fetchSalesforceRecords(creds, type, search);
     }
 
     return res.json({ records });

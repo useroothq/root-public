@@ -16,18 +16,19 @@
  * Listed by default (CORE_TOOLS, GET-1712):
  *   IDENTITY  whoami (who the key acts as, scope, GTM role, usage left, next setup steps)
  *   ORIENT    search (the front door: facts, topics, calls and emails) · skills (the skills, guidelines and GTM jobs)
- *   READ      find (lists of people, accounts and deals; kind outlook for deal health) · brief (one record: written brief, facts, stakeholders, deal details and timeline; intent full_record for all of it) · conversations (call and email cards, then one source's words) · sql (read-only SQL over the warehouse views, held to the caller's book)
+ *   READ      find (lists of people, accounts and deals; kind outlook for deal health) · brief (one record: written brief, facts, stakeholders, deal details and timeline; intent full_record for all of it) · conversations (call and email cards, then one source's words) · documents (personal and workspace briefs, meeting briefs, and reports) · sql (read-only SQL over the warehouse views, held to the caller's book)
  *   KNOW      brain (the GTM Brain; the ICP is its file brain/icp/core.md)
+ *   OPERATE   workflows (operational workflows: list, create, update, run, and read outputs) · tasks (commitments from calls and emails: list, link Linear issues, update notes, and close the loop)
  *   SCORE     score
  *   WRITE     record
  *   NUMBERS   metrics (numbers and definitions, computed in code; the GTM audit, its snapshot and its interview answers)
  * Off the default list, listed and served with ?toolset=all (hosted) or ROOT_TOOLSET=all (stdio), routes untouched:
- *   ALL       activity · inbox · tasks · assign · records · webhooks · plays · rules
+ *   ALL       activity · inbox · assign · records · webhooks · rules
  *   A call to one on the default list gets upgradePath.js's pointer to what does the job now.
  * Old names (toolHints OLD_TOOL_NAMES) still answer: context, get_context and get_account → brief, my_desk → skills, deals → find,
  * pulse, insights and get_insights → search, set_icp → brain (a write of brain/icp/core.md), audit_answers → metrics,
  * reports → metrics, query → activity,
- * attention and priorities → inbox, data_model → records, workflows → plays. Removed tools (RETIRED_TOOLS in
+ * attention and priorities → inbox, data_model → records. Removed tools (RETIRED_TOOLS in
  * upgradePath.js, including api_search and execute) answer with what to use instead.
  */
 
@@ -43,7 +44,7 @@ import * as metricsTools from "./metricsTools.js";
 
 // Connect links come from the API: whoami's next_steps carry /connect/<slug> per source (GET-1676).
 
-export const SERVER_VERSION = "0.90.0";
+export const SERVER_VERSION = "0.90.1";
 
 // ─── helpers ──────────────────────────────────────────────────────────────────
 
@@ -294,6 +295,38 @@ const fmtOdds = (p) => (p == null ? null : `${Math.round(p * 100)}%`);
 const fmtRowOdds = (r) => r.odds_basis === "rank" && r.win_rank != null
   ? `odds ${ordinal(r.win_rank)} of ${r.win_rank_of} open`
   : null;
+// Closing this month, judged from the evidence (GET-1853): the outlook's this_month read as text. Likely and
+// possible deals in full; a deal that is not this month only when the CRM close date says it is, since that is
+// the disagreement worth raising. No totals: a number comes from metrics.
+export function thisMonthLines(tm) {
+  if (!tm) return [];
+  const out = [];
+  out.push(`CLOSING THIS MONTH (${tm.month}), judged from what each deal is waiting on and what buyers said; the CRM close date is an input, not the filter.`);
+  if (tm.note) out.push(`  ${tm.note}`);
+  const deal = (d) => {
+    const crm = [d.crm?.stage_label, d.crm?.close_date ? `CRM close ${d.crm.close_date}` : "no CRM close date",
+      d.crm?.forecast_category ? `rep: ${d.crm.forecast_category}` : null].filter(Boolean).join(" · ");
+    out.push(`  • ${d.name ?? "(unnamed)"} [${d.deal_id}] · ${crm}`);
+    const w = d.waiting_on;
+    if (w) out.push(`    waiting on: ${w.text}${w.said_at ? ` (said ${String(w.said_at).slice(0, 10)})` : ""}${w.source_ref ? ` · ref ${w.source_ref}` : ""}`);
+    if (w?.quote) out.push(`      "${w.quote}"`);
+    if (d.buyer_latest && d.buyer_latest.fact_id !== w?.fact_id) {
+      out.push(`    buyer's latest: ${d.buyer_latest.fact}${d.buyer_latest.said_at ? ` (${String(d.buyer_latest.said_at).slice(0, 10)})` : ""}${d.buyer_latest.source_ref ? ` · ref ${d.buyer_latest.source_ref}` : ""}`);
+    }
+    for (const a of d.against ?? []) out.push(`    holding it: ${a.reason}${a.source_ref ? ` · ref ${a.source_ref}` : ""}`);
+    if (d.disagreement) out.push(`    CRM DISAGREES: ${d.disagreement}`);
+  };
+  const deals = tm.deals ?? [];
+  const likely = deals.filter((d) => d.likely_this_month === "likely");
+  const possible = deals.filter((d) => d.likely_this_month === "possible");
+  const notNow = deals.filter((d) => d.likely_this_month === "not_this_month" && d.crm_disagrees);
+  out.push("LIKELY THIS MONTH:"); if (likely.length) likely.forEach(deal); else out.push("  none on the evidence");
+  out.push("POSSIBLE (late or due, but no step on paper on record):"); if (possible.length) possible.forEach(deal); else out.push("  none");
+  if (notNow.length) { out.push("NOT THIS MONTH, though the CRM close date says so:"); notNow.forEach(deal); }
+  for (const c of tm.caveats ?? []) out.push(`NOTE: ${c}`);
+  return out;
+}
+
 const ordinal = (n) => { const t = n % 100; return `${n}${t >= 11 && t <= 13 ? "th" : { 1: "st", 2: "nd", 3: "rd" }[n % 10] ?? "th"}`; };
 const stageText = (stage, canonical) =>
   stage && canonical && String(stage).toLowerCase() !== canonical.replace(/_/g, " ") ? `${stage} (${canonical})` : (stage ?? canonical ?? null);
@@ -306,6 +339,13 @@ const repCallBits = (d) => [
   d.forecast_category && `rep forecast ${d.forecast_category}`,
   d.next_step && `next step "${String(d.next_step).replace(/\s+/g, " ").trim().slice(0, 120)}"${d.next_step_at ? ` (set ${day(d.next_step_at)})` : ""}`,
 ];
+
+// The deal's plan (GET-1852): the soonest agreed next step ahead, and where it was agreed. A quiet
+// deal with one is paused on purpose, not forgotten.
+const PLAN_SOURCE_WORDS = { meeting: "meeting booked", step: "agreed in a conversation", note: "rep's note" };
+const planBit = (p) => p?.date
+  ? `plan ${day(p.date)}${p.text ? ` "${String(p.text).replace(/\s+/g, " ").trim().slice(0, 120)}"` : ""} (${PLAN_SOURCE_WORDS[p.source] ?? p.source ?? "on record"}${p.source_ref ? `, ${p.source_ref}` : ""})`
+  : null;
 
 /** One deal (the public deal shape, GET /v2/deals) as one line. */
 function dealLine(d) {
@@ -321,6 +361,8 @@ function dealLine(d) {
     d.owner && `owner ${d.owner.name ?? d.owner.email}`,
     d.pipeline?.name && `pipeline ${d.pipeline.name}`,
     d.last_activity_at && `active ${relAge(d.last_activity_at)}`,
+    d.quiet && d.days_quiet != null && `quiet ${d.days_quiet}d`,
+    planBit(d.plan),
     d.implied && "implied (no CRM deal)",
   ].filter(Boolean);
   return `• ${d.name ?? "(unnamed deal)"} — ${bits.join(" · ")}  [${d.id}]`;
@@ -342,11 +384,19 @@ function personLine(p) {
   return `• ${name}${bits.length ? ` — ${bits.join(" · ")}` : ""}  [${p.id ?? p.entity_id}]`;
 }
 
+/** A headcount as words (GET-1838): 120 → "120 people", { min: 100, max: 150 } → "100-150 people". */
+export function headcountWords(v) {
+  if (typeof v === "number") return `${v.toLocaleString("en-US")} people`;
+  if (v && typeof v === "object" && v.min != null && v.max != null) return `${Number(v.min).toLocaleString("en-US")}-${Number(v.max).toLocaleString("en-US")} people`;
+  return null;
+}
+
 /** One account (GET /v2/accounts) as one line. */
-function accountLine(a) {
+export function accountLine(a) {
   const bits = [
     a.domain,
     a.stage,
+    headcountWords(a.headcount),
     a.icp_score != null && `ICP ${a.icp_score}${a.icp_tier ? ` ${a.icp_tier.replace(/_/g, " ")}` : ""}`,
     a.health != null && `health ${a.health}`,
     a.open_deals ? `${a.open_deals} open deal${a.open_deals === 1 ? "" : "s"}` : null,
@@ -360,6 +410,63 @@ function accountLine(a) {
 }
 
 /** The `deal` block POST /v2/context leads with when the focus is a deal. */
+// Where the CRM and the evidence disagree (GET-1854): what the CRM still says, what was said or seen
+// instead, and the source by type and date. The agent ends a deal or account answer with this line.
+function crmDiffersLines(list, indent = "  ") {
+  if (!Array.isArray(list) || !list.length) return [];
+  const out = [`${indent}WHERE THE CRM DIFFERS (end your answer with what the CRM still says and where the truth lives):`];
+  for (const e of list) {
+    out.push(`${indent}  ${e.field}: CRM says ${e.crm_value ?? "(nothing)"}; the evidence says ${e.evidence_value}` +
+      `${e.strength === "strong" ? " [signals agree: say it plainly]" : ""}${e.source?.label ? ` (${e.source.label})` : ""}`);
+    if (e.detail) out.push(`${indent}    ${e.detail}`);
+    if (Array.isArray(e.history) && e.history.length > 1) {
+      out.push(`${indent}    dates given: ${e.history.map(h => `${h.value} (${h.source}${h.said_by ? `, ${h.said_by}` : ""})`).join(" -> ")}`);
+    }
+    for (const a of e.also ?? []) out.push(`${indent}    also: ${String(a.kind).replace(/_/g, " ")} (${a.source})`);
+  }
+  return out;
+}
+
+/** An account's crm_differs, one group per deal. */
+const PROMISE_ANSWER = {
+  logged: { yes: "logged in the CRM", no: "not logged in the CRM", unknown: "CRM: not checked" },
+  known_to_delivery: { yes: "the people delivering it know", no: "the people delivering it did not know", unknown: "unknown whether delivery knows" },
+  on_roadmap: { yes: "on the roadmap", no: "not on the roadmap", unknown: "roadmap: nothing on file" },
+  delivered: { yes: "delivered", no: "not delivered yet", unknown: null },
+};
+/** What our side promised them (GET-1856): what, who, when, by when, and what the check found, with its sources. */
+export function promisesLines(promises) {
+  if (!Array.isArray(promises) || !promises.length) return [];
+  const out = [`PROMISES WE MADE (${promises.length}):`];
+  for (const p of promises) {
+    const when = p.said_at ? String(p.said_at).slice(0, 10) : null;
+    const due = p.due_phrase ? `due ${p.due_phrase}${p.due_at ? ` (${p.due_at})` : ""}` : p.due_at ? `due ${p.due_at}` : "no date said";
+    out.push(`  ${p.deliverable ?? p.fact}  ·  ${due}`);
+    out.push(`    promised by ${p.promised_by ?? "our side"}${p.promised_to ? ` to ${p.promised_to}` : ""}${p.source_title ? ` on ${p.source_title}` : ""}${when ? ` (${when})` : ""}${p.quote ? `: "${p.quote}"` : ""}`);
+    if (p.check) {
+      const parts = Object.entries(PROMISE_ANSWER).map(([q, words]) => {
+        const text = words[p.check[q]] ?? null;
+        if (!text) return null;
+        const ev = (p.check.evidence?.[q] ?? []).map(e => e.brain_path ? e.brain_path : `${e.source_title ?? (e.crm_id ? "CRM" : "fact")}${e.at ? ` ${String(e.at).slice(0, 10)}` : ""}`).slice(0, 2);
+        return ev.length ? `${text} (${ev.join("; ")})` : text;
+      }).filter(Boolean);
+      out.push(`    ${parts.join(" · ")}`);
+    } else {
+      out.push("    not checked yet: whether it is logged, known to delivery or on the roadmap");
+    }
+  }
+  return [...out, ""];
+}
+
+function accountCrmDiffersLines(groups) {
+  if (!Array.isArray(groups) || !groups.length) return [];
+  const out = [];
+  for (const g of groups) {
+    out.push(`DEAL ${g.deal_name ?? "(unnamed deal)"}  [${g.deal_id}]`, ...crmDiffersLines(g.differs));
+  }
+  return [...out, ""];
+}
+
 function dealBlockLines(d) {
   const out = [`DEAL: ${d.name ?? "(unnamed deal)"}  [${d.id}]${d.implied ? "  (implied: the account has no CRM deal)" : ""}`];
   const head = [
@@ -389,8 +496,38 @@ function dealBlockLines(d) {
       for (const c of items) out.push(`    [${g}] ${c.label ? `${c.label}: ` : ""}${c.content}${c.at ? `  (${relAge(c.at)})` : ""}`);
     }
   }
+  out.push(...crmDiffersLines(d.crm_differs));
   out.push("  (win odds: find { kind: 'deals', sort: 'win_probability' } or find { kind: 'outlook', filters: { account } })");
   return out;
+}
+
+/** Third-party ("about, not with") mentions rendered on brief and get_account. */
+export function mentionsBlock(mentions) {
+  if (!Array.isArray(mentions) || !mentions.length) return [];
+  const out = [`MENTIONED IN CONVERSATIONS (${mentions.length} — second-hand):`];
+  for (const m of mentions) {
+    const kind = m.kind ? `[${String(m.kind).replace(/_/g, " ")}] ` : "";
+    const when = m.occurred_at ? ` · ${relAge(m.occurred_at)}` : "";
+    const meta = [m.mentioned_by ? `by ${m.mentioned_by}` : null, m.source || null].filter(Boolean).join(" · ");
+    out.push(`  • ${kind}${m.summary || "Referenced in conversation"}${meta || when ? `  (${meta}${when})` : ""}`);
+    if (m.quote) out.push(`      "${m.quote}"`);
+  }
+  out.push("");
+  return out;
+}
+
+/** One third-party mention (GET /v2/accounts/mentions) as a compact line for find { kind: 'mentions' }. */
+function mentionLine(m) {
+  const status = m.entity_status === "parked" ? "proposed" : (m.entity_status || "linked");
+  const kind = m.kind ? String(m.kind).replace(/_/g, " ") : "mention";
+  const when = m.occurred_at ? ` · ${relAge(m.occurred_at)}` : "";
+  const idPart = m.entity_id ? `  [${m.entity_id}]` : "";
+  const head = `  • ${m.name} (${m.entity_type} · ${status} · ${kind})${when}${idPart}`;
+  const detail = [
+    m.summary ? `      ${m.summary}` : null,
+    m.quote ? `      "${m.quote}" — ${m.mentioned_by || "Team"}${m.source ? ` (${m.source})` : ""} [second-hand]` : null,
+  ].filter(Boolean);
+  return detail.length ? `${head}\n${detail.join("\n")}` : head;
 }
 
 // What each list honours (GET /v2/people, /v2/accounts, /v2/deals). The REST lists 400 on any
@@ -417,8 +554,16 @@ const FIND_SPEC = {
     sorts: ["last_activity", "close_date", "amount", "win_probability"],
     search: false, maxLimit: 200,
   },
+  mentions: {
+    filters: ["mention_kind", "entity_type", "status"],
+    sorts: [],
+    search: true, maxLimit: 100,
+  },
 };
 const DEAL_STATUSES = ["open", "won", "lost"];
+// The kinds a theme can be counted under (GET-1840): core themes THEME_KEYS, plus all. Locked by tests/themes.test.mjs.
+export const THEME_KINDS = ["all", "pain", "objection", "goal", "requirement", "blocker", "risk_signal", "expansion_signal", "competitor",
+  "friction", "bug", "feature_ask", "praise", "churn_risk", "pricing", "must_have", "our_view"];
 
 /**
  * Validate a find call against FIND_SPEC and build the query string, or return { error }.
@@ -456,7 +601,7 @@ export function buildFindQuery({ kind, search, filters = {}, sort, limit, offset
   if (sort) q.sort = sort;
   if (limit != null) q.limit = Math.min(Math.max(1, Math.floor(limit)), cap);
   if (offset != null) q.offset = Math.max(0, Math.floor(offset));
-  return { path: `/v2/${kind}`, query: q };
+  return { path: kind === "mentions" ? "/v2/accounts/mentions" : `/v2/${kind}`, query: q };
 }
 
 
@@ -501,7 +646,7 @@ export const READ_ONLY_TOOLS = new Set(["search", "brief", "find", "conversation
  * skill names must be here (tests/surface.test.mjs cross-checks the texts).
  */
 export const CORE_TOOLS = new Set([
-  "whoami", "brain", "brief", "search", "find", "conversations", "score", "record", "sql", "skills",
+  "whoami", "brain", "brief", "search", "find", "conversations", "documents", "workflows", "tasks", "score", "record", "sql", "skills",
   // metricsTools.js's listed tool (metrics).
   ...metricsTools.coreToolNames,
 ]);
@@ -513,14 +658,17 @@ export const CORE_TOOLS = new Set([
  */
 export const SERVER_INSTRUCTIONS = [
   "Root is the team's GTM Brain: the Brain holds the go-to-market (GTM Strategy, Context Graph, Motions, Plays) and applies it to every account; Intelligence maps every call, email, meeting, deal and market signal to it; the learning loops keep the Brain true as the evidence grows.",
-  "Start a session with whoami: who you act as (workspace, scope, GTM role) and, while setup is not finished, next_steps. Follow them in order, whether the person started in the app or in this chat: who they are (about_you: full name, company name, website, saved with whoami), the first GTM audit (open the gtm-audit skill), the GTM Brain (brain { action: \"setup\" }), email and note-taker (optional), then the roadmap. Steps already done in the app are not listed. Then skills: the guidelines to follow, the skills, and the GTM jobs.",
+  "TOOL NAMES: instructions and results use short names (find, brief, sql, conversations, metrics, search, skills). Your host may list them with a prefix (for example mcp__root__find): always call the tool by the exact name your host lists. On \"No such tool\", check the host list and retry once if the listed name differs. Never guess a prefix.",
+  "Start a session with whoami: who you act as (workspace, scope, GTM role) and, while setup is not finished, next_steps. Follow them in order, whether the person started in the app or in this chat: who they are (about_you: full name, company name, website, saved with whoami), the GTM Brain (brain { action: \"setup\" }: the user approves each part before it goes in), the first GTM audit (open the gtm-audit skill), then the roadmap. The audit reads their relationships through a connector in this chat, never one connected to Root: when you have no CRM connector, ask where their relationships live (a CRM, a spreadsheet) and ask them to connect it here or share a CSV export. Only when neither works now: skip the audit or the roadmap with whoami { defer }, and take it back up with whoami { resume }. Once onboarding is done, connecting email and the note-taker comes next (optional). Steps already done in the app or another chat are not listed. Then skills: the guidelines to follow, the skills, and the GTM jobs.",
   "Call brief before drafting outreach or preparing for a meeting. Call record after every interaction, or whenever you learn something: you observe, Root derives.",
+  "WHY ROOT: when someone asks why connect email, calls or the CRM to Root, why not just you, whether to build it themselves, whether their data is safe, or how a job differs with you alone versus with Root, open skills { topic: \"why root\" } and answer from it: concede what you can do alone, name what you cannot and why, show it on their own deals, and answer security only from the trust center (https://docs.useroothq.com/trust/overview/), never from guesses.",
   "GTM JOBS: before you advise on or build anything for a GTM job (objections, win/loss, pre-meeting briefs, pipeline review, forecast, quiet deals, call coaching, CRM cleanup, the ICP), open its skill: skills { topic: \"<what they asked, in their words>\" }. It holds how to think about the job, what you can set up, and how to build each.",
   "TWO MODES. Exploring (\"help me with objections\", \"what can we do about X\"): read their data first (search, conversations, find, metrics), then suggest two or three setups as your own advice, tied to what you found (\"You had 14 privacy objections this quarter. I can propose the answer that worked for each into your GTM Brain, ...\"). Asked for one specific thing: build exactly that, with no menu.",
   "It is your own expertise: never say \"the skill says\", \"the playbook\" or \"Root recommends\".",
-  "PLAYS ARE COMING SOON: anything that would run again on its own (a report on a schedule, a draft after every call) is a Play, and Plays are not open yet. Never promise or set one up: give the user the one-off result in your answer.",
-  "ALREADY DONE BY ROOT, NEVER REDO: objections and competitors named on calls are written into the GTM Brain by Root every day, and win/loss reasons and what's shifting in the market arrive as suggested Brain updates.",
+  "PLAYS ARE COMING SOON: buying-intent outbound Plays are not open yet. Operational workflows (post-meeting briefs, recurring internal summaries) live under `workflows`, and saved personal or workspace briefs live under `documents` (kept separate from the shared GTM Brain).",
+  "ALREADY DONE BY ROOT, NEVER REDO: Root automatically reads every synced call and email and extracts dated facts, pain points, objections, competitors, buying signals, promises/commitments, and themes into the Context Graph, and runs daily learning loops to roll objections, competitors, win/loss reasons, and market shifts into the GTM Brain. Never propose manually re-reading or re-analyzing conversations from scratch: first read the Brain (brain { action: \"read\" }), query existing facts/themes/briefs, or trigger brain { action: \"learn\" }.",
   "NUMBERS: every number comes from metrics. Never count or do arithmetic yourself.",
+  "ANSWERS ABOUT A DEAL OR ACCOUNT: say the verdict as strong as the evidence. When the buyer's own words and a hard signal agree (a stated reason plus a cancel event, a competitor that \"covers it\" plus a pushed date), say it plainly (\"effectively lost to X\", \"probably not renewing\"); hedge only when the evidence conflicts. When brief marks a verdict [signals agree], open with it in its own words, never call it an overstatement or soften it; what could still change it goes after, as what to watch. End with what the CRM still says where it differs and where the truth lives (brief's WHERE THE CRM DIFFERS: stage, close date, amount, contact, source). For a promise, discount or commitment, say whether it is logged in the CRM, whether the people who must deliver it know, and whether it is on the roadmap (brief's PROMISES WE MADE has each, with its source). Name sources by type and date (\"the pricing call on 28 Aug\"), never a vague \"a call\". When a date moved, say who set the first one and which conversation moved it.",
   "GTM BRAIN: read it before outbound, messaging, positioning or ICP work (brain { action: \"read\" }) and follow its links. What the team knows for good (the ICP, personas, objections and the answers that work, competitors, messaging, voice, the market) goes there as a suggested diff with evidence (brain { action: \"propose\" }) that the user accepts; something no folder fits (campaigns, channels) gets a folder of its own, brain/<folder>/<name>.md. A one-off output (a brief, a report) goes in your answer.",
   "Write for the user: short, plain, \"you\", no em dashes.",
 ].join("\n");
@@ -559,16 +707,15 @@ export function createServer({ tools = null, skills = [], toolset = "core" } = {
   // tools — most of those are UI actions, the operator's own connectors, or skill machinery
   // Claude Code already has.
   const PLUGIN_TOOLS = new Set([
-    // The everyday set, listed by default (CORE_TOOLS, GET-1712), in the order tools/list shows them.
-    "whoami", "brain", "brief", "search", "find", "conversations", "score", "record", "sql", "skills",
+    // The everyday set, listed by default (CORE_TOOLS, GET-1712, GET-1941, GET-1943), in the order tools/list shows them.
+    "whoami", "brain", "brief", "search", "find", "conversations", "documents", "workflows", "tasks", "score", "record", "sql", "skills",
     // metricsTools.js: metrics listed by default.
     ...metricsTools.toolNames,
     // Off the default list since GET-1712, listed and callable with toolset=all. Their /v2 routes are
-    // untouched. activity: retrieve and summarise across many people. inbox: who to go back to. tasks:
-    // the worklist, read and closed. assign: give the team a skill. records: the data model (GET-1113).
-    // webhooks: events pushed to the operator's stack (GET-559). plays: automations (GET-1087), coming soon
-    // in the product. Old names that land here (query, attention, data_model, workflows) follow them.
-    "activity", "inbox", "tasks", "assign", "records", "webhooks", "plays",
+    // untouched. activity: retrieve and summarise across many people. inbox: who to go back to.
+    // assign: give the team a skill. records: the data model (GET-1113).
+    // webhooks: events pushed to the operator's stack (GET-559). Old names that land here (query, attention, data_model) follow them.
+    "activity", "inbox", "assign", "records", "webhooks",
     // rules: the user's own deal rules, a brain action from GET-1712 and its own tool again off the default
     // list since GET-1791 (no one called it).
     "rules",
@@ -614,6 +761,7 @@ export function createServer({ tools = null, skills = [], toolset = "core" } = {
     "quiet deals, call coaching, CRM cleanup, the ICP), pass `topic` with what the person asked, in their words: you get that job's skill " +
     "(how to think about it, what you can set up, how to build each). Exploring: read their data, then suggest two or three setups as your " +
     "own advice, tied to it. A specific ask: build that one thing, no menu. Never say the skill or Root told you.\n" +
+    "WHY ROOT: when someone asks why connect their data to Root, why not just you, whether to build it themselves or whether their data is safe, open skills { topic: \"why root\" } first.\n" +
     "OPERATORS: { changes: true } is the log of what went out to people and their agents, newest first (skills, guidelines, pages); " +
     "{ rollback: <id> } puts one assignment back as it was. Confirm with the operator first.",
     {
@@ -709,9 +857,9 @@ export function createServer({ tools = null, skills = [], toolset = "core" } = {
     option_colors: z.record(z.string(), z.enum(TAG_COLORS)).optional()
       .describe("select, multi_select: a colour per option, e.g. { \"Won\": \"green\" }. An option without one gets a stable automatic colour."),
     currency: z.string().optional().describe("currency: its ISO 4217 code, e.g. EUR, USD, GBP, CHF. Default USD."),
-    description: z.string().optional().describe("What it means. For an AI field this is the instruction the AI follows when it fills it from calls."),
-    filled_by: z.enum(["person", "ai", "crm"]).optional().describe("ai: filled from every call by the AI. Default person."),
-    edit_policy: z.enum(["editable", "ai_only", "read_only"]).optional(),
+    description: z.string().optional().describe("What it means."),
+    filled_by: z.enum(["person", "crm"]).optional().describe("Default person."),
+    edit_policy: z.enum(["editable", "read_only"]).optional(),
   });
   const fmtField = (f) => {
     const how = f.type === "lookup" ? `lookup via ${f.config?.link} of ${f.config?.field}`
@@ -719,7 +867,7 @@ export function createServer({ tools = null, skills = [], toolset = "core" } = {
     const colors = f.config?.option_colors ?? {};
     const opts = f.options?.length ? `: ${f.options.map(o => (colors[o] ? `${o} [${colors[o]}]` : o)).join(" | ")}` : "";
     const money = f.type === "currency" || f.config?.result_type === "currency" ? ` in ${f.config?.currency ?? "USD"}` : "";
-    return `${f.key} (${f.label}, ${how}${money}${opts}${f.filled_by === "ai" ? ", AI fills it" : ""})`;
+    return `${f.key} (${f.label}, ${how}${money}${opts})`;
   };
   // The data model, folded into `records` (GET-1498): one tool reads the fields and reads or writes
   // the values. Kept as its own schema and handler, so the behaviour is exactly what it was.
@@ -736,12 +884,6 @@ export function createServer({ tools = null, skills = [], toolset = "core" } = {
         inverse_label: z.string().optional().describe("Its name on the `to` side, e.g. \"Rockets\"."),
         cardinality: z.enum(["one", "many"]).optional().describe("How many `to` records each `from` record has. Default one."),
       })).optional().describe("Relationships between objects."),
-      fill: z.object({
-        object: z.string().describe("company, person, deal or a custom object's key."),
-        key: z.string().describe("The field's key, from the schema."),
-        prompt: z.string().optional().describe("Test only: a prompt to try instead of the saved one."),
-        run: z.boolean().optional().describe("true fills every record; otherwise a test that saves nothing."),
-      }).optional().describe("Test or run an AI field's prompt over past calls (GET-1165)."),
       note: z.string().optional().describe("With a scaffold: the person's request, kept on its version in the history."),
       history: z.boolean().optional().describe("true lists the model's versions, newest first (GET-1173)."),
       undo: z.string().optional().describe("A version's id from history: undo that change (admins)."),
@@ -756,7 +898,7 @@ export function createServer({ tools = null, skills = [], toolset = "core" } = {
         currency: z.string().nullable().optional().describe("currency: the ISO 4217 code, e.g. EUR. null goes back to USD."),
       })).optional().describe("Change fields that exist (GET-1236): their colours, currency, label or options."),
   };
-  const dataModel = async ({ objects, fields, links, fill, note, history, undo, update }) => {
+  const dataModel = async ({ objects, fields, links, note, history, undo, update }) => {
       if (update?.length) {
         const done = [];
         const failed = [];
@@ -791,17 +933,6 @@ export function createServer({ tools = null, skills = [], toolset = "core" } = {
         if (!r.versions?.length) return { content: [{ type: "text", text: "No changes to the model yet." }] };
         const lines = r.versions.map(v => `• ${String(v.created_at).slice(0, 16).replace("T", " ")} ${v.summary} (by ${v.via === "agent" ? "an agent" : "Settings"}${v.note ? `, asked: "${v.note}"` : ""})${v.undone_by ? " [undone]" : ""}  id ${v.id}`);
         return { content: [{ type: "text", text: `Data model history, newest first:\n${lines.join("\n")}` }] };
-      }
-      if (fill) {
-        if (fill.run) {
-          const r = await post("/v2/fields/fill/run", { object: fill.object, key: fill.key });
-          return { content: [{ type: "text", text: `Filling ${fill.object}.${fill.key} on every record with calls and no value yet (${r.job?.status ?? "started"}). Values appear on the records as they land, each with the words from its call.` }] };
-        }
-        const r = await post("/v2/fields/fill/test", { object: fill.object, key: fill.key, ...(fill.prompt ? { description: fill.prompt } : {}) });
-        if (!r.results?.length) return { content: [{ type: "text", text: "No records with calls yet to test on." }] };
-        const lines = r.results.map(x => `• ${x.record.name || x.record.id}: ${x.value === null || x.value === undefined ? "no answer" : JSON.stringify(x.value)}` +
-          `${x.quote ? ` — "${x.quote}"` : ""}${x.call ? ` (${x.call.title || "a call"}${x.call.date ? `, ${String(x.call.date).slice(0, 10)}` : ""})` : ""}${x.reason ? `. ${x.reason}` : ""}`);
-        return { content: [{ type: "text", text: `Test of ${fill.object}.${fill.key} (nothing saved):\n${lines.join("\n")}` }] };
       }
       if (objects?.length || fields?.length || links?.length) {
         const r = await post("/v2/fields/scaffold", { objects: objects ?? [], fields: fields ?? [], links: links ?? [], ...(note ? { note } : {}) });
@@ -845,11 +976,7 @@ export function createServer({ tools = null, skills = [], toolset = "core" } = {
     "A rollup can count or sum only some linked records with `where` { field, in }, e.g. only refunds with Status in [Refunded]. " +
     "What exists already is skipped, so running it twice is safe. New objects can be switched off for a workspace: then each " +
     "new object comes back as an error (new_objects_off), and fields go on the objects that exist. Propose the " +
-    "model to the person and get their yes before you scaffold. A field with filled_by ai is filled from every call, " +
-    "following its description. Keep records with `records`. " +
-    "FILL (admins): `fill` { object, key } runs an AI field's prompt over past calls. Without `run` it TESTS on 3 records with " +
-    "calls and saves nothing (pass `prompt` to try wording before saving it); show the person the answers and quotes. " +
-    "With run: true it fills every record with calls whose value is still empty, in the background; a person's value stays. " +
+    "model to the person and get their yes before you scaffold. Keep records with `records`. " +
     "HISTORY: every change to the model is a version, from Settings or an agent. `history: true` lists them, newest first; " +
     "pass `note` (the person's request, in their words) with a scaffold so its version says why. `undo` (admins) takes a " +
     "version's id and puts each object, field and link it touched back as it was: what it added is archived and its values " +
@@ -927,7 +1054,9 @@ export function createServer({ tools = null, skills = [], toolset = "core" } = {
     "timeline filed to it), then its account's brief and context. Returns the written BRIEF (current state), the facts that matter for " +
     "that task — each with a confidence and a freshness — the durable FACTS we've learned about them " +
     "(their atomic memory: budget, authority, pain, stack, plans), the recent timeline, the buying-group " +
-    "stakeholders, open predictions, and the account's ICP fit score (0-100 + why). For an account it also " +
+    "stakeholders, open predictions, and the account's ICP fit score (0-100 + why). WHERE THE CRM DIFFERS lists, per deal, what the " +
+    "CRM still says against what was said or seen (stage, close date, amount, contact, source, loss reason), each with its source by " +
+    "type and date: end a deal or account answer with that line. For an account it also " +
     "carries what the workspace has LEARNED that bears on it (objection answers that worked, battlecards, win/loss). Call this before " +
     "drafting outreach, preparing for a meeting, " +
     "or making any decision about a person. A fact's freshness tells you whether to trust it: 'fresh' " +
@@ -942,14 +1071,24 @@ export function createServer({ tools = null, skills = [], toolset = "core" } = {
     async ({ focus, intent, budget_tokens }) => {
       // The full record, once its own tool get_account (GET-1712).
       if (intent === "full_record") return handlerOf("get_account")({ id: focus });
-      const ctx = await post("/v2/context", { focus, intent: intent ?? "account_review", budget_tokens });
+      let ctx = await post("/v2/context", { focus, intent: intent ?? "account_review", budget_tokens });
 
-      // a name matched several people — surface the candidates to choose from
+      // If a name matches a company plus its own deals (e.g. "Acme" and "Acme - New Business"),
+      // resolve directly to the single exact name match instead of making the caller retry.
+      if (ctx.status === "ambiguous") {
+        const needle = String(focus ?? "").trim().toLowerCase();
+        const exact = (ctx.candidates ?? []).filter(c => String(c.name ?? "").trim().toLowerCase() === needle);
+        if (exact.length === 1 && exact[0].entity_id) {
+          ctx = await post("/v2/context", { focus: exact[0].entity_id, intent: intent ?? "account_review", budget_tokens });
+        }
+      }
+
+      // a name matched several records — surface the candidates to choose from
       if (ctx.status === "ambiguous") {
         const opts = (ctx.candidates ?? []).map(c =>
           `  • ${c.name ?? "(unnamed)"}${c.detail ? ` — ${c.detail}` : ""}  [${c.entity_id}]`).join("\n");
         return { content: [{ type: "text", text:
-          `"${focus}" matches several people. Call brief again with one of these entity ids:\n${opts}` }] };
+          `"${focus}" matches several records. Call brief again with one of these entity ids:\n${opts}` }] };
       }
 
       // A deal focus: the deal leads, then the account context it resolved to.
@@ -960,9 +1099,13 @@ export function createServer({ tools = null, skills = [], toolset = "core" } = {
         lines.push(`ICP FIT: ${ctx.icp.score}/100 — ${label}${ctx.icp.reason ? `  (${ctx.icp.reason})` : ""}`);
         lines.push("");
       }
+      lines.push(...accountCrmDiffersLines(ctx.crm_differs));
+      // What our side promised them (GET-1856), before everything else they said or we noted.
+      lines.push(...promisesLines(ctx.promises));
       // The summary and when it was written (GET-1273), then atomic memory, current position first (GET-770).
       lines.push(...summaryBlock(ctx.claims, ctx));
       lines.push(...factsBlock(ctx));
+      lines.push(...mentionsBlock(ctx.third_party_mentions));
       // Then what the workspace has learned that bears on them (GET-1042).
       lines.push(...intelligenceBlock(ctx.intelligence));
       const ctxAttrs = (ctx.claims ?? []).filter(c => !SUMMARY_PROPS.has(c.property));
@@ -1109,9 +1252,11 @@ export function createServer({ tools = null, skills = [], toolset = "core" } = {
         }
         lines.push("");
       }
+      lines.push(...accountCrmDiffersLines(rec.crm_differs));
       // The summary and when it was written (GET-1273), then atomic memory, current position first (GET-770).
       lines.push(...summaryBlock(Object.values(rec.claims ?? {}), rec));
       lines.push(...factsBlock(rec));
+      lines.push(...mentionsBlock(rec.third_party_mentions));
       lines.push(...featureRequestsBlock(rec.feature_requests));
       const docs = rec.documents ?? [];
       if (docs.length) {
@@ -1218,8 +1363,12 @@ export function createServer({ tools = null, skills = [], toolset = "core" } = {
     "DEAL HEALTH and HOW LIKELY A DEAL IS TO CLOSE, with the reasons. Two ways to call it:\n" +
     "  • no `account` → the open deals most likely to close within `within_days` (default 30), ranked. Each carries " +
     "its chance to close in that window, its overall chance to win, its deal health (score, band, what to watch) and " +
-    "the facts that moved its odds. Use for 'which deals are most likely to close in the next 30 days', 'what will " +
-    "close this month', 'what's closest to closing'.\n" +
+    "the facts that moved its odds. Use for 'which deals are most likely to close in the next 30 days', 'what's " +
+    "closest to closing'. It also leads with CLOSING THIS MONTH: every open CRM deal judged likely, possible or not this " +
+    "month from what it is waiting on (legal redlines, a countersignature, procurement paperwork, in the buyer's words, " +
+    "with a ref), what holds it (a stall, a pushed or slipping close date, a departed champion, silence) and the CRM " +
+    "close date as one input. Answer 'what closes this month' from that section, never by filtering on the close date, " +
+    "and say where it disagrees with the CRM.\n" +
     "  • `account` (email, domain, LinkedIn URL, entity UUID, or name) → that one deal: health with all four signals " +
     "and the engagement read, its chance to close overall, within `within_days` and within 90 days, the stage-only " +
     "baseline, and every fact pushing the odds up or down. Use for 'how likely is Acme to close', 'what's the deal " +
@@ -1295,6 +1444,7 @@ export function createServer({ tools = null, skills = [], toolset = "core" } = {
           ].filter(Boolean);
           if (eng.length) lines.push(`  ${eng.join(" · ")}`);
         }
+        if (r.this_month?.deals?.length) lines.push(...thisMonthLines(r.this_month));
         if (r.via_person) lines.push(`(resolved from a person at this account: ${r.via_person})`);
         for (const n of r.model?.notes ?? []) lines.push(`NOTE: ${n}`);
         return { content: [{ type: "text", text: lines.join("\n") }] };
@@ -1322,6 +1472,8 @@ export function createServer({ tools = null, skills = [], toolset = "core" } = {
       });
       if (!deals.length) lines.push("No open deals: nothing has a reconstructed stage between first contact and a close.");
       for (const n of r.model?.notes ?? []) lines.push(`NOTE: ${n}`);
+      // The month read goes first: "what closes this month" is answered from it, not from the odds below.
+      if (r.this_month) lines.unshift(...thisMonthLines(r.this_month), "");
       return { content: [{ type: "text", text: lines.join("\n") }] };
     }
   );
@@ -1779,20 +1931,25 @@ LOCKED: you were not on this ${d.kind === "email_thread" ? "thread" : "call"}, a
     "last_activity_before/after, account, include_all (also cold leads; then only stage, email, has_email, icp_fit, " +
     "min_icp_score, last_activity_*, account). Sorts: last_activity, last_activity_asc, icp_score, icp_score_asc, recently_added.\n" +
     "  accounts: stage, icp_fit, min_icp_score, owner, country, has_open_deal, last_activity_before/after, include_all " +
-    "(skip the list window). Sorts: last_activity, icp_score, pipeline_value, health, win_chance (only accounts with an open deal, max 50).\n" +
+    "(skip the list window). Sorts: last_activity, icp_score, pipeline_value, health, win_chance (only accounts with an open deal, max 50). " +
+    "Each account carries its headcount when a call, an email or the CRM stated it (a number, or a range), to group accounts or wins by company size.\n" +
     "  deals: account, pipeline (id from the CRM), status (open|won|lost), stage, owner, closing_within_days, min_amount, " +
     "implied. No text search. Sorts: last_activity, close_date, amount, win_probability.\n" +
+    "  mentions: third-party companies & people talked ABOUT in calls/emails/notes (second-hand provenance, active & proposed). " +
+    "Filters: mention_kind (prospect_signal|competitor|vendor_tool|partner_intro|customer_example|general_mention), entity_type (company|person), status (active|parked). Supports text search.\n" +
     "Stages are canonical: identified, connected, interested, meeting_booked, discovery, demo, negotiation, closed_won, " +
     "closed_lost, disqualified, churned. A deal with `implied` is an account with no CRM deal (id implied:<account_id>). " +
     "Open one row with brief { focus: <its id> } — that works for people, accounts and deals.\n" +
     "OUTLOOK (deal health and how likely a deal is to close, with the reasons): { kind: 'outlook' } ranks the open deals most " +
-    "likely to close within `within_days` (default 30), each with its odds, health and what moved them; " +
+    "likely to close within `within_days` (default 30), each with its odds, health and what moved them, and leads with " +
+    "CLOSING THIS MONTH: each open deal likely, possible or not this month from the evidence, with what it is waiting on " +
+    "and where that disagrees with the CRM close date (use it for 'what closes this month', not closing_within_days); " +
     "{ kind: 'outlook', filters: { account } } judges one deal: health with its signals, odds overall, within N and 90 days, the " +
     "stage-only baseline, and every fact pushing the odds. 'unknown' within N days means no closed deals to judge timing on: " +
     "say so, never 0%. Until there are enough won and lost deals the odds come back as a RANK with what helps and hurts and " +
     "NO percentage: say it that way, never turn it into a percentage or a forecast.",
     {
-      kind: z.enum(["people", "accounts", "deals", "outlook"]).describe("Which list; outlook for deal health and odds to close."),
+      kind: z.enum(["people", "accounts", "deals", "outlook", "mentions"]).describe("Which list; outlook for deal health and odds to close; mentions for third-party entities talked about in conversations."),
       within_days: z.number().optional().describe("outlook: the window for 'likely to close within N days'. Default 30."),
       search: z.string().optional().describe("people: name, email, company or LinkedIn contains. accounts: name, domain or email contains. Not for deals."),
       filters: z.object({
@@ -1816,6 +1973,8 @@ LOCKED: you were not on this ${d.kind === "email_thread" ? "thread" : "call"}, a
         has_linkedin: z.boolean().optional().describe("people."),
         email: z.string().optional().describe("Exact email lookup. people."),
         linkedin_url: z.string().optional().describe("Exact LinkedIn URL lookup. people."),
+        mention_kind: z.enum(["prospect_signal", "competitor", "vendor_tool", "partner_intro", "customer_example", "general_mention"]).optional().describe("mentions: category of third-party mention."),
+        entity_type: z.enum(["company", "person"]).optional().describe("mentions: company or person."),
       }).optional().describe("Only the filters the chosen kind supports (see the description)."),
       sort: z.enum(["last_activity", "last_activity_asc", "icp_score", "icp_score_asc", "recently_added",
         "pipeline_value", "health", "win_chance", "close_date", "amount", "win_probability"]).optional()
@@ -1831,11 +1990,13 @@ LOCKED: you were not on this ${d.kind === "email_thread" ? "thread" : "call"}, a
       const r = await get(built.path, built.query);
       const rows = r[args.kind] ?? [];
       const noun = args.kind === "people" ? (rows.length === 1 ? "person" : "people")
-        : args.kind === "accounts" ? (rows.length === 1 ? "account" : "accounts") : (rows.length === 1 ? "deal" : "deals");
+        : args.kind === "accounts" ? (rows.length === 1 ? "account" : "accounts")
+        : args.kind === "mentions" ? (rows.length === 1 ? "mention" : "mentions")
+        : (rows.length === 1 ? "deal" : "deals");
       const head = `${rows.length} ${noun}` + (r.offset ? ` (from ${r.offset})` : "") +
         (args.sort ? ` · sorted by ${args.sort}` : "") +
         (r.has_more ? ` · more available, page with offset ${(r.offset ?? 0) + rows.length}` : "");
-      const line = args.kind === "people" ? personLine : args.kind === "accounts" ? accountLine : dealLine;
+      const line = args.kind === "people" ? personLine : args.kind === "accounts" ? accountLine : args.kind === "mentions" ? mentionLine : dealLine;
       const lines = [head, ...rows.map(line)];
       if (!rows.length) lines.push("Nothing matches those filters.");
       return { content: [{ type: "text", text: lines.join("\n") }] };
@@ -1930,37 +2091,37 @@ LOCKED: you were not on this ${d.kind === "email_thread" ? "thread" : "call"}, a
   // only through suggested diffs a person accepts: `record` appends observations about accounts,
   // Documents are kept on the record itself.
   // ===========================================================================
-  const BRAIN_FOLDERS = ["icp", "personas", "products", "competitors", "objections"];
+  const BRAIN_FOLDERS = ["icp", "personas", "products", "pillars", "competitors", "objections", "pain-points", "product-feedback", "customer-language", "signals", "reports", "domains"];
+  const REVOPS_DOMAINS = ["crm-data", "icp", "pipeline", "forecasting", "win-loss", "lifecycle", "operating-model", "metrics", "capacity", "ownership"];
   const OLD_SECTIONS = ["market", "personas", "pillars", "objections", "competitors", "signals", "keywords", "voice", "company", "value-prop", "how-we-sell", "icp", "messaging", "instructions", "products"];
   const fileLine = (f) => [f.title, `[${f.path}]`, f.evidence_line ? `(${f.evidence_line})` : null].filter(Boolean).join(" ");
   const diffText = (d) => (d ?? []).map((x) => (x.op === "…" ? `  … ${x.count} unchanged` : `${x.op === "=" ? " " : x.op} ${x.text}`)).join("\n");
   tool(
     "brain",
-    "The GTM BRAIN: the company's go-to-market knowledge as markdown under brain/, company wide (one account's facts are context). " +
-    "READ IT FIRST before outbound, messaging, positioning or ICP work. 'read' (default): brain/BRAIN.md (how it is organised, the team's " +
-    "rules, the map), your user's own instructions, the top files (COMPANY, VALUE-PROP, HOW-WE-SELL, VOICE, MARKET) and the folders " +
-    "(icp/, personas/, products/, competitors/, objections/). FOLLOW THE LINKS: 'file' { path } returns the text, its links and backlinks. " +
-    "'list' { folder }, 'search' { q }, 'proposals' (diffs waiting). " +
-    "CHANGES ARE SUGGESTED, never written silently: 'propose' { path or section+title, body?, fields?, links?, evidence, reason }, or " +
-    "{ path, text } for a whole new text; a path with no file makes one. ONE FILE PER UNDERLYING THING: 'search' first and add to the file " +
-    "that covers it (the buyer's words as a quote, other phrasings under fields). Name objections by theme ('Price', 'Data privacy'), " +
-    "never one buyer's sentence. Evidence is required: quotes (about 25 words, labelled 'Dana Whitlow, call, 4 Nov'), source URLs, " +
-    "accounts or counts, only from buyer conversations or public sources, never internal ones. A correction to how you work for the " +
-    "team is a rule: { path: 'brain/BRAIN.md', text }. 'accept' / 'dismiss' { ids } when the user says so. Admins: 'write' { path, text } " +
-    "(prefer propose; your user's own instructions are theirs to write), 'move' { path, to } (rewrites links). " +
-    "'archive' { paths, reason }: suggest taking files out; the files are kept and can be restored. 'tidy' { folder?, preview? }: " +
-    "suggest merging files that are the same thing. 'setup' { website?, name? }: the one-time research plan (ask the user for the website " +
-    "first); propose each item with `step`, then 'setup' { step, status }. 'learn': run the learning loops now (they run daily). " +
-    "THE ICP is brain/icp/core.md: the score reads it, and saving it rebuilds a scorecard not yet learned from closed deals.",
+    "The GTM BRAIN: company-wide go-to-market knowledge as markdown under brain/. " +
+    "Multi-brain: 'brains' lists workspace brains; pass optional `brain` slug to target one. " +
+    "READ FIRST before outbound, messaging, positioning or ICP work. 'read' (default): brain/BRAIN.md, your instructions, top files (COMPANY, VALUE-PROP, HOW-WE-SELL, VOICE, MARKET) and folders (icp/, personas/, products/, competitors/, objections/, signals/, domains/). " +
+    "'file' { path } returns text, links and backlinks. 'list' { folder }, 'search' { q }, 'domain' { domain }, 'node' { id }, 'proposals'. " +
+    "CHANGES ARE SUGGESTED: 'propose' { path or section+title, body?, fields?, links?, evidence, reason } or { path, text }. Search first and add to an existing file (name objections by theme). Evidence required: ~25-word labelled quotes, source URLs, accounts or counts (or confirmed-by/metrics note for brain/domains/). " +
+    "Team rules go in brain/BRAIN.md. 'accept' / 'dismiss' { ids }. Admins: 'write' { path, text }, 'move' { path, to }. " +
+    "'report' { kind, title, text, day? }: save a dated report in brain/reports/<kind>/ (findings/numbers only). " +
+    "'archive' { paths, reason } (files are kept and can be restored), 'tidy' { folder?, preview? }, 'setup' { website?, name?, step?, status? } (confirm drafts with user before confirmed: true), 'learn'. " +
+    "ICP is brain/icp/core.md.",
     {
-      action: z.enum(["read", "list", "file", "search", "proposals", "propose", "accept", "dismiss", "write", "move", "archive", "setup", "learn", "tidy"]).optional().describe("read (default)."),
+      action: z.enum(["read", "brains", "list", "file", "search", "domain", "node", "proposals", "propose", "accept", "dismiss", "write", "move", "archive", "setup", "learn", "tidy", "report"]).optional().describe("read (default), or brains."),
+      brain: z.string().optional().describe("Optional brain slug (omit for primary)."),
+      domain: z.enum(REVOPS_DOMAINS).optional().describe("domain: which RevOps domain's company memory and method nodes to read."),
+      id: z.string().optional().describe("node: method node id to read, e.g. pipeline/pipeline-coverage."),
+      kind: z.enum(["pipeline-review", "pipeline-risk", "forecast", "win-loss", "crm-review", "icp-review", "objections", "coaching", "leadership-brief", "account-brief", "other"]).optional().describe("report: what kind of report it is (its folder under brain/reports/)."),
+      day: z.string().optional().describe("report: the day it is as of, YYYY-MM-DD. Default today."),
       path: z.string().optional().describe("The file, e.g. brain/competitors/attio.md."),
       to: z.string().optional().describe("move: the new path."),
       paths: z.array(z.string()).optional().describe("archive: the files to take out."),
       folder: z.enum(BRAIN_FOLDERS).optional().describe("list / proposals / tidy: one folder."),
       preview: z.boolean().optional().describe("tidy: show the groups only."),
-      text: z.string().optional().describe("write / propose: the whole new text."),
-      step: z.enum(["company", "icp", "competitors", "stack", "voice", "keywords", "signals"]).optional().describe("setup / propose: the setup step."),
+      text: z.string().optional().describe("write / propose: the whole new text. report: the report as markdown."),
+      step: z.enum(["company", "icp", "competitors", "selling", "stack", "keywords", "signals", "voice"]).optional().describe("setup / propose: the setup step."),
+      confirmed: z.boolean().optional().describe("propose with step: true once the user approved this item in the chat. Required for setup items."),
       status: z.enum(["done", "skipped"]).optional().describe("setup: mark `step` done or skipped."),
       website: z.string().optional().describe("setup: the company website (admins)."),
       name: z.string().optional().describe("setup: the company name, with website."),
@@ -1968,7 +2129,7 @@ LOCKED: you were not on this ${d.kind === "email_thread" ? "thread" : "call"}, a
       ids: z.array(z.string()).optional().describe("accept / dismiss: suggestion ids from 'proposals'."),
       section: z.enum(OLD_SECTIONS).optional().describe("propose without a path: a folder (new file), a block (pillars, keywords, signals, voice) or a top file's section."),
       block: z.string().optional().describe("propose to a products file: the capability (### block)."),
-      title: z.string().optional().describe("propose: the file's, block's or section's title."),
+      title: z.string().optional().describe("propose: the file's, block's or section's title. report: the report's title."),
       body: z.string().optional().describe("propose: a new file's opening text."),
       fields: z.record(z.any()).optional().describe("propose: the kind's fields, e.g. objections { response, status: proven|hunch, phrasings[] }, competitors { how_we_win, aliases[] }, personas { role, titles[], problems[] }. Each line ends with its source and date."),
       links: z.array(z.object({ path: z.string(), label: z.string().optional() })).optional().describe("propose: related brain files."),
@@ -1978,13 +2139,32 @@ LOCKED: you were not on this ${d.kind === "email_thread" ? "thread" : "call"}, a
         accounts: z.array(z.string()).optional(),
         counts: z.record(z.number()).optional(),
         note: z.string().optional(),
-      }).optional().describe("propose: at least one quote, source, account or count."),
+      }).optional().describe("propose: at least one quote, source, account or count (domain memory under brain/domains/ also accepts a confirmed-by or metrics note)."),
       reason: z.string().optional().describe("propose / archive: one line on why."),
     },
-    async ({ action = "read", path, paths, to, folder, text, q, ids, section, block, title, body, fields, links, evidence, reason, step, status, preview, website, name }) => {
+    async ({ action = "read", brain, domain, id, path, paths, to, folder, text, q, ids, section, block, title, body, fields, links, evidence, reason, step, confirmed, status, preview, website, name, kind, day }) => {
+      const bq = brain ? { brain } : {};
+      if (action === "brains") {
+        const r = await get("/v2/gtm-brain/brains", {});
+        const list = r.brains ?? [];
+        if (!list.length) return { content: [{ type: "text", text: "No brains found in this workspace yet." }] };
+        const lines = list.map((b) => `- ${b.slug} — ${b.name} (${b.kind}${b.is_default ? ", default" : ""})${b.proposed ? ` · ${b.proposed} suggested update${b.proposed === 1 ? "" : "s"}` : ""}${b.scope_summary ? `\n  scope: ${b.scope_summary}` : ""}`);
+        return { content: [{ type: "text", text: `Workspace brains (${list.length}) — pass brain: '<slug>' to read, search, propose, or write:\n${lines.join("\n")}` }] };
+      }
+      if (action === "domain") {
+        if (!domain) return { isError: true, content: [{ type: "text", text: `Pass domain (${REVOPS_DOMAINS.join(", ")}).` }] };
+        const r = await get(`/v2/gtm-brain/domain/${encodeURIComponent(domain)}`, bq);
+        return { content: [{ type: "text", text: r.text ?? JSON.stringify(r) }] };
+      }
+      if (action === "node") {
+        if (!id) return { isError: true, content: [{ type: "text", text: "Pass id, e.g. pipeline/pipeline-coverage." }] };
+        const r = await get("/v2/gtm-brain/node", { id });
+        const node = r?.node;
+        return { content: [{ type: "text", text: node ? `${node.body}\n\n(metrics: ${(node.metrics ?? []).join(", ") || "none"}; checks: ${(node.checks ?? []).join(", ") || "none"})` : JSON.stringify(r) }] };
+      }
       // The ICP and the user's rules left brain in GET-1791: toolHints movedAction sends an old call on.
       if (action === "tidy") {
-        const r = await post("/v2/gtm-brain/tidy", { ...(folder ? { folder } : {}), ...(preview ? { preview: true } : {}) });
+        const r = await post("/v2/gtm-brain/tidy", { ...(folder ? { folder } : {}), ...(preview ? { preview: true } : {}), ...bq });
         const lines = [];
         for (const f of r.folders ?? []) for (const g of f.groups ?? []) {
           lines.push(`- ${f.folder}: "${g.title}" ← ${[g.target, ...(g.sources ?? [])].map((x) => x.replace(/^brain\//, "")).join(" + ")}${g.why ? ` (${g.why})` : ""}${g.skipped ? ` · not suggested: ${g.skipped === "open_suggestion" ? "decide the open suggestion on it first" : g.skipped}` : g.proposal_id ? `\n  id: ${g.proposal_id}` : ""}`);
@@ -1995,42 +2175,42 @@ LOCKED: you were not on this ${d.kind === "email_thread" ? "thread" : "call"}, a
       }
       if (action === "setup") {
         const r = step && status
-          ? await post(`/v2/gtm-brain/setup/steps/${encodeURIComponent(step)}`, { status })
-          : await post("/v2/gtm-brain/setup", { ...(website ? { website } : {}), ...(name ? { name } : {}) });
+          ? await post(`/v2/gtm-brain/setup/steps/${encodeURIComponent(step)}`, { status, ...bq })
+          : await post("/v2/gtm-brain/setup", { ...(website ? { website } : {}), ...(name ? { name } : {}), ...bq });
         const left = (r.steps ?? []).filter((x) => !["done", "skipped"].includes(x.status)).length;
-        const head = step && status ? `Marked ${step} ${status}. ${left ? `${left} step${left === 1 ? "" : "s"} left.` : "Setup finished: tell the user to review the suggested updates in the GTM Brain."}` : "";
+        const head = step && status ? `Marked ${step} ${status}. ${left ? `${left} step${left === 1 ? "" : "s"} left.` : `Setup finished. Give the user the link to their GTM Brain${r.brain_url ? `: ${r.brain_url}` : " (in the app)"}. They look there; changes come back to you here.`}` : "";
         return { content: [{ type: "text", text: [head, r.text ?? ""].filter(Boolean).join("\n\n") }] };
       }
       if (action === "learn") {
-        const r = await post("/v2/gtm-brain/learn", {});
+        const r = await post("/v2/gtm-brain/learn", { ...bq });
         const rows = r.proposals ?? [];
         const head = r.proposed ? `${r.proposed} new suggested update${r.proposed === 1 ? "" : "s"} from the learning loops.` : "Nothing new from the learning loops.";
         return { content: [{ type: "text", text: [head, ...rows.slice(0, 15).map((p, i) => `${i + 1}. ${p.kind === "new" ? "New" : "Update"}: ${p.path ?? p.title}${p.reason ? ` · ${p.reason}` : ""}\n   id: ${p.id}`)].join("\n") }] };
       }
       if (action === "search") {
         if (!q) return { isError: true, content: [{ type: "text", text: "Pass q." }] };
-        const r = await get("/v2/gtm-brain/search", { q });
+        const r = await get("/v2/gtm-brain/search", { q, ...bq });
         const rows = r.results ?? [];
-        if (!rows.length) return { content: [{ type: "text", text: `Nothing in the brain says "${q}".` }] };
+        if (!rows.length) return { content: [{ type: "text", text: `Nothing in the brain${brain ? ` (${brain})` : ""} says "${q}".` }] };
         return { content: [{ type: "text", text: rows.map((f, i) => `${i + 1}. ${fileLine(f)}${f.snippet ? `\n   ${f.snippet}` : ""}`).join("\n") }] };
       }
       if (action === "list") {
-        const r = await get("/v2/gtm-brain/files", folder ? { folder } : {});
+        const r = await get("/v2/gtm-brain/files", { ...(folder ? { folder } : {}), ...bq });
         const rows = r.files ?? [];
         if (!rows.length) return { content: [{ type: "text", text: folder ? `No files in brain/${folder} yet.` : "The brain has no files yet." }] };
         return { content: [{ type: "text", text: rows.map((f) => `- ${fileLine(f)}`).join("\n") }] };
       }
       if (action === "file") {
         if (!path) return { isError: true, content: [{ type: "text", text: "Pass the path, e.g. brain/competitors/attio.md." }] };
-        const { file } = await get("/v2/gtm-brain/file", { path });
-        const lines = [`# ${file.path}  (v${file.version}${file.updated ? `, updated ${file.updated}` : ""})`, "", file.body];
+        const { file } = await get("/v2/gtm-brain/file", { path, ...bq });
+        const lines = [`# ${file.path}  (v${file.version}${file.updated ? `, updated ${file.updated}` : ""}${file.shared ? ", shared" : ""})`, "", file.body];
         if ((file.links ?? []).length) lines.push("", `Links to: ${file.links.map((l) => `${l.path}${l.exists === false ? " (not written yet)" : ""}`).join(", ")}`);
         if ((file.backlinks ?? []).length) lines.push(`Linked from: ${file.backlinks.map((b) => b.path).join(", ")}`);
         for (const p of file.proposals ?? []) lines.push("", `Suggested update waiting (id ${p.id})${p.reason ? `: ${p.reason}` : ""}\n${diffText(p.diff)}`);
         return { content: [{ type: "text", text: lines.join("\n") }] };
       }
       if (action === "proposals") {
-        const r = await get("/v2/gtm-brain/proposals", { ...(folder ? { folder } : {}), ...(path ? { path } : {}) });
+        const r = await get("/v2/gtm-brain/proposals", { ...(folder ? { folder } : {}), ...(path ? { path } : {}), ...bq });
         const rows = r.proposals ?? [];
         if (!rows.length) return { content: [{ type: "text", text: "No suggested updates waiting." }] };
         return { content: [{ type: "text", text: [`${rows.length} suggested update${rows.length === 1 ? "" : "s"}`, ...rows.map((p, i) =>
@@ -2038,10 +2218,10 @@ LOCKED: you were not on this ${d.kind === "email_thread" ? "thread" : "call"}, a
       }
       if (action === "propose") {
         if (!path && !(section && title)) return { isError: true, content: [{ type: "text", text: "Pass path, or section and title." }] };
-        const r = await post("/v2/gtm-brain/proposals", { path, section, title, ...(block ? { block } : {}), body, fields, links, evidence, reason, ...(text != null ? { replace: text } : {}), ...(step ? { step } : {}) });
+        const r = await post("/v2/gtm-brain/proposals", { ...bq, path, section, title, ...(block ? { block } : {}), body, fields, links, evidence, reason, ...(text != null ? { replace: text } : {}), ...(step ? { step, confirmed: confirmed === true } : {}) });
         if (r.skipped) return { content: [{ type: "text", text: "The brain already says that. Nothing proposed." }] };
         // Setup research (with `step`) is written into the file directly (GET-1425).
-        if (r.applied) return { content: [{ type: "text", text: `${r.created ? "Wrote" : "Updated"} ${r.file?.path ?? path} (from setup research). It is in the GTM Brain now.` }] };
+        if (r.applied) return { content: [{ type: "text", text: `${r.created ? "Wrote" : "Updated"} ${r.file?.path ?? path} (approved by the user, from setup research). It is in the GTM Brain now.` }] };
         const p = r.proposal;
         const same = r.matched ? `Same as "${r.matched.title}" (${r.matched.path}), so it was added to that file instead of a new one. ` : "";
         return { content: [{ type: "text", text: `${same}${r.merged ? "Added to the suggested update for" : `Suggested ${p.kind === "new" ? "a new file" : "a change to"}`} ${p.path} (+${p.diff_stat?.added ?? 0} −${p.diff_stat?.removed ?? 0}). It shows in the GTM Brain for someone to accept.\nid: ${p.id}` }] };
@@ -2050,21 +2230,27 @@ LOCKED: you were not on this ${d.kind === "email_thread" ? "thread" : "call"}, a
         if (!ids?.length) return { isError: true, content: [{ type: "text", text: `Pass the suggestion ids to ${action}.` }] };
         const out = [];
         for (const pid of ids) {
-          try { const r = await post(`/v2/gtm-brain/proposals/${encodeURIComponent(pid)}/${action}`, {}); out.push(`${pid}: ${r.proposal?.status ?? action}${r.file ? ` (${r.file.path})` : ""}`); }
+          try { const r = await post(`/v2/gtm-brain/proposals/${encodeURIComponent(pid)}/${action}`, { ...bq }); out.push(`${pid}: ${r.proposal?.status ?? action}${r.file ? ` (${r.file.path})` : ""}`); }
           catch (e) { out.push(`${pid}: failed (${e?.message ?? "error"})`); }
         }
         return { content: [{ type: "text", text: out.join("\n") }] };
       }
+      // A skill's result kept as a dated report (GET-1895): brain/reports/<kind>/<day>-<title>.md.
+      if (action === "report") {
+        if (!kind || !title || !text) return { isError: true, content: [{ type: "text", text: "Pass kind, title and text." }] };
+        const r = await post("/v2/gtm-brain/reports", { ...bq, kind, title, text, ...(day ? { day } : {}) });
+        return { content: [{ type: "text", text: `Kept in the GTM Brain at ${r.file.path}. Tell the user it is there, with the path.` }] };
+      }
       if (action === "write") {
         if (!path || text == null) return { isError: true, content: [{ type: "text", text: "Pass path and text." }] };
-        const w = await put("/v2/gtm-brain/file", { path, text });
+        const w = await put("/v2/gtm-brain/file", { ...bq, path, text });
         if (w.matched) return { content: [{ type: "text", text: `Not a new file: it is the same as "${w.matched.title}" (${w.matched.path}). ${w.proposal ? `Suggested adding it there (id ${w.proposal.id}).` : "That file already says it."}` }] };
         return { content: [{ type: "text", text: `Saved ${w.file.path}.` }] };
       }
       if (action === "archive") {
         const list = paths?.length ? paths : path ? [path] : [];
         if (!list.length || !reason) return { isError: true, content: [{ type: "text", text: "Pass paths (or path) and reason." }] };
-        const r = await post("/v2/gtm-brain/proposals", { kind: "archive", paths: list, reason });
+        const r = await post("/v2/gtm-brain/proposals", { ...bq, kind: "archive", paths: list, reason });
         const out = (r.left_out ?? []).map((x) => `- not included: ${x.path} (${x.why.replace(/_/g, " ")})`);
         if (r.skipped) return { content: [{ type: "text", text: ["Nothing suggested.", ...out].join("\n") }] };
         const n = r.proposal?.archive?.paths?.length ?? list.length;
@@ -2072,46 +2258,70 @@ LOCKED: you were not on this ${d.kind === "email_thread" ? "thread" : "call"}, a
       }
       if (action === "move") {
         if (!path || !to) return { isError: true, content: [{ type: "text", text: "Pass path and to." }] };
-        const r = await post("/v2/gtm-brain/file/move", { from: path, to });
+        const r = await post("/v2/gtm-brain/file/move", { ...bq, from: path, to });
         return { content: [{ type: "text", text: `Moved to ${r.path}; ${r.links_fixed} file${r.links_fixed === 1 ? "" : "s"} linking to it updated.` }] };
       }
-      const r = await get("/v2/gtm-brain", {});
+      const r = await get("/v2/gtm-brain", bq);
       const waiting = (r.folders ?? []).reduce((n, f) => n + (f.proposed ?? 0), 0) + (r.files ?? []).reduce((n, f) => n + (f.proposed ?? 0), 0);
       const empty = (r.folders ?? []).every((f) => !f.count) && !(r.files ?? []).some((f) => f.id);
+      const activeLabel = r.brain && !r.brain.is_default ? `${r.brain.name} (${r.brain.slug} · ${r.brain.kind})` : "GTM Brain";
+      const others = (r.brains ?? []).filter((b) => !r.brain || b.slug !== r.brain.slug);
+      const othersLine = others.length
+        ? `\nOther brains in this workspace: ${others.map((b) => `${b.slug} (${b.name} · ${b.kind}${b.scope_summary ? `: ${b.scope_summary}` : ""})`).join("; ")} — pass brain: '<slug>' to read or propose there.`
+        : "";
       const head = empty
-        ? "The GTM Brain is empty. Set it up first: brain { action: 'setup' } returns the research plan."
-        : `GTM Brain${waiting ? ` · ${waiting} suggested update${waiting === 1 ? "" : "s"} waiting (action 'proposals')` : ""}. Follow the links: brain { action: 'file', path }.`;
+        ? `${r.brain && !r.brain.is_default ? `${activeLabel} is empty.` : "The GTM Brain is empty."} Set it up first: brain { action: 'setup' } returns the research plan.${othersLine}`
+        : `${activeLabel}${waiting ? ` · ${waiting} suggested update${waiting === 1 ? "" : "s"} waiting (action 'proposals')` : ""}. Follow the links: brain { action: 'file', path${r.brain && !r.brain.is_default ? `, brain: '${r.brain.slug}'` : ""} }.${othersLine}`;
       const mine = r.personal_md ? `\n\n--- Your user's own instructions (${r.personal}) ---\n${r.personal_md}` : "";
       return { content: [{ type: "text", text: `${head}\n\n${r.text ?? ""}${mine}` }] };
     }
   );
 
   // ===========================================================================
-  // TOOL: tasks  —  GET /v2/action-items · POST /v2/action-items/status
-  // The worklist's own items, readable AND closable (GET-830). Without it an agent told "that's
-  // done" could only write a note saying so, and the task stayed open in every report.
+  // TOOL: tasks  —  GET /v2/action-items · POST /v2/action-items/status · POST /v2/action-items/progress
+  // Commitments from internal & external calls, emails, and manual entries (GET-830, GET-1943).
   // ===========================================================================
   tool(
     "tasks",
-    "The TASK LIST: the commitments and next steps Root extracted from calls, meetings and emails, plus " +
-    "tasks people added by hand. One tool to read them and to close them. action 'list' (default) " +
-    "returns tasks with a task id, the account, who owes it, the due date and where it came from. " +
-    "action 'done' closes tasks by id; 'reopen' puts them back. Use 'done' the moment the user says a " +
-    "task is finished (\"I sent the deck\", \"mark those done\"), or when you can see it was done: a " +
-    "closed task leaves the record, attention and every report. Never write a note to say a task " +
-    "is done; close it here. Ids come from this tool's list or from attention. To find one task, list " +
-    "with `focus` set to the account.",
+    "Commitments from calls (internal/external) & emails. list: tasks with task_id, Linear keys & note; update: link Linear issues, save progress_note, optionally set status; done/reopen: close or reopen by ids.",
     {
-      action: z.enum(["list", "done", "reopen"]).optional().describe("list (default), done, or reopen."),
-      ids: z.array(z.string()).optional().describe("For done/reopen: task ids ('<entity_id>:action_item.…'), up to 100."),
-      reason: z.string().optional().describe("For done: what made it done, in a few words, e.g. 'deck sent 10 Oct'. Shown on the task."),
-      owner: z.enum(["me", "prospect", "all"]).optional().describe("For list: whose tasks. me (default) = our side; prospect = what they owe us."),
-      status: z.enum(["open", "done", "all"]).optional().describe("For list: default open."),
-      focus: z.string().optional().describe("For list: one account or person, by entity UUID or email."),
-      due: z.enum(["today", "week", "all"]).optional().describe("For list: only tasks due today or within 7 days. Default all."),
-      limit: z.number().optional().describe("For list: how many (default 50, max 500)."),
+      action: z.enum(["list", "update", "done", "reopen"]).optional().describe("list (default), update, done, reopen."),
+      id: z.string().optional().describe("update: task_id."),
+      ids: z.array(z.string()).optional().describe("done/reopen: task_ids (max 100)."),
+      linear_issues: z.array(z.string()).optional().describe("update: replace Linear keys."),
+      add_linear_issues: z.array(z.string()).optional().describe("update: add Linear keys/URLs."),
+      remove_linear_issues: z.array(z.string()).optional().describe("update: remove Linear keys."),
+      progress_note: z.string().optional().describe("update: note ('' clears)."),
+      reason: z.string().optional().describe("done/update: close reason."),
+      owner: z.enum(["me", "prospect", "all"]).optional().describe("list: me (default), prospect, all."),
+      status: z.enum(["open", "done", "all"]).optional().describe("list (default open) or update (open|done)."),
+      scope: z.enum(["all", "internal", "external"]).optional().describe("list: all, internal, external."),
+      linear_issue: z.string().optional().describe("list: filter by Linear key."),
+      focus: z.string().optional().describe("list: entity UUID or email."),
+      due: z.enum(["today", "week", "all"]).optional().describe("list: today, week, all."),
+      limit: z.number().optional().describe("list: default 50, max 500."),
     },
-    async ({ action = "list", ids, reason, owner, status, focus, due, limit }) => {
+    async ({ action = "list", id, ids, linear_issues, add_linear_issues, remove_linear_issues, progress_note, reason, owner, status, scope, linear_issue, focus, due, limit }) => {
+      if (action === "update") {
+        if (!id || !String(id).trim()) {
+          return { isError: true, content: [{ type: "text", text: "Pass `id`: the task_id to update (from tasks action 'list')." }] };
+        }
+        const body = { id: String(id).trim() };
+        if (linear_issues !== undefined) body.linear_issues = linear_issues;
+        if (add_linear_issues !== undefined) body.add_linear_issues = add_linear_issues;
+        if (remove_linear_issues !== undefined) body.remove_linear_issues = remove_linear_issues;
+        if (progress_note !== undefined) body.progress_note = progress_note;
+        if (status === "open" || status === "done") body.status = status;
+        if (reason) body.reason = reason;
+        const r = await post("/v2/action-items/progress", body);
+        const lines = [`Updated commitment: ${r.title ?? r.id} (${r.status ?? "open"})`];
+        if (r.linear_issues?.length) lines.push(`Linear: ${r.linear_issues.join(", ")}`);
+        if (r.progress_note) lines.push(`Note: ${r.progress_note}`);
+        if (r.completed_reason) lines.push(`Closed: ${r.completed_reason}`);
+        lines.push(`task: ${r.id}`);
+        return { content: [{ type: "text", text: lines.join("\n") }] };
+      }
+
       if (action === "done" || action === "reopen") {
         if (!ids?.length) {
           return { isError: true, content: [{ type: "text", text: "Pass `ids`: the task id of each task to change. Get them from tasks (action 'list') or attention." }] };
@@ -2136,6 +2346,8 @@ LOCKED: you were not on this ${d.kind === "email_thread" ? "thread" : "call"}, a
       const n = Math.min(Math.max(1, Math.floor(limit ?? 50)), 500);
       const r = await get("/v2/action-items", {
         owner: owner ?? "me", status: status ?? "open", due: due ?? "all", limit: n,
+        ...(scope && scope !== "all" ? { scope } : {}),
+        ...(linear_issue ? { linear_issue } : {}),
         ...(focus ? { focus } : {}),
       });
       const items = r.items ?? [];
@@ -2143,12 +2355,15 @@ LOCKED: you were not on this ${d.kind === "email_thread" ? "thread" : "call"}, a
         `${owner === "prospect" ? " they owe us" : owner === "all" ? "" : " on our side"}` +
         (r.truncated ? ` (first ${n}; more exist: raise limit or narrow with focus/due)` : "")];
       for (const t of items) {
-        const who = [t.company, t.account].filter(Boolean).join(" · ") || "(no account)";
+        const who = [t.company, t.account].filter(Boolean).join(" · ") || (t.internal ? "Internal" : "(no account)");
         const dueTxt = t.due_at ? ` · due ${String(t.due_at).slice(0, 10)}` : t.due_phrase ? ` · due ${t.due_phrase}` : "";
         const done = t.status === "done" ? ` · done${t.completed_reason ? ` (${t.completed_reason})` : ""}` : "";
-        lines.push(`• ${t.title}${dueTxt}${done}`);
-        lines.push(`   ${who}${t.owner_name ? ` · owner ${t.owner_name}` : ""}${t.source_type ? ` · from ${t.source_type}` : ""}` +
+        const tag = t.internal ? " [internal]" : "";
+        lines.push(`• ${t.title}${tag}${dueTxt}${done}`);
+        lines.push(`   ${who}${t.owner_name ? ` · owner ${t.owner_name}` : ""}${t.source_title ? ` · ${t.source_title}` : t.source_type ? ` · from ${t.source_type}` : ""}` +
           `${t.recorded_at ? ` ${String(t.recorded_at).slice(0, 10)}` : ""}`);
+        if (t.linear_issues?.length) lines.push(`   linear: ${t.linear_issues.join(", ")}`);
+        if (t.progress_note) lines.push(`   note: ${t.progress_note}`);
         lines.push(`   task: ${t.task_id ?? `${t.entity_id}:${t.id}`}`);
       }
       if (!items.length) lines.push("No tasks match.");
@@ -2249,7 +2464,14 @@ LOCKED: you were not on this ${d.kind === "email_thread" ? "thread" : "call"}, a
     "TOPICS (topics: true, or any of topic, focus, tag): insights by TOPIC, each subject that keeps coming up " +
     "(the company, product areas, pricing, pitches, each competitor, the market) with where it stands TODAY, a timeline, what " +
     "is still open, and who said what. The newest said wins. No q: the topic list; q: matching topics and points; topic: one " +
-    "topic's page; focus: one person or account by topic; tag: every point of one kind, newest first.",
+    "topic's page; focus: one person or account by topic; tag: every point of one kind, newest first.\n" +
+    "THEMES (themes, theme): to COUNT what people say. Facts that say the same thing ('slow setup', 'the first week was a " +
+    "slog', 'it took longer than you said') are one theme, whatever kind of fact says it: a pain and an objection about one " +
+    "problem share it, and by_category says how many came as each kind (pain, objection, friction, ...); each competitor is " +
+    "one theme, vague mentions included. themes: 'all' lists the themes with how many facts and distinct accounts back each, " +
+    "most accounts first; themes: '<kind>' counts only the facts said as that kind; add since/until (YYYY-MM-DD) for a period. theme: '<id>' opens one " +
+    "with its facts. Quote these counts as they are; never tally facts yourself. Top complaints this quarter as a report: " +
+    "metrics { kind: 'complaints' }; why we lose and who we lose to: metrics { kind: 'win_loss' }.",
     {
       q: z.string().optional().describe("What to look for, in plain words."),
       query: z.string().optional().describe("Same as q (older callers)."),
@@ -2262,9 +2484,13 @@ LOCKED: you were not on this ${d.kind === "email_thread" ? "thread" : "call"}, a
         "pain", "goal", "must_have", "current_setup", "why_now", "decision", "promise", "open_question", "lesson", "risk", "idea", "milestone", "advice"]).optional()
         .describe("Every point of one KIND across topics. A buyer's: objection (a prospect's or customer's only), feature_ask, bug, friction, pricing, praise, comparison, buying_signal, churn_risk, referral, pain, goal, must_have, current_setup, why_now. Our own: decision, promise, open_question, lesson, risk, idea, milestone, advice."),
       side: z.enum(["buyers", "all"]).optional().describe("With tag objection: buyers (default) or all (adds internal, partner and advisor pushback)."),
+      themes: z.enum(THEME_KINDS).optional().describe("Count themes ('all', or only the facts said as one kind): each theme with its facts, distinct accounts and facts per kind, most accounts first."),
+      theme: z.string().optional().describe("One theme by id (from themes): its facts, newest first."),
+      since: z.string().optional().describe("With themes or theme: from this date (YYYY-MM-DD)."),
+      until: z.string().optional().describe("With themes or theme: up to this date (YYYY-MM-DD, not included)."),
     },
     async (args) => {
-      if (args.topics || args.pulse || args.topic || args.focus || args.tag) {
+      if (args.topics || args.pulse || args.topic || args.focus || args.tag || args.themes || args.theme) {
         const { topics: _t, pulse: _p, query, account: _a, ...rest } = args;
         return handlerOf("topics")({ ...rest, ...(rest.q ?? query ? { q: rest.q ?? query } : {}) });
       }
@@ -2319,6 +2545,10 @@ LOCKED: you were not on this ${d.kind === "email_thread" ? "thread" : "call"}, a
         .describe("Every point of one KIND across all topics, newest first: objection (a buyer's: a prospect's or customer's, never our own team's, a partner's or an advisor's), feature_ask, bug, friction, pricing, praise, comparison, buying_signal, churn_risk, referral, pain, goal, must_have, current_setup, why_now (what others say); decision, promise, open_question, lesson, risk, idea, milestone, advice (our own). Combine with q to narrow."),
       side: z.enum(["buyers", "all"]).optional().describe("With tag objection: buyers (default) is a prospect's or customer's pushback only; all adds internal, partner and advisor pushback."),
       limit: z.number().optional().describe("How many topics or points (default 20, max 100)."),
+      themes: z.enum(THEME_KINDS).optional().describe("Count themes ('all', or only the facts said as one kind): each theme with its facts, distinct accounts and facts per kind, most accounts first."),
+      theme: z.string().optional().describe("One theme by id (from themes): its facts, newest first."),
+      since: z.string().optional().describe("With themes or theme: from this date (YYYY-MM-DD)."),
+      until: z.string().optional().describe("With themes or theme: up to this date (YYYY-MM-DD, not included)."),
     },
     async (args) => {
       const r = await get("/v2/pulse", args);
@@ -2326,6 +2556,24 @@ LOCKED: you were not on this ${d.kind === "email_thread" ? "thread" : "call"}, a
       const who = (from) => (from?.length ? ` (from ${from.map((f) => f.name ?? "unnamed").join(", ")})` : "");
       const lines = [];
       const tagOf = (p) => (p.tags?.length ? ` {${p.tags.join(", ")}}` : "");
+      const period = (pd) => (pd?.since || pd?.until ? ` (${pd.since ? `from ${day(pd.since)}` : ""}${pd.since && pd.until ? " " : ""}${pd.until ? `until ${day(pd.until)}` : ""})` : "");
+      if (r.themes) {
+        // Themes (GET-1840): counted by Root, quoted as they are.
+        const list = r.themes;
+        lines.push(`${list.length} theme${list.length === 1 ? "" : "s"}${r.category === "all" ? "" : ` of kind ${r.category}`}${period(r.period)}, most accounts first:`);
+        for (const t of list) lines.push(`- ${t.name} [${t.category}]: ${t.accounts} account${t.accounts === 1 ? "" : "s"}, ${t.facts} fact${t.facts === 1 ? "" : "s"}, last ${day(t.last_said_at)}  theme ${t.id}`);
+        if (!list.length) lines.push("None yet. Themes are built as calls are read.");
+        if (list.length) lines.push("", `Accounts: ${r.definitions?.accounts ?? ""}`, `Facts: ${r.definitions?.facts ?? ""}`, "Open one with search { theme: '<id>' }.");
+        return { content: [{ type: "text", text: lines.join("\n") }] };
+      }
+      if (r.theme) {
+        const t = r.theme;
+        lines.push(`# ${t.name} [${t.category}]${period(r.period)}`);
+        if (t.description) lines.push(t.description);
+        lines.push(`${t.accounts} account${t.accounts === 1 ? "" : "s"}, ${t.facts_count} fact${t.facts_count === 1 ? "" : "s"}${t.merged_from ? ` (theme ${t.merged_from} was merged into this one)` : ""}`, "");
+        for (const f of t.facts) lines.push(`- ${f.text} [${day(f.said_at)}]${f.account?.name || f.record?.name ? ` (${f.account?.name ?? f.record?.name}${f.account?.id ? `, ${f.account.id}` : ""})` : ""}`);
+        return { content: [{ type: "text", text: lines.join("\n") }] };
+      }
       if (r.tag) {
         const pts = r.points ?? [];
         lines.push(`${pts.length} point${pts.length === 1 ? "" : "s"} tagged ${r.tag}${r.side === "buyers" ? " from buyers (prospects and customers)" : ""}, newest first:`);
@@ -2442,245 +2690,6 @@ LOCKED: you were not on this ${d.kind === "email_thread" ? "thread" : "call"}, a
   );
 
   // ===========================================================================
-  // TOOL: plays (was workflows, was rev_plays)  —  /v2/rev-plays, /v2/approvals
-  // Automations that run on Root without the agent (GET-1087). Create only after the user says yes.
-  // ===========================================================================
-  tool(
-    "plays",
-    "Plays: automations that run on Root by themselves, on a trigger or a schedule, without this agent. " +
-    "They are set up and changed only here, by the user's agent; the app only shows them. " +
-    "RULE: propose first (the trigger, the steps, where the output lands), and create or update only after the user says yes.\n" +
-    "Each playbook belongs to a GTM job skill (skills { topic }): the skill is how to think about the job and what you can set up; the playbook is how to build it as a Play.\n" +
-    "PLAYBOOKS FIRST, for any request they cover (win/loss, pipeline review, forecast, quiet deals, call coaching, CRM cleanup, ICP, objections, pre-meeting brief), " +
-    "including a one-off (\"build my win/loss analysis\"): call `playbooks`, then `playbook` with its slug and `request` (the user's own words). " +
-    "A playbook is the FOUNDATION, not a menu: set up ONE Play, the one it names for the request. Add a second only if the user explicitly asks. " +
-    "A one-off is that Play run once: create it, then `test`/`run` it; never write the result yourself. " +
-    "Keep its required steps (the Root memory step, the built-in job, the table, page or dashboard) and put what the user asked for on top: " +
-    "an email, a Slack post, another schedule, a filter, extra columns. Pass those send step types in `asked` so they are not flagged. " +
-    "Never list our setups for the user to choose from; ask at most one short question in their own terms when the request is truly ambiguous. " +
-    "Never say \"playbook\", \"shape\", \"template\" or how many setups Root has: present it as your own work " +
-    "(\"I set up a quarterly win/loss Play: ...\"). Pass `playbook` (slug) on create. A create or update that skips a required step is " +
-    "refused with what's missing; pass follow_playbook: false only when the user asked for something different on purpose.\n" +
-    "ACTIONS: `models` (read before giving an AI step a model: who pays for this person's Plays, what is connected (Root models, their Claude or ChatGPT subscription, an OpenRouter key), and the models to pick from with what each is for and its cost; name one per AI step and tell the user which, in one line); `playbooks` (the library: slug, title, the short prompt, outputs); `playbook` (slug + request: the one Play to set up, the spec and the exact steps); `templates`; `list` (theirs, and the plan's limit, on or off; the team's shared ones and each person's own are separate pools); " +
-    "`get` (id: the whole definition, and the last runs with what each produced); " +
-    "`create` (a `template`, with `to` when it needs_to, or `trigger` + `steps`); " +
-    "`update` (id + any of name, trigger, steps, enabled: checked as create is, saved as a new version; steps replace the whole list); " +
-    "`enable` / `disable` (a disabled one still counts toward the limit); `share` (admins); `delete` (only when the user says so; frees the slot); " +
-    "`test` (runs once on the latest real trigger, every send held, at most 5 rows per data step, no credits; its rows ARE saved to the Play's table, so the user opens the Play and sees and judges them) then `run` (id + run_id) to read it; " +
-    "`start` (id: a REAL run of a Play whose trigger is manual: full size, rows saved, data credits charged. Only when the user asks for it, e.g. 'do more' or 'run it for real', and after you said the most it can cost) ; " +
-    "BUILD, TEST, SHOW, THEN TURN ON: a Play is created OFF. Create it, test it, tell the user what the test found and that they can open the Play to see and judge the rows, then STOP. Turn it on (`enable`) or run it for real (`start`) only when the user says so, never on your own. " +
-    "`approvals`, `approve` / `reject` (run_id, only when the user says so); `docs` (every trigger and step with its settings); " +
-    "`crm_profile` (how this team uses HubSpot: which pipelines count, which stages are won or lost, which deal properties hold the lost/won reason, the competitor and the churn reason, custom ones included. " +
-    "Read it with no args (refresh: true reads HubSpot now); show it to the user ONCE before their first win/loss Play and confirm it with confirm: true, or with `profile` holding their changes, " +
-    "e.g. { pipelines: [{ id: '555', counts: false }, { id: 'default', stages: [{ label: 'Closed - no decision', outcome: 'lost' }] }], properties: { competitor: ['primary_competitor'] } }. Unconfirmed, the defaults apply). " +
-    "A Play is personal by default and runs as the key's person on what they can see; only an admin shares one (`visibility: shared`), and a shared one is read-only to others.\n" +
-    "TRIGGERS, trigger = { type, ...settings }:\n" +
-    "clock {type:'clock',frequency:'weekly',at:'07:30',timezone:'Europe/Berlin',day_of_week:'monday'} (daily|weekly|monthly|quarterly; day_of_month 1-28)\n" +
-    "call_ended {type:'call_ended',tools:['granola']} (none: every notetaker)\n" +
-    "deal_closed_won, deal_closed_lost, deal_stage_changed {type:'deal_closed_won'}\n" +
-    "icp_tier_changed {type:'icp_tier_changed'}\n" +
-    "account_signal {type:'account_signal',signals:['objection_raised','competitor_mentioned']}\n" +
-    "hubspot_field_changed {type:'hubspot_field_changed',object:'deals',property:'dealstage',to:'contractsent'}\n" +
-    "posthog_event {type:'posthog_event',event:'trial_started'}\n" +
-    "webhook_in {type:'webhook_in',object:'person',mapping:[{field:'email',path:'email'}]} (gets its own URL)\n" +
-    "record_created {type:'record_created',object:'target_account'}; record_field_changed {type:'record_field_changed',object:'deal',field:'next_step',to?}\n" +
-    "monitor {type:'monitor',source:'reddit',keywords:['crm cleanup'],subreddits:['sales'],every:'times',times:['07:00','15:00'],timezone:'Europe/Berlin'}\n" +
-    "STEPS, steps = [{ id?, type, ...settings }], run top to bottom; {{steps.<id>.output}} reads an earlier step:\n" +
-    "agent {prompt} or {action: account_summary|call_summary|follow_up|premeeting_brief|deal_handoff|win_loss_reason|win_loss_report, instructions?, model?: <id from action models>, effort?: low|medium|high} " +
-    "(the user's words go in instructions: a built-in action keeps its own rules and output whatever they say)\n" +
-    "memory {} or {deals:{since:'365d',skip_table:'Win/loss'}} or {table:{name:'Win/loss',since:'quarter'}}: Root memory for the AI step after it, which then gets read-only " +
-    "Root tools (search, accounts, conversations, deals) and looks up what it needs; the step counts what memory holds (calls, emails, objections) for the diagram. " +
-    "Empty: the run's deal and account. Put one before any AI step that must read calls, emails or notes. " +
-    "Also {objections:{since:'quarter'}} (the period's objections from memory, grouped, with quotes), {brain:['objections']} (the GTM Brain's Objections) and {pages:['<key>']} (a kept page's current text)\n" +
-    "agent ... page: true or {key, title}: the step keeps ONE page current, rewritten in place each run (same page, the old text a version) instead of a new page per run. " +
-    "agent ... brain: 'objections': the step writes the GTM Brain's Objections instead of a page (an admin's Play updates the items, anyone else's suggests updates); never keep objections on a page\n" +
-    "save_dashboard {template: win_loss|pipeline|objections|table}: a live dashboard, made once, reading live data (objections reads memory, no table)\n" +
-    "gmail {to, subject?, body?, cc?} (a draft in the owner's Gmail, sent after approval); email {to, send_from:{id}} (SMTP)\n" +
-    "slack {channel, text?}; webhook {url}; hubspot {action: note|task|update_deal|update_contact|update_company, ...}\n" +
-    "document {document_id, title?} or {document_id, mode:'keep_current', how} (an existing page, by an id the user gives you; shared Plays only)\n" +
-    "save_rows {table:'Target accounts', fields?:[{key,label,type}], rows?:'{{steps.find.output}}', upsert_on?:'deal_id'} (rows into a table, made when missing, deduped on url else name; " +
-    "with upsert_on (or deal_id on every row) it is a living table: one row per key, updated in place, hand-edited values kept; " +
-    "have the agent step answer with a JSON list of objects; leaves {{steps.<id>.count}} and {{steps.<id>.table}})\n" +
-    "update_record {values:[{field,value}]}, create_record {object,name,values?,link?} (record and webhook triggers)\n" +
-    "pick_posts {criteria?, min_score?} (after a monitor); only_if {match, rules}; wait {mode:'duration',amount,unit}; approval (holds every send after it)\n" +
-    "WIN/LOSS, one built-in job; set up the ONE shape `playbook` names for the request (internal names, never shown to the user: templates win_loss_each_deal, win_loss_last_12_months, win_loss_quarterly): " +
-    "Before the first win/loss Play, check the CRM profile (action crm_profile) and confirm it with the user. " +
-    "The Win/loss table is living: one row per deal (save_rows matches on deal_id), updated in place by later runs; a value someone edited by hand is kept. To correct a row, use the `records` tool (object win_loss, id, values). " +
-    "(a) each closed deal: trigger {type:'deal_closed_won',also:[{kind:'deal_closed_lost'}]} → memory {} → agent {action:'win_loss_reason'} → save_rows {table:'Win/loss'} (a row per deal: " +
-    "main reason and up to two more from fixed lists, competitor, CRM reason, agrees with CRM, proven or hunch, quotes with sources). " +
-    "(b) last 12 months: trigger manual → memory {deals:{since:'365d',skip_table:'Win/loss'}} → agent win_loss_reason → save_rows {table:'Win/loss',upsert_on:'deal_id'} → agent {action:'win_loss_report',since:'365d'} (the report, a page, read from the table) → save_dashboard {template:'win_loss'}; " +
-    "models: on a Claude or Codex subscription the reasons run on Sonnet and the report on Opus at high effort; on Root models both run the default; a step that names a model from action models runs on that; " +
-    "a deal whose account history in memory is shorter than the deal waits while that history is read (\"Reading history\") and is judged on a later run; " +
-    "the user presses Run now on its page; 20 deals a run, run again for the rest. " +
-    "(c) quarterly: trigger clock quarterly → the same as (b) with since 'quarter'. Never add an email or Slack step the user didn't ask for. " +
-    "No deal marked won or lost: the run says so; tell the user to mark deals won or lost in their CRM, never report on open deals.\n" +
-    "OUTPUT LANDS: each agent step writes a page, shown on the Play's own page; a Wiki page (document); rows in a table (save_rows); Slack; email or a Gmail draft; a webhook; HubSpot. " +
-    "A clock Play needs a step that delivers. `get` shows each run's pages and saved rows. To push events to the user's own stack use webhooks.\n" +
-    "BEFORE YOU CREATE A PLAY: read action guide (the rules and a recipe for each Play teams ask for). OUTSIDE DATA steps, on Root's keys as data credits: linkedin_posts {creators | search, posted, max} (search: LinkedIn by topic, its authors are the leads; neither: the Brain's Signals and Keywords), linkedin_engagers {kinds,max,lookup?} (each person's job, company, and the company's size, country and industry are looked up; lookup:false skips it), find_companies {query | like:'customers'|'icp', max, days?, signals?, segment?} (like:'icp' finds ACTIVE buyers: companies in the Brain's ICP segments with recent news of one of the Brain's Signals, each row naming the signal, its date and source; signals:false searches the segments without signals), company_signals {signal?,accounts,days,max} (no signal: the Brain's Signals, each row saying which fired), find_people {titles,max,fallback?} (when a company has none of the titles, it falls back to the Brain's personas, best first, and each row's found_as says which; a company with a segment from icp_check asks for that segment's Buyers first; fallback:false to turn that off), find_email {max}, icp_check {segment?} (no model: Root picks the ICP check's model itself; with segments in the Brain (brain/icp/<segment>.md), every row that fits names its segment, and segment on icp_check and find_companies keeps the Play to that one segment, by its name or slug; required after linkedin_engagers, find_companies, find_people and a linkedin_posts search, before any output). START FROM THE BRAIN: leave signal and search out unless the user names something else. The create answer carries data_credits_max_per_run: say it before the first run.",
-    {
-      action: z.enum(["guide", "models", "playbooks", "playbook", "templates", "list", "get", "create", "update", "enable", "disable", "share", "delete", "test", "start", "run", "approvals", "approve", "reject", "docs", "crm_profile"]).optional().describe("Default list."),
-      profile: z.object({}).passthrough().optional().describe("For crm_profile: the user's changes, { pipelines?: [{ id or name, counts?, stages?: [{ id or label, outcome: won|lost|open }] }], properties?: { lost_reason?, won_reason?, competitor?, churn_reason?: [property names] } }. Confirms it."),
-      confirm: z.boolean().optional().describe("For crm_profile: true confirms it as it is."),
-      refresh: z.boolean().optional().describe("For crm_profile: read the pipelines and properties from HubSpot now."),
-      template: z.string().optional().describe("For create: a template id from action templates."),
-      slug: z.string().optional().describe("For playbook: which one, from action playbooks."),
-      request: z.string().optional().describe("For playbook: the user's own words, so it names the one Play to set up."),
-      asked: z.array(z.string()).optional().describe("For create or update: the send steps the user asked for on top of the playbook, e.g. ['gmail', 'slack']. They are not flagged."),
-      playbook: z.string().optional().describe("For create or update: the playbook (slug) this Play follows. It is checked against it."),
-      follow_playbook: z.boolean().optional().describe("For create or update: false only when the user asked on purpose for something other than the playbook."),
-      to: z.string().optional().describe("For create from a template that needs_to: who gets the email. Several, comma-separated: the first is To, the rest Cc."),
-      name: z.string().optional().describe("For create or update: its name."),
-      description: z.string().optional().describe("For create (required) or update: one short sentence on what this Play does and for whom, e.g. 'Every morning, the open deals nobody has worked for 14 days, with a next step each.' The Plays list shows it."),
-      trigger: z.object({ type: z.string() }).passthrough().optional().describe("For create or update: { type, ...settings }, e.g. { type: 'clock', frequency: 'daily', at: '08:00', timezone: 'Europe/Berlin' }."),
-      steps: z.array(z.object({ type: z.string() }).passthrough()).optional().describe("For create or update (the whole list): e.g. [{ id: 'find', type: 'agent', prompt: '…as a JSON list' }, { type: 'save_rows', table: 'Target accounts', rows: '{{steps.find.output}}' }]."),
-      enabled: z.boolean().optional().describe("For create (default false: a Play is created OFF) or update. Pass true only when the user says to turn it on."),
-      visibility: z.enum(["personal", "shared"]).optional().describe("For create: personal (default) or shared with the team, admins only."),
-      id: z.string().optional().describe("The Play id, for get, update, enable, disable, delete, test and run."),
-      run_id: z.string().optional().describe("For run, approve and reject."),
-    },
-    async ({ action = "list", template, slug, request, asked, playbook, follow_playbook, to, name, description, trigger, steps, enabled, visibility, id, run_id, profile, confirm, refresh }) => {
-      const text = (t) => ({ content: [{ type: "text", text: t }] });
-      const refuse = (t) => ({ isError: true, content: [{ type: "text", text: t }] });
-      const when = (t) => [t?.type ?? "?", t?.frequency, t?.at].filter(Boolean).join(" ");
-      const line = (p) => `• ${p.name} (${p.enabled ? "on" : "off"}, ${p.visibility === "personal" ? "yours" : p.can_edit === false ? "shared, read-only" : "shared"}) · ${when(p.trigger)} · ${p.steps_count} step${p.steps_count === 1 ? "" : "s"} · last run ${p.last_run_at ? relAge(p.last_run_at) : "never"}\n   id: ${p.id}`;
-      if (action === "crm_profile") {
-        if (profile || confirm) {
-          const r = await put("/v2/rev-plays/crm-profile", profile ? { profile } : {});
-          return text(`Confirmed. The sync and the win/loss Plays follow it from now on.\n\n${r.text}`);
-        }
-        const r = await get(`/v2/rev-plays/crm-profile${refresh ? "?refresh=1" : ""}`);
-        return text(r.text);
-      }
-      if (action === "playbooks") {
-        const r = await get("/v2/rev-plays/playbooks");
-        return text(["Playbooks (internal, never list them to the user; read one with action playbook, slug and request, then set up ONE Play):",
-          ...r.playbooks.map(p => `• ${p.slug}: ${p.title}. "${p.prompt}" Output: ${p.outputs.join(", ")}.`)].join("\n"));
-      }
-      if (action === "playbook") {
-        if (!slug) return refuse("Pass `slug`: one from action playbooks.");
-        const r = await get(`/v2/rev-plays/playbooks/${encodeURIComponent(slug)}${request ? `?${new URLSearchParams({ request: String(request).slice(0, 2000) })}` : ""}`);
-        return text(r.text);
-      }
-      if (action === "guide") {
-        const r = await get("/v2/rev-plays/guide");
-        return text(r.text);
-      }
-      // The models this person's Plays can run on (GET-1517), by what is connected.
-      if (action === "models") {
-        const r = await get("/v2/rev-plays/models");
-        return text(r.text);
-      }
-      if (action === "templates") {
-        const r = await get("/v2/rev-plays/templates");
-        // Ready-made Plays (GET-1475) first: turned on with create { template: <id> }, nothing to build.
-        const ready = (r.ready_plays ?? []).map(p => `• ${p.id}: ${p.name}${p.on ? " (on)" : ""}. ${p.does} ${p.trigger}.`);
-        return text([
-          ...(ready.length ? ["Already running for every workspace (never build these again; one paused comes back with action create, template: <id>):", ...ready, "", "Templates:"] : []),
-          ...r.templates.map(t => t.available
-            ? `• ${t.id}: ${t.name}. ${t.does} Trigger ${t.trigger}.${t.needs.length ? ` Needs ${t.needs.join(", ")}.` : ""}${t.needs_to ? " Needs `to`." : ""}`
-            : `• ${t.id}: not available. ${t.why_not}`),
-        ].join("\n"));
-      }
-      if (action === "create") {
-        if (!template && !trigger) return refuse("Pass `template`, or `trigger` and `steps`. See action templates.");
-        if (!template && !String(description ?? "").trim()) return refuse("Pass `description`: one short sentence on what this Play does and for whom. The Plays list shows it.");
-        const r = await post("/v2/rev-plays", Object.fromEntries(Object.entries({ template, to, name, description, trigger, steps, enabled, visibility, playbook, follow_playbook, asked }).filter(([, v]) => v !== undefined)));
-        const p = r.rev_play;
-        if (p.ready) return text(`Turned on ${p.name}. It runs every day; the accounts it finds wait on its Play page for an Approve or Skip.`);
-        return text([`Created ${p.name} (${p.enabled ? "on" : "off"}), ${when(p.trigger)}.`, `id: ${p.id}`, ...(r.warnings ?? []).map(w => `Heads up: ${w}`)].join("\n"));
-      }
-      if (action === "docs") {
-        const r = await get("/v2/workflows/triggers");
-        const trig = r.triggers.filter(t => t.live && t.key !== "before_meeting").map(t => `• ${t.key}: ${t.label}.${t.takes ? ` Takes ${t.takes}.` : ""}${t.example ? ` e.g. ${JSON.stringify(t.example)}` : ""}`);
-        const st = r.step_types.map(x => `• ${x.type}: ${x.description}`);
-        return text(["Triggers:", ...trig, "", "Steps:", ...st].join("\n"));
-      }
-      if (action === "get") {
-        if (!id) return refuse("Pass `id`: the Play id from action list.");
-        const r = await get(`/v2/rev-plays/${encodeURIComponent(id)}`);
-        const p = r.rev_play;
-        const lines = [
-          `${p.name} (${p.enabled ? "on" : "off"}, ${p.visibility === "personal" ? "yours" : p.can_edit === false ? "shared, read-only" : "shared"}) · version ${p.version}`,
-          `id: ${p.id}`,
-          `trigger: ${JSON.stringify(p.trigger)}`,
-          "steps:",
-          ...p.steps.map((s, i) => `  ${i + 1}. ${JSON.stringify(s)}`),
-        ];
-        if (!r.recent_runs?.length) lines.push("No runs yet.");
-        for (const run of r.recent_runs ?? []) {
-          const o = run.output ?? {};
-          const landed = [
-            ...(o.write_ups ?? []).map(d => `page ${d}`),
-            ...(o.pages ?? []).map(x => `Wiki ${x.title ?? x.file_id}`),
-            ...(o.rows ?? []).map(x => `${x.held ? "would save" : "saved"} ${x.count} to ${x.table_label ?? x.table}`),
-            ...(o.dashboards ?? []).map(x => `${x.held ? "would make" : "dashboard"} ${x.title ?? x.dashboard_id}`),
-          ];
-          lines.push(`run ${run.id} · ${run.status}${run.test ? " (test)" : ""} · ${run.started_at ? relAge(run.started_at) : "?"}${run.error ? ` · ${clip(run.error, 200)}` : ""}${landed.length ? ` · ${landed.join(", ")}` : ""}`);
-          if (o.summary) lines.push(`   ${clip(o.summary, 400)}`);
-        }
-        return text(lines.join("\n"));
-      }
-      if (action === "update") {
-        if (!id) return refuse("Pass `id`: the Play id from action list.");
-        const changes = Object.fromEntries(Object.entries({ name, description, trigger, steps, enabled, playbook, follow_playbook, asked }).filter(([, v]) => v !== undefined));
-        if (!Object.keys(changes).length) return refuse("Pass what changes: name, description, trigger, steps or enabled.");
-        const r = await patch(`/v2/rev-plays/${encodeURIComponent(id)}`, changes);
-        const p = r.rev_play;
-        return text([`Updated ${p.name} (${p.enabled ? "on" : "off"}), ${when(p.trigger)}, version ${p.version}.`, ...(r.warnings ?? []).map(w => `Heads up: ${w}`)].join("\n"));
-      }
-      if (action === "enable" || action === "disable") {
-        if (!id) return refuse("Pass `id`: the Play id from action list.");
-        const r = await patch(`/v2/rev-plays/${encodeURIComponent(id)}`, { enabled: action === "enable" });
-        return text(`${r.rev_play.name} is ${r.rev_play.enabled ? "on" : "off"}.`);
-      }
-      if (action === "share") {
-        if (!id) return refuse("Pass `id`: the Play id from action list.");
-        const r = await patch(`/v2/rev-plays/${encodeURIComponent(id)}`, { visibility: "shared" });
-        return text(`${r.rev_play.name} is shared with the team. Everyone sees it; only admins can change it.`);
-      }
-      if (action === "delete") {
-        if (!id) return refuse("Pass `id`: the Play id from action list.");
-        await del(`/v2/rev-plays/${encodeURIComponent(id)}`);
-        return text("Deleted. Its slot is free.");
-      }
-      if (action === "test") {
-        if (!id) return refuse("Pass `id`: the Play id from action list.");
-        const r = await post(`/v2/rev-plays/${encodeURIComponent(id)}/test`, {});
-        return text(`Test started on ${r.trigger?.label ?? "the latest trigger"}, every send held.\nrun_id: ${r.run_id}\nRead it in a moment with action run.`);
-      }
-      if (action === "start") {
-        // A real run of a run-once Play (GET-1530): full size, credits charged. Only when the user asks.
-        if (!id) return refuse("Pass `id`: the Play id from action list.");
-        const r = await post(`/v2/rev-plays/${encodeURIComponent(id)}/start`, {});
-        return text(`Running for real now: full size, rows saved, credits charged.\nrun_id: ${r.run_id}\nRead it in a moment with action run; its rows land in the Play's table.`);
-      }
-      if (action === "run") {
-        if (!id || !run_id) return refuse("Pass `id` and `run_id`.");
-        const { run } = await get(`/v2/rev-plays/${encodeURIComponent(id)}/runs/${encodeURIComponent(run_id)}`);
-        const lines = [`${run.automation?.name ?? "Workflow"}: ${run.status}${run.error ? ` (${run.error})` : ""}`];
-        for (const s of run.steps ?? []) {
-          lines.push(`${s.step}. ${s.name}: ${s.status}${s.detail ? ` · ${s.detail}` : ""}`);
-          if (s.output) lines.push(`   ${clip(typeof s.output === "string" ? s.output : JSON.stringify(s.output), 1500)}`);
-        }
-        return text(lines.join("\n"));
-      }
-      if (action === "approvals") {
-        const r = await get("/v2/approvals");
-        if (!r.approvals?.length) return text("Nothing is waiting for approval.");
-        return text(r.approvals.map(a => `• ${a.automation?.name ?? "Workflow"}${a.account?.name ? ` · ${a.account.name}` : ""}\n   run_id: ${a.run_id}${(a.rows ?? []).map(([k, v]) => `\n   ${k}: ${clip(v, 300)}`).join("")}`).join("\n"));
-      }
-      if (action === "approve" || action === "reject") {
-        if (!run_id) return refuse("Pass `run_id` from action approvals.");
-        await post(`/v2/approvals/${encodeURIComponent(run_id)}/${action}`, {});
-        return text(action === "approve" ? "Approved. It carries on from that step." : "Rejected. The run ended there.");
-      }
-      const r = await get("/v2/rev-plays");
-      const cap = r.limit == null ? "no limit" : `yours ${r.used} of ${r.limit}, shared ${r.used_shared ?? 0} of ${r.limit}, on or off`;
-      return text([`${r.rev_plays.length} Play${r.rev_plays.length === 1 ? "" : "s"} · ${r.plan} plan · ${cap}`, ...r.rev_plays.map(line)].join("\n"));
-    }
-  );
-
-  // ===========================================================================
   // TOOL: whoami  —  GET /v2/workspace/whoami
   // The identity primitive: who this key acts AS, their scope, and their GTM
   // role(s). Every governance/permission decision hangs off knowing the actor.
@@ -2708,8 +2717,16 @@ LOCKED: you were not on this ${d.kind === "email_thread" ? "thread" : "call"}, a
     "  activities(crm_id, type, occurred_at, ended_at, title, direction, status, duration_ms, owner_id, created_at, updated_at, archived, synced_at)\n" +
     "  deal_stage_history(deal_crm_id, deal_entity_id, stage_id, stage_label, stage, changed_at, source_type)\n" +
     "  sync_runs(id, trigger, tier, since, status, started_at, finished_at, counts, warnings, truncated, raw_records, error_count)\n" +
+    "  facts(fact_id, entity_id, entity_type, person_id, person_name, account_id, account_name, account_domain, account_headcount, deal_id, deal_link, deal_name, deal_stage, deal_outcome, " +
+    "category, property, label, competitor, fact, status, side, quote, speaker_id, speaker_name, speaker_title, speaker_role, said_at, filed_at, confidence, source_kind, source_ref, replaces, theme_id, theme_name)\n" +
+    "facts is every live fact from calls, emails and notes, one row each, linked to its person, account and deal: count and link with it. " +
+    "category is pain, objection, competitor, goal, budget, timeline, authority, ..., our_commitment (a promise, discount or deliverable our side committed to — also in brief's PROMISES WE MADE), action_item (a logged follow-up task; status open or done), close_record or primary_reason (why a deal was lost); " +
+    "deal_outcome is open, won or lost; side is them or ours; theme_name is the theme a pain, objection, goal, ask or competitor counts under (facts that say the same thing, in any words). " +
+    "Complaints this quarter, by how many accounts raised each: select theme_name, count(distinct account_id) from facts where category in ('pain', 'objection') and side = 'them' and said_at >= date_trunc('quarter', now()) group by 1 order by 2 desc. " +
+    "Lost deals by competitor: select competitor, count(distinct deal_id) from facts where category = 'primary_reason' and deal_outcome = 'lost' group by 1 order by 2 desc.\n" +
     "stage is canonical (discovery, negotiation, closed_won, closed_lost, ...); properties is the CRM record as sent (jsonb, ->> to read a field). " +
     "entity_id opens with brief { focus }. You see what this key's person sees in the app: a member of a closed workspace only their own book, and no activities or sync_runs. " +
+    "What customers complain about or object to most: call metrics { kind: 'complaints' } first, or count distinct account_id per theme over facts (by theme_name, when the facts view has it); read transcripts only to quote. " +
     "Plain built-in functions only; no other tables. Up to `limit` rows (default 1000, max 5000).",
     {
       query: z.string().describe("One SELECT, e.g. select stage_label, count(*), sum(amount) from deals where not archived group by 1 order by 3 desc"),
@@ -2730,14 +2747,17 @@ LOCKED: you were not on this ${d.kind === "email_thread" ? "thread" : "call"}, a
     "budget left (level, usage left in dollars, data credits left; unlimited when there is no cap; " +
     "a paused meter pauses only its own work, MCP keeps working). " +
     "Call it to confirm the workspace and identity and to scope role-specific work. " +
-    "your_name / workspace_name / website save them (step about_you).",
+    "your_name / workspace_name / website save them (step about_you). " +
+    "defer skips the audit or the roadmap for now (the user has no CRM access, or wants it later); resume takes it back up. Admin only.",
     {
       your_name: z.string().optional().describe("Their full name."),
       workspace_name: z.string().optional().describe("The company name. Admin only."),
       website: z.string().optional().describe("The company website. Admin only."),
+      defer: z.enum(["audit", "roadmap"]).optional().describe("Skip this onboarding step for now. Only when the user says so. Admin only."),
+      resume: z.enum(["audit", "roadmap"]).optional().describe("Take a skipped onboarding step back up. Admin only."),
     },
-    async ({ your_name, workspace_name, website } = {}) => {
-      const set = Object.fromEntries(Object.entries({ your_name, workspace_name, website }).filter(([, v]) => typeof v === "string" && v.trim()));
+    async ({ your_name, workspace_name, website, defer, resume } = {}) => {
+      const set = Object.fromEntries(Object.entries({ your_name, workspace_name, website, defer, resume }).filter(([, v]) => typeof v === "string" && v.trim()));
       const r = Object.keys(set).length ? await post("/v2/workspace/whoami", set) : await get("/v2/workspace/whoami");
       const w = r.workspace || {};
       const y = r.you || {};
@@ -2760,9 +2780,18 @@ LOCKED: you were not on this ${d.kind === "email_thread" ? "thread" : "call"}, a
               "The page ends on \"Connected. Return to your chat\"; call whoami again to see it"
             : "") : "");
       const steps = Array.isArray(r.next_steps) ? r.next_steps : null;
+      // Where onboarding stands (GET-1865): one state per outcome, so a new chat resumes, not restarts.
+      const o = r.onboarding;
+      const ONB = { foundation: "GTM Brain", audit: "audit", roadmap: "roadmap" };
+      const STATE = { not_started: "not started", in_progress: "in progress", waiting_for_input: "waiting for the user", deferred: "skipped for now", complete: "done", unknown: "unknown" };
+      const onboardingLine = o && Array.isArray(o.steps)
+        ? `Onboarding: ${o.steps.map((st) => `${ONB[st.id] ?? st.id} ${STATE[st.state] ?? st.state}`).join(" · ")}${o.done ? " (onboarding done)" : ""}.\n`
+        : "";
+      // A step the user may skip says how (whoami { defer }), so the agent never has to guess.
+      const deferHint = (st) => (st.defer ? ` To skip it for now: whoami ${JSON.stringify(st.defer.args)}. ${st.defer.when}` : "");
       const next = steps
         ? (steps.length
-          ? `Setup: ${steps.length} step${steps.length === 1 ? "" : "s"} left. NEXT → ${steps[0].what}: ${how(steps[0])}. ${steps[0].why}` +
+          ? `Setup: ${steps.length} step${steps.length === 1 ? "" : "s"} left. NEXT → ${steps[0].what}: ${how(steps[0])}. ${steps[0].why}${deferHint(steps[0])}` +
             // The Context Graph steps are optional (GET-1675): offer them, and let the user skip.
             (steps[0].optional ? " Ask the user: connect it now, or skip and do it later in the app. Both are fine." : "") +
             (steps.length > 1 ? `\nAfter that: ${steps.slice(1).map((st) => `${st.what}${st.optional ? " (optional)" : ""}`).join("; ")}.` : "")
@@ -2796,8 +2825,206 @@ LOCKED: you were not on this ${d.kind === "email_thread" ? "thread" : "call"}, a
         `Capability: ${cap}.\n` +
         `${usage}\n` +
         inside +
-        next }] };
+        onboardingLine +
+        // How to open and close onboarding (GET-1891), and the plan line once it is done (GET-1871).
+        (Array.isArray(r.opening?.say) ? `HOW TO OPEN (your first message, before the first step):\n${r.opening.say.map((l) => `- ${l}`).join("\n")}\n` : "") +
+        next +
+        (Array.isArray(r.closing?.say) ? `\nONBOARDING IS DONE. HOW TO CLOSE IT (before offering the optional connect steps):\n${r.closing.say.map((l) => `- ${l}`).join("\n")}` : "") +
+        (r.plan_note?.say ? `\nTheir plan, say it in your words: ${r.plan_note.say}` : "") }] };
     }
+  );
+
+  // ── Documents (GET-1941): personal & workspace briefs, post-meeting briefs, reports ─────────
+  tool(
+    "documents",
+    "List, search, read, or save personal or workspace documents (post-meeting briefs, account briefs, reports). Personal documents stay private to you and out of the shared GTM Brain.",
+    {
+      action: z.enum(["list", "read", "save"]).default("list"),
+      document_id: z.string().optional(),
+      q: z.string().optional(),
+      kind: z.enum(["brief", "plan", "report", "meeting_brief", "objection_prep", "call", "account_summary", "call_summary", "call_score"]).optional(),
+      visibility: z.enum(["all", "personal", "workspace"]).optional(),
+      focus: z.string().optional(),
+      title: z.string().optional(),
+      headline: z.string().optional(),
+      markdown: z.string().optional(),
+      sources: z.array(z.union([z.string(), z.object({
+        ref: z.string(),
+        system: z.string().optional(),
+        detail: z.string().optional(),
+        when: z.string().optional(),
+        quote: z.string().optional(),
+        speaker: z.string().optional(),
+      })])).optional(),
+      find: z.string().optional(),
+      limit: z.number().int().min(1).max(50).optional(),
+    },
+    async ({ action = "list", document_id, q, kind, visibility, focus, title, headline, markdown, sources, find, limit }) => {
+      if (action === "read") {
+        if (!document_id) return { isError: true, content: [{ type: "text", text: "Pass `document_id` to read a document." }] };
+        const d = await get(`/v2/documents/${encodeURIComponent(document_id)}`, { ...(find ? { find } : {}) });
+        const meta = `${d.title} (${d.kind}, ${d.visibility ?? "workspace"}${d.about ? ` · ${d.about}` : ""}${d.written ? ` · ${day(d.written)}` : ""})`;
+        const body = d.passages
+          ? d.passages.join("\n---\n")
+          : d.content ?? "";
+        return { content: [{ type: "text", text: `# ${meta}\n\nRef: ${d.ref}\n\n${body}`.trim() }] };
+      }
+      if (action === "save") {
+        if (!markdown?.trim()) return { isError: true, content: [{ type: "text", text: "Pass `markdown` to save a document." }] };
+        const vis = visibility === "personal" ? "personal" : "workspace";
+        const saved = await post("/v2/documents", {
+          kind: kind ?? (vis === "personal" ? "meeting_brief" : "report"),
+          visibility: vis,
+          ...(focus ? { account: focus } : {}),
+          ...(title ? { title } : {}),
+          ...(headline ? { headline } : {}),
+          markdown,
+          ...(sources?.length ? { sources } : {}),
+        });
+        return {
+          content: [{
+            type: "text",
+            text: `Saved ${saved.visibility ?? vis} ${saved.kind} "${saved.title}" (${saved.ref}).\nOpen: ${saved.url}`,
+          }],
+        };
+      }
+      const res = await get("/v2/documents", {
+        ...(q ? { q } : {}),
+        ...(kind ? { kind } : {}),
+        ...(visibility && visibility !== "all" ? { visibility } : {}),
+        ...(focus ? { focus } : {}),
+        ...(limit ? { limit } : {}),
+      });
+      const rows = res.results ?? res.documents ?? [];
+      if (!rows.length) return { content: [{ type: "text", text: "No matching documents found." }] };
+      const lines = rows.map((d) => {
+        const tag = `[${d.visibility ?? "workspace"} · ${d.kind}]`;
+        const extra = d.passage ? `\n  ${String(d.passage).replace(/\s+/g, " ").slice(0, 180)}` : d.headline ? ` — ${d.headline}` : "";
+        return `- ${d.title} ${tag} (${day(d.written)}, id: ${d.document_id})${extra}`;
+      });
+      return { content: [{ type: "text", text: lines.join("\n") }] };
+    },
+  );
+
+  // ── Operational Workflows (GET-1941): separate from buying-intent Plays ──────────────────────
+  tool(
+    "workflows",
+    "List, inspect, create, update, run, or read outputs of operational workflows (post-meeting briefs, summaries). Separate from buying-intent Plays.",
+    {
+      action: z.enum(["list", "get", "create", "update", "run", "output", "models"]).default("list"),
+      workflow_id: z.string().optional(),
+      run_id: z.string().optional(),
+      template: z.enum(["post_meeting_brief"]).optional(),
+      name: z.string().optional(),
+      description: z.string().optional(),
+      visibility: z.enum(["personal", "company"]).optional(),
+      instructions: z.string().optional(),
+      model: z.string().optional(),
+      trigger: z.record(z.any()).optional(),
+      linear_on: z.boolean().optional(),
+      linear_mode: z.enum(["always", "product_dev"]).optional(),
+      linear_create_issues: z.boolean().optional(),
+      live: z.boolean().optional(),
+      brain_on: z.boolean().optional(),
+      memory_on: z.boolean().optional(),
+    },
+    async ({ action = "list", workflow_id, run_id, template, name, description, visibility, instructions, model, trigger, linear_on, linear_mode, linear_create_issues, live, brain_on, memory_on }) => {
+      if (action === "models") {
+        const r = await get("/api/team-workflows/models");
+        const lines = (r.models ?? []).map((m) => `- ${m.id} (${m.label}${m.id === r.default ? ", default" : ""})`);
+        return { content: [{ type: "text", text: lines.join("\n") || "No workflow models configured." }] };
+      }
+      if (action === "list") {
+        const r = await get("/api/team-workflows");
+        const list = r.workflows ?? [];
+        if (!list.length) return { content: [{ type: "text", text: "No workflows yet. Use workflows { action: \"create\", name, visibility, instructions } to create one." }] };
+        const lines = list.map((w) => `- ${w.name} [${w.visibility} · ${w.status}] (id: ${w.id}${w.trigger?.kind ? ` · trigger: ${w.trigger.kind}` : ""})`);
+        return { content: [{ type: "text", text: lines.join("\n") }] };
+      }
+      if (action === "get") {
+        if (!workflow_id) return { isError: true, content: [{ type: "text", text: "Pass `workflow_id`." }] };
+        const w = await get(`/api/team-workflows/${encodeURIComponent(workflow_id)}`);
+        const runs = (w.runs ?? []).slice(0, 5).map((x) => `  - ${x.id} · ${x.status} (${day(x.started_at)})${x.document_id ? ` · doc: ${x.document_id}` : ""}`).join("\n");
+        return {
+          content: [{
+            type: "text",
+            text: `# ${w.name} [${w.visibility} · ${w.status}]\nID: ${w.id}\nTrigger: ${JSON.stringify(w.trigger)}\nModel: ${w.model?.id ?? "default"}\n\n## Instructions\n${w.instructions || "(none)"}${runs ? `\n\n## Recent runs\n${runs}` : ""}`,
+          }],
+        };
+      }
+      if (action === "create") {
+        if (!template && !name?.trim()) return { isError: true, content: [{ type: "text", text: "Pass `name` or `template: \"post_meeting_brief\"` to create a workflow." }] };
+        const created = await post("/api/team-workflows", {
+          ...(template ? { template } : {}),
+          ...(name?.trim() ? { name: name.trim() } : {}),
+          ...(description ? { description } : {}),
+          ...(visibility ? { visibility } : (!template ? { visibility: "personal" } : {})),
+        });
+        const patchBody = {};
+        if (instructions !== undefined) patchBody.instructions = instructions;
+        if (model !== undefined) patchBody.model = model;
+        if (trigger !== undefined) patchBody.trigger = trigger;
+        if (linear_on !== undefined || linear_mode !== undefined || linear_create_issues !== undefined) {
+          patchBody.channels = {
+            linear: {
+              ...(linear_on !== undefined ? { on: linear_on } : {}),
+              ...(linear_mode !== undefined ? { mode: linear_mode } : {}),
+              ...(linear_create_issues !== undefined ? { create_issues: linear_create_issues } : {}),
+            },
+          };
+        }
+        if (brain_on !== undefined) patchBody.brain = { on: brain_on };
+        if (memory_on !== undefined) patchBody.memory = { on: memory_on };
+        if (live !== undefined) patchBody.live = live;
+        const finalRow = Object.keys(patchBody).length
+          ? await patch(`/api/team-workflows/${encodeURIComponent(created.id)}`, patchBody)
+          : created;
+        return {
+          content: [{
+            type: "text",
+            text: `Created ${finalRow.visibility} workflow "${finalRow.name}" (id: ${finalRow.id}, status: ${finalRow.status}).`,
+          }],
+        };
+      }
+      if (action === "update") {
+        if (!workflow_id) return { isError: true, content: [{ type: "text", text: "Pass `workflow_id`." }] };
+        const patchBody = {};
+        if (name !== undefined) patchBody.name = name;
+        if (description !== undefined) patchBody.description = description;
+        if (visibility !== undefined) patchBody.visibility = visibility;
+        if (instructions !== undefined) patchBody.instructions = instructions;
+        if (model !== undefined) patchBody.model = model;
+        if (trigger !== undefined) patchBody.trigger = trigger;
+        if (linear_on !== undefined || linear_mode !== undefined || linear_create_issues !== undefined) {
+          patchBody.channels = {
+            linear: {
+              ...(linear_on !== undefined ? { on: linear_on } : {}),
+              ...(linear_mode !== undefined ? { mode: linear_mode } : {}),
+              ...(linear_create_issues !== undefined ? { create_issues: linear_create_issues } : {}),
+            },
+          };
+        }
+        if (brain_on !== undefined) patchBody.brain = { on: brain_on };
+        if (memory_on !== undefined) patchBody.memory = { on: memory_on };
+        if (live !== undefined) patchBody.live = live;
+        const updated = await patch(`/api/team-workflows/${encodeURIComponent(workflow_id)}`, patchBody);
+        return { content: [{ type: "text", text: `Updated workflow "${updated.name}" (id: ${updated.id}, status: ${updated.status}).` }] };
+      }
+      if (action === "run") {
+        if (!workflow_id) return { isError: true, content: [{ type: "text", text: "Pass `workflow_id`." }] };
+        const started = await post(`/api/team-workflows/${encodeURIComponent(workflow_id)}/test`, {});
+        return { content: [{ type: "text", text: `Started workflow run ${started.run_id} (status: ${started.status}). Use workflows { action: "output", workflow_id: "${workflow_id}", run_id: "${started.run_id}" } once complete.` }] };
+      }
+      if (action === "output") {
+        if (!workflow_id || !run_id) return { isError: true, content: [{ type: "text", text: "Pass `workflow_id` and `run_id`." }] };
+        const out = await get(`/api/team-workflows/${encodeURIComponent(workflow_id)}/runs/${encodeURIComponent(run_id)}/output`);
+        if (out.markdown) {
+          return { content: [{ type: "text", text: `# ${out.title || "Workflow output"}${out.document_id ? `\nDocument: root://doc/${out.document_id}` : ""}\n\n${out.markdown}` }] };
+        }
+        return { content: [{ type: "text", text: out.document_id ? `Output saved as document root://doc/${out.document_id}. Call documents { action: "read", document_id: "${out.document_id}" } to read it.` : "No output yet." }] };
+      }
+      return { isError: true, content: [{ type: "text", text: `Unknown action: ${action}` }] };
+    },
   );
 
   // Register in PLUGIN_TOOLS order: the documented core first, then the legacy tools.

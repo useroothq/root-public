@@ -3,7 +3,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readerFactRule, readerRecordTopics } from '../src/routes/api/memoryTopics.mjs';
-import { previewReader } from '../src/routes/api/automations.mjs';
 
 const WS = '11111111-1111-4111-8111-111111111111';
 const THEO = 'user-theo', FERN = 'user-fern';
@@ -82,21 +81,4 @@ test('Profile and Pulse focus agree when the reader\'s scope is passed in', asyn
   const scope = { visibleFacts: new Set(['c1']), blockedFacts: new Set(['c9']), viewerUserId: THEO };
   const ids = (await readerRecordTopics(c, member(THEO), 'rec-1', scope)).flatMap(t => t.beliefs.map(b => b.id));
   assert.deepEqual(ids, ['p-shared']);
-});
-
-test('a builder preview reads as the saved flow: its owner\'s access when personal, the team when shared', async () => {
-  const sb = db({ agent_routines: [
-    { id: 'wf-theo', workspace_id: WS, visibility: 'personal', user_id: THEO },
-    { id: 'wf-team', workspace_id: WS, visibility: 'shared', user_id: FERN },
-    { id: 'wf-fern', workspace_id: WS, visibility: 'personal', user_id: FERN },
-  ] });
-  const req = (body, userId = THEO) => ({ ...member(userId), body });
-  assert.deepEqual(await previewReader(sb, req({ automation_id: 'wf-theo' })), { visibility: 'personal', user_id: THEO });
-  assert.deepEqual(await previewReader(sb, req({ automation_id: 'wf-team' })), { visibility: 'shared', user_id: FERN });
-  // Someone else's personal flow is never read with its owner's access: the asker's own, as a new flow.
-  assert.deepEqual(await previewReader(sb, req({ automation_id: 'wf-fern' })), { visibility: 'personal', user_id: THEO });
-  // Unsaved: what the editor holds, else the person's own; a workspace key reads as the team.
-  assert.deepEqual(await previewReader(sb, req({ visibility: 'shared' })), { visibility: 'shared', user_id: null });
-  assert.deepEqual(await previewReader(sb, req({})), { visibility: 'personal', user_id: THEO });
-  assert.deepEqual(await previewReader(sb, { workspaceId: WS, viewerScope: 'admin', body: {} }), { visibility: 'shared', user_id: null });
 });

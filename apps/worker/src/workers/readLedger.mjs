@@ -6,7 +6,7 @@
 // HubSpot meetings from last spring consumed nothing this month, on the page.
 //
 // Every reader already stamps what it writes with the conversation it came from
-// (`source://fellow/<id>`, `source://ringcentral/<id>`, `source://hubspot/hubspot_meetings_<id>`).
+// (`source://fellow/<id>`, `source://hubspot/hubspot_meetings_<id>`).
 // So rather than teaching each reader to keep a ledger, this sweeps new claims every fifteen
 // minutes and writes one `noema.read` per conversation the first time a claim cites it — at that
 // claim's time, with its credits. The dedup key makes it once per conversation, so a re-read
@@ -18,7 +18,7 @@ const PAGE = 1000;
 const FIRST_LOOKBACK_DAYS = 60;   // a workspace's first sweep reaches back this far
 const MEETING_CREDITS = 3;        // 30 minutes, the measured median, at one credit per ten
 const MEETING = new Set(['fellow', 'fireflies', 'granola', 'wispr', 'fathom', 'recall', 'otter', 'zoom', 'gong', 'chorus', 'meet']);
-const CALL = new Set(['ringcentral', 'justcall', 'aircall', 'dialpad', 'openphone']);
+const CALL = new Set(['justcall', 'aircall', 'dialpad', 'openphone']);
 
 /** What reading this conversation costs, or null when it is not a billable conversation. */
 export function readCredits(sourceRef, meta = {}) {

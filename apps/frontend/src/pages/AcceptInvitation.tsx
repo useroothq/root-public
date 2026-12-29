@@ -42,7 +42,7 @@ function Shell({ title, children }: { title: string; children: React.ReactNode }
 export default function AcceptInvitation() {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
-  const { isAuthenticated, session, refreshUserData } = useAuth();
+  const { isAuthenticated, session, refreshUserData, signOut } = useAuth();
   const token = searchParams.get("token");
   // Return here after Clerk auth (Google redirect, or the "sign in instead" link
   // going out to /login) so the auto-accept effect fires with the invite in hand.
@@ -222,10 +222,13 @@ export default function AcceptInvitation() {
             This invite is for <span className="font-semibold text-[#1A1712]">{invitation.email}</span>, but you're signed in as <span className="font-semibold text-[#1A1712]">{session.user?.email}</span>. Sign out and use the invited account.
           </div>
           <Button
-            onClick={() => navigate("/login")}
+            onClick={async () => {
+              await signOut();
+              navigate(`/login?redirect=${encodeURIComponent(invitePath)}`);
+            }}
             className="mt-5 w-full h-11 rounded-lg font-medium text-sm bg-[#E0912B] hover:brightness-105 text-[#1a1000]"
           >
-            Go to sign in
+            Sign out and switch account
           </Button>
         </Shell>
       );

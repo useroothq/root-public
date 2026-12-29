@@ -19,7 +19,8 @@ import { getSupabaseClient } from '@useroothq/core';
 import { slackPersonalConnections, slackIngestionSources, saveSlackIngestionSource, slackIngestionLatestTs,
   storeSlackDmMessages, slackIdentityContext, slackIdentityStatuses, resolveSlackIdentity } from '@useroothq/core/features';
 import { decrypt } from '../utils/encryption.mjs';
-import { slackIngestionApi, slackIngestionAllowed, historyHeld } from './slackIngestion.mjs';
+import { slackIngestionApi, slackIngestionAllowed } from './slackIngestion.mjs';
+
 
 export const BACKFILL_DAYS = 30;
 // A self-serve workspace syncs a year and reads it only in a backfill (GET-1087): copying costs nothing.
@@ -135,7 +136,7 @@ export async function syncPersonalConnection({ db, connection, api = slackIngest
       sources.set(conversation.id, source);
     }
     if (!source.enabled) continue;
-    const oldest = historyFrom({ latestTs: await slackIngestionLatestTs(db, source.id), startsAt: source.enabled_at, now });
+    const oldest = historyFrom({ latestTs: await slackIngestionLatestTs(db, source.id), startsAt: new Date(Math.max(Date.parse(source.enabled_at), Date.parse(dmStartsAt(connection, now, historyDays)))).toISOString(), now });
     const history = await pages(api, token, 'conversations.history', { channel: conversation.id, oldest }, b => b.messages);
     // A thread's replies are not in history; open each thread that moved in this window.
     const replies = [];
@@ -150,7 +151,7 @@ export async function syncPersonalConnection({ db, connection, api = slackIngest
 
 let running = false;
 export async function runSlackPersonalDms({ db = getSupabaseClient(), allowed = slackIngestionAllowed, sync = syncPersonalConnection, now = Date.now(),
-  syncMode = historyHeld, connections = slackPersonalConnections } = {}) {
+  connections = slackPersonalConnections } = {}) {
   if (running) return [];
   running = true;
   const results = [];
@@ -158,7 +159,8 @@ export async function runSlackPersonalDms({ db = getSupabaseClient(), allowed = 
     for (const connection of await connections(db)) {
       try {
         if (!await allowed(connection.workspace_id)) continue;
-        const historyDays = await syncMode(db, connection.workspace_id) ? SYNC_DAYS : BACKFILL_DAYS;
+        // A connection starts live. Older DMs require a complete estimate first.
+        const historyDays = 0;
         results.push({ connectionId: connection.id, ...await sync({ db, connection, now, historyDays }) });
       } catch (error) {
         console.warn(`[SLACK_DMS] connection=${connection.id}: ${error.message}`);
@@ -169,4 +171,29 @@ export async function runSlackPersonalDms({ db = getSupabaseClient(), allowed = 
     if (stored) console.log(`[SLACK_DMS] ${stored} message(s) from ${results.length} connection(s)`);
     return results;
   } finally { running = false; }
+}
+
+// Only DMs already resolved to customers and enabled by this owner. Counting and
+// importing use identical conversation boundaries, without changing live cursors.
+export async function dmHistory(db, connection, start, end, { store = false, approvedSources = null } = {}) {
+  if (!await slackIngestionAllowed(connection.workspace_id)) throw Error('Slack unavailable');
+  const token = decrypt(connection.encrypted_credentials.user_token);
+  const sources = (await slackIngestionSources(db,{workspaceId:connection.workspace_id}))
+    .filter(s=>s.channel_visibility === 'dm' && s.connection_id === connection.id && s.owner_user_id === connection.owner_user_id &&
+      (!approvedSources || approvedSources.includes(s.id)));
+  if (!sources.length) throw Error('No resolved Slack conversations');
+  const window = {oldest:String(Date.parse(start)/1000),latest:String(Date.parse(end)/1000)};
+  let count = 0;
+  for (const source of sources) {
+    const args = {channel:source.slack_channel_id,...window};
+    const rows = await pages(slackIngestionApi,token,'conversations.history',args,b=>b.messages);
+    for (const root of rows.filter(m=>m.thread_ts===m.ts && m.reply_count>0)) {
+      const replies = await pages(slackIngestionApi,token,'conversations.replies',{...args,ts:root.ts},b=>b.messages);
+      rows.push(...replies.filter(r=>r.ts!==root.ts));
+    }
+    const messages=rows.filter(m=>!m.bot_id && (!m.subtype || m.subtype==='thread_broadcast'));
+    count+=new Set(messages.map(m=>m.thread_ts || Math.floor(Number(m.ts)/3600))).size;
+    if (store) await storeSlackDmMessages(db,{...source,enabled_at:start},messages);
+  }
+  return {count,ids:sources.map(s=>s.id)};
 }

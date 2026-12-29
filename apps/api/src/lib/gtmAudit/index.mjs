@@ -7,10 +7,11 @@
 
 import { RULES, RUBRIC_VERSION, runChecks, runCounts, scorecard, isOpen } from './rules.mjs';
 import { countPlan, validateCounts, COUNT_CRMS } from './countPlan.mjs';
-import { loadMetricSettings } from '@useroothq/core';
+import { loadMetricSettings, loadWrittenIcpReview } from '@useroothq/core';
 import { loadWarehouseSnapshot } from './snapshot.mjs';
 import { readingFromAudit, compareReadings, lastReadingBefore, listReadings, saveReading, readingOn, saveRoadmap, lastRoadmapBefore } from './readings.mjs';
 import { buildRoadmap, roadmapForReading, compareRoadmaps, buildReadout } from './roadmap.mjs';
+import { writeAuditToBrain } from './brainAudit.mjs';
 import { roadmapGate } from '../setupSteps.mjs';
 import { interviewAudit, answerError, areaQuestions } from './interview.mjs';
 import { loadAnswers, saveAnswers } from './answers.mjs';
@@ -59,7 +60,7 @@ export function auditSnapshot(snapshot, { now = Date.now(), area = null } = {}) 
 export function isAuditArea(a) { return AREAS.has(a); }
 export const AUDIT_AREAS = Object.freeze([...AREAS]);
 
-const DEFAULT_STORE = { loadIcpCriteria, lastReadingBefore, listReadings, saveReading, readingOn, loadAnswers, keepSnapshot, latestKeptSnapshot, workspaceIcp, saveRoadmap, lastRoadmapBefore };
+const DEFAULT_STORE = { loadIcpCriteria, lastReadingBefore, listReadings, saveReading, readingOn, loadAnswers, keepSnapshot, latestKeptSnapshot, workspaceIcp, saveRoadmap, lastRoadmapBefore, writeAuditToBrain };
 
 /**
  * The snapshot to audit: Root's warehouse when it holds the CRM, else the newest snapshot the user's own
@@ -98,6 +99,13 @@ export async function runGtmAudit(supabase, workspaceId, { scope = {}, now = Dat
       audit.icp_criteria = await (store.loadIcpCriteria ?? loadIcpCriteria)(supabase, workspaceId);
     } catch {
       audit.icp_criteria = { not_assessed: 'The ICP model could not be read this time.' };
+    }
+    // The written ICP criterion by criterion against the wins (GET-1858): what it says, where and when it
+    // was written, and how many wins meet each criterion. Never fails the audit.
+    try {
+      audit.icp_written = await (store.loadWrittenIcpReview ?? loadWrittenIcpReview)(supabase, workspaceId);
+    } catch {
+      audit.icp_written = { not_assessed: 'The written ICP could not be read this time.' };
     }
     return audit;
   };
@@ -260,6 +268,10 @@ export async function runGtmRoadmap(supabase, workspaceId, { setup = {}, scope =
     try { await store.saveRoadmap(supabase, workspaceId, reading, roadmapForReading(roadmap)); kept.kept = true; }
     catch { kept.reason = 'This roadmap could not be kept, so the next one will not say what was closed since.'; }
   } else kept.reason = 'The audit reading was not kept, so neither is the roadmap.';
+  // A kept run lands in the GTM Brain too (GET-1884): brain/audits/<day>.md, so every agent reads it.
+  if (kept.kept && store.writeAuditToBrain) {
+    kept.brain = await store.writeAuditToBrain(supabase, workspaceId, roadmap.readout, { day: reading.taken_on, rubricVersion: audit.rubric_version });
+  }
   return {
     status: 200,
     body: {

@@ -175,28 +175,36 @@ export async function logActivity(
     warnedNoHook = true;
     console.warn('[ACTIVITY] no activity hook registered — pipeline stages will NOT advance. Did the product register its hook at boot (registerActivityHook)?');
   }
+  const hookCtx = {
+    supabase, workspaceId, entityId, contactId, type, rawData, skipStageAdvance, occurredAt,
+    source, externalId: externalId ?? null, ownerUserId: ownerUserId ?? null, companyId: params.companyId ?? null,
+    summary: summary ?? null, description: description ?? null,
+    observationId: (data as { id: string } | null)?.id ?? null,
+    isInternal: false,
+  };
   for (const hook of activityHooks) {
+    if (hookCtx.isInternal) break;
     try {
-      await hook({ supabase, workspaceId, entityId, contactId, type, rawData, skipStageAdvance, occurredAt,
-        source, externalId: externalId ?? null, ownerUserId: ownerUserId ?? null, companyId: params.companyId ?? null, summary: summary ?? null, description: description ?? null,
-        observationId: (data as { id: string } | null)?.id ?? null });
+      await hook(hookCtx);
     } catch (err) {
       console.warn('[ACTIVITY] activity hook failed:', (err as Error)?.message || err);
     }
   }
 
-  // Fire-and-forget: push this activity to every enabled CRM connection.
-  void notifyCrmPush({
-    workspaceId,
-    contactId: contactId || entityId,
-    activityType: type,
-    source,
-    activityId: (data as { id: string } | null)?.id,
-    occurredAt,
-    summary,
-    description,
-    rawData,
-  });
+  // Fire-and-forget: push this activity to every enabled CRM connection (skip for internal calls).
+  if (!hookCtx.isInternal) {
+    void notifyCrmPush({
+      workspaceId,
+      contactId: contactId || entityId,
+      activityType: type,
+      source,
+      activityId: (data as { id: string } | null)?.id,
+      occurredAt,
+      summary,
+      description,
+      rawData,
+    });
+  }
 
   // Fire-and-forget: enqueue an outbound trigger event if any subscriber
   // listens for this interaction. Building person snapshot is cheap (one

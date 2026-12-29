@@ -5,6 +5,9 @@ import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 import { createHash } from 'node:crypto';
 import { registerCrmPushHandler, pushActivityToAllCrms, registerStepHandler, getSupabaseClient, workflowAiSource, gtmBrain, registerActivityHook, pipelineStageHook, crmAgentHook, registerCommitteeProvider, loadBuyingCommittee, CREDIT_COSTS } from '@useroothq/core';
 import { registerBrainRepoSync } from './lib/brainRepo.mjs';
+import { voiceActivityHook } from './lib/voiceWorker.mjs';
+import { voiceRouter } from './routes/api/voice.mjs';
+import { linearSyncRouter } from './routes/api/linearSync.mjs';
 
 // CRM push is OFF. Root is a read-only tool: we pull from the CRM into the
 // substrate and never write back. Leaving the handler unregistered makes
@@ -36,6 +39,9 @@ registerStepHandler('record_credit_gate', async ({ supabase, workspaceId }) => {
   return { allowed: !!g.ok, reason: g.ok ? null : (g.body?.error ?? 'out_of_credits') };
 });
 
+// Voice of Customer & Internal-vs-External Activity Classifier hook MUST run first so Internal
+// calls are flagged (`ctx.isInternal = true`) before pipelineStageHook, crmAgentHook, and CRM push.
+registerActivityHook(voiceActivityHook);
 // Pipeline-stage advancement + outcome resolution are a PRODUCT hook on the substrate's activity
 // seam (context-graph decouple #1). This MUST be registered or logActivity stops advancing stages.
 registerActivityHook(pipelineStageHook);
@@ -78,6 +84,8 @@ import { gtmBrainV2Router } from './routes/v2/gtmBrain.mjs';
 import { dealsV2Router } from './routes/v2/deals.mjs';
 import { workspaceStatusV2Router } from './routes/v2/workspaceStatus.mjs';
 import { pulseV2Router } from './routes/v2/pulse.mjs';
+import { voiceV2Router } from './routes/v2/voice.mjs';
+import { ingestV2Router } from './routes/v2/ingest.mjs';
 import { decisionsV2Router } from './routes/v2/decisions.mjs';
 import { notesV2Router } from './routes/v2/notes.mjs';
 import { documentsV2Router } from './routes/v2/documents.mjs';
@@ -88,13 +96,9 @@ import { actionItemsV2Router } from './routes/v2/actionItems.mjs';
 import { rulesV2Router } from './routes/v2/rules.mjs';
 import { unresolvedV2Router } from './routes/v2/unresolved.mjs';
 import { crmAgentV2Router } from './routes/v2/crmAgent.mjs';
-import { draftsV2Router } from './routes/v2/drafts.mjs';
 import { membersV2Router } from './routes/v2/members.mjs';
 import { icpV2Router } from './routes/v2/icp.mjs';
 import { usageV2Router } from './routes/v2/usage.mjs';
-import { workflowsV2Router } from './routes/v2/workflows.mjs';
-import { revPlaysV2Router } from './routes/v2/revPlays.mjs';
-import { approvalsV2Router } from './routes/v2/approvals.mjs';
 import { webhooksV2Router } from './routes/v2/webhooks.mjs';
 import { eventsV2Router } from './routes/v2/events.mjs';
 import { ownBackfillRouter } from './routes/v2/ownBackfill.mjs';
@@ -119,9 +123,7 @@ import { onboardingRouter } from './routes/api/onboarding.mjs';
 import { usageRouter } from './routes/api/usage.mjs';
 import { billingRouter } from './routes/api/billing.mjs';
 import { apiNotificationsRouter } from './routes/apiNotifications.mjs';
-import { detectorDraftsInternalRouter } from './routes/detectorDrafts.mjs';
 import { automationStepsInternalRouter } from './routes/automationSteps.mjs';
-import { workflowHooksRouter } from './routes/workflowHooks.mjs';
 import { recordWriter } from './lib/recordWrites.mjs';
 import { requireUsage, requireDataCredits } from './lib/meters.mjs';
 import { automationGmailDraft, automationGmailSend, automationGmailDeleteDraft, meterAutomation, automationSmtpSend } from './lib/automationSteps.mjs';
@@ -143,6 +145,7 @@ import { sharesRouter } from './routes/api/shares.mjs';
 import { githubVaultWebhookHandler, personalSyncInternalRouter } from './routes/personalGithubSync.mjs';
 import { contextRepoWebhookHandler, contextRepoInternalRouter } from './routes/contextRepoSync.mjs';
 import { activityStatsRouter } from './routes/api/activityStats.mjs';
+import { insightsRouter } from './routes/api/insights.mjs';
 import { backfillRouter } from './routes/api/backfillPreview.mjs';
 import { evidenceRouter } from './routes/api/evidence.mjs';
 import { memoryApiRouter } from './routes/api/memory.mjs';
@@ -157,7 +160,6 @@ import { triggersRouter } from './routes/api/triggers.mjs';
 import { accountOverviewRouter } from './routes/api/accountOverview.mjs';
 // The engine's visible_accounts and safe_fetch step handlers (registered on import).
 import './lib/engineStepHandlers.mjs';
-import { automationsRouter, automationsInternalRouter } from './routes/api/automations.mjs';
 import { workflowProvidersRouter } from './routes/api/workflowProviders.mjs';
 import { systemLogRouter } from './routes/api/systemLog.mjs';
 import { connectRouter } from './routes/api/connect.mjs';
@@ -165,7 +167,6 @@ import { observationsLogRouter } from './routes/api/observationsLog.mjs';
 import { connectComposioRouter } from './routes/api/connectComposio.mjs';
 import { workspaceComposioRouter } from './routes/api/workspaceComposio.mjs';
 import { oauthAirtableRouter } from './routes/api/oauthAirtable.mjs';
-import { oauthSalesforceRouter } from './routes/api/oauthSalesforce.mjs';
 import { oauthLinearRouter } from './routes/api/oauthLinear.mjs';
 import { oauthWisprRouter } from './routes/api/oauthWispr.mjs';
 import { extractionRouter } from './routes/api/extraction.mjs';
@@ -174,7 +175,6 @@ import { dataModelRouter } from './routes/api/dataModel.mjs';
 import { claimContextRouter } from './routes/api/claimContext.mjs';
 import { logsRouter } from './routes/api/logs.mjs';
 import { inboxRouter } from './routes/api/inbox.mjs';
-import { playsRouter } from './routes/api/plays.mjs';
 import { brainRouter } from './routes/api/brain.mjs';
 import { oauthGoogleRouter } from './routes/api/oauthGoogle.mjs';
 // Open source since GET-1722 (were the Workspace layer in src/cloud/): stripe connect, the in-app
@@ -185,25 +185,19 @@ import { stripeConnectWebhookHandler } from './routes/stripeConnectWebhook.mjs';
 import { stripeConnectRouter } from './routes/api/stripeConnect.mjs';
 import { memberNotificationsRouter } from './routes/memberNotifications.mjs';
 import { routinesRouter, routinesInternalRouter } from './routes/api/routines.mjs';
-import { motionInternalRouter, motionRouter } from './routes/motion.mjs';
 import { skillsRouter } from './routes/api/skills.mjs';
 import { secretsRouter } from './routes/api/secrets.mjs';
 import { modelsRouter } from './routes/api/models.mjs';
 import { agentActionsRouter } from './routes/api/agentActions.mjs';
 import { slackEventsHandler, slackCommandHandler } from './routes/slackEvents.mjs';
-import { runRoutine } from './lib/routineRunner.mjs';
 import { teamWorkflowsRouter } from './routes/api/teamWorkflows.mjs';
 import { generateOnboardingReports } from './lib/onboardingReports.mjs';
-import { registerRoutineRunner } from './routes/v2/workflows.mjs';
 import { registerOnboardingReportRunner } from './routes/api/onboarding.mjs';
 import { workspaceSignalsRouter } from './routes/api/workspaceSignals.mjs';
 import { startCustomSignalRuntime } from './lib/customSignalRuntime.mjs';
 import { startBriefRefresh } from './lib/recordBriefs.mjs';
 import { retiredBoxJobsRule } from './lib/retiredBoxJobs.mjs';
 import { registerRoutineAccess } from './lib/routineAccess.mjs';
-import { registerEmailVoices, registerSignalResearch } from './lib/detectorDrafts.mjs';
-import { makeSignalResearch } from './lib/signalResearch.mjs';
-import { builtinEmailVoices } from '@useroothq/core/features';
 import { reportV2Router } from './routes/v2/report.mjs';
 import { customerSuccessApiRouter } from './routes/api/customerSuccess.mjs';
 import { feedbackRouter } from './routes/api/feedback.mjs';
@@ -228,8 +222,6 @@ import { sendLinkedInAction } from './services/linkedinSend.mjs';
 import { registerActionSender } from './services/actionSend.mjs';
 import { registerContactPhotoHook } from './routes/api/contacts.mjs';
 import { mindRouter } from './routes/api/mind.mjs';
-import { brainsV2Router, brainV2Router } from './routes/v2/brains.mjs';
-import { codeV2Router } from './routes/v2/code.mjs';
 import { brainsRouter } from './routes/api/brains.mjs';
 import { loadHosted, HAS_HOSTED } from './lib/hosted.mjs';
 
@@ -242,14 +234,8 @@ registerAutomationSlack(postAutomationSlack);
 registerActionSender('linkedin', sendLinkedInAction);
 // A contact with a LinkedIn identity and no photo gets one pulled over Unipile on load.
 registerContactPhotoHook(backfillContactPhoto);
-// POST /v2/workflows/:id/run on an agent workflow runs the in-app agent.
-registerRoutineRunner(runRoutine);
-// A retired RevBox job (GET-1763) is not an automation the automation routes list or open; the
-// built-in drafters write in the email voice a workspace's box kept (GET-902).
+// A retired RevBox job (GET-1763) is not an automation the automation routes list or open.
 registerRoutineAccess(retiredBoxJobsRule);
-registerEmailVoices(builtinEmailVoices);
-// A stakeholder signal's play finds out who the person is on the web (GET-944, EXA_API_KEY).
-registerSignalResearch(makeSignalResearch());
 // POST /api/onboarding/reports: the agent writes the first reports when a backfill lands.
 registerOnboardingReportRunner(generateOnboardingReports);
 
@@ -266,14 +252,15 @@ const app = express();
 // Needed for IP-based country geolocation (see lib/geo.mjs).
 app.set('trust proxy', 1);
 
-// Default-DENY cross-origin. Previously an unset CORS_ORIGINS reflected any
-// origin with credentials; now it blocks cross-origin instead of failing open.
-// Set CORS_ORIGINS to the app origin(s) in the deploy env.
+// Default-DENY cross-origin unless CORS_ORIGINS or APP_URL/APP_DOMAIN is set.
+// Never reflects arbitrary origins with credentials.
+const defaultAppOrigin = process.env.APP_URL
+  || (process.env.APP_DOMAIN ? `https://${process.env.APP_DOMAIN}` : null);
 const allowedOrigins = process.env.CORS_ORIGINS
-  ? process.env.CORS_ORIGINS.split(',').map(o => o.trim())
-  : false;
+  ? process.env.CORS_ORIGINS.split(',').map(o => o.trim()).filter(Boolean)
+  : (defaultAppOrigin ? [defaultAppOrigin] : false);
 if (allowedOrigins === false) {
-  console.warn('[cors] CORS_ORIGINS is not set — cross-origin requests are blocked. Set it to your app origin(s).');
+  console.warn('[cors] CORS_ORIGINS and APP_URL/APP_DOMAIN are not set — cross-origin requests are blocked.');
 }
 
 // MCP OAuth endpoints (GET-762) are called cross-origin by browser-based MCP
@@ -300,13 +287,6 @@ app.post('/slack/commands',     express.raw({ type: 'application/x-www-form-urle
 app.post('/slack/interactions', express.raw({ type: 'application/x-www-form-urlencoded' }), slackInteractionsHandler);
 hosted?.mountRaw?.(app, hostedDeps);
 
-// A workflow's own webhook address (GET-1212) reads its body here, capped at 256 KB, and answers a
-// body it cannot read itself: the generic error handler would report the URL, and its token, to
-// Sentry and to ops (review finding).
-app.use('/hooks/workflows', express.json({ limit: '256kb', strict: true }), (err, _req, res, _next) => {
-  const tooBig = err?.type === 'entity.too.large';
-  res.status(tooBig ? 413 : 400).json(tooBig ? { error: 'too_large', max_bytes: 256 * 1024 } : { error: 'json_body_required', message: 'Send a JSON object.' });
-});
 app.use(express.json({ limit: '10mb' }));
 
 // Say which request was slow, with its route and how long it took (GET-310).
@@ -459,16 +439,6 @@ app.use(['/oauth/register', '/oauth/authorize', '/oauth/token', '/oauth/revoke']
 app.use('/api/auth', publicLimiter);
 app.use('/install', publicLimiter);
 app.use(generalLimiter);
-// A workflow's own webhook address (GET-1212): public, its token is the proof. Its own bucket, so a
-// lead portal's burst neither starves nor is starved by the app's traffic.
-const workflowHookLimiter = rateLimit({
-  windowMs: 60_000,
-  max: Number(process.env.WORKFLOW_WEBHOOK_PER_MINUTE ?? 300),
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: { error: 'rate_limited' },
-});
-app.use('/hooks/workflows', workflowHookLimiter, workflowHooksRouter());
 
 // ── Public auth config ────────────────────────────────────────────────────────
 // Read by the login/signup UI before auth. See lib/authConfig.mjs.
@@ -481,7 +451,6 @@ app.get('/api/auth/config', async (_req, res) => {
 // after the response finishes and writes a row to workspace_system_log so
 // the Ops page Live Op Log surfaces every agent/MCP/SDK call.
 app.use('/v2/accounts',        verifyApiKey,     logV2Op, accountsV2Router);
-app.use('/v2/drafts',          verifyApiKey,     logV2Op, draftsV2Router);
 app.use('/v2/observations',    verifyApiKey,     logV2Op, observationsV2Router);
 app.use('/v2/context',         verifyApiKey,     logV2Op, contextV2Router);
 app.use('/v2/query',           verifyApiKey,     logV2Op, queryV2Router);
@@ -510,6 +479,8 @@ app.use('/v2/workspace',       verifyApiKey,     logV2Op, workspaceStatusV2Route
 // workspace would lose them for good. It was ungated before the v2 contract (GET-544).
 // /v2/insights retired (GET-1302): Pulse (/v2/pulse) and its tags hold what customers say.
 app.use('/v2/pulse',           verifyApiKey,     logV2Op, pulseV2Router);   // GET-1284
+app.use('/v2/voice',           verifyApiKey,     logV2Op, voiceV2Router);
+app.use('/v2/ingest',          verifyApiKey,     logV2Op, ingestV2Router);
 // Rules (GET-846): a rep's own rules, guidance or checked. Same auth as the decision loop it sits
 // beside (an agent's key or a signed-in member), and like it no ops metering: a rule is a
 // sentence and a row, not a read of the graph.
@@ -540,10 +511,6 @@ app.use('/v2/crm-agent',       verifyApiKey,     logV2Op, crmAgentV2Router);
 app.use('/v2/members',         verifyApiKey,     logV2Op, membersV2Router);
 app.use('/v2/icp',             verifyApiKey,     logV2Op, icpV2Router);
 app.use('/v2/usage',           verifyApiKey,     logV2Op, usageV2Router);
-app.use('/v2/workflows',       verifyApiKey,     logV2Op, workflowsV2Router);
-// Workflows for agents (GET-1087): the same rows as /v2/workflows, from a template, with the plan's limit.
-app.use('/v2/rev-plays',       verifyApiKey,     logV2Op, revPlaysV2Router);
-app.use('/v2/approvals',       verifyApiKey,     logV2Op, approvalsV2Router);
 // Events pushed to your own stack (GET-559). The same self-host block as any outbound delivery: a self-hosted install has no delivery worker reaching the internet.
 app.use('/v2/webhooks',        verifyApiKey,     logV2Op, webhooksV2Router);
 // Every event, as Stripe lists them (GET-939): a key, or the Events page signed in. Only a key's
@@ -572,8 +539,8 @@ app.use('/api/extraction',            extractionRouter());
 // The Logs drawer (GET-1155): routing, signals and identity at the bottom of any page.
 app.use('/api/logs',                  logsRouter());
 app.use('/api/inbox',                 inboxRouter());
-app.use('/api/plays',                 playsRouter());
 app.use('/api/brain',                 brainRouter());           // the GTM Brain page (GET-1400)
+app.use('/api/voice',                 voiceRouter);             // Voice of Customer, activity classifier & system log
 // The Data model (GET-1113, a page at /data since GET-1617): a workspace's fields on Company, Person
 // and Deal, and their values; and the synced tables the CRM sync keeps in the warehouse.
 app.use('/api/fields',                fieldsRouter());
@@ -583,8 +550,6 @@ app.use('/internal/api-notifications', apiNotificationsRouter);
 app.use('/internal/personal-sync',    personalSyncInternalRouter);
 // The company repo's poll (GET-1037). Same WORKER_SECRET guard.
 app.use('/internal/context-repo',     contextRepoInternalRouter);
-// The detector automations' nightly drafting (GET-685). Same WORKER_SECRET guard.
-app.use('/internal/detector-drafts',   detectorDraftsInternalRouter);
 app.use('/internal/automation-steps', automationStepsInternalRouter);
 app.use('/api/crm',                   crmRouter);
 app.use('/api/contacts',              contactsApiRouter);
@@ -637,18 +602,13 @@ app.use('/api/docs',                  verifySupabaseAuth, docsRouter);
 app.use('/api/objections',            objectionsRouter);          // the live Objections dashboard, from memory (GET-1383)
 app.use('/api/reports',               verifySupabaseAuth, reportsRouter);   // the private Intelligence report (GET-1199); on every plan, for the Backfill report's seen marker (GET-1355)
 app.use('/api/activity-stats',        activityStatsRouter);
+app.use('/api/insights',              insightsRouter);
 app.use('/api/backfill',              backfillRouter);
 app.use('/api/actions',               actionsRouter);
 // Knowledge, the context library (GET-875; open source since 2026-10-29), on every plan (GET-1082).
 app.use('/api/context',               verifySupabaseAuth, requireFeature('knowledge'), contextRouter);
 app.use('/api/triggers',              verifyAuthEither, triggersRouter);
 app.use('/api/account-overview', verifySupabaseAuth, accountOverviewRouter);
-app.use('/api/automations',           verifyAuthEither, automationsRouter);
-// The same router under the name the app uses since GET-1043. /api/automations stays for API keys,
-// the plugin and anything already calling it.
-app.use('/api/workflows',             verifyAuthEither, automationsRouter);
-// Worker→API, secret-guarded: rebuild the derived ledger the deal triggers read.
-app.use('/internal/automations',       automationsInternalRouter);
 app.use('/api/img',                   imgProxyRouter);
 // Where a fact was said (GET-1147): its quote, speaker, why and lines. Before the claims router.
 app.use('/api/claims',                claimContextRouter());
@@ -657,6 +617,7 @@ app.use('/api/webhooks',              verifySupabaseAuth, webhooksRouter);
 // (Slack's and WhatsApp's OAuth, which must precede /api/workflow-providers, are mounted above.)
 // Linear's callback carries no session, so it must precede the authed generic mount (GET-825).
 app.use('/api/workflow-providers/linear/oauth',      oauthLinearRouter);
+app.use('/api/linear-sync',                          verifySupabaseAuth, linearSyncRouter);
 app.use('/api/workflow-providers/wispr/oauth',       oauthWisprRouter);
 app.use('/api/workflow-providers',    verifySupabaseAuth, workflowProvidersRouter);
 
@@ -683,26 +644,18 @@ app.use('/api/connect/composio',                     connectComposioRouter);
 app.use('/api/workspace/composio',                   verifySupabaseAuth, workspaceComposioRouter);
 // A self-hosted install can connect Google with its own OAuth app instead (GET-765): set
 // GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET / GOOGLE_OAUTH_REDIRECT_URI and leave Composio
-// unconfigured. Mounted on open-source builds only, so Cloud's route table does not change; the
-// Integrations page asks /mode and falls back to Composio when it 404s.
-if (!HAS_HOSTED) app.use('/api/oauth/google',         oauthGoogleRouter);
+// unconfigured. Mounted on open-source builds and whenever SELF_HOSTED=true.
+if (!HAS_HOSTED || process.env.SELF_HOSTED === 'true') app.use('/api/oauth/google', oauthGoogleRouter);
 app.use('/api/workflow-providers/airtable/oauth',    oauthAirtableRouter);
-app.use('/api/workflow-providers/salesforce/oauth',  oauthSalesforceRouter);
 
 // In-app workflows (GET-1438), on our OpenRouter models on Cloud; a self-hosted install runs them on
 // its own OPENROUTER_API_KEY, and without one a run says the model is not configured.
 app.use('/api/team-workflows',        verifyAuthEither, teamWorkflowsRouter);
 app.use('/v2/report',                 verifyApiKey,     logV2Op, reportV2Router);
-// The GTM brain (GET-431) for agents and the app.
-app.use('/v2/brains',                 verifyAuthEither, logV2Op, brainsV2Router);
-app.use('/v2/brain',                  verifyApiKey,     logV2Op, brainV2Router);
-// Code Mode (GET-1636): each api call inside a script loops back through its own /v2 route, key and meter.
-app.use('/v2/code',                   verifyApiKey,     logV2Op, codeV2Router);
 app.use('/api/brains',                verifySupabaseAuth, brainsRouter);
 app.use('/api/stripe-connect',        stripeConnectRouter);
 // Internal worker→api endpoints (secret-guarded, dormant unless WORKER_INTERNAL_SECRET / WORKER_SECRET set).
 app.use('/internal/member-notifications', memberNotificationsRouter);
-app.use('/internal/motion',           motionInternalRouter);
 // The scheduler tick. Unauthenticated by mount and guarded by WORKER_SECRET inside, like its
 // siblings above: under /api it sat behind verifySupabaseAuth and 401'd the worker forever.
 app.use('/internal/routines',         routinesInternalRouter);
@@ -718,7 +671,6 @@ app.use('/api/mind',                  verifySupabaseAuth, mindRouter);
 app.use('/api/routines',              verifySupabaseAuth, requireFeature('inAppAgent'), routinesRouter);
 app.use('/api/models',                verifySupabaseAuth, modelsRouter);
 app.use('/api/agent-actions',         verifySupabaseAuth, agentActionsRouter);
-app.use('/api/motion',                motionRouter);
 app.use('/api/skills',                verifySupabaseAuth, requireFeature('skills'), skillsRouter);
 app.use('/api/secrets',               verifySupabaseAuth, requireFeature('skills'), secretsRouter);
 app.use('/api/tasks',                 verifySupabaseAuth, requireFeature('tasks'), tasksRouter);
@@ -828,7 +780,5 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   startCustomSignalRuntime(getSupabaseClient());
   // Briefs rewrite themselves 10 minutes after new facts land (GET-1812).
   startBriefRefresh(getSupabaseClient());
-  // The playbook library into the database (GET-1376): the repo's files are the source, the table a copy.
-  import('./lib/workflowPlaybooks.mjs').then(({ syncPlaybooks }) => syncPlaybooks(getSupabaseClient())).catch((e) => console.warn('[playbooks] sync skipped:', e?.message ?? e));
   app.listen(PORT, () => console.log(`Root API running on :${PORT}`));
 }

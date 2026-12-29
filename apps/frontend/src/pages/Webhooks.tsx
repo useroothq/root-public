@@ -9,7 +9,9 @@ import { Button } from "@/components/ui/button";
 import { ListCard, ListEmpty, ListHeader, ListAction, ListText, ListTile, listRowClass } from "@/components/ui/list";
 import { ApiWebhooks, CopyField } from "@/components/webhooks/ApiWebhooks";
 import { cn } from "@/lib/utils";
-import { AddSourceCard, SourceCard, SourceGrid } from "@/components/integrations/SourceCards";
+import { SourceCard, SourceGrid } from "@/components/integrations/SourceCards";
+import { CatalogRow } from "@/components/integrations/IntegrationsMarketplace";
+import { sectionHintCls, sectionTitleCls } from "@/components/settings/SettingsKit";
 import type { SourceStatus } from "@/components/integrations/sourceCardModel";
 import { appLocale } from "@/i18n/languages";
 
@@ -684,6 +686,7 @@ export default function Webhooks({ embedded = false }: { embedded?: boolean } = 
   // (logo, name, how it was set up, status, its URL to copy, last event, the manage menu), then the
   // dashed card that adds one.
   const titled = (src: string) => label(src).replace(/\b\w/g, (c) => c.toUpperCase());
+  const logoOf = (src: string) => `/provider-logos/${src}.${PNG_SOURCES.has(src) ? "png" : "svg"}`;
   const cardStatus = (w: WebhookUrl): SourceStatus =>
     w.status === "live" ? { kind: "live", label: "Live" } : w.status === "stale" ? { kind: "warn", label: "Quiet" } : { kind: "syncing", label: "Waiting" };
   return (
@@ -706,47 +709,57 @@ export default function Webhooks({ embedded = false }: { embedded?: boolean } = 
       {loading && urls.length === 0 ? (
         <SourceGrid>{[0, 1, 2].map((i) => <div key={i} className="h-[118px] animate-pulse rounded-xl bg-muted/50" />)}</SourceGrid>
       ) : (
-        <SourceGrid>
-          {activeUrls.map((w) => (
-            <SourceCard key={w.source}
-              logoUrl={`/provider-logos/${w.source}.${PNG_SOURCES.has(w.source) ? "png" : "svg"}`}
-              name={titled(w.source)}
-              account={w.auto_registered ? "Registered for you" : w.manual ? "Added by hand" : "From the integration"}
-              status={cardStatus(w)}
-              synced={w.last_event_at ? `Last event ${formatRelative(w.last_event_at)}` : "No events yet"}
-              actions={[
-                { label: "Copy URL", onSelect: () => copyUrl(w.url, w.source) },
-                { label: "Setup guide", onSelect: () => setGuideSource(w.source) },
-                ...(w.manual ? ["separator" as const, { label: busySource === w.source ? "Removing…" : "Remove", destructive: true, disabled: busySource === w.source, onSelect: () => removeWebhook(w.source) }] : []),
-              ]}>
-              <div className="flex h-8 min-w-0 items-center gap-1 rounded-lg bg-muted/50 pl-2.5 pr-1">
-                <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-muted-foreground" title={w.url}>{w.url}</span>
-                <button type="button" onClick={() => copyUrl(w.url, w.source)} aria-label={`Copy the ${titled(w.source)} webhook URL`}
-                  className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-[12px] text-ink-2 transition-colors duration-fast hover:bg-hover hover:text-foreground">
-                  {copied === w.source ? <><Check className="h-3.5 w-3.5 text-positive" />Copied</> : <><Copy className="h-3.5 w-3.5" />Copy</>}
-                </button>
-              </div>
-            </SourceCard>
-          ))}
-          <Popover open={addOpen} onOpenChange={setAddOpen}>
-            <PopoverTrigger asChild>
-              <AddSourceCard label="Add webhook" disabled={available.length === 0} title={available.length === 0 ? "Every source is already added" : undefined} />
-            </PopoverTrigger>
-            <PopoverContent align="start" className="w-64 p-1.5">
-              <div className="px-2 pb-1 pt-1.5 text-[11px] font-medium text-muted-foreground/60">Add a webhook</div>
-              <div className="max-h-72 overflow-y-auto">
-                {available.map(w => (
-                  <button key={w.source} onClick={() => addWebhook(w.source)} disabled={busySource === w.source}
-                    className="flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-accent disabled:opacity-50">
-                    <ProviderLogo source={w.source} />
-                    <span className="flex-1 truncate text-[13px] font-medium text-foreground">{titled(w.source)}</span>
-                    <Plus className="h-3.5 w-3.5 text-muted-foreground/60" />
-                  </button>
+        <>
+          {/* In the Integrations page's design (GET-1935): what is sending, as cards, then every tool
+              that can send, as rows with a +. */}
+          <section aria-labelledby="hooks-connected">
+            <h2 id="hooks-connected" className={sectionTitleCls}>Connected</h2>
+            <p className={sectionHintCls}>The tools sending their events to Root, and when each last did.</p>
+            {activeUrls.length === 0 ? (
+              <p className="mt-4 rounded-xl border border-dashed border-border px-4 py-6 text-center text-[13px] text-muted-foreground">
+                No webhooks yet. Add one below, or connect a tool on Integrations: most set theirs up for you.
+              </p>
+            ) : (
+              <div className="mt-4"><SourceGrid>
+                {activeUrls.map((w) => (
+                  <SourceCard key={w.source}
+                    logoUrl={logoOf(w.source)}
+                    name={titled(w.source)}
+                    account={w.auto_registered ? "Registered for you" : w.manual ? "Added by hand" : "From the integration"}
+                    status={cardStatus(w)}
+                    synced={w.last_event_at ? `Last event ${formatRelative(w.last_event_at)}` : "No events yet"}
+                    actions={[
+                      { label: "Copy URL", onSelect: () => copyUrl(w.url, w.source) },
+                      { label: "Setup guide", onSelect: () => setGuideSource(w.source) },
+                      ...(w.manual ? ["separator" as const, { label: busySource === w.source ? "Removing…" : "Remove", destructive: true, disabled: busySource === w.source, onSelect: () => removeWebhook(w.source) }] : []),
+                    ]}>
+                    <div className="flex h-8 min-w-0 items-center gap-1 rounded-lg bg-muted/50 pl-2.5 pr-1">
+                      <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-muted-foreground" title={w.url}>{w.url}</span>
+                      <button type="button" onClick={() => copyUrl(w.url, w.source)} aria-label={`Copy the ${titled(w.source)} webhook URL`}
+                        className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-[12px] text-ink-2 transition-colors duration-fast hover:bg-hover hover:text-foreground">
+                        {copied === w.source ? <><Check className="h-3.5 w-3.5 text-positive" />Copied</> : <><Copy className="h-3.5 w-3.5" />Copy</>}
+                      </button>
+                    </div>
+                  </SourceCard>
+                ))}
+              </SourceGrid></div>
+            )}
+          </section>
+
+          {available.length > 0 && (
+            <section className="mt-11" aria-labelledby="hooks-add">
+              <h2 id="hooks-add" className={sectionTitleCls}>Add a webhook</h2>
+              <p className={sectionHintCls}>For a tool with nothing to connect. Root gives you its URL and a guide for pasting it in.</p>
+              <div className="mt-3 grid gap-x-8 gap-y-0.5 sm:grid-cols-2">
+                {available.map((w) => (
+                  <CatalogRow key={w.source} logoUrl={logoOf(w.source)} name={titled(w.source)}
+                    line={`Send ${titled(w.source)}'s events to Root`} busy={busySource === w.source}
+                    label={`Add the ${titled(w.source)} webhook`} onAdd={() => void addWebhook(w.source)} />
                 ))}
               </div>
-            </PopoverContent>
-          </Popover>
-        </SourceGrid>
+            </section>
+          )}
+        </>
       )}
 
       <WebhookGuideSheet

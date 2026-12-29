@@ -16,11 +16,18 @@
 // the client.
 
 import { randomUUID, createHash } from 'node:crypto';
-import { recordObservation, recordObservations, emptyTaskProvenance, settleClaimTargets, parseTaskId } from '@useroothq/core';
+import {
+  recordObservation, recordObservations, emptyTaskProvenance, settleClaimTargets,
+  parseTaskId, TASK_STATUSES, normalizeLinearIssues, normalizeProgressNote, ownerOfTask,
+} from '@useroothq/core';
 
 // The status edit is shared with the public API (POST /v2/action-items/status, GET-830), so it lives
 // in core. Re-exported here so the Tasks routes and their tests keep one import.
-export { parseTaskId, statusValue, planBulk, applyBulkStatus } from '@useroothq/core';
+export {
+  parseTaskId, statusValue, planBulk, applyBulkStatus,
+  parseLinearIssueKey, normalizeLinearIssues, normalizeProgressNote,
+  linearIssuesOf, progressNoteOf, progressValue, applyTaskProgress,
+} from '@useroothq/core';
 
 /** Every task written here carries this source, so the dedup key (workspace, source, external id) is one namespace. */
 export const TASK_SOURCE = 'root:task';
@@ -134,6 +141,83 @@ export function parseBulk(body) {
   const ids = [...new Set(body.ids.map((x) => (typeof x === 'string' ? x : '')))];
   if (ids.length > BULK_MAX) return { error: 'too_many_ids', max: BULK_MAX };
   return { status, ids: ids.map((id) => ({ id, parsed: parseTaskId(id) })) };
+}
+
+/**
+ * Parse a commitment progress update (GET-1943): linked Linear issues, a progress note, and/or status.
+ * Returns `{ patch }` or `{ error, ... }`.
+ */
+export function parseTaskProgressPatch(body) {
+  const b = body && typeof body === 'object' ? body : {};
+  const patch = {};
+  let hasAny = false;
+
+  if (b.linear_issues !== undefined) {
+    const res = normalizeLinearIssues(b.linear_issues);
+    if (res.error) return res;
+    patch.linearIssues = res.issues;
+    hasAny = true;
+  }
+  if (b.add_linear_issues !== undefined) {
+    const res = normalizeLinearIssues(b.add_linear_issues);
+    if (res.error) return res;
+    patch.addLinearIssues = res.issues;
+    hasAny = true;
+  }
+  if (b.remove_linear_issues !== undefined) {
+    const res = normalizeLinearIssues(b.remove_linear_issues);
+    if (res.error) return res;
+    patch.removeLinearIssues = res.issues;
+    hasAny = true;
+  }
+  const rawNote = b.progress_note !== undefined ? b.progress_note : b.note;
+  if (rawNote !== undefined) {
+    const res = normalizeProgressNote(rawNote);
+    if (res.error) return res;
+    patch.note = res.note;
+    hasAny = true;
+  }
+  if (b.status !== undefined) {
+    if (!TASK_STATUSES.includes(b.status)) return { error: 'invalid_status' };
+    patch.status = b.status;
+    hasAny = true;
+  }
+  if (b.reason !== undefined && b.reason !== null) {
+    if (typeof b.reason !== 'string') return { error: 'invalid_reason' };
+    patch.reason = b.reason;
+  }
+  if (!hasAny) return { error: 'empty_update' };
+  return { patch };
+}
+
+/** True when an action_item claim came from an internal team meeting. */
+export function isInternalTask(row) {
+  const p = String(row?.property ?? '');
+  const v = row?.value ?? {};
+  return p.startsWith('action_item.internal_') || v.internal_meeting === true || v.source_type === 'internal_meeting';
+}
+
+/**
+ * Whether this request may read or mutate one task claim (GET-1943).
+ * Enforces closed-book visibility, teammates' personal hidden records, and internal-meeting owner scoping.
+ */
+export function canAccessTaskRow(row, { viewerUserId = null, viewerScope = 'member', book = null, hidden = new Set(), seats = new Map(), inBookFn }) {
+  if (!row) return false;
+  const v = row.value ?? {};
+  const ownerId = ownerOfTask(v, seats)?.userId ?? null;
+  const isOwner = Boolean(viewerUserId && ownerId && ownerId === viewerUserId);
+  const isHidden = Boolean(hidden && hidden.has(row.entity_id));
+  if (isHidden && !isOwner) return false;
+
+  if (isInternalTask(row)) {
+    if (viewerScope === 'admin') return true;
+    if (isOwner) return true;
+    const hasNamedOwner = Boolean(v.owner_email || v.owner_name);
+    if (hasNamedOwner) return false;
+    return inBookFn ? inBookFn(book, row.entity_id) : true;
+  }
+
+  return inBookFn ? inBookFn(book, row.entity_id) : true;
 }
 
 // ── Values ────────────────────────────────────────────────────────────────────

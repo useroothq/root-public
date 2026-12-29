@@ -8,7 +8,7 @@ test.beforeEach(async ({ page }, info) => {
   });
 });
 
-for (const [provider, label] of [["hubspot", "HubSpot"], ["salesforce", "Salesforce"], ["attio", "Attio"]] as const) {
+for (const [provider, label] of [["hubspot", "HubSpot"]] as const) {
   test(`account record links to ${label}`, async ({ page }) => {
     await page.route("**/api/onboarding/checklist*", (r) =>
       r.fulfill({ json: { crm: { done: true, provider, imported: true, accounts: 20 } } }));

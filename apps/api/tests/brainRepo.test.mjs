@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 process.env.ENCRYPTION_KEY ??= 'a'.repeat(64);
 const { encryptValue } = await import('../src/providers/crypto.mjs');
 const { gtmBrain } = await import('@useroothq/core');
-const { registerBrainRepoSync, brainSyncIdle, brainSyncable, brainRepoPath, brainFolderState, pushPendingBrainRepos } = await import('../src/lib/brainRepo.mjs');
+const { registerBrainRepoSync, brainSyncIdle, brainSyncable, brainRepoPath, brainFolderState, pushPendingBrainRepos, pushBrainFile, listBrainSyncConflicts } = await import('../src/lib/brainRepo.mjs');
 const { pullContextRepo } = await import('../src/lib/contextRepo.mjs');
 const { memDb } = await import('../../../packages/core/test/helpers/memDb.mjs');
 
@@ -88,7 +88,12 @@ test('an accepted suggestion is one commit: what changed, the evidence, accepted
   await gtmBrain.decideProposal(db, ws, proposal.id, 'accept', bennet, { writers: {} });
   await brainSyncIdle(ws);
   const c = gh.puts.slice(before).find(p => p.path === 'brain/competitors/attio.md');
-  assert.match(c.message, /^competitors\/attio\.md: \+\d+ lines? from 3 calls \(Acme, 4 Nov; Brightwell, 6 Nov\) · accepted by Bennet$/);
+  const [subject, ...trailerLines] = c.message.split('\n');
+  assert.match(subject, /^competitors\/attio\.md: \+\d+ lines? from 3 calls \(Acme, 4 Nov; Brightwell, 6 Nov\) · accepted by Bennet$/);
+  const trailers = trailerLines.join('\n');
+  assert.match(trailers, /Revision: sha256:/);
+  assert.match(trailers, new RegExp(`Proposal: ${proposal.id}`));
+  assert.match(trailers, /Approved-by: Bennet Example/);
   assert.deepEqual(c.author, { name: 'Bennet Example', email: 'bennet@example.test' });
   assert.deepEqual(c.committer, { name: 'Root', email: 'agent@useroothq.com' });
   assert.ok(gh.puts.every(p => !p.path.startsWith('brain/people/')));
@@ -138,12 +143,15 @@ test('an edit in the repo is a new version by its author; a new file there is a 
   assert.equal(v.author_kind, 'repo');
   assert.equal(v.author_name, 'Ines');
   assert.equal(v.changelog, 'attio: who it is for');
+  assert.equal(v.based_on?.repo_commit?.sha, 'c2');
+  assert.equal(v.based_on?.repo_commit?.author, 'Ines');
+  assert.equal(v.based_on?.repo_commit?.authoritative, 'repo');
   assert.ok(db.tables.workspace_context_files.some(f => f.path === 'brain/objections/too-expensive.md'));
   assert.ok(!db.tables.workspace_context_files.some(f => f.path === 'brain/people/someone.md'));
   assert.ok(!gh.puts.some(p => p.path === 'brain/competitors/attio.md'), 'what came from the repo is not sent back');
 });
 
-test('both changed: the repo text becomes a suggestion, the brain text goes to the repo', async () => {
+test('both changed: conflict is surfaced with both versions and authoritative side; neither side is silently overwritten (GET-1977)', async () => {
   const ws = 'ws-both';
   const db = workspace(ws);
   github();
@@ -155,12 +163,81 @@ test('both changed: the repo text becomes a suggestion, the brain text goes to t
     { 'brain/competitors/attio.md': commit('c9', 'tweak attio', 'Ines', '2026-11-04T10:00:00Z') });
   const r = await pullContextRepo(db, db.tables.workspace_context_repos[0], { via: 'manual' });
   assert.equal(r.brain.kept_both, 1);
+  assert.equal(r.brain.conflicts.length, 1);
+  assert.equal(r.brain.conflicts[0].path, 'brain/competitors/attio.md');
+  assert.equal(r.brain.conflicts[0].commit_author, 'Ines');
+  assert.equal(r.brain.conflicts[0].authoritative, 'repo');
   const open = await gtmBrain.listProposals(db, ws, { path: 'brain/competitors/attio.md' });
   assert.equal(open.length, 1);
   assert.match(open[0].body, /edited in the repo/);
   assert.equal(open[0].origin, 'repo');
+  assert.equal(open[0].fields?.sync_conflict?.commit_sha, 'c9');
   assert.match(db.tables.workspace_context_files.find(x => x.id === row.id).body, /edited in the app/, 'the brain keeps its text until someone picks');
-  assert.match(gh.puts.find(p => p.path === 'brain/competitors/attio.md').text, /edited in the app/);
+  assert.equal(gh.puts.find(p => p.path === 'brain/competitors/attio.md'), undefined, 'GitHub is NOT silently overwritten on conflict');
+  assert.equal(db.tables.workspace_context_repos[0].sync_status, 'conflict');
+  assert.match(db.tables.workspace_context_repos[0].last_error ?? '', /competitors\/attio\.md/);
+});
+
+test('GET-1977: push 409 stale surfaces conflict instead of overwriting GitHub; failed sync and retry are visible; team repos route pulls to proposals', async () => {
+  const ws = 'ws-stale-conflict';
+  const db = workspace(ws);
+  github();
+  const row = await gtmBrain.writeFile(db, ws, { path: 'brain/competitors/attio.md', text: '# Attio\n\nLocal edit.\n' }, bennet);
+  await brainSyncIdle(ws);
+  const f = db.tables.workspace_context_files.find(x => x.id === row.id);
+  f.git_sha = 'stale-sha';
+  // GitHub has a different commit at the same path -> PUT returns 409 stale.
+  const gh = github({ 'brain/competitors/attio.md': { sha: 'remote-sha-2', text: '# Attio\n\nRemote edit by Ines.\n' } },
+    { 'brain/competitors/attio.md': commit('c-rem', 'remote edit', 'Ines', '2026-11-06T10:00:00Z') });
+  const pushRes = await pushBrainFile(db, ws, f.id, { message: 'competitors/attio.md: local edit · by Bennet' });
+  assert.equal(pushRes.status, 'conflict');
+  assert.equal(gh.puts.length, 0, 'remote file must NOT be overwritten');
+  assert.equal(db.tables.workspace_context_repos[0].sync_status, 'conflict');
+  const conflicts = await listBrainSyncConflicts(db, ws);
+  assert.equal(conflicts.length, 1);
+  assert.equal(conflicts[0].commit_author, 'Ines');
+
+  // Failed sync surfaces error, and a clean retry restores sync_status to ok.
+  const wsErr = 'ws-sync-error';
+  const dbErr = workspace(wsErr);
+  github();
+  const rowErr = await gtmBrain.writeFile(dbErr, wsErr, { path: 'brain/competitors/attio.md', text: '# Attio\n' }, bennet);
+  await brainSyncIdle(wsErr);
+  globalThis.fetch = async () => new Response(JSON.stringify({ message: 'GitHub outage' }), { status: 500 });
+  const failRes = await pushBrainFile(dbErr, wsErr, rowErr.id, { message: 'retry test' });
+  assert.equal(failRes.status, 'failed');
+  assert.equal(dbErr.tables.workspace_context_repos[0].sync_status, 'error');
+  assert.ok(dbErr.tables.workspace_context_repos[0].last_error);
+  github({ 'brain/competitors/attio.md': { sha: dbErr.tables.workspace_context_files[0].git_sha, text: '# Attio\n' } });
+  const retryRes = await pushBrainFile(dbErr, wsErr, rowErr.id, { message: 'retry test' });
+  assert.equal(retryRes.status, 'pushed');
+  assert.equal(dbErr.tables.workspace_context_repos[0].sync_status, 'ok');
+  assert.equal(dbErr.tables.workspace_context_repos[0].last_error, null);
+
+  // Multi-reviewer workspace under default app_review: GitHub edits to shared files open proposals instead of overwriting silently.
+  const wsTeam = 'ws-team-sync';
+  const dbTeam = workspace(wsTeam);
+  dbTeam.tables.workspace_members.push({ workspace_id: wsTeam, user_id: 'u2', role: 'admin' });
+  dbTeam.tables.users.push({ id: 'u2', name: 'Ines Peer', email: 'ines@example.test' });
+  github();
+  const teamRow = await gtmBrain.writeFile(dbTeam, wsTeam, { path: 'brain/VALUE-PROP.md', text: '# Value prop\n\nApproved.\n' }, bennet);
+  await brainSyncIdle(wsTeam);
+  const tf = dbTeam.tables.workspace_context_files.find(x => x.id === teamRow.id);
+  tf.updated_at = '2026-11-01T00:00:00Z'; tf.repo_synced_at = '2026-11-02T00:00:00Z';
+  github({
+    'brain/VALUE-PROP.md': { sha: 'vp-repo-2', text: '# Value prop\n\nDirect GitHub rewrite.\n' },
+    'brain/GOVERNANCE.md': { sha: 'gov-repo-1', text: '---\nshared_update: single_reviewer\n---\n# Governance\n' },
+  }, {
+    'brain/VALUE-PROP.md': commit('c-vp', 'rewrite value prop', 'Ines', '2026-11-08T10:00:00Z'),
+    'brain/GOVERNANCE.md': commit('c-gov', 'loosen rules', 'Ines', '2026-11-08T10:05:00Z'),
+  });
+  const pullTeam = await pullContextRepo(dbTeam, dbTeam.tables.workspace_context_repos[0], { via: 'manual' });
+  assert.equal(pullTeam.brain.pulled, 0);
+  assert.equal(pullTeam.brain.proposed_from_repo, 2);
+  assert.match(dbTeam.tables.workspace_context_files.find(x => x.id === teamRow.id).body, /Approved\./, 'accepted shared file untouched until reviewed');
+  const teamProposals = await gtmBrain.listProposals(dbTeam, wsTeam);
+  assert.ok(teamProposals.some(p => p.path === 'brain/VALUE-PROP.md' && p.origin === 'repo'));
+  assert.ok(teamProposals.some(p => p.path === 'brain/GOVERNANCE.md' && p.origin === 'repo'));
 });
 
 test('the layout move (GET-1416) pushes as moves: a renamed file is written at its new path and taken off the old; a merged file leaves the branch; the old paths are never read back', async () => {

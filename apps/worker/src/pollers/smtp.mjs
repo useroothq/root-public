@@ -10,7 +10,7 @@ import { getSupabaseClient, messageBodyText } from '@useroothq/core';
 import { logActivity } from '../utils/activity.mjs';
 import { decrypt } from '../utils/encryption.mjs';
 
-const LOOKBACK_DAYS = 30; // initial window; subsequent syncs use last_imap_sync_date
+
 const MAX_BODY_BYTES = 1_000_000;
 function capBody(str) {
   if (!str) return null;
@@ -28,7 +28,7 @@ function isAutoReply(headers, subject) {
 async function getSmtpConnections(supabase) {
   const { data: conns } = await supabase
     .from('workflow_provider_connections')
-    .select('id, workspace_id, owner_user_id, encrypted_credentials, workflow_providers!inner(name)')
+    .select('id, created_at, workspace_id, owner_user_id, encrypted_credentials, workflow_providers!inner(name)')
     .eq('is_verified', true)
     .eq('workflow_providers.name', 'smtp');
   return conns || [];
@@ -39,7 +39,7 @@ function safeDecrypt(val) {
   try { return decrypt(val); } catch { return val; }
 }
 
-async function pollWorkspace(supabase, conn) {
+function imapClient(conn) {
   const raw = conn.encrypted_credentials || {};
 
   const host     = safeDecrypt(raw.host);
@@ -48,7 +48,7 @@ async function pollWorkspace(supabase, conn) {
 
   if (!host || !username || !password) {
     console.warn('[SMTP_POLL] Missing credentials for conn', conn.id);
-    return 0;
+    throw Error('Missing IMAP credentials');
   }
 
   // Derive IMAP host from SMTP host if not explicit
@@ -63,10 +63,6 @@ async function pollWorkspace(supabase, conn) {
     }
   }
 
-  const lastSync = raw.last_imap_sync_date
-    ? new Date(raw.last_imap_sync_date)
-    : new Date(Date.now() - LOOKBACK_DAYS * 86_400_000);
-
   const client = new ImapFlow({
     host: imapHost,
     port: imapPort,
@@ -79,6 +75,32 @@ async function pollWorkspace(supabase, conn) {
     socketTimeout: 30_000,
   });
 
+  return {client,username,imapHost,imapPort};
+}
+export async function countImap(conn,start,end) {
+  const {client}=imapClient(conn);
+  await client.connect();
+  try {
+    const folders=await client.list();
+    const paths = folders.filter(f=>f.path==='INBOX' || f.flags?.has('\\Sent')).map(f=>f.path);
+    if (!paths.length) throw Error('No IMAP folders');
+    let count=0;
+    for (const folder of paths) {
+      const lock=await client.getMailboxLock(folder);
+      try {
+        const ids=await client.search({since:new Date(start),before:new Date(Date.parse(end)+86400000)},{uid:true});
+        if (!Array.isArray(ids)) throw Error('IMAP count unavailable');
+        count+=ids.length;
+      } finally { lock.release(); }
+    }
+    return count;
+  } finally { await client.logout(); }
+}
+
+async function pollWorkspace(supabase, conn) {
+  const raw=conn.encrypted_credentials || {};
+  const {client,username,imapHost,imapPort}=imapClient(conn);
+  const lastSync=new Date(raw.last_imap_sync_date || conn.created_at || Date.now());
   await client.connect();
   console.log(`[SMTP_POLL] workspace=${conn.workspace_id} connected to ${imapHost}:${imapPort}`);
 
@@ -120,6 +142,7 @@ async function pollWorkspace(supabase, conn) {
           const ccEmails  = (parsed.cc?.value  || []).map(a => (a.address || '').toLowerCase());
           const subject   = parsed.subject || '(no subject)';
           const occurredAt = parsed.date?.toISOString() ?? new Date().toISOString();
+          if (Date.parse(occurredAt) < +lastSync) continue;
           const messageId  = parsed.messageId || `uid_${uid}_${folderPath}`;
 
           const hdrs = {

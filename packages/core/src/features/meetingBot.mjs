@@ -69,7 +69,7 @@ const PAST_DUE_GRACE_MS = 7 * 86_400_000;
 /** Every level (GET-1445), and every old id that became one (planLevels.mjs). Not the trial, not no plan. */
 const onALevel = (subscription) => {
   const id = normalizePlanId(subscription.plan_id ?? subscription.plan_name);
-  return !!id && id !== 'trial';
+  return !!id && id !== 'trial' && id !== 'free';
 };
 
 export const isRefused = (status) => REFUSED.has(status);

@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { filedStateOf } from '../src/lib/historyBackfill.mjs';
 import { startOwnBackfill } from '../src/lib/ownBackfill.mjs';
-import { syncNews, markSyncSeen } from '../src/lib/syncStatus.mjs';
+import { syncNews, markSyncSeen, syncStatus } from '../src/lib/syncStatus.mjs';
 import { PLANS, GATED_INTEGRATIONS, getPlan } from '../src/lib/plans.mjs';
 import { readFileSync, existsSync } from 'node:fs';
 
@@ -14,7 +14,7 @@ function fake(tables) {
     const fs = []; let patch = null;
     const m = () => rows.filter(r => fs.every(f => f(r)));
     const q = {
-      select: () => q, not: () => q, limit: () => q, order: () => q,
+      select: () => q, not: () => q, limit: () => q, order: () => q, or: () => q, gte: () => q, lte: () => q, range: () => q,
       eq(k, v) { fs.push(k.includes('->') ? r => (k === 'state->>sync_only' ? String(r.state?.sync_only) : r.state?.own_model?.owner_user_id) === v : r => r[k] === v); return q; },
       is(k) { fs.push(r => (r.state?.owner_user_id ?? null) === null); return q; },
       in(k, vs) { fs.push(r => vs.includes(r[k])); return q; },
@@ -111,8 +111,18 @@ test('closing the pop-up marks every sync it spoke for', async () => {
   assert.equal(await markSyncSeen(db, 'w'), true);
 });
 
+test('founder sees running import_history job even when owner_user_id is set', async () => {
+  const t = { contact_enrichment_jobs: [
+    { job_id: 'ih1', workspace_id: 'w', status: 'running', created_at: '2026-12-14T22:00:00Z',
+      owner_user_id: 'founder-1', scope: 'workspace', reason: 'import_history',
+      state: { owner_user_id: 'founder-1', reason: 'import_history', approval: { scope: 'workspace' } } },
+  ] };
+  const st = await syncStatus(fake(t), 'w', null, 'founder-1');
+  assert.equal(st.state, 'running');
+});
+
 test('every plan has Slack to deliver to and to read (GET-1445: one plan has everything)', () => {
-  for (const id of ['level_1', 'trial', 'none']) {
+  for (const id of ['level_1', 'team', 'trial', 'free']) {
     assert.equal(PLANS[id].features.slack, true, id);
     assert.equal(PLANS[id].features.slackReading, true, id);
   }

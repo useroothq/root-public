@@ -3,20 +3,19 @@ import { nameFromDomain } from '../../lib/accountName.mjs';
 import { viewerReadContext } from '../../lib/messagePrivacy.mjs';
 import { Router } from 'express';
 import { productUsersAmong, personProductUsage, PERSON_USAGE_PROPERTIES } from '../../lib/productUsage.mjs';
-import { randomUUID } from 'crypto';
-import { activeImportJob, importJobState } from '../../lib/importJobs.mjs';
+import { activeImportJob } from '../../lib/importJobs.mjs';
 import { featureRequestsFor, getSupabaseClient, listNotes, saveNote, getNote, deleteNote, logActivity, collapseMeetingDupes, assertClaims, upsertIdentifier, scoreTier, normalizeClaimCategory, normalizeClaimAbout, recomputeClaim, ENRICHMENT_ATTRIBUTES, getInternalEntityIds, getPersonalEntityIds, getSharedEntityIds, markEntityShared, markEntityPersonal, isEntityPersonal, setEntityInternalManual, isInTouchWith, getRelationshipOwners, getWorkspaceMemberNames, getWorkspaceMemberProfiles, effectiveOwnerUserId, assignRelationshipOwner, removeRelationshipMember, attributeRelationship } from '@useroothq/core';
 // The funnel lives in ONE place: packages/core/src/pipeline.ts. Never re-declare a
 // stage list in here — a local copy is exactly how a stage goes missing from one
 // code path and the account quietly drops out of it.
 import { DONE_STAGES, ALL_PIPELINE_STAGES, LEGACY_STAGE_MAP, normalizeStage, teamReadContext, workspaceIsOpen } from '@useroothq/core';
 import { loadMessageViewer, isPrivateMessageType, canReadMessage, loadReplyOwed } from '@useroothq/core';
-import { loadRelationship, isSalesGroup, relationshipNotes, isEntityInternal, loadSetRelationships, listEntityMemory } from '@useroothq/core';
+import { loadRelationship, isSalesGroup, relationshipNotes, isEntityInternal, loadSetRelationships, listEntityMemory, applyPersonRelationship, loadExtractionGroups, recordObservations, settleClaimTargets } from '@useroothq/core';
 import { itemsFor, sectionsForPage, writeSections, teammateMentionFacts, summaryFrom } from '../../lib/intelSections.mjs';
 import { fetchIcpByEntity, fetchIntentByEntity, fetchReplySignalByEntity } from '../../lib/icpFit.mjs';
 import { verifySupabaseAuth } from '../../middleware/supabaseAuth.mjs';
 import { intelTopicsFor } from '../../lib/intelTopics.mjs';
-import { recordBriefsFor, briefEntities, factLinksAmong } from '../../lib/recordBriefs.mjs';
+import { recordBriefsFor, briefEntities, factLinksAmong, resetBriefRetry, rewriteRecordBriefs } from '../../lib/recordBriefs.mjs';
 import { auditFromReq } from '../../lib/audit.mjs';
 import { getVisibilityScope, memberVisibleAccounts, entityVisibleToMember, requestBook, inBook, requestHidden, requestOpens, openableIds, forgetPrivateIds } from '../../lib/visibility.mjs';
 import { shareRecords, shareIds } from '../../lib/shareRecords.mjs';
@@ -33,6 +32,12 @@ import { teammateRows, viewerOwnIds } from '../../lib/teammates.mjs';
 import { hasListRows, listRows, accountCountries, domainsForAccounts, photosForPeople, crmLinkedPeople, workspaceHasCrm } from '../../lib/listRows.mjs';
 import { logView } from '../../lib/viewLog.mjs';
 import { personAffiliations } from '../../lib/affiliationsRead.mjs';
+import {
+  listProposedEntities,
+  confirmProposedEntity,
+  mergeProposedEntity,
+  dismissProposedEntity,
+} from '../../lib/proposedEntities.mjs';
 
 // Pulling a missing profile photo over Unipile (LinkedIn) is registered at boot by src/index.mjs
 // (GET-754). Without it (or without UNIPILE_API_KEY) the record loads without one, as it does with no LinkedIn.
@@ -198,10 +203,11 @@ contactsApiRouter.get('/', verifySupabaseAuth, async (req, res) => {
       const total = listed.total - (listed.rows.length - others.length) + team.length;
       // The logo and the face: the employer's domain (off its account row, else a work address)
       // and any photo on file. The flattened person row carries neither.
-      const [domains, photos, crmConnected] = await Promise.all([
+      const [domains, photos, crmConnected, relGroups] = await Promise.all([
         domainsForAccounts(supabase, workspaceId, [...new Set(rows.map(r => r.company_id).filter(Boolean))]),
         photosForPeople(supabase, workspaceId, rows.map(r => r.entity_id)),
         workspaceHasCrm(supabase, workspaceId),
+        loadContactRelationshipMap(supabase, workspaceId, rows.map(r => r.entity_id)),
       ]);
       // Who is linked to a CRM record (GET-788), only worth asking when a CRM is connected.
       const inCrm = crmConnected ? await crmLinkedPeople(supabase, workspaceId, rows.map(r => r.entity_id)) : null;
@@ -226,6 +232,7 @@ contactsApiRouter.get('/', verifySupabaseAuth, async (req, res) => {
           is_personal: personal.has(r.entity_id),
           is_shared: shared.has(r.entity_id),
           is_internal: teamIds.has(r.entity_id),
+          relationship_group: relGroups.get(r.entity_id) ?? null,
         })),
         total, limit: lim, offset: off, crm_connected: crmConnected,
         country, focus_country: wsRow?.focus_country ?? null, countries: await accountCountries(supabase, workspaceId),
@@ -321,6 +328,7 @@ contactsApiRouter.get('/', verifySupabaseAuth, async (req, res) => {
     const shared = await getSharedEntityIds(supabase, workspaceId);
     const memberNames = await getWorkspaceMemberNames(supabase, workspaceId);
     const productUsers = await productUsersAmong(supabase, workspaceId, ids).catch(() => new Set());
+    const relGroups = await loadContactRelationshipMap(supabase, workspaceId, ids);
 
     const contacts = rows.map(c => {
       const ov = icpMap.get(c.id);
@@ -333,8 +341,9 @@ contactsApiRouter.get('/', verifySupabaseAuth, async (req, res) => {
         is_internal: internal.has(c.id),
         is_personal: personal.has(c.id),
         is_shared: shared.has(c.id),
+        relationship_group: relGroups.get(c.id) ?? null,
         // Linked to a CRM record (GET-788): the view carries every CRM id column already.
-        in_crm: crmConnected ? !!(c.hubspot_id || c.salesforce_id || c.pipedrive_id || c.attio_id || c.crm_record_id) : null,
+        in_crm: crmConnected ? !!(c.hubspot_id || c.pipedrive_id || c.crm_record_id) : null,
         product_user: productUsers.has(c.id),
         owner_user_id: effectiveOwnerUserId(rel),
         owner_name: effectiveOwnerUserId(rel) ? (memberNames.get(effectiveOwnerUserId(rel)) ?? null) : null,
@@ -429,6 +438,97 @@ contactsApiRouter.get('/counts', verifySupabaseAuth, async (req, res) => {
     return res.json({ active: active ?? 0, total: total ?? 0 });
   } catch (err) {
     return res.status(500).json({ error: 'internal_error', ...(process.env.NODE_ENV !== 'production' && { detail: String(err.message) }) });
+  }
+});
+
+// GET /api/contacts/proposed — parked third-party mentioned people awaiting triage
+contactsApiRouter.get('/proposed', verifySupabaseAuth, async (req, res) => {
+  try {
+    const supabase = getSupabaseClient();
+    const workspaceId = String(req.query.workspaceId || req.workspaceId || '').trim();
+    if (!workspaceId || !UUID.test(workspaceId)) return res.status(400).json({ error: 'invalid_workspace_id' });
+    if (req.workspaceId !== workspaceId) return res.status(403).json({ error: 'workspace_not_found_or_unauthorized' });
+    const limit = Math.min(200, Math.max(1, Number(req.query.limit) || 100));
+    const q = String(req.query.q || '').trim();
+    const out = await listProposedEntities(supabase, workspaceId, 'person', { limit, q });
+    return res.json(out);
+  } catch (err) {
+    console.error('[GET /api/contacts/proposed]', err?.message || err);
+    return res.status(500).json({ error: 'internal_error' });
+  }
+});
+
+// POST /api/contacts/:id/proposed/confirm — promote parked person to active
+contactsApiRouter.post('/:id/proposed/confirm', verifySupabaseAuth, async (req, res) => {
+  try {
+    const supabase = getSupabaseClient();
+    const workspaceId = String(req.body?.workspaceId || req.query.workspaceId || req.workspaceId || '').trim();
+    if (!workspaceId || !UUID.test(workspaceId)) return res.status(400).json({ error: 'invalid_workspace_id' });
+    if (req.workspaceId !== workspaceId) return res.status(403).json({ error: 'workspace_not_found_or_unauthorized' });
+    if (!(await canWrite(supabase, workspaceId, req.internalUserId))) return res.status(403).json({ error: 'view_only' });
+
+    const out = await confirmProposedEntity(supabase, workspaceId, req.params.id, 'person', {
+      name: req.body?.name,
+      email: req.body?.email,
+      jobTitle: req.body?.jobTitle,
+      actorUserId: req.internalUserId ?? null,
+      shared: req.body?.shared !== false,
+      onEnrich: ({ id, email, name }) => {
+        const parts = String(name || '').trim().split(/\s+/);
+        return enrichContact(supabase, {
+          id,
+          workspace_id: workspaceId,
+          email,
+          first_name: parts[0] || null,
+          last_name: parts.slice(1).join(' ') || null,
+        });
+      },
+    });
+    if (!out.ok) return res.status(out.status || 400).json({ error: out.error });
+    return res.json(out);
+  } catch (err) {
+    console.error('[POST /api/contacts/:id/proposed/confirm]', err?.message || err);
+    return res.status(500).json({ error: 'internal_error' });
+  }
+});
+
+// POST /api/contacts/:id/proposed/merge — merge parked person into an existing active person
+contactsApiRouter.post('/:id/proposed/merge', verifySupabaseAuth, async (req, res) => {
+  try {
+    const supabase = getSupabaseClient();
+    const workspaceId = String(req.body?.workspaceId || req.query.workspaceId || req.workspaceId || '').trim();
+    if (!workspaceId || !UUID.test(workspaceId)) return res.status(400).json({ error: 'invalid_workspace_id' });
+    if (req.workspaceId !== workspaceId) return res.status(403).json({ error: 'workspace_not_found_or_unauthorized' });
+    if (!(await canWrite(supabase, workspaceId, req.internalUserId))) return res.status(403).json({ error: 'view_only' });
+
+    const out = await mergeProposedEntity(supabase, workspaceId, req.params.id, req.body?.targetId, 'person', {
+      actorUserId: req.internalUserId ?? null,
+    });
+    if (!out.ok) return res.status(out.status || 400).json({ error: out.error });
+    return res.json(out);
+  } catch (err) {
+    console.error('[POST /api/contacts/:id/proposed/merge]', err?.message || err);
+    return res.status(500).json({ error: 'internal_error' });
+  }
+});
+
+// POST /api/contacts/:id/proposed/dismiss — archive parked person so it does not re-surface
+contactsApiRouter.post('/:id/proposed/dismiss', verifySupabaseAuth, async (req, res) => {
+  try {
+    const supabase = getSupabaseClient();
+    const workspaceId = String(req.body?.workspaceId || req.query.workspaceId || req.workspaceId || '').trim();
+    if (!workspaceId || !UUID.test(workspaceId)) return res.status(400).json({ error: 'invalid_workspace_id' });
+    if (req.workspaceId !== workspaceId) return res.status(403).json({ error: 'workspace_not_found_or_unauthorized' });
+    if (!(await canWrite(supabase, workspaceId, req.internalUserId))) return res.status(403).json({ error: 'view_only' });
+
+    const out = await dismissProposedEntity(supabase, workspaceId, req.params.id, 'person', {
+      actorUserId: req.internalUserId ?? null,
+    });
+    if (!out.ok) return res.status(out.status || 400).json({ error: out.error });
+    return res.json(out);
+  } catch (err) {
+    console.error('[POST /api/contacts/:id/proposed/dismiss]', err?.message || err);
+    return res.status(500).json({ error: 'internal_error' });
   }
 });
 
@@ -819,6 +919,8 @@ contactsApiRouter.get('/:id', verifySupabaseAuth, async (req, res) => {
       : null;
     // Whether the team sees them (GET-1346): shared by hand, or a work contact the rules share.
     contact.is_shared = (await getSharedEntityIds(supabase, contact.workspace_id).catch(() => new Set())).has(id);
+    const contactRelMap = await loadContactRelationshipMap(supabase, contact.workspace_id, [id]);
+    contact.relationship_group = contactRelMap.get(id) ?? null;
     // Product usage from PostHog (GET-751): is this person a user, and how much.
     const { data: usageRows } = await supabase.from('claims').select('property, value')
       .eq('workspace_id', contact.workspace_id).eq('entity_id', id).in('property', PERSON_USAGE_PROPERTIES).is('invalid_at', null);
@@ -1154,11 +1256,133 @@ contactsApiRouter.post('/bulk-personal', verifySupabaseAuth, async (req, res) =>
     { const opens = await openableIds(supabase, workspaceId, req, valid); valid = valid.filter(x => opens.has(x)); }
 
     for (const entityId of valid) await markEntityPersonal(supabase, workspaceId, entityId, on);
+    await queueContactCallRereads(supabase, workspaceId, valid);
     return res.json({ success: true, updated: valid.length, is_personal: on });
   } catch (err) {
     return res.status(500).json({ error: 'internal_error', ...(process.env.NODE_ENV !== 'production' && { detail: String(err.message) }) });
   }
 });
+
+export const UI_TO_GROUP_KEY = Object.freeze({
+  prospect: 'prospect',
+  client: 'customer',
+  team: 'teammate',
+  partner: 'partner',
+  investor: 'investor',
+  network: 'network',
+  vendor: 'vendor',
+});
+
+export function groupKeyToUiRelationship(groupKey) {
+  const k = String(groupKey ?? '').toLowerCase().trim();
+  if (k === 'teammate' || k === 'team' || k === 'internal') return 'team';
+  if (k === 'customer' || k === 'client') return 'client';
+  if (k === 'partner') return 'partner';
+  if (k === 'investor') return 'investor';
+  if (k === 'network' || k === 'friend' || k === 'personal') return 'network';
+  if (k === 'vendor') return 'vendor';
+  if (k === 'prospect') return 'prospect';
+  return null;
+}
+
+async function loadContactRelationshipMap(supabase, workspaceId, contactIds) {
+  const map = new Map();
+  const ids = [...new Set((contactIds ?? []).filter(Boolean))];
+  if (!ids.length) return map;
+  try {
+    const { data } = await supabase
+      .from('contact_relationships')
+      .select('contact_id, group_key, status')
+      .eq('workspace_id', workspaceId)
+      .in('contact_id', ids);
+    for (const r of data ?? []) {
+      if (r.status === 'ignored') continue;
+      const ui = groupKeyToUiRelationship(r.group_key);
+      if (ui) map.set(r.contact_id, ui);
+    }
+  } catch (err) {
+    console.warn('[contacts] loadContactRelationshipMap failed:', err?.message ?? err);
+  }
+  return map;
+}
+
+/**
+ * Queue a re-read of recent calls involving these contacts whenever their relationship changes
+ * (Team / Internal, Partner, Investor, Network, Vendor, Client, Prospect) so Engine V2 and Voice
+ * re-classify them automatically.
+ */
+export async function queueContactCallRereads(supabase, workspaceId, contactIds) {
+  const ids = [...new Set((contactIds ?? []).filter(Boolean))];
+  if (!ids.length) return;
+  try {
+    const since = new Date(Date.now() - 30 * 86_400_000).toISOString();
+    const now = new Date().toISOString();
+    const idSet = new Set(ids);
+
+    // 1. Existing call_relationships rows mentioning these contacts.
+    const { data: rows } = await supabase
+      .from('call_relationships')
+      .select('source_ref, contact_ids')
+      .eq('workspace_id', workspaceId)
+      .gte('updated_at', since)
+      .limit(500);
+    const existingRefs = new Set();
+    const updateRefs = [];
+    for (const r of rows ?? []) {
+      if (!r?.source_ref) continue;
+      existingRefs.add(r.source_ref);
+      if (Array.isArray(r.contact_ids) && r.contact_ids.some((c) => idSet.has(c))) {
+        updateRefs.push(r.source_ref);
+      }
+    }
+    if (updateRefs.length) {
+      await supabase
+        .from('call_relationships')
+        .update({ reread_requested_at: now, read_failed: false })
+        .eq('workspace_id', workspaceId)
+        .in('source_ref', updateRefs);
+    }
+
+    // 2. Also catch recent recorded calls filed directly on these contacts that never had a
+    // call_relationships row (e.g. calls originally classified as internal) so re-read always fires.
+    const { data: docClaims } = await supabase
+      .from('claims')
+      .select('entity_id, value')
+      .eq('workspace_id', workspaceId)
+      .in('entity_id', ids)
+      .like('property', 'note.%')
+      .is('invalid_at', null)
+      .gte('valid_from', since)
+      .limit(200);
+    const missingByRef = new Map();
+    for (const c of docClaims ?? []) {
+      const ref = c?.value?.metadata?.source_ref;
+      const docType = c?.value?.metadata?.doc_type;
+      if (!ref || !['meeting_notes', 'transcript'].includes(docType)) continue;
+      if (existingRefs.has(ref)) continue;
+      const set = missingByRef.get(ref) ?? new Set();
+      set.add(c.entity_id);
+      missingByRef.set(ref, set);
+    }
+    if (missingByRef.size) {
+      const inserts = [...missingByRef.entries()].map(([source_ref, cids]) => ({
+        workspace_id: workspaceId,
+        source_ref,
+        contact_ids: [...cids],
+        group_key: 'prospect',
+        decided_by: 'person',
+        reread_requested_at: now,
+        read_failed: false,
+        updated_at: now,
+      }));
+      await supabase
+        .from('call_relationships')
+        .upsert(inserts, { onConflict: 'workspace_id,source_ref' });
+    }
+  } catch (err) {
+    console.warn('[contacts] queueContactCallRereads failed:', err?.message ?? err);
+  }
+}
 
 // POST /api/contacts/bulk-internal { workspaceId, ids, internal } — multi-select mark
 // (or unmark) as a team member. Team members stay in the graph and the list (tagged)
@@ -1179,6 +1403,7 @@ contactsApiRouter.post('/bulk-internal', verifySupabaseAuth, async (req, res) =>
     { const opens = await openableIds(supabase, workspaceId, req, valid); valid = valid.filter(x => opens.has(x)); }
 
     for (const entityId of valid) await setEntityInternalManual(supabase, workspaceId, entityId, on);
+    await queueContactCallRereads(supabase, workspaceId, valid);
     return res.json({ success: true, updated: valid.length, is_internal: on });
   } catch (err) {
     return res.status(500).json({ error: 'internal_error', ...(process.env.NODE_ENV !== 'production' && { detail: String(err.message) }) });
@@ -1324,6 +1549,7 @@ contactsApiRouter.delete('/:id/memories/:noteId', verifySupabaseAuth, async (req
     if (!note || note.entity_id !== id) return res.status(404).json({ error: 'note_not_found' });
 
     await deleteNote(supabase, ent.workspace_id, noteId);
+    resetBriefRetry(id);
     return res.json({ success: true });
   } catch (err) {
     return res.status(500).json({ error: 'internal_error', ...(process.env.NODE_ENV !== 'production' && { detail: String(err.message) }) });
@@ -1443,11 +1669,13 @@ export async function markCompanyClient(supabase, workspaceId, companyId) {
   await propagateClientToCompanyPeople(supabase, workspaceId, companyId, null, { force: true });
 }
 
-// POST /api/contacts/:id/mark-client — mark one contact (and their company) a client.
+// POST /api/contacts/:id/mark-client — mark one contact (and their company) a client,
+// or pass { client: false } to move them back to prospect (discovery).
 contactsApiRouter.post('/:id/mark-client', verifySupabaseAuth, async (req, res) => {
   try {
     const supabase = getSupabaseClient();
     const { id } = req.params;
+    const on = req.body?.client !== false;
     const { user } = await ensureUserAndTeam(req.user);
     if (!UUID.test(id)) return res.status(400).json({ error: 'invalid_contact_id' });
 
@@ -1458,8 +1686,19 @@ contactsApiRouter.post('/:id/mark-client', verifySupabaseAuth, async (req, res) 
     // On a closed workspace, only a person in the caller's book (GET-1757).
     if (!(await requestOpens(supabase, contact.workspace_id, req, id, 'person'))) return res.status(404).json({ error: 'contact_not_found' });
 
-    await markContactClient(supabase, contact.workspace_id, id, contact.company_id || null);
-    return res.json({ ok: true, company_id: contact.company_id || null });
+    if (on) {
+      await markContactClient(supabase, contact.workspace_id, id, contact.company_id || null);
+    } else {
+      const ts = new Date().toISOString();
+      await supabase.from('contacts').update({ pipeline_stage: 'discovery' }).eq('id', id);
+      await supabase.from('observations').insert({
+        workspace_id: contact.workspace_id, entity_id: id, kind: 'state',
+        property: 'pipeline_stage', value: 'discovery', source: 'manual',
+        method: 'user_relationship_override', observed_at: ts,
+      }).then(({ error }) => { if (error && !['23505'].includes(error.code ?? '')) console.warn('[UNMARK_CLIENT]', error.message); });
+    }
+    await queueContactCallRereads(supabase, contact.workspace_id, [id]);
+    return res.json({ ok: true, is_client: on, company_id: contact.company_id || null });
   } catch (err) {
     console.error('[POST /api/contacts/:id/mark-client]', err);
     return res.status(500).json({ error: 'internal_error' });
@@ -1484,6 +1723,7 @@ contactsApiRouter.post('/bulk-client', verifySupabaseAuth, async (req, res) => {
 
     const { data: rows } = await supabase.from('contacts').select('id, company_id').eq('workspace_id', workspaceId).in('id', valid);
     for (const c of rows || []) await markContactClient(supabase, workspaceId, c.id, c.company_id || null);
+    await queueContactCallRereads(supabase, workspaceId, (rows || []).map(c => c.id));
     return res.json({ success: true, updated: (rows || []).length });
   } catch (err) {
     console.error('[POST /api/contacts/bulk-client]', err);
@@ -1545,9 +1785,163 @@ contactsApiRouter.post('/:id/personal', verifySupabaseAuth, async (req, res) => 
     if (!(await requestOpens(supabase, workspaceId, req, id, 'person'))) return res.status(404).json({ error: 'contact_not_found' });
 
     await markEntityPersonal(supabase, workspaceId, id, on);
+    await queueContactCallRereads(supabase, workspaceId, [id]);
     return res.json({ ok: true, is_personal: on });
   } catch (err) {
     console.error('[POST /api/contacts/:id/personal]', err);
+    return res.status(500).json({ error: 'internal_error' });
+  }
+});
+
+// POST /api/contacts/:id/relationship { relationship } — unified 7-relationship classification
+// ('prospect' | 'client' | 'team' | 'partner' | 'investor' | 'network' | 'vendor').
+// Updates contact_relationships, syncs legacy flags (is_internal, is_personal, pipeline_stage),
+// retires off-group claims, and queues recent calls for automatic Engine V2 re-read.
+contactsApiRouter.post('/:id/relationship', verifySupabaseAuth, async (req, res) => {
+  try {
+    const supabase = getSupabaseClient();
+    const { id } = req.params;
+    if (!UUID.test(id)) return res.status(400).json({ error: 'invalid_contact_id' });
+    const rel = String(req.body?.relationship ?? '').toLowerCase().trim();
+    const groupKey = UI_TO_GROUP_KEY[rel];
+    if (!groupKey) {
+      return res.status(400).json({ error: 'invalid_relationship', allowed: Object.keys(UI_TO_GROUP_KEY) });
+    }
+    const { user } = await ensureUserAndTeam(req.user);
+    const { data: contact } = await supabase
+      .from('contacts')
+      .select('workspace_id, company_id, pipeline_stage')
+      .eq('id', id)
+      .maybeSingle();
+    if (!contact) return res.status(404).json({ error: 'contact_not_found' });
+    const workspaceId = contact.workspace_id;
+    const { data: membership } = await supabase
+      .from('workspace_members')
+      .select('workspace_id')
+      .eq('workspace_id', workspaceId)
+      .eq('user_id', user.id)
+      .maybeSingle();
+    if (!membership) return res.status(403).json({ error: 'unauthorized' });
+    if (!(await requestOpens(supabase, workspaceId, req, id, 'person'))) {
+      return res.status(404).json({ error: 'contact_not_found' });
+    }
+
+    const groups = await loadExtractionGroups(supabase, workspaceId).catch(() => undefined);
+    const applied = await applyPersonRelationship(supabase, workspaceId, {
+      userId: req.internalUserId ?? user.id,
+      contactId: id,
+      group: groupKey,
+      groups,
+    });
+
+    // Keep legacy entity flags aligned with the single relationship truth.
+    await setEntityInternalManual(supabase, workspaceId, id, rel === 'team');
+    await markEntityPersonal(supabase, workspaceId, id, rel === 'network');
+    if (rel === 'client') {
+      await markContactClient(supabase, workspaceId, id, contact.company_id || null);
+    } else if (normalizeStage(contact.pipeline_stage) === 'closed_won') {
+      const ts = new Date().toISOString();
+      await supabase.from('contacts').update({ pipeline_stage: 'discovery' }).eq('id', id);
+      await supabase.from('observations').insert({
+        workspace_id: workspaceId, entity_id: id, kind: 'state',
+        property: 'pipeline_stage', value: 'discovery', source: 'manual',
+        method: 'user_relationship_override', observed_at: ts,
+      }).then(({ error }) => { if (error && !['23505'].includes(error.code ?? '')) console.warn('[REL_UNMARK_CLIENT]', error.message); });
+    }
+    await queueContactCallRereads(supabase, workspaceId, [id]);
+    resetBriefRetry(id);
+
+    // Two-way sync: when an external person belongs to a company, keep the company and its other
+    // linked people in sync (skip for Team so a co-founder's prior/personal company isn't forced to Team).
+    let companySynced = false;
+    if (contact.company_id && rel !== 'team') {
+      const companyId = contact.company_id;
+      const now = new Date().toISOString();
+      await recordObservations(supabase, [{
+        workspaceId,
+        entityId: companyId,
+        kind: 'state',
+        property: 'relationship_group',
+        value: groupKey,
+        source: 'manual',
+        method: 'person_relationship_sync',
+        externalId: `company_rel_sync:${companyId}:${Date.now()}`,
+        observedAt: now,
+      }]).catch(() => {});
+      await settleClaimTargets(supabase, workspaceId, [{ entityId: companyId, property: 'relationship_group' }]).catch(() => {});
+      await markEntityPersonal(supabase, workspaceId, companyId, rel === 'network').catch(() => {});
+      resetBriefRetry(companyId);
+      companySynced = true;
+
+      // Keep colleagues at the same company in sync too.
+      const { data: edges } = await supabase
+        .from('relationships')
+        .select('from_entity_id')
+        .eq('workspace_id', workspaceId)
+        .eq('type', 'works_at')
+        .is('valid_to', null)
+        .eq('to_entity_id', companyId)
+        .limit(200);
+      const peers = [...new Set((edges ?? []).map(e => e.from_entity_id).filter(pid => pid && pid !== id))];
+      for (const pid of peers) {
+        await applyPersonRelationship(supabase, workspaceId, {
+          userId: req.internalUserId ?? user.id,
+          contactId: pid,
+          group: groupKey,
+          groups,
+        }).catch(() => {});
+        await setEntityInternalManual(supabase, workspaceId, pid, false).catch(() => {});
+        await markEntityPersonal(supabase, workspaceId, pid, rel === 'network').catch(() => {});
+        resetBriefRetry(pid);
+      }
+      if (peers.length) await queueContactCallRereads(supabase, workspaceId, peers);
+    }
+
+    return res.json({
+      ok: true,
+      relationship: rel,
+      group_key: groupKey,
+      company_synced: companySynced,
+      calls_queued: applied?.queued ?? 0,
+      retired: applied?.retired ?? { claims: 0, about_us: 0 },
+    });
+  } catch (err) {
+    console.error('[POST /api/contacts/:id/relationship]', err);
+    return res.status(500).json({ error: 'internal_error' });
+  }
+});
+
+// POST /api/contacts/:id/refresh-brief — immediately rewrite this person's brief (including visible
+// personal/network notes and recent interactions).
+contactsApiRouter.post('/:id/refresh-brief', verifySupabaseAuth, async (req, res) => {
+  try {
+    const supabase = getSupabaseClient();
+    const { id } = req.params;
+    if (!UUID.test(id)) return res.status(400).json({ error: 'invalid_contact_id' });
+    const { data: contact } = await supabase
+      .from('contacts')
+      .select('workspace_id, company_id, first_name, last_name, email')
+      .eq('id', id)
+      .maybeSingle();
+    if (!contact) return res.status(404).json({ error: 'contact_not_found' });
+    const workspaceId = contact.workspace_id;
+    if (!(await requestOpens(supabase, workspaceId, req, id, 'person'))) {
+      return res.status(404).json({ error: 'contact_not_found' });
+    }
+    resetBriefRetry(id);
+    const visibleNotes = await listNotes(supabase, workspaceId, { entityId: id, limit: 200 }, viewerReadContext(req, workspaceId)).catch(() => []);
+    const personLabel = [contact.first_name, contact.last_name].filter(Boolean).join(' ').trim() || contact.email || 'this person';
+    const written = await rewriteRecordBriefs(supabase, workspaceId, id, {
+      object: 'person',
+      name: personLabel,
+      loadNotes: () => listNotes(supabase, workspaceId, { entityId: id, limit: 200 }, teamReadContext(workspaceId)),
+      loadEntities: () => briefEntities(supabase, workspaceId, { companyId: contact.company_id ?? null, personId: id }),
+      extraNotes: visibleNotes,
+      force: true,
+    });
+    return res.json({ ok: true, written });
+  } catch (err) {
+    console.error('[POST /api/contacts/:id/refresh-brief]', err);
     return res.status(500).json({ error: 'internal_error' });
   }
 });
@@ -1810,49 +2204,8 @@ contactsApiRouter.post('/import', verifySupabaseAuth, async (req, res) => {
     for (const r of toUpdateEmail) await applyImportedStage(emailToId.get(r.email.toLowerCase().trim()), companyIdByKey.get(companyKeyOf(r)), r);
     for (const r of toUpdateLinkedin) await applyImportedStage(liToId.get(r.linkedin_url.trim()), companyIdByKey.get(companyKeyOf(r)), r);
 
-    // ENQUEUE history enrichment for all imported contacts (new + updated). The heavy
-    // backfill runs in the WORKER (drains contact_enrichment_jobs), not here — see
-    // apps/worker/src/workers/contactEnrichmentJobs.mjs. The API just records the job
-    // and returns; the modal polls /enrich-progress/:jobId, which reads the row.
-    //
-    // We pass the full contact PAYLOAD (email + name + linkedin), not just ids. A
-    // freshly imported person is a cold lead that isn't in the `contacts` view yet, so
-    // the worker can't reload it by id — but we hold its email/name right here, so we
-    // hand them over and the backfill scans off that.
-    const rowToContact = (id, r) => ({
-      id,
-      email:       r.email ? r.email.toLowerCase().trim() : null,
-      first_name:  r.first_name?.trim() || null,
-      last_name:   r.last_name?.trim() || null,
-      company:     r.company?.trim() || null,
-      company_id:  companyIdByKey.get(companyKeyOf(r)) || null,
-      linkedin_url: r.linkedin_url?.trim() || null,
-    });
-    const contactsPayload = [];
-    for (let i = 0; i < newContactIds.length; i++) contactsPayload.push(rowToContact(newContactIds[i], toCreate[i]));
-    for (const r of toUpdateEmail) { const id = emailToId.get(r.email.toLowerCase().trim()); if (id) contactsPayload.push(rowToContact(id, r)); }
-    for (const r of toUpdateLinkedin) { const id = liToId.get(r.linkedin_url.trim()); if (id) contactsPayload.push(rowToContact(id, r)); }
-
-    let jobId = null;
-    if (contactsPayload.length) {
-      jobId = randomUUID();
-      const { error: enqErr } = await supabase.from('contact_enrichment_jobs').insert({
-        job_id:       jobId,
-        workspace_id: workspaceId,
-        contact_ids:  contactsPayload.map(c => c.id),
-        contacts:     contactsPayload,
-        status:       'pending',
-        // Marked as an import (GET-1197), so its status is never confused with the history sync.
-        state:        importJobState(),
-      });
-      if (enqErr) {
-        // Table not migrated yet, or a write hiccup — don't fail the import over the
-        // backfill. The contacts are in; enrichment just won't run until it's fixed.
-        console.error('[CONTACTS_IMPORT_ENQUEUE]', enqErr.message);
-        jobId = null;
-      }
-    }
-
+    // Importing contact rows does not authorize reading past communications.
+    const jobId = null;
     return res.json({ created, updated, skipped: rows.length - validRows.length, jobId });
   } catch (err) {
     return res.status(500).json({ error: 'internal_error', ...(process.env.NODE_ENV !== 'production' && { detail: String(err.message) }) });

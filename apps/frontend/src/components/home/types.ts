@@ -126,6 +126,7 @@ export type FollowUpRow = {
   meetings: FollowUpMeeting[];
   summary: string | null; tasks: FollowUpTask[]; updates: FollowUpUpdate[];
   email: FollowUpEmail | null; attribution: FollowUpAttribution | null;
+  email_sent?: { at?: string | null; subject?: string | null } | null;
   deal_change: { reason: string; deal_id?: string | null; url?: string | null } | null;
   insights?: { category: string; text: string; quote?: string | null }[];
   crm?: FollowUpCrm | null;

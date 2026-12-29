@@ -456,6 +456,9 @@ const RAG_ORDER = ['red', 'yellow', 'green'];
 
 /** How the agent draws each format. Every number and line comes from the readout, never invented. */
 export const READOUT_FORMATS = Object.freeze({
+  // GET-1891: the report is handed over without asking, straight after the roadmap. The interactive
+  // view is the default; the deck and the summary are offered after it.
+  default: 'interactive',
   deck: [
     'Slide 1, Where we stand: the headline, the band counts and a strip of every area in its colour.',
     'Slide 2, Scorecard: every area with its colour and one line of evidence. Not-checked areas in grey, said so.',
@@ -463,8 +466,15 @@ export const READOUT_FORMATS = Object.freeze({
     'Slide 4, Start here: fix_in_full, with what changes and how we will know it worked.',
     'Slide 5, What we need from you: open_questions with who should answer, and since_last_time.',
   ],
-  interactive: 'One page with three tabs: Scorecard (each area opens to its findings), Roadmap (filter by owner or status; each fix opens to what changes and done-when) and Readout (this page as text). Draw it as an artifact or canvas in your host.',
+  interactive: 'One page with three tabs, drawn as an artifact or canvas in your host. Scorecard: a grid of area tiles, each filled red, yellow or green (grey when not checked) with its one line; a tile opens to its findings and its first fix. Roadmap: a timeline in three lanes, now, next and later, each fix a card with its owner and effort dots; filter by owner; a card opens to what changes and done-when. Readout: this page as text. Add a before and after diagram for each first fix where the visuals say so.',
   summary: 'A written summary under 400 words with five short sections: Where we stand, Fix first, Then, What we need to know, Since last time. Plain sentences, no tables.',
+  // How to draw it (GET-1884): every picture is built from this readout, never from numbers of your own.
+  visuals: [
+    'Scorecard: one tile per area in its colour (red, yellow, green; grey for not checked), its label and its one line. Red first. Clicking a tile shows the findings behind it.',
+    'Roadmap timeline: three lanes, now, next and later, left to right. Each fix a card with its title, owner and effort as one to three dots. An arrow where one fix depends on another.',
+    'Before and after, for each first fix that changes a process: two rows of boxes. Before is how it works today, from the findings it closes (each finding is a fact about today; put its number on the box). After is its what_changes as steps, ending in done_when. Leave a box out rather than invent a step.',
+    'Charts: only numbers the readout or metrics returned, each with its label and unit. A share of deals is a bar, a trend over readings is a line. No chart where one number says it.',
+  ],
 });
 
 /** The readout of one audit and its roadmap. Pure. */

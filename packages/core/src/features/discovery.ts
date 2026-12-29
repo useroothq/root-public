@@ -64,7 +64,7 @@ export function isNonFeatureProp(prop: string): boolean {
   if (NON_FEATURE_PROPS.has(prop)) return true;
   if (/_id$/.test(prop)) return true;                                   // any *_id (apollo_account_id, hubspot_id)
   if (/_at$/.test(prop)) return true;                                   // any *_at timestamp
-  if (/^(apollo|clearbit|hubspot|attio|salesforce|pipedrive|crm)[._]/i.test(prop)) return true; // vendor fields
+  if (/^(apollo|clearbit|hubspot|pipedrive|crm)[._]/i.test(prop)) return true; // vendor fields
   if (/(^|[._])(enrich|enriched|avatar|photo|image|uuid|external)/i.test(prop)) return true;
   // Outcome-leaky shapes (GET-1819): any lifecycle, pipeline, deal or summary stage, any deal_* field,
   // anything named won/lost. funding_stage and pipe.* (how the deal was worked) stay features.

@@ -1,4 +1,4 @@
-// All of a workspace's AI on its Codex subscription (GET-1740).
+// All of a workspace's AI on its Codex subscription (GET-1740), or its Claude one (GET-1862).
 //
 // A workspace with workspaces.ai_runs_on = 'codex' has every model call the door makes for it
 // answered by a Codex runner in that workspace: the call is queued in own_model_calls (the queue
@@ -10,7 +10,10 @@
 
 import { runnerRequest } from '../services/workflowOwnPlan.mjs';
 
-export const AI_RUNS_ON = ['ours', 'codex'];
+export const AI_RUNS_ON = ['ours', 'codex', 'claude'];
+/** The settings that send the workspace's calls to a runner, and the agent that runner must run. */
+export const RUNNER_AGENTS = ['codex', 'claude'];
+export const agentName = (agent) => (agent === 'claude' ? 'Claude' : 'Codex');
 /** How long a call waits for the runner. A first Codex call can take a while to start. */
 export const RUNNER_CALL_WAIT_MS = Number(process.env.RUNNER_CALL_WAIT_MS) || 180_000;
 const ROUTE_TTL_MS = 30_000;
@@ -48,16 +51,19 @@ export function codexRouter(db, { now = Date.now, wait = sleep, waitMs = RUNNER_
     if (hit && now() - hit.at < ttlMs) return hit.owner;
     let owner;   // undefined: runs on ours
     let runners = null;
-    const { data: ws, error } = instance === 'codex' ? { data: null, error: null }
+    let agent = null;
+    const instanceForced = RUNNER_AGENTS.includes(instance);
+    const { data: ws, error } = instanceForced ? { data: null, error: null }
       : await db.from('workspaces').select('ai_runs_on').eq('id', workspaceId).maybeSingle()
         .then((r) => r, (err) => ({ data: null, error: err }));
     // A database before the migration has no column: ours, as always.
-    if (instance === 'codex' || (!error && aiRunsOnOf(ws?.ai_runs_on) === 'codex')) {
+    agent = instanceForced ? instance : (!error ? aiRunsOnOf(ws?.ai_runs_on) : 'ours');
+    if (RUNNER_AGENTS.includes(agent)) {
       ({ data: runners } = await db.from('own_model_runners').select('user_id, host, last_seen_at')
-        .eq('workspace_id', workspaceId).eq('agent', 'codex').order('last_seen_at', { ascending: false }).limit(1));
+        .eq('workspace_id', workspaceId).eq('agent', agent).order('last_seen_at', { ascending: false }).limit(1));
       owner = runners?.[0]?.user_id ?? null;
     }
-    cache.set(workspaceId, { at: now(), owner, host: runners?.[0]?.host ?? null });
+    cache.set(workspaceId, { at: now(), owner, agent, host: runners?.[0]?.host ?? null });
     return owner;
   }
 
@@ -66,23 +72,25 @@ export function codexRouter(db, { now = Date.now, wait = sleep, waitMs = RUNNER_
     const owner = await ownerFor(workspaceId);
     if (owner === undefined) return null;
     // Which machine answers, for the run log (GET-1752).
-    ask.runner = { agent: 'codex', host: cache.get(workspaceId)?.host ?? null };
+    const agent = cache.get(workspaceId)?.agent ?? 'codex';
+    const name = agentName(agent);
+    ask.runner = { agent, host: cache.get(workspaceId)?.host ?? null };
     return ask;
     async function ask({ feature, system, messages, max_tokens, temperature }) {
-      if (!owner) throw new RunnerUnavailableError('This workspace runs its AI on Codex, and no Codex runner is connected. Connect one in Settings → Inference.');
+      if (!owner) throw new RunnerUnavailableError(`This workspace runs its AI on ${name}, and no ${name} runner is connected. Connect one in Settings → Inference.`);
       const { data: call, error } = await db.from('own_model_calls').insert({
         job_id: null, workspace_id: workspaceId, owner_user_id: owner, feature: `ai:${feature || 'call'}`,
         request: runnerRequest({ feature: feature || 'call', system, messages, max_tokens, temperature }),
       }).select('id').single();
-      if (error || !call?.id) throw new RunnerUnavailableError(`Couldn't queue the call for Codex: ${error?.message ?? 'no id'}`);
+      if (error || !call?.id) throw new RunnerUnavailableError(`Couldn't queue the call for ${name}: ${error?.message ?? 'no id'}`);
       const started = now();
       try {
         for (;;) {
           const { data: row } = await db.from('own_model_calls').select('status, answer, model, usage, error').eq('id', call.id).maybeSingle();
-          if (row?.status === 'done') return { text: row.answer ?? '', model: row.model ?? 'codex', usage: row.usage ?? null };
-          if (row?.status === 'failed') throw new RunnerUnavailableError(`Codex couldn't answer: ${row.error ?? 'no answer'}`);
-          if (!row) throw new RunnerUnavailableError('The call for Codex was dropped.');
-          if (now() - started > waitMs) throw new RunnerUnavailableError(`No answer from Codex in ${Math.round(waitMs / 1000)} seconds. Is the runner running?`);
+          if (row?.status === 'done') return { text: row.answer ?? '', model: row.model ?? agent, usage: row.usage ?? null };
+          if (row?.status === 'failed') throw new RunnerUnavailableError(`${name} couldn't answer: ${row.error ?? 'no answer'}`);
+          if (!row) throw new RunnerUnavailableError(`The call for ${name} was dropped.`);
+          if (now() - started > waitMs) throw new RunnerUnavailableError(`No answer from ${name} in ${Math.round(waitMs / 1000)} seconds. Is the runner running?`);
           await wait(lookEveryMs);
         }
       } finally {

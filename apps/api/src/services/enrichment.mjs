@@ -141,13 +141,13 @@ async function _getProviderKey(supabase, workspaceId, providerName, { requireEnr
 export async function resolveContact(supabase, workspaceId, data, { createIfMissing = true } = {}) {
   const {
     email, full_name, first_name, last_name, linkedin_url, company_domain,
-    hubspot_id, pipedrive_id, apollo_id, rb2b_id, attio_id,
+    hubspot_id, pipedrive_id, apollo_id, rb2b_id,
     job_title, phone, source,
     company_name,
   } = data;
 
   const identifiers = identifiersFromContactData({
-    email, linkedin_url, hubspot_id, pipedrive_id, apollo_id, rb2b_id, attio_id,
+    email, linkedin_url, hubspot_id, pipedrive_id, apollo_id, rb2b_id,
   });
 
   // Step 1 — resolve via entity_identifiers; fetch the contact row by id
@@ -231,7 +231,7 @@ export async function resolveContact(supabase, workspaceId, data, { createIfMiss
       first_name:   first_name || name?.split(' ')[0] || null,
       last_name:    last_name  || name?.split(' ').slice(1).join(' ') || null,
       job_title, phone, linkedin_url,
-      hubspot_id, pipedrive_id, apollo_id, rb2b_id, attio_id,
+      hubspot_id, pipedrive_id, apollo_id, rb2b_id,
       company:      company_name || null,
       domain:       normalizedDomain,
       company_id:   companyId,
@@ -279,7 +279,6 @@ async function mergeContact(supabase, existing, incoming) {
   fill('pipedrive_id',  incoming.pipedrive_id);
   fill('apollo_id',     incoming.apollo_id);
   fill('rb2b_id',       incoming.rb2b_id);
-  fill('attio_id',      incoming.attio_id);
 
   if (!existing.company_id && (incoming.company_name || updates.domain)) {
     upsertCompany(supabase, existing.workspace_id, {

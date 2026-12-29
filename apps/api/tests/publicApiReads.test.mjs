@@ -384,12 +384,31 @@ test('accounts list: the windowed list, newest activity first, in the public sha
   const acme = r.body.accounts.find((a) => a.entity_id === ACME);
   assert.deepEqual(acme, {
     entity_id: ACME, name: 'Acme', domain: 'acme.com', industry: 'Software', country: 'US',
+    headcount: null, headcount_sources: [],
     icp_score: 88, icp_tier: null, icp_fit: true, health: 74, stage: 'discovery', people_count: 1,
     open_deals: 1, pipeline_value: 50000, won_value: 20000, owner: { name: 'Chris Black', email: 'chris@us.com' },
     last_activity_at: acme.last_activity_at, last_inbound_at: acme.last_inbound_at,
   });
   assert.equal(r.body.accounts.find((a) => a.entity_id === GLOBEX).stage, 'negotiation');
   assert.deepEqual([r.body.limit, r.body.offset, r.body.has_more], [50, 0, false]);
+});
+
+test('accounts list: each account carries its headcount, with every source side by side (GET-1838)', async () => {
+  tables.claims.push({ id: 'hc1', workspace_id: WS, entity_id: GLOBEX, property: 'headcount', value: 120, invalid_at: null });
+  tables.observations.push(
+    { id: 'hc-call', workspace_id: WS, entity_id: GLOBEX, kind: 'state', property: 'headcount', value: 120, source: 'conversation', observed_at: days(-5), source_ref: 'source://fellow/call-9', owner_user_id: null },
+    { id: 'hc-crm', workspace_id: WS, entity_id: GLOBEX, kind: 'state', property: 'headcount', value: 95, source: 'hubspot', observed_at: days(-60), source_ref: null, owner_user_id: null },
+    { id: 'hc-range', workspace_id: WS, entity_id: INITECH, kind: 'state', property: 'headcount', value: { min: 100, max: 150 }, source: 'conversation', observed_at: days(-9), source_ref: null, owner_user_id: null },
+    { id: 'hc-private', workspace_id: WS, entity_id: ACME, kind: 'state', property: 'headcount', value: 40, source: 'conversation', observed_at: days(-9), source_ref: null, owner_user_id: MEMBER },
+  );
+  const r = await call('GET', '/v2/accounts');
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const by = Object.fromEntries(r.body.accounts.map((a) => [a.entity_id, a]));
+  assert.equal(by[GLOBEX].headcount, 120);
+  assert.deepEqual(by[GLOBEX].headcount_sources.map((x) => [x.source, x.value]), [['conversation', 120], ['hubspot', 95]]);
+  assert.deepEqual(by[INITECH].headcount, { min: 100, max: 150 });
+  // A headcount from a conversation kept private to one member is not served.
+  assert.equal(by[ACME].headcount, null);
 });
 
 test('accounts list: filters and sorts', async () => {
@@ -512,7 +531,9 @@ test('deals list: CRM deals and implied deals, in one shape', async () => {
     win_rank: 1, win_rank_of: 3, odds_basis: 'rank',
     last_activity_at: open.last_activity_at, last_activity_basis: 'deal',
     // Two days since its last activity: not quiet at the default 21 (GET-1826).
-    days_quiet: open.days_quiet, quiet: false, implied: false,
+    days_quiet: open.days_quiet, quiet: false,
+    // No booked meeting, agreed step or dated note ahead (GET-1852).
+    plan: null, implied: false,
   });
   assert.ok(open.days_quiet >= 1 && open.days_quiet <= 2, String(open.days_quiet));
   assert.equal(r.body.deals.find((d) => d.id === D_OTHER).quiet, true, 'forty days since anything happened');
@@ -529,6 +550,23 @@ test('deals list: CRM deals and implied deals, in one shape', async () => {
   assert.equal(r.body.deals.find((d) => d.id === D_WON).win_probability, null, 'a closed deal carries no odds');
   assert.equal(r.body.deals.find((d) => d.id === D_OTHER).canonical_stage, 'interested', "the expansion pipeline's own ladder");
   assert.equal(outlookCalls, 1, 'one outlook run per request');
+});
+
+test('deals list: a quiet deal with a dated step in a rep note on it has a plan (GET-1852)', async () => {
+  const booked = day(60).slice(0, 10);
+  const written = days(-35);
+  tables.observations.push({ id: 'obs-note', workspace_id: WS, entity_id: PETER, property: 'interaction.note_added', source: 'hubspot',
+    value: { description: 'Note', summary: `Budget frozen until their new fiscal year. Reconnect then; call booked for ${booked}.` },
+    observed_at: written, source_ref: 'hubspot:notes:77', raw: null, owner_user_id: null });
+  tables.observation_deals.push({ workspace_id: WS, deal_entity_id: D_OTHER, observation_id: 'obs-note', source: 'crm', confidence: 1, created_at: days(-35) });
+  const r = await call('GET', '/v2/deals');
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const other = r.body.deals.find((d) => d.id === D_OTHER);
+  assert.equal(other.quiet, true, 'still quiet: nothing has happened on it');
+  assert.deepEqual(other.plan, {
+    text: `Reconnect then; call booked for ${booked}.`, date: booked, source: 'note', source_ref: 'hubspot:notes:77', agreed_at: written,
+  });
+  assert.equal(r.body.deals.find((d) => d.id === D_OPEN).plan, null);
 });
 
 test('deals list: a deal with nothing filed on it carries its account\'s last activity, and says so (GET-1824)', async () => {

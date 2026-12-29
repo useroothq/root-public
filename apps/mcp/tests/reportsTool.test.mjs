@@ -169,3 +169,16 @@ test('metrics takes the interview answers (GET-1791), the old audit_answers name
   assert.equal(wrong.isError, true);
   assert.equal(wrong.calls.length, 0);
 });
+
+// GET-1837: the agent finds why we lose, who we lose to, and the top complaints.
+test('metrics says where "why did we lose", "who do we lose to" and "top complaints" are answered', async () => {
+  const d = (await client.listTools()).tools.find((t) => t.name === 'metrics').description;
+  assert.match(d, /why did we lose/i);
+  assert.match(d, /who do we lose to/i);
+  assert.match(d, /complaints/);
+  const { calls, isError } = await callTool('metrics', { kind: 'complaints', since: 'month' }, {
+    'GET /v2/report/complaints': () => [200, { kind: 'complaints', complaints: [] }],
+  });
+  assert.equal(isError, false);
+  assert.deepEqual(calls[0].query, { since: 'month' });
+});

@@ -3,7 +3,6 @@
 // Claude Haiku extracts structured CRM facts → `note.*` claims on the contact entity.
 // Graph edges (REPORTS_TO, BUDGET_HOLDER_AT, etc.) extracted from each fact → workspace_graph_edges.
 
-import { fillAiFields } from './aiFields.mjs';
 import { createHash } from 'node:crypto';
 import { isSyncOnly, readDoneId, teamReadContext, writesTasks, isTimeBound, retireNote, claimAboutFor } from '@useroothq/core';
 import { extractionCriteria } from '../lib/extractionCriteria.mjs';
@@ -1128,7 +1127,7 @@ If nothing meaningful: []`;
     // Room to think as well as answer: the extraction tier reasons before it writes JSON, and at a
     // 400–2,000 cap it ran out mid-thought on long parts and answered nothing (finish: length).
     // Room for what they say about us too (GET-969): those ride alongside the facts, not in their count.
-    const maxTokens = Math.min(4000, Math.max(1500, maxFacts * 200)) + ABOUT_US_TOKENS;
+    const maxTokens = Math.min(8000, Math.max(4096, maxFacts * 350)) + ABOUT_US_TOKENS;
     const system = extractionSystemPrompt();
     // `prompt` is the whole text the model reads, system first: what the eval fingerprints and the
     // prompt tests read.
@@ -1763,7 +1762,8 @@ export async function persistFacts(supabase, workspaceId, kept, { type, source, 
         }).catch(err => console.warn('[MENTIONS_HOOK]', err.message));
       }
     }
-    results.push({ ...fact, action });
+    // The claim's id, so a caller can theme what was filed (GET-1859).
+    results.push({ ...fact, action, ...(newMem ? { claimId: newMem.id } : {}) });
   }
 
   // One graph-edge call for the whole conversation. Relationships often only show
@@ -1984,14 +1984,6 @@ export async function extractMeetingSignals({
     if (!participants.length) return [];
     const { decisions } = plan;
 
-    // The workspace's own fields marked "filled by AI" (GET-1113), asked of this call once, beside
-    // the facts. Never blocks the read; no AI fields, no model call.
-    if (!dryRun) {
-      const readers = participants;
-      setImmediate(() => fillAiFields({ supabase, workspaceId, participants: readers, transcript: summary, title, occurredAt, sourceRef, source })
-        .catch(err => console.warn('[AI_FIELDS_HOOK_ERROR]', err.message)));
-    }
-
     // A 1:1 call is the common case, and the single-person prompt is sharper for
     // it (it can say "these are Sarah's own words" rather than hedging across a
     // roster). Nothing is saved by generalising it, so don't.
@@ -2048,7 +2040,7 @@ export async function extractMeetingSignals({
           meter: false, workspaceId,
           feature: 'meeting-signals-extract',
           model: pipelineModel(),
-          max_tokens: Math.min(5000, Math.max(1500, budget * 200)) + ABOUT_US_TOKENS,   // room to think, see buildActivitySignalsPrompt
+          max_tokens: Math.min(8000, Math.max(4096, budget * 350)) + ABOUT_US_TOKENS,   // room to think, see buildActivitySignalsPrompt
           accept: acceptsReply,
           system: sys,
           messages,

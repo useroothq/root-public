@@ -67,6 +67,8 @@ export const SECTIONS = [
   { key: "voice", label: "Voice", path: "brain/VOICE.md" },
   { key: "market", label: "Market", path: "brain/MARKET.md" },
   { key: "metrics", label: "Metrics", path: "brain/METRICS.md" },
+  { key: "targets", label: "Targets", path: "brain/TARGETS.md" },
+  { key: "capacity", label: "Capacity", path: "brain/CAPACITY.md" },
   { key: "icp", label: "ICP", folder: true },
   { key: "personas", label: "Personas", folder: true },
   // What we sell (GET-1592): one file per offering, its capabilities the answer to the pillars.
@@ -77,6 +79,7 @@ export const SECTIONS = [
   { key: "competitors", label: "Competitors", folder: true },
   { key: "objections", label: "Objections", folder: true },
   { key: "signals", label: "Signals", folder: true, under: "brain/MARKET.md" },
+  { key: "domains", label: "Domains", folder: true },
 ] as const;
 
 /**

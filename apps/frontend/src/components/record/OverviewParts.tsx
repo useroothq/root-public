@@ -74,7 +74,7 @@ export function eventKind(type: string | null | undefined, source?: string | nul
   if (/meeting|(^|_)call(_|$)/.test(t)) return "meeting";
   if (t.includes("email")) return "email";
   if (t.includes("linkedin") || t.includes("message") || s === "linkedin") return "message";
-  if (/^(deal|stage|lifecycle|crm|note|task)/.test(t) || /hubspot|salesforce|pipedrive|attio|zoho/.test(s)) return "crm";
+  if (/^(deal|stage|lifecycle|crm|note|task)/.test(t) || /hubspot|pipedrive|zoho/.test(s)) return "crm";
   return "signal";
 }
 

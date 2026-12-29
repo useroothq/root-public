@@ -29,7 +29,7 @@ const ALIASES: Record<string, string> = {
 const GROUPS: Record<string, { label: string; slugs: string[] }> = {
   notetaker: { label: "note-taker", slugs: ["granola", "fireflies", "fathom"] },
   email: { label: "email", slugs: ["gmail", "calendar"] },
-  crm: { label: "CRM", slugs: ["hubspot"] },   // Salesforce is not offered (GET-1728)
+  crm: { label: "CRM", slugs: ["hubspot"] },
 };
 
 /** What a /connect/<slug> link opens, or null for a slug we don't know. */
@@ -47,15 +47,6 @@ export function resolveConnectSlug(raw: string | null | undefined): ConnectSourc
 /** A connect-from-chat page: /connect/<slug>. The old /connect and /connect/<tab> pages are gone. */
 export function isConnectPath(pathname: string): boolean {
   return /^\/connect\/[^/]+\/?$/.test(pathname);
-}
-
-/**
- * The first-run gate sends a new person to /welcome until they are through it. A connect link from
- * the chat is the exception: the person who gets one is exactly someone who hasn't finished /welcome,
- * and sending them there would drop the source they came to connect.
- */
-export function firstRunAllows(pathname: string): boolean {
-  return pathname === "/welcome" || isConnectPath(pathname);
 }
 
 /** Where a signed-out visitor goes: a connect link comes back to itself after sign-in. */

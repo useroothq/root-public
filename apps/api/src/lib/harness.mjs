@@ -143,7 +143,205 @@ export const OUT_OF_STEPS_PROMPT =
   + 'with its headings, and say in one line at the top that it was not filed to Pages. '
   + 'If something is missing, say what you do know and name the gap — do not ask to look further, and do not describe what you were about to do.';
 
+function normalizeResponsesUsage(usage) {
+  const rawIn = Number(usage?.input_tokens ?? 0);
+  const cachedRead = Number(usage?.input_tokens_details?.cached_tokens ?? 0);
+  const cacheWrite = Number(usage?.input_tokens_details?.cache_write_tokens ?? 0);
+  return {
+    input_tokens: Math.max(0, rawIn - cachedRead - cacheWrite),
+    output_tokens: Number(usage?.output_tokens ?? 0),
+    cache_read_input_tokens: cachedRead,
+    cache_creation_input_tokens: cacheWrite,
+  };
+}
+
+/**
+ * Run agent turns against OpenAI's /v1/responses API (required for GPT-6+ reasoning models with
+ * function tools, GET-1944). Stateless (`store: false`), same yielded events & onUsage shape as
+ * runOpenAICompatTurns.
+ */
+export async function* runOpenAIResponsesTurns({ model, system, tools, seedMessages, maxTurns, maxTokens, runTool, onUsage, fetchFn = fetch }) {
+  const turnLimit  = () => (typeof maxTurns === 'function' ? maxTurns() : maxTurns);
+  const tokenLimit = () => (typeof maxTokens === 'function' ? maxTokens() : maxTokens);
+  const apiKey = model.apiKeyEnv ? process.env[model.apiKeyEnv] : null;
+  const url = `${String(model.baseURL).replace(/\/$/, '')}/responses`;
+  const respTools = (tools ?? []).map((t) => ({
+    type: 'function',
+    name: t.name,
+    description: t.description ?? '',
+    parameters: t.input_schema ?? { type: 'object', properties: {} },
+    strict: false,
+  }));
+
+  const CONTEXT = Number(model.context) || 200_000;
+  const OUT_FLOOR = 512;
+  const MARGIN = 2048;
+  const estTokens = (o) => Math.ceil(JSON.stringify(o).length / 4);
+  const toolsEst = estTokens(respTools) + estTokens(system);
+
+  const input = (seedMessages ?? []).map((m) => ({
+    role: m.role === 'assistant' ? 'assistant' : 'user',
+    content: typeof m.content === 'string' ? m.content : JSON.stringify(m.content ?? ''),
+  }));
+
+  let finalText = '';
+  const toolCalls = [];
+  let finished = false;
+  let proposedDraft = false;
+
+  const trimToFit = () => {
+    while (CONTEXT - estTokens(input) - toolsEst - MARGIN < OUT_FLOOR) {
+      const i = input.findIndex((m) => m && !m.type && (m.role === 'user' || m.role === 'assistant'));
+      if (i < 0) break;
+      input.splice(i, 1);
+    }
+  };
+
+  const callResponses = async ({ instructions, includeTools, outTokens }) => {
+    const resp = await fetchFn(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}) },
+      signal: AbortSignal.timeout(120_000),
+      body: JSON.stringify({
+        model: model.modelId,
+        store: false,
+        include: ['reasoning.encrypted_content'],
+        instructions,
+        input,
+        ...(includeTools && respTools.length ? { tools: respTools } : {}),
+        max_output_tokens: outTokens,
+      }),
+    });
+    if (!resp.ok) {
+      const t = await resp.text().catch(() => '');
+      throw new Error(`model call failed: ${resp.status} ${t.slice(0, 200)}`);
+    }
+    return resp.json();
+  };
+
+  for (let turn = 0; turn < turnLimit(); turn++) {
+    const lastStep = turn === turnLimit() - 1;
+    trimToFit();
+    const outTokens = Math.max(OUT_FLOOR, Math.min(tokenLimit(), CONTEXT - estTokens(input) - toolsEst - MARGIN));
+    const j = await callResponses({
+      instructions: lastStep ? system + LAST_STEP_NOTE : system,
+      includeTools: true,
+      outTokens,
+    });
+    if (j?.usage && onUsage) onUsage(normalizeResponsesUsage(j.usage), j.id ?? null);
+
+    const items = Array.isArray(j?.output) ? j.output : [];
+    const fnCalls = [];
+    for (const item of items) {
+      if (item?.type === 'message' && Array.isArray(item.content)) {
+        for (const part of item.content) {
+          if (part?.type === 'output_text' && part.text) {
+            finalText += part.text;
+            yield { type: 'text', text: part.text };
+          }
+        }
+      } else if (item?.type === 'function_call' && item.name) {
+        fnCalls.push(item);
+      }
+    }
+
+    if (!fnCalls.length) {
+      if (j?.status !== 'incomplete') finished = true;
+      break;
+    }
+
+    const ask = fnCalls.find((c) => c.name === 'ask_user');
+    if (ask) {
+      const inp = safeParse(ask.arguments);
+      yield { type: 'ask', question: String(inp.question ?? '').trim(), options: Array.isArray(inp.options) ? inp.options.slice(0, 4) : [], multi: inp.multi === true };
+      yield { type: 'done', content: finalText, toolCalls, awaitingUser: true };
+      return;
+    }
+
+    // Carry output items into the stateless next turn; only keep reasoning items that include
+    // encrypted_content so store:false never fails trying to resolve an unpersisted rs_ id.
+    for (const item of items) {
+      if (item?.type === 'reasoning' && !item.encrypted_content) continue;
+      input.push(item);
+    }
+
+    for (const c of fnCalls) yield { type: 'tool_start', name: c.name, input: safeParse(c.arguments) };
+
+    const settled = await Promise.all(fnCalls.map(async (c) => {
+      const startedAt = Date.now();
+      let output, status = 'ok', error;
+      try {
+        output = await runTool(c.name, safeParse(c.arguments));
+        if (output && typeof output === 'object' && output.error) { status = 'error'; error = output.error; }
+      } catch (e) {
+        status = 'error';
+        error = e.message || String(e);
+        output = { error: 'tool_threw', message: error };
+      }
+      return { c, output, status, error, duration_ms: Date.now() - startedAt };
+    }));
+
+    const toolCap = CONTEXT < 60_000 ? 8_000 : 24_000;
+    for (const { c, output, status, error, duration_ms } of settled) {
+      if (status === 'ok' && String(c.name).startsWith('propose_')) proposedDraft = true;
+      const sources = status === 'ok' ? extractSources(c.name, output) : [];
+      const rows = status === 'ok' ? countRows(output) : 0;
+      const subject = status === 'ok' ? subjectFromOutput(output) : null;
+      toolCalls.push({ name: c.name, input: safeParse(c.arguments), output, duration_ms, status, error, sources, rows, subject });
+      yield { type: 'tool_end', name: c.name, status, duration_ms, sources, rows, error, subject };
+
+      const marker = status === 'ok' ? inlineMarker(c.name) : null;
+      if (marker) {
+        if (finalText && !finalText.endsWith('\n\n')) finalText += '\n\n';
+        finalText += `[[${marker}:${toolCalls.length - 1}]]\n\n`;
+      }
+      input.push({ type: 'function_call_output', call_id: c.call_id, output: toolResultJson(output, toolCap) });
+    }
+    if (finalText && !finalText.endsWith('\n\n')) { finalText += '\n\n'; yield { type: 'text', text: '\n\n' }; }
+  }
+
+  const handedOver = toolCalls.some((t) => t.status === 'ok' && ['present_document', 'present_brief', 'present_answer'].includes(t.name));
+  if (!finalText || (!finished && !handedOver && !proposedDraft)) {
+    try {
+      input.push({ role: 'user', content: OUT_OF_STEPS_PROMPT });
+      if (finalText && !finalText.endsWith('\n\n')) { finalText += '\n\n'; yield { type: 'text', text: '\n\n' }; }
+      const outTokens = Math.max(OUT_FLOOR, Math.min(tokenLimit(), CONTEXT - estTokens(input) - toolsEst - MARGIN));
+      const j = await callResponses({ instructions: system, includeTools: false, outTokens });
+      if (j?.usage && onUsage) onUsage(normalizeResponsesUsage(j.usage), j.id ?? null);
+      for (const item of Array.isArray(j?.output) ? j.output : []) {
+        if (item?.type === 'message' && Array.isArray(item.content)) {
+          for (const part of item.content) {
+            if (part?.type === 'output_text' && part.text) {
+              finalText += part.text;
+              yield { type: 'text', text: part.text };
+            }
+          }
+        }
+      }
+    } catch (e) {
+      console.warn('[harness] responses closing turn failed:', e?.message);
+    }
+  }
+
+  if (!finalText) {
+    const presented = toolCalls.find((t) => t.status === 'ok' && ['present_document', 'present_brief', 'present_answer'].includes(t.name));
+    finalText = presented
+      ? `${presented.output?.title || 'It'} is ready — open beside this message.`
+      : "I couldn't compose an answer for that — try rephrasing the question or asking about a specific person, company, or list.";
+    yield { type: 'text', text: finalText };
+  }
+  yield { type: 'done', content: finalText, toolCalls };
+}
+
 export async function* runOpenAICompatTurns({ model, system, tools, seedMessages, maxTurns, maxTokens, runTool, onUsage }) {
+  // Direct OpenAI GPT-5+/6+/o-series reasoning models require /v1/responses for function tool calls (GET-1944).
+  const isOpenAiDirectBase = (() => {
+    try { return /(^|\.)openai\.com$/i.test(new URL(String(model?.baseURL || '')).hostname); } catch { return false; }
+  })();
+  if (isOpenAiDirectBase && /^(gpt-[5-9]|gpt-1\d|o[1-9])(?:[.-]|$)/i.test(String(model?.modelId || ''))) {
+    yield* runOpenAIResponsesTurns({ model, system, tools, seedMessages, maxTurns, maxTokens, runTool, onUsage });
+    return;
+  }
   // Both budgets may be raised mid-turn (a heavy skill loaded on step one buys the steps it
   // needs), so they are read on every pass rather than captured once.
   const turnLimit  = () => (typeof maxTurns === 'function' ? maxTurns() : maxTurns);
@@ -198,7 +396,12 @@ export async function* runOpenAICompatTurns({ model, system, tools, seedMessages
   // it outright. Rather than gate on a URL — which is a guess that goes stale — send the
   // cacheable form, and if the endpoint refuses the request, fall back to a plain string for
   // the rest of the run. Caching is an optimisation; it must never be the reason a turn fails.
-  let cacheSupported = true;
+  const isOpenAiDirect = (() => {
+    try { return /(^|\.)openai\.com$/i.test(new URL(url).hostname); } catch { return false; }
+  })();
+  const isOpenAiReasoning = isOpenAiDirect && /^(gpt-[5-9]|gpt-1\d|o[1-9])(?:[.-]|$)/i.test(String(model.modelId || ''));
+  const tokenCapParam = (n) => (isOpenAiReasoning ? { max_completion_tokens: n } : { max_tokens: n });
+  let cacheSupported = !isOpenAiDirect;
   let lastStep = false;
   const systemMessage = () => {
     const text = lastStep ? systemFull + LAST_STEP_NOTE : systemFull;
@@ -220,7 +423,8 @@ export async function* runOpenAICompatTurns({ model, system, tools, seedMessages
         headers: { 'content-type': 'application/json', ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}) },
         body: JSON.stringify({
           model: model.modelId, messages, tools: oaiTools, tool_choice: 'auto',
-          max_tokens: outTokens, stream: true, stream_options: { include_usage: true },
+          ...tokenCapParam(outTokens),
+          stream: true, stream_options: { include_usage: true },
         }),
       });
     };
@@ -375,7 +579,7 @@ export async function* runOpenAICompatTurns({ model, system, tools, seedMessages
           ],
           tools: oaiTools,
           tool_choice: { type: 'function', function: { name: 'propose_email' } },
-          max_tokens: 2048,
+          ...tokenCapParam(2048),
           stream: false,
         }),
       });
@@ -420,7 +624,7 @@ export async function* runOpenAICompatTurns({ model, system, tools, seedMessages
         headers: { 'content-type': 'application/json', ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}) },
         body: JSON.stringify({
           model: model.modelId, messages,   // no `tools` — it cannot gather, so it must write
-          max_tokens: Math.max(OUT_FLOOR, Math.min(tokenLimit(), CONTEXT - inputEst() - MARGIN)),
+          ...tokenCapParam(Math.max(OUT_FLOOR, Math.min(tokenLimit(), CONTEXT - inputEst() - MARGIN))),
           stream: true, stream_options: { include_usage: true },
         }),
       });

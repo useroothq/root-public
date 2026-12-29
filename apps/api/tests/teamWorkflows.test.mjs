@@ -50,16 +50,16 @@ function fakeDeps({ spent = 0, member = true, configured = true, team = true, tu
 }
 
 // ── Models ──
-test('the model list is one config: open models on OpenRouter, Kimi by default', () => {
-  assert.equal(DEFAULT_TEAM_WORKFLOW_MODEL, 'kimi-k2.6');
-  assert.ok(TEAM_WORKFLOW_MODELS.length >= 4);
+test('the model list is one config: OpenAI direct + open models on OpenRouter, GPT-6.1 Tera default (GET-1944, GET-1959)', () => {
+  assert.equal(DEFAULT_TEAM_WORKFLOW_MODEL, 'gpt-6.1-tera');
+  assert.ok(TEAM_WORKFLOW_MODELS.length >= 7);
   for (const m of TEAM_WORKFLOW_MODELS) {
-    assert.match(m.openrouterId, /^[a-z0-9-]+\/[a-z0-9.-]+$/, m.id);
+    assert.ok(m.provider === 'openai' || m.provider === 'openrouter', m.id);
+    assert.ok(m.apiModelId && m.baseURL && m.apiKeyEnv, m.id);
     assert.ok(m.inPerMTok > 0 && m.outPerMTok > 0 && m.context > 0, m.id);
-    assert.doesNotMatch(m.openrouterId, /anthropic|openai\//, 'no closed models');
   }
-  assert.equal(teamWorkflowModel('nope').id, 'kimi-k2.6');
-  assert.equal(modelsForApp().find((m) => m.default).id, 'kimi-k2.6');
+  assert.equal(teamWorkflowModel('nope').id, 'gpt-6.1-tera');
+  assert.equal(modelsForApp().find((m) => m.default).id, 'gpt-6.1-tera');
   assert.equal('inPerMTok' in modelsForApp()[0], false, 'the app gets no rate card');
 });
 
@@ -111,20 +111,21 @@ test('a run: the instructions on the chosen OpenRouter model, read-only tools, o
   assert.equal(deps.calls.memory.length, 0);
 });
 
-test('Personal: the output is never a page; it stays on the run, private to its owner, even after a switch to Company', async () => {
+test('Personal: output saves as a personal document and stays private to its owner, even after a switch to Company (GET-1941)', async () => {
   const deps = fakeDeps();
   const out = await runTeamWorkflow(routine({ visibility: 'personal' }), { trigger: 'test', now: NOW, deps });
   assert.equal(out.status, 'ok');
-  assert.equal(out.document_id, null);
-  assert.equal(deps.calls.docs.length, 0, 'no workspace page');
+  assert.equal(out.document_id, 'doc1');
+  assert.equal(deps.calls.docs.length, 1, 'saves a personal document');
+  assert.equal(deps.calls.docs[0].visibility, 'personal', 'document visibility is strictly personal');
   const fin = deps.calls.finished[0].patch;
-  assert.equal(fin.document_id, null);
+  assert.equal(fin.document_id, 'doc1');
   assert.equal(fin.state.private_to, 'u1');
   assert.equal(fin.state.trigger, 'test');
   assert.equal(fin.state.output.headline, 'Two deals moved');
   assert.match(fin.state.output.markdown, /## What moved/);
   assert.equal(deps.calls.usage.length, 1, 'usage is recorded either way');
-  const run = { state: fin.state };
+  const run = { state: fin.state, document_id: fin.document_id };
   assert.equal(mayReadRunOutput(run, 'u1'), true);
   assert.equal(mayReadRunOutput(run, 'u2'), false, 'a teammate never reads it, whatever the workflow is now');
   assert.equal(mayReadRunOutput(run, null), false);
@@ -237,6 +238,34 @@ test('only what the owner can share reaches the model: partner, private and uncl
   assert.equal(output.facts.length, 2, 'never mutates');
 });
 
+test('personal workflow reads its owner\'s internal calls and personal facts, never another member\'s private calls (GET-1941)', () => {
+  const cards = new Map([
+    ['source://granola/my-internal', { ref: 'source://granola/my-internal', call_type: 'internal', relationship: 'teammate', memory_visibility: 'private', owner_user_id: 'u1' }],
+    ['source://granola/other-internal', { ref: 'source://granola/other-internal', call_type: 'internal', relationship: 'teammate', memory_visibility: 'private', owner_user_id: 'u2' }],
+    ['source://fireflies/biz', { ref: 'source://fireflies/biz', call_type: 'discovery', relationship: 'prospect', memory_visibility: null, owner_user_id: 'u2' }],
+  ]);
+  const metas = new Map([['source://fireflies/biz', { conversation_class: 'business' }]]);
+  const refs = [...cards.keys()];
+
+  const companyOk = shareableOf(refs, { cards, metas });
+  assert.deepEqual([...companyOk], ['source://fireflies/biz']);
+
+  const personalOk = shareableOf(refs, { cards, metas, personalOwnerId: 'u1' });
+  assert.deepEqual([...personalOk].sort(), ['source://fireflies/biz', 'source://granola/my-internal']);
+
+  const raw = {
+    conversations: refs.map((ref) => ({ ref, visibility: ref.includes('internal') ? 'personal' : 'shared' })),
+    facts: [
+      { text: 'Owner private note', visibility: 'personal', owner_user_id: 'u1' },
+      { text: 'Teammate private note', visibility: 'personal', owner_user_id: 'u2' },
+    ],
+  };
+  const clean = pruneUnshareable(raw, personalOk, { allowPersonal: true, personalOwnerId: 'u1' });
+  assert.deepEqual(clean.conversations.map((c) => c.ref).sort(), ['source://fireflies/biz', 'source://granola/my-internal']);
+  assert.deepEqual(clean.facts.map((f) => f.text), ['Owner private note']);
+  assert.equal(pruneUnshareable({ private: true, text: 'secret' }, personalOk, { allowPersonal: true }).text, undefined, 'no owner id refuses private objects');
+});
+
 test('the read tools are GETs on the same /v2 routes the MCP tools use', () => {
   const paths = Object.fromEntries(READ_TOOLS.map((t) => [t.name, t.path({ id: 'x', path: 'icp.md', q: 'q' })]));
   assert.equal(paths.get_account, '/v2/accounts/x');
@@ -269,7 +298,8 @@ test('triggers: manual runs only on Test; a schedule is checked; the other kinds
   assert.equal(triggerColumns({ kind: 'clock', frequency: 'hourly' }).error, 'invalid_frequency');
   assert.equal(triggerColumns({ kind: 'clock', at: '25:00' }).error, 'invalid_time');
   assert.equal(triggerColumns({ kind: 'clock', timezone: 'Mars/Base' }).error, 'invalid_timezone');
-  assert.equal(triggerColumns({ kind: 'call_ended' }).error, 'unsupported_trigger');
+  assert.equal(triggerColumns({ kind: 'call_ended', call_scope: 'internal', topics: ['product_dev'] }).cols.trigger_kind, 'call_ended');
+  assert.equal(triggerColumns({ kind: 'deal_closed_won' }).error, 'unsupported_trigger');
 });
 
 test('channels: Slack is stored with an identity; an avatar must be a small image', () => {

@@ -20,7 +20,7 @@ export default function Impressum() {
   return (
     <RootPageLayout
       seoTitle="Impressum | Root"
-      seoDescription="Legal notice and company information for Root — the context graph for agentic GTM teams."
+      seoDescription="Legal notice and company information for Root."
     >
       {(t) => (
         <>

@@ -148,3 +148,21 @@ test('happenedOf reads only real dates', () => {
   assert.equal(happenedOf({ metadata: { occurred_start: 'March' } }), null);
   assert.equal(happenedOf({ metadata: {} }), null);
 });
+
+test('relationship changes the brief hash, triggers staleness, and adapts the brief prompt framing', () => {
+  assert.notEqual(briefFactHash(['f-a'], [], 'prospect'), briefFactHash(['f-a'], [], 'network'));
+  assert.notEqual(briefFactHash(['f-a'], [], 'client'), briefFactHash(['f-a'], [], 'investor'));
+
+  const [netSpec] = briefSpecs({ object: 'person', name: 'Aron Gunarsson', facts, relationship: 'network' });
+  assert.match(netSpec.question, /network/i);
+  const netPrompt = buildBriefPrompt({ spec: netSpec, subject: { object: 'person', name: 'Aron Gunarsson' }, facts, entities, today: '2026-12-28', relationship: 'network' });
+  assert.match(netPrompt, /NOT a sales prospect/i);
+
+  const [invSpec] = briefSpecs({ object: 'company', name: 'Alpine Ridge Capital', facts, relationship: 'investor' });
+  const invPrompt = buildBriefPrompt({ spec: invSpec, subject: { object: 'company', name: 'Alpine Ridge Capital' }, facts, entities, today: '2026-12-28', relationship: 'investor' });
+  assert.match(invPrompt, /Investor/i);
+  assert.match(invPrompt, /fundraising/i);
+
+  const prospectRows = [{ key: WHERE_IT_STANDS, fact_hash: briefFactHash(netSpec.factIds, netSpec.links, 'prospect'), status: 'ok', refreshed_at: '2026-12-28T10:00:00Z' }];
+  assert.deepEqual(staleBriefs([netSpec], prospectRows, Date.parse('2026-12-28T10:05:00Z'), 'network').map(s => s.key), [WHERE_IT_STANDS]);
+});

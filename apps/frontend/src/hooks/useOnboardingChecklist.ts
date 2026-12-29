@@ -74,6 +74,8 @@ export type SyncProgress = {
   total?: number | null;
   unit?: string | null;
   source?: string | null;
+  read_from?: string | null;
+  window_days?: number | null;
 };
 
 /** The history sync (GET-1087): the top-right button and the Sync done pop-up. */

@@ -36,8 +36,6 @@ const CONTINUOUS = {
   slack:           'Slack',
   fireflies:       'Fireflies',
   hubspot:         'HubSpot',
-  salesforce:      'Salesforce',
-  attio:           'Attio',
   smtp:            'Email (SMTP)',
 };
 

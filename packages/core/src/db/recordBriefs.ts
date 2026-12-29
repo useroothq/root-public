@@ -81,12 +81,15 @@ export function briefKey(label: string): string {
 }
 
 /** How briefs are written. Part of the hash, so a brief written the old way is rewritten once. */
-export const BRIEF_STYLE = 'context-v2';
+export const BRIEF_STYLE = 'context-v3';
 
-/** The hash a brief is current for: how it is written, its facts, and the cause links between them. */
-export function briefFactHash(ids: string[], links: BriefLink[] = []): string {
+export type BriefRelationship = 'prospect' | 'client' | 'team' | 'partner' | 'investor' | 'network' | 'vendor';
+
+/** The hash a brief is current for: how it is written, relationship framing, its facts, and the cause links between them. */
+export function briefFactHash(ids: string[], links: BriefLink[] = [], relationship: string | null = null): string {
   const pairs = links.map(l => `${l.from}>${l.to}`).sort();
-  return createHash('sha1').update(`${BRIEF_STYLE}|` + [...ids].sort().join(',') + (pairs.length ? `|${pairs.join(',')}` : '')).digest('hex');
+  const rel = relationship ? `|rel:${String(relationship).toLowerCase().trim()}` : '';
+  return createHash('sha1').update(`${BRIEF_STYLE}${rel}|` + [...ids].sort().join(',') + (pairs.length ? `|${pairs.join(',')}` : '')).digest('hex');
 }
 
 /** The links whose both ends are among these facts, each once. */
@@ -103,13 +106,38 @@ export function linksWithin(ids: string[], links: BriefLink[] | null | undefined
   return out;
 }
 
-function whereItStandsQuestion(object: BriefObject, name: string): string {
+function whereItStandsQuestion(object: BriefObject, name: string, relationship?: string | null): string {
+  const clean = String(name ?? '').trim();
+  const isGeneric = !clean || /^this (account|deal|person)$/i.test(clean);
+  const rel = String(relationship ?? '').toLowerCase().trim();
   if (object === 'deal') {
-    return `What is the current state of the ${name} deal: stage and momentum, buying criteria, blockers and risks, stakeholders involved, and next steps?`;
+    const label = isGeneric ? 'this deal' : `the ${clean} deal`;
+    return `What is the current state of ${label}: stage and momentum, buying criteria, blockers and risks, stakeholders involved, and next steps?`;
   }
-  return object === 'company'
-    ? `What is the current state of the ${name} account: goals, open risks, decisions, people involved, next steps?`
-    : `Who is ${name} to us, what do they care about, and where do things stand with them?`;
+  const label = isGeneric ? (object === 'company' ? 'this organization' : 'this person') : clean;
+  if (rel === 'network' || rel === 'friend') {
+    return `Who is ${label} in our network, what are they working on, what introductions or ideas came up, and where did we leave things?`;
+  }
+  if (rel === 'client' || rel === 'customer') {
+    return `What is the current state of our client ${label}: adoption, product feedback, open commitments, risks or expansion opportunities, and next steps?`;
+  }
+  if (rel === 'partner') {
+    return `Where does our partnership with ${label} stand: joint work, shared opportunities, open plans, and next steps?`;
+  }
+  if (rel === 'investor') {
+    return `Where does our relationship with investor ${label} stand: their thesis, metrics or questions raised, intros offered, and next steps?`;
+  }
+  if (rel === 'team' || rel === 'teammate') {
+    return `What is ${label} focused on right now: recent decisions, open plans, and key items mentioned?`;
+  }
+  if (rel === 'vendor') {
+    return `What is the current state with vendor ${label}: what we use or evaluate, terms/timing, and any open follow-ups?`;
+  }
+  if (object === 'company') {
+    const accLabel = isGeneric ? 'this account' : `the ${clean} account`;
+    return `What is the current state of ${accLabel}: goals, open risks, decisions, people involved, next steps?`;
+  }
+  return `Who is ${isGeneric ? 'this person' : clean} to us, what do they care about, and where do things stand with them?`;
 }
 
 /** The record's brief's title: one or two words (GET-1811). */
@@ -119,27 +147,28 @@ export const CURRENT_STATE_TITLE = 'Current state';
  * The briefs a record has: one, over every fact (GET-1811). Its sections come from the facts, so a
  * topic is a section of it. No facts, no brief.
  */
-export function briefSpecs({ object, name, facts, links }: {
+export function briefSpecs({ object, name, facts, links, relationship = null }: {
   object: BriefObject; name: string; facts: Note[];
   /** The record's cause links; the brief keeps the ones between its own facts. */
   links?: BriefLink[] | null;
+  relationship?: string | null;
 }): BriefSpec[] {
   const all = topicFacts(facts).slice(0, BRIEF_MAX_FACTS);
   if (!all.length) return [];
   const factIds = all.map(f => f.id);
   return [{
     key: WHERE_IT_STANDS, title: CURRENT_STATE_TITLE,
-    question: whereItStandsQuestion(object, name), factIds, links: linksWithin(factIds, links),
+    question: whereItStandsQuestion(object, name, relationship), factIds, links: linksWithin(factIds, links),
   }];
 }
 
-/** The briefs to write now: new ones, ones whose facts changed, and failures past the retry wait. */
-export function staleBriefs(specs: BriefSpec[], rows: Pick<RecordBriefRow, 'key' | 'fact_hash' | 'status' | 'refreshed_at'>[], now = Date.now()): BriefSpec[] {
+/** The briefs to write now: new ones, ones whose facts or relationship changed, and failures past the retry wait. */
+export function staleBriefs(specs: BriefSpec[], rows: Pick<RecordBriefRow, 'key' | 'fact_hash' | 'status' | 'refreshed_at'>[], now = Date.now(), relationship: string | null = null): BriefSpec[] {
   const byKey = new Map(rows.map(r => [r.key, r]));
   return specs.filter(s => {
     const r = byKey.get(s.key);
     if (!r) return true;
-    if (r.fact_hash !== briefFactHash(s.factIds, s.links)) return true;
+    if (r.fact_hash !== briefFactHash(s.factIds, s.links, relationship)) return true;
     return r.status === 'failed' && now - Date.parse(r.refreshed_at) >= BRIEF_RETRY_MS;
   });
 }
@@ -176,10 +205,21 @@ export function happenedOf(f: Note): string | null {
   return end && end !== start ? `${start} to ${end}` : start;
 }
 
-export function buildBriefPrompt({ spec, subject, facts, entities, today }: {
+function relationshipBriefContext(relationship?: string | null): string {
+  const rel = String(relationship ?? '').toLowerCase().trim();
+  if (rel === 'network' || rel === 'friend') return 'Relationship: Network contact (peer, friend, or connection — NOT a sales prospect; do not frame this as a sales deal or pipeline).';
+  if (rel === 'client' || rel === 'customer') return 'Relationship: Existing paying Client (focus on delivery, product feedback, adoption, risks/expansion, and commitments — not cold sales).';
+  if (rel === 'partner') return 'Relationship: Partner (someone we collaborate or co-sell with — focus on joint opportunities, shared accounts, and agreed plans).';
+  if (rel === 'investor') return 'Relationship: Investor (focus on fundraising context, thesis, metrics asked for, intros offered, and updates — not a product sales deal).';
+  if (rel === 'team' || rel === 'teammate') return 'Relationship: Internal Team member (focus on internal alignment, ownership, decisions, and plans).';
+  if (rel === 'vendor') return 'Relationship: Vendor (selling a product/service to us — focus on what we use or evaluate, terms, and follow-ups).';
+  return 'Relationship: Prospect (potential buyer — focus on situation, goals, pains, buying criteria, risks, stakeholders, and next steps).';
+}
+
+export function buildBriefPrompt({ spec, subject, facts, entities, today, relationship = null }: {
   spec: BriefSpec; subject: { object: BriefObject; name: string };
   /** The record's facts; the ones this brief reads are picked by spec.factIds. */
-  facts: Note[]; entities: BriefEntity[]; today: string;
+  facts: Note[]; entities: BriefEntity[]; today: string; relationship?: string | null;
 }): string {
   const mine = briefFacts(spec, facts);
   const factList = mine.map((f, i) => {
@@ -193,7 +233,8 @@ export function buildBriefPrompt({ spec, subject, facts, entities, today }: {
     .map(l => `[${tagOf.get(l.from)}] because of [${tagOf.get(l.to)}]`).join('\n');
   const records = taggedEntities(entities).map(({ tag, e }) => `[${tag}] ${e.name}${e.detail ? ` (${e.detail})` : ''}`).join('\n');
 
-  return `You write one brief about ${subject.object === 'company' ? 'the account' : 'the person'} ${subject.name} for a sales team. Today is ${today}.
+  return `You write one brief about ${subject.object === 'company' ? 'the organization' : 'the person'} ${subject.name}. Today is ${today}.
+${relationshipBriefContext(relationship)}
 
 The question this brief answers:
 "${spec.question}"
@@ -212,6 +253,7 @@ ${records || '(none)'}
 How to write it:
 - Write for someone who has to act on this today and was not on the calls. Each paragraph forms one thought out of several facts: what the situation is, why it matters for where this is going, how the facts bear on each other, what changed, and what is still unknown. Never set facts down one after another; connect them into prose.
 - Open with a paragraph on where things stand now, naming the newest fact's date, so the reader knows how current this is.
+- Stay strictly focused on ${subject.name}: if a stray older note clearly describes an unrelated third-party person or initiative with no connection to ${subject.name}'s direct interactions, ignore it rather than leading the brief with it.
 - Then sections, each with a heading of one or two words (## Security, ## Pricing, ## Buying group, ## Next steps). Choose them from what these facts are actually about: no fixed set, so two records can share none. A section earns its place when several facts bear on it; leave out anything the facts do not cover. A section is one or two paragraphs.
 - Keep what we decided, plan or think apart from what they said: "we decided", "our plan is", "we think", each tagged to its fact. Never present our view as theirs.
 - Put the date on what you state ("agreed on 20 Nov", "raised on 3 Dec"). For an event, use the day it happens or happened, not the day it was mentioned. When facts disagree, the newest wins, and say what it replaced.
@@ -292,13 +334,13 @@ export async function saveRecordBrief(supabase: SupabaseClient, workspaceId: str
  */
 export async function writeRecordBrief(
   supabase: SupabaseClient, workspaceId: string, entityId: string,
-  { spec, subject, facts, entities, ask, model = null, today = new Date().toISOString().slice(0, 10) }: {
+  { spec, subject, facts, entities, ask, model = null, today = new Date().toISOString().slice(0, 10), relationship = null }: {
     spec: BriefSpec; subject: { object: BriefObject; name: string }; facts: Note[]; entities: BriefEntity[];
-    ask: (prompt: string) => Promise<string | null>; model?: string | null; today?: string;
+    ask: (prompt: string) => Promise<string | null>; model?: string | null; today?: string; relationship?: string | null;
   },
 ): Promise<'built' | 'failed'> {
   const mine = briefFacts(spec, facts);
-  const text = await ask(buildBriefPrompt({ spec, subject, facts, entities, today }));
+  const text = await ask(buildBriefPrompt({ spec, subject, facts, entities, today, relationship }));
   const body = text ? parseBrief(text, { facts: mine, entities }) : null;
   const used = body ? briefMarkers(body) : null;
   const named = new Set([...(used?.people ?? []), ...(used?.companies ?? []), ...(used?.deals ?? [])]);
@@ -309,7 +351,7 @@ export async function writeRecordBrief(
   }
   await saveRecordBrief(supabase, workspaceId, entityId, {
     key: spec.key, title: spec.title, question: spec.question, body,
-    fact_ids: spec.factIds, fact_hash: briefFactHash(spec.factIds, spec.links), entities: snapshot,
+    fact_ids: spec.factIds, fact_hash: briefFactHash(spec.factIds, spec.links, relationship), entities: snapshot,
     status: body ? 'ok' : 'failed', model, refreshed_at: new Date().toISOString(),
   });
   return body ? 'built' : 'failed';

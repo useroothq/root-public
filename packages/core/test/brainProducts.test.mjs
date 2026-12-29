@@ -74,7 +74,7 @@ Reviews take 20 minutes, not an afternoon
 `;
 
 test('products is a built-in folder, after icp and personas, before pillars', () => {
-  assert.deepEqual(FOLDER_KEYS, ['icp', 'personas', 'products', 'pillars', 'competitors', 'objections', 'signals']);
+  assert.deepEqual(FOLDER_KEYS, ['icp', 'personas', 'products', 'pillars', 'competitors', 'objections', 'pain-points', 'product-feedback', 'customer-language', 'signals', 'reports', 'domains', 'motions', 'skills']);
   assert.deepEqual(FOLDERS.map(f => f.key), FOLDER_KEYS);
   assert.equal(folderOf('products').label, 'Products');
   assert.match(folderOf('Products').about, /capabilit/);

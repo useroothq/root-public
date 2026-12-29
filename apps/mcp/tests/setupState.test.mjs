@@ -136,7 +136,7 @@ test('a live tool is never shadowed by the retired list', async () => {
 // GET-1712: tools off the default list answer with what to use now, never reach the API, and never say
 // the plugin is out of date; old names that fold into a listed tool just work.
 test('an off-list tool points to what does the job now, and a folded name just works', async () => {
-  for (const name of ['inbox', 'tasks', 'plays', 'workflows', 'attention', 'records', 'activity', 'query']) {
+  for (const name of ['inbox', 'attention', 'records', 'activity', 'query']) {
     const { text, isError, calls } = await callTool(name, {}, {});
     assert.equal(isError, true, name);
     assert.equal(calls.length, 0, name);
@@ -144,6 +144,11 @@ test('an off-list tool points to what does the job now, and a folded name just w
     assert.match(text, /toolset=all/);
     assert.doesNotMatch(text, /out of date/);
   }
+  const retiredPlays = await callTool('plays', {}, {});
+  assert.equal(retiredPlays.isError, true);
+  assert.equal(retiredPlays.calls.length, 0);
+  assert.match(retiredPlays.text, /`plays` was removed from Root/);
+  assert.match(retiredPlays.text, /Use workflows instead/);
   const out = await callTool('get_account', { id: 'mira@harborline.example' }, {
     'GET /v2/accounts/mira@harborline.example': () => [200, { entity_id: 'e-1', type: 'person', name: 'Mira Holt', claims: {}, facts: [] }],
     'GET /v2/pulse': () => [200, { topics: [] }],

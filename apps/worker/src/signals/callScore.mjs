@@ -23,6 +23,7 @@ import { spokenByOurSide } from '../noema/grounding.mjs';
 import { meterLLM } from '../utils/meterLLM.mjs';
 import { logSysEvent } from '../utils/systemLog.mjs';
 import { engineV2Live } from './engineV2Live.mjs';
+import { notifyCallEndedWorkflows } from '../lib/callEndedNotify.mjs';
 
 /** `a@b.co` → `b.co`. Empty for anything that is not an address. */
 const emailDomain = (email) => String(email ?? '').toLowerCase().split('@')[1]?.trim() || '';
@@ -443,15 +444,32 @@ export async function scoreCall({
         }).catch(() => 0)
       : Promise.resolve(0));
 
-    // "When a call ends" automations (GET-706): once per customer call, after it is read, never
-    // for a history import or a second recording. The transcript rides along for the write-up.
+    // "When a call ends" automations (GET-706) + async operational team workflow notify (GET-1942):
+    // once per customer call, after it is read, never for a history import or a second recording.
     const callAutomations = (summary = null) => (!existing && dispatch && externalAttendees.length
-      ? runCallEndedAutomations(supabase, workspaceId, {
-          meetingId: target.meetingId, sourceMeetingId: String(meetingId), sourceRef: sourceRef ?? null, title: title ?? null, occurredAt: at, source: target.source ?? source ?? null,
-          url: sourceUrl ?? null, accountId: account || null, personId: primary || null, callType, summary, transcript,
-          attendees: (Array.isArray(contacts) ? contacts : []).filter(c => c?.email && !ourEntityIds.has(c.id))
-            .map(c => ({ name: c.name ?? ([c.first_name, c.last_name].filter(Boolean).join(' ') || null), email: c.email })),
-        }).catch(err => { console.warn(`[call-ended] ${source} ${meetingId}: automations failed: ${err.message}`); return null; })
+      ? (() => {
+          void notifyCallEndedWorkflows(workspaceId, {
+            meetingId: target.meetingId,
+            sourceRef: sourceRef ?? (source && meetingId ? `source://${source}/${meetingId}` : null),
+            title: title ?? null,
+            occurredAt: at,
+            source: target.source ?? source ?? null,
+            accountId: account || null,
+            personId: primary || null,
+            callType,
+            isInternal: false,
+            summary: typeof summary === 'string' ? summary : null,
+            transcript: String(transcript ?? '').slice(0, 14000),
+            attendees: (Array.isArray(contacts) ? contacts : []).filter(c => c?.email && !ourEntityIds.has(c.id))
+              .map(c => ({ name: c.name ?? ([c.first_name, c.last_name].filter(Boolean).join(' ') || null), email: c.email })),
+          });
+          return runCallEndedAutomations(supabase, workspaceId, {
+            meetingId: target.meetingId, sourceMeetingId: String(meetingId), sourceRef: sourceRef ?? null, title: title ?? null, occurredAt: at, source: target.source ?? source ?? null,
+            url: sourceUrl ?? null, accountId: account || null, personId: primary || null, callType, summary, transcript,
+            attendees: (Array.isArray(contacts) ? contacts : []).filter(c => c?.email && !ourEntityIds.has(c.id))
+              .map(c => ({ name: c.name ?? ([c.first_name, c.last_name].filter(Boolean).join(' ') || null), email: c.email })),
+          }).catch(err => { console.warn(`[call-ended] ${source} ${meetingId}: automations failed: ${err.message}`); return null; });
+        })()
       : Promise.resolve(null));
 
     const plan = callPlan(callType, { skipCoaching });
@@ -555,15 +573,19 @@ export async function scoreCall({
     // Everything a health read would write has already happened above. What is left is the rubric
     // pass, and it is skipped either because this kind of call is not a coaching moment or because
     // the caller asked for the account and not the grade.
-    if (plan === 'skip') {
+    // Sales call rubric scoring is disabled by default (re-enable with ENABLE_CALL_SCORING=true).
+    const callScoringDisabled = process.env.ENABLE_CALL_SCORING !== 'true';
+    if (plan === 'skip' || callScoringDisabled) {
       await callAutomations(null);
       // Meeting ended (GET-1035) for every customer meeting, not only a scored one: a demo with
       // coaching off, an onboarding or a support call is exactly when a customer's own agent wants
       // to write the follow-up. No summary here; the account record carries the call.
       if (externalAttendees.length) await callEnded({});
-      const why = isGradedCallType(callType) ? 'coaching skipped by request' : 'not a coaching moment';
+      const why = callScoringDisabled
+        ? 'call scoring disabled'
+        : isGradedCallType(callType) ? 'coaching skipped by request' : 'not a coaching moment';
       console.log(`[call-score] meeting ${meetingId} is ${callType} — ${why}, not scored`);
-      return { call_type: callType, scores: [], overall: 0, ...(skipCoaching && isGradedCallType(callType) ? { coaching_skipped: true } : {}) };
+      return { call_type: callType, scores: [], overall: 0, ...((callScoringDisabled || skipCoaching) && isGradedCallType(callType) ? { coaching_skipped: true } : {}) };
     }
 
     const rubric = await getCoachingRubric(supabase, workspaceId, role, callType);

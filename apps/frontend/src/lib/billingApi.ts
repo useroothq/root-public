@@ -72,7 +72,10 @@ export type ConversationBalance = {
 
 export type BillingState = {
   level: LevelSummary | null;
+  /** The running Team trial, or (GET-1869) the ended one that left the workspace on Free. */
   trial: { active: boolean; endsAt: string; usageUsd: number; credits: number; conversations?: number } | null;
+  /** On Free (GET-1869): the GTM Brain, audit and roadmap. Missing from an older server. */
+  free?: boolean;
   period: { start: string; end: string };
   /** The hidden dollar ceiling on all our model work, reading included. Not shown to customers (GET-1795). */
   usage: UsageBalance;

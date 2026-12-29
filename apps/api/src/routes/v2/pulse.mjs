@@ -9,16 +9,19 @@
 //   GET /v2/pulse?focus=<id|email|domain|linkedin>        { record, topics }   one person's or account's Pulse
 //   GET /v2/pulse?tag=objection[&q=]  { points }          every point of one kind, across topics (GET-1298)
 //                                                          objection: a buyer's only (GET-1386); &side=all adds everyone's
+//   GET /v2/pulse?themes=<category|all>[&since=&until=]  { themes }   facts that say the same thing, counted (GET-1840):
+//                                                          each theme with its facts and distinct accounts in the period
+//   GET /v2/pulse?theme=<id>[&since=&until=]             { theme }    one theme and its facts (an old, merged id finds it)
 
 import { Router } from 'express';
-import { getSupabaseClient, detectIdentifier, memoryTopics, buyerObjectionPointIds } from '@useroothq/core';
+import { getSupabaseClient, detectIdentifier, memoryTopics, buyerObjectionPointIds, factThemes, METRICS } from '@useroothq/core';
 import { resolveFocusFor, requestHidden } from '../../lib/visibility.mjs';
 import { viewerScope, readerRecordTopics } from '../api/memoryTopics.mjs';
 
 const { topicList, topicPage, searchPoints } = memoryTopics;
 export const pulseV2Router = Router();
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const ALLOWED = new Set(['q', 'topic', 'focus', 'limit', 'tag', 'side']);
+const ALLOWED = new Set(['q', 'topic', 'focus', 'limit', 'tag', 'side', 'themes', 'theme', 'since', 'until']);
 const str = (v) => (typeof v === 'string' && v.trim() ? v.trim() : null);
 
 /** The words of a search, lower case, two letters or more. Pure, for the tests. */
@@ -62,6 +65,29 @@ export function matchesAll(text, words) {
   return words.length > 0 && words.every(w => t.includes(w));
 }
 
+const DATE = /^\d{4}-\d{2}-\d{2}(T[\d:.]+(Z|[+-]\d{2}:?\d{2})?)?$/;
+/**
+ * The themes part of the Pulse (GET-1840): `themes` lists a category's themes (or all) with how many
+ * facts and distinct accounts back each in the period; `theme` opens one. Counts only what the reader
+ * may see (`scope`, viewerScope). Returns { status, body }.
+ */
+export async function themesResponse(db, ws, { themes, theme, since, until, limit = 20 }, scope) {
+  for (const d of [since, until]) if (d && !DATE.test(d)) return { status: 400, body: { error: 'invalid_period', detail: 'since and until are dates: YYYY-MM-DD' } };
+  const definitions = { facts: METRICS.theme_facts.definition(), accounts: METRICS.theme_accounts.definition() };
+  const period = { since: since ?? null, until: until ?? null };
+  if (theme) {
+    if (!UUID.test(theme)) return { status: 400, body: { error: 'invalid_theme', detail: 'a theme id from search { themes }' } };
+    const page = await factThemes.themePage(db, ws, theme, { visibleFacts: scope.visibleFacts, anonFacts: scope.anonFacts, hidden: scope.hidden,
+      names: scope.names, since, until, limit: Math.max(limit, 50) });
+    if (!page) return { status: 404, body: { error: 'theme_not_found' } };
+    return { status: 200, body: { theme: page, period, definitions } };
+  }
+  const category = themes === 'all' ? null : String(themes).toLowerCase();
+  if (category && !factThemes.THEME_KEYS.includes(category)) return { status: 400, body: { error: 'unknown_category', supported: ['all', ...factThemes.THEME_KEYS] } };
+  const list = await factThemes.themeCounts(db, ws, { category, since, until, visibleFacts: scope.visibleFacts, limit });
+  return { status: 200, body: { category: category ?? 'all', period, themes: list, definitions } };
+}
+
 pulseV2Router.get('/', async (req, res) => {
   try {
     const unknown = Object.keys(req.query ?? {}).filter(k => !ALLOWED.has(k));
@@ -70,6 +96,14 @@ pulseV2Router.get('/', async (req, res) => {
     const ws = req.workspaceId;
     const c = { db, ws };
     const limit = Math.min(Math.max(Number(req.query.limit) || 20, 1), 100);
+
+    // Themes (GET-1840): facts that say the same thing, counted across accounts.
+    const themesArg = str(req.query.themes), themeArg = str(req.query.theme);
+    if (themesArg || themeArg) {
+      const r = await themesResponse(db, ws, { themes: themesArg, theme: themeArg, since: str(req.query.since), until: str(req.query.until), limit },
+        await viewerScope(c, req));
+      return res.status(r.status).json(r.body);
+    }
 
     // One person or account.
     const focus = str(req.query.focus);

@@ -8,7 +8,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   viewOf, brainFileHref, brainFolderHref, cleanBrainHref, newFileOutline, fileLabel, shownFolders, readFolded, writeFolded, toggleFold, filterTree, proposalTag, mergeLine, proposalsFor, diffStatText, linkedTo,
-  evidenceChips, versionDiff, isCompetitorPage, competitorPageTarget, brainCompetitorHref, FOLD_KEY, archiveLine, canArchivePath, changeWhat, type BrainFolder, type BrainProposal,
+  evidenceChips, versionDiff, isCompetitorPage, competitorPageTarget, brainCompetitorHref, FOLD_KEY, archiveLine, canArchivePath, changeWhat, proposalGovernanceSummary, brainDecisionErrorMessage, type BrainFolder, type BrainProposal,
 } from "../src/lib/brain.ts";
 
 const FOLDERS: BrainFolder[] = [
@@ -21,6 +21,8 @@ test("the URL opens a file, a folder, a search, else the overview", () => {
   assert.deepEqual(viewOf(new URLSearchParams("folder=competitors"), FOLDERS), { kind: "folder", key: "competitors" });
   assert.deepEqual(viewOf(new URLSearchParams("folder=nope"), FOLDERS), { kind: "overview" });
   assert.deepEqual(viewOf(new URLSearchParams(""), FOLDERS, "/brain/changelog"), { kind: "changelog" }, "the Changelog is its own page (GET-1423)");
+  assert.deepEqual(viewOf(new URLSearchParams(""), FOLDERS, "/brain/skills"), { kind: "skills" }, "the Skills table is its own page inside Brain (GET-1968)");
+  assert.deepEqual(viewOf(new URLSearchParams(""), FOLDERS, "/brain/skills/youtube-script.md"), { kind: "file", path: "brain/skills/youtube-script.md" });
   assert.deepEqual(viewOf(new URLSearchParams("file=brain/VOICE.md"), FOLDERS, "/brain"), { kind: "file", path: "brain/VOICE.md" });
   assert.deepEqual(viewOf(new URLSearchParams("q=crm"), FOLDERS), { kind: "search", q: "crm" });
   assert.deepEqual(viewOf(new URLSearchParams("q=c"), FOLDERS), { kind: "overview" }, "one letter is no search");
@@ -170,4 +172,32 @@ test("archive: tagged Archive, named in a line, fixed files never offered, chang
   assert.equal(changeWhat({ ...base, note: "Archived: research on another company" }), "Archived");
   assert.equal(changeWhat({ ...base, note: "Restored" }), "Restored");
   assert.equal(changeWhat({ ...base, note: "Removed in the repo: tidy" }), "Removed");
+});
+
+test("governance UI helpers: GOVERNANCE.md is protected, proposalGovernanceSummary counts active approvals on exact revision", () => {
+  assert.equal(canArchivePath("brain/GOVERNANCE.md"), false);
+  const s = proposalGovernanceSummary({
+    created_by: "u1",
+    revision: "sha256:abcdef1234567890",
+    governance: {
+      rule: "agent_shared_change",
+      mode: "both_reviewers",
+      author_user_id: "u1",
+      author_kind: "agent",
+      required_approvals: 2,
+      requires_other_than_author: false,
+      revision: "sha256:abcdef1234567890",
+      approvals: [
+        { user_id: "u1", revision: "sha256:old", superseded: true },
+        { user_id: "u2", revision: "sha256:abcdef1234567890" },
+      ],
+    },
+  });
+  assert.equal(s.modeLabel, "Both reviewers");
+  assert.equal(s.required, 2);
+  assert.equal(s.activeCount, 1);
+  assert.deepEqual(s.activeReviewerIds, ["u2"]);
+  assert.equal(s.shortRevision, "abcdef12");
+  assert.match(brainDecisionErrorMessage(new Error("second_reviewer_required")), /Another reviewer/);
+  assert.match(brainDecisionErrorMessage(new Error("revision_mismatch")), /changed while you viewed/);
 });

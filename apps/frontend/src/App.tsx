@@ -93,7 +93,7 @@ const App = () => (
         <TooltipProvider>
           <Sonner />
           <LanguageSync>
-          <BrowserRouter>
+          <BrowserRouter basename={import.meta.env.BASE_URL === "/" ? undefined : import.meta.env.BASE_URL.replace(/\/+$/, "")}>
             <PostHogIdentify />
             <Routes>
               {/* Auth. In preview there is no ClerkProvider — the Clerk widgets on

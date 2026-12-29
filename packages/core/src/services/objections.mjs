@@ -447,11 +447,11 @@ export async function objectionAnswers(db, ws) {
   return objectionPlaybookOrLegacy(db, ws).catch(() => null);
 }
 
-/** The live Objection playbook page (a page kept current), or null. */
+/** The live Objection playbook page (a workspace page kept current; never a personal doc, GET-1941), or null. */
 export async function objectionPlaybookPage(db, ws) {
-  const { data } = await db.from('documents').select('id, title, sections, version, updated_at')
-    .eq('workspace_id', ws).eq('series', `page:${OBJECTION_PAGE_KEY}`).eq('status', 'live').limit(1);
-  return (data ?? [])[0] ?? null;
+  const { data } = await db.from('documents').select('id, title, sections, version, updated_at, visibility')
+    .eq('workspace_id', ws).eq('series', `page:${OBJECTION_PAGE_KEY}`).eq('status', 'live').limit(10);
+  return (data ?? []).find((d) => (d.visibility ?? 'workspace') !== 'personal') ?? null;
 }
 
 // ── One handbook (GET-1384) ──────────────────────────────────────────────────

@@ -23,7 +23,7 @@ export type FeedItem =
   | (Base & { type: "page"; doc: any; call: boolean })
   | (Base & { type: "signal"; s: any });
 
-const CRM_SOURCE = /hubspot|salesforce|pipedrive|attio|zoho/;
+const CRM_SOURCE = /hubspot|pipedrive|zoho/;
 const isCrm = (a: any) => CRM_SOURCE.test(String(a?.source ?? "").toLowerCase());
 
 function activityKinds(a: any): FeedFilter[] {

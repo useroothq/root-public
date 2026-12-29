@@ -6,14 +6,22 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { gtmBrain, tierModels } from '@useroothq/core';
 
-test('the brain tier is GPT-5.6 Luna with DeepSeek V4.1 Flash behind it, and is config', () => {
-  delete process.env.BRAIN_MODEL; delete process.env.BRAIN_FALLBACK_MODEL;
-  assert.deepEqual(tierModels('brain'), ['openai/gpt-5.6-luna', 'deepseek/deepseek-v4.1-flash']);
-  process.env.BRAIN_MODEL = 'anthropic/claude-haiku-5.5';
-  assert.deepEqual(tierModels('brain'), ['anthropic/claude-haiku-5.5', 'deepseek/deepseek-v4.1-flash']);
-  process.env.BRAIN_FALLBACK_MODEL = 'anthropic/claude-haiku-5.5';
-  assert.deepEqual(tierModels('brain'), ['anthropic/claude-haiku-5.5', null]);
-  delete process.env.BRAIN_MODEL; delete process.env.BRAIN_FALLBACK_MODEL;
+test('the brain tier converges on WRITING_MODEL and FALLBACK_MODEL, with legacy BRAIN_MODEL still honored', () => {
+  const keys = ['BRAIN_MODEL', 'BRAIN_FALLBACK_MODEL', 'WRITING_MODEL', 'INGESTION_MODEL', 'EXTRACTION_MODEL', 'FALLBACK_MODEL', 'OPENROUTER_API_KEY', 'LLM_API_KEY', 'LLM_BASE_URL'];
+  const saved = Object.fromEntries(keys.map(k => [k, process.env[k]]));
+  try {
+    for (const k of keys) delete process.env[k];
+    assert.deepEqual(tierModels('brain'), ['z-ai/glm-5.2', 'claude-haiku-4-5-20251001']);
+    process.env.WRITING_MODEL = 'moonshotai/kimi-k2.6';
+    process.env.FALLBACK_MODEL = 'deepseek/deepseek-v4.1-flash';
+    assert.deepEqual(tierModels('brain'), ['moonshotai/kimi-k2.6', 'deepseek/deepseek-v4.1-flash']);
+    process.env.BRAIN_MODEL = 'anthropic/claude-haiku-4.5';
+    assert.deepEqual(tierModels('brain'), ['anthropic/claude-haiku-4.5', 'deepseek/deepseek-v4.1-flash']);
+    process.env.BRAIN_FALLBACK_MODEL = 'anthropic/claude-haiku-4.5';
+    assert.deepEqual(tierModels('brain'), ['anthropic/claude-haiku-4.5', null]);
+  } finally {
+    for (const k of keys) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; }
+  }
 });
 
 test('search results about another company with the same name are dropped', () => {
@@ -50,28 +58,4 @@ test('a source on the www host of a page that was read counts as read, a look-al
   const items = gtmBrain.parseStepAnswer('voice', answer, { allowed: ['https://rev-box.com', 'https://www.rev-box.com/programs'] });
   assert.deepEqual(items.map(i => i.title), ['Plain', 'Operator']);
   assert.equal(items[0].evidence.sources[0].url, 'https://www.rev-box.com/');
-});
-
-test('competitors are searched by what the company does, once the company step wrote it', () => {
-  const digest = [
-    '# Brain', '', '## Files (2)',
-    '- Company [brain/COMPANY.md]: Rev-Box',
-    '- Market [brain/MARKET.md] (2 sources): ## Overview Rev-Box is a system architecture firm for independent P&C insurance agencies. It connects CRMs and agency management systems.',
-  ].join('\n');
-  const about = gtmBrain.aboutFromDigest(digest, 'Rev-Box');
-  assert.equal(about, 'a system architecture firm for independent P&C insurance agencies');
-  assert.equal(gtmBrain.aboutFromDigest('- Market [brain/MARKET.md]: Acme helps sales teams forecast pipeline. More.', 'Acme'), 'a company that helps sales teams forecast pipeline');
-  assert.equal(gtmBrain.aboutFromDigest('## Files (0)\n(none yet)', 'Rev-Box'), null);
-  const q = gtmBrain.searchQueries('competitors', { company: 'Rev-Box', website: 'rev-box.com', about });
-  assert.ok(q.every(x => x.includes('insurance agencies')));
-  assert.match(q[0], /^Direct competitors of Rev-Box \(rev-box\.com\), a system architecture firm/);
-  // No overview yet: the name searches; never the category's best-known names (GET-1734).
-  assert.deepEqual(gtmBrain.searchQueries('competitors', { company: 'Rev-Box', website: 'rev-box.com' }), ['Rev-Box (rev-box.com) competitors and alternatives', 'Alternatives to Rev-Box (rev-box.com)']);
-});
-
-test('competitor results leave out the company\'s own pages and repeats', () => {
-  const r = (url) => ({ url, title: url, text: '' });
-  const got = gtmBrain.searchResults([r('https://www.rev-box.com/faq'), r('https://swoftops.com/'), r('https://swoftops.com'), r('https://blog.rev-box.com/x'), r('https://linchpininsurtech.com/')], 'rev-box.com', { ownSite: false });
-  assert.deepEqual(got.map(x => x.url), ['https://swoftops.com/', 'https://linchpininsurtech.com/']);
-  assert.equal(gtmBrain.searchResults([r('https://www.rev-box.com/faq')], 'rev-box.com').length, 1);
 });

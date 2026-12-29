@@ -1,3 +1,4 @@
+
 // Fellow poller — the ingest path for connections that have no webhook.
 //
 // A Fellow workspace can have webhooks switched off (subscribe 502/503 on connect), and
@@ -52,17 +53,12 @@ function isReady(rec) {
   return Date.now() - new Date(rec.ended_at).getTime() > READY_GRACE_MS;
 }
 
-async function pollConnection(supabase, conn) {
+export async function pollConnection(supabase, conn, historyStartIso = null) {
   const base = fellowApiBase(conn.subdomain);
   // Whose Fellow this is. Its domain is how a polled call knows which attendee ran it — the
   // REST list has no organizer field. Resolved once per connection, cached after the first run.
   const accountEmail = await fellowAccountEmail(supabase, conn);
-  // First run starts at the moment the connection was made, NOT in the past: connecting
-  // Fellow brings in calls from then on and imports no history (no backfill, by decision
-  // 2026-09-15 — see LIVE_ONLY_ON_CONNECT in apps/api/src/lib/connectIngest.mjs).
-  const since = conn.creds?.fellow_last_updated_at
-    || conn.createdAt
-    || new Date().toISOString();
+  const since = historyStartIso || conn.creds?.fellow_last_updated_at || conn.createdAt || new Date().toISOString();
 
   // 1. Collect the window.
   const recordings = [];
@@ -88,7 +84,7 @@ async function pollConnection(supabase, conn) {
   const noteCache = new Map();
 
   for (const rec of recordings) {
-    if (processed >= MAX_RECORDINGS_PER_RUN) break;
+    if (!historyStartIso && processed >= MAX_RECORDINGS_PER_RUN) break;
     if (!isReady(rec)) { blocked = true; continue; }
 
     let note = null;
@@ -116,7 +112,7 @@ async function pollConnection(supabase, conn) {
     if (!blocked && rec.updated_at && rec.updated_at > newest) newest = rec.updated_at;
   }
 
-  if (newest !== since) {
+  if (!historyStartIso && newest !== since) {
     const creds = { ...conn.creds, fellow_last_updated_at: newest };
     await supabase.from('workflow_provider_connections')
       .update({ encrypted_credentials: creds })

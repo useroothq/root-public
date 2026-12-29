@@ -41,7 +41,7 @@ export interface Identifier {
   kind: string;   // 'email' | 'domain' | 'linkedin_member_id' | 'hubspot' | …
   value: string;
   /**
-   * WHICH SYSTEM asserted it. The question underneath every identity dispute — "Salesforce
+   * WHICH SYSTEM asserted it. The question underneath every identity dispute — "HubSpot
    * says this email is his, Fireflies says it is hers" — and it was unanswerable, because an
    * identifier recorded what it was and never where it came from.
    *
@@ -92,7 +92,6 @@ export function identifiersFromContactData(data: {
   pipedrive_id?: string | null;
   apollo_id?: string | null;
   rb2b_id?: string | null;
-  attio_id?: string | null;
 }): Identifier[] {
   const out: Identifier[] = [];
   // A person can have several emails (work + personal). Attach EVERY one as an
@@ -116,7 +115,6 @@ export function identifiersFromContactData(data: {
   if (data.pipedrive_id)       out.push({ kind: 'pipedrive',          value: data.pipedrive_id });
   if (data.apollo_id)          out.push({ kind: 'apollo',             value: data.apollo_id });
   if (data.rb2b_id)            out.push({ kind: 'rb2b',               value: data.rb2b_id });
-  if (data.attio_id)           out.push({ kind: 'attio',              value: data.attio_id });
   return out;
 }
 

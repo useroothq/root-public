@@ -3,7 +3,7 @@
 // the graph, search and counts. Undo puts it back.
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { useApi } from "@/components/logdrawer/LogsDrawer";
+import { useApi } from "@/lib/useApi";
 import { PropRow } from "@/components/record/RecordLayout";
 import { useWorkspaceMembers } from "@/components/ui/member-avatar";
 

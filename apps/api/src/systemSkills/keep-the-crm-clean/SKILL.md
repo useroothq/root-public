@@ -1,5 +1,6 @@
 ---
 name: Keep the CRM clean
+domain: crm-data
 order: 7
 match: [crm clean, clean the crm, clean up the crm, crm hygiene, clean up hubspot, stale fields, missing next steps, close dates in the past, duplicate accounts, crm data]
 description: Scan the open deals and accounts for stale or missing fields, then propose each fix as old value to new value with the quote from a call or email that proves it. Covers missing next steps, close dates in the past, a stage that doesn't match what the buyer said, empty amounts and suspected duplicates. The structural checks run on CRM data alone; the proposed values need calls or emails. Nothing is written until a person approves, and then only through your own CRM connector. Use for "clean up the CRM", "CRM hygiene", "which deals have no next step", "fix my close dates", "is my pipeline data right", "update stages from the calls", "find duplicate accounts", or as a weekly run scheduled in your own agent. Do NOT use for job titles, phones or ICP scores on contacts (the CRM hygiene run already proposes those), for scoring accounts (use Score accounts), or for a pipeline review or forecast.
@@ -20,6 +21,7 @@ read these fields, so a past close date or a stage nobody updated quietly mislea
 - Calls and emails on those deals: the buyer's words that prove each new value.
 - A CRM connector of your own with write access, only if the person wants approved fixes written. Root
   never writes to the CRM for this skill.
+- Data and CRM domain memory and method nodes: `brain { action: "domain", domain: "crm-data" }` reads where the team stands (`brain/domains/crm-data/state.md`), confirmed hygiene rules (`brain/domains/crm-data/decisions.md`), recurring CRM issues (`brain/domains/crm-data/hearing.md`), and the list of Data and CRM method nodes in one call. Open any node with `brain { action: "node", id: "crm-data/evidence-backed-cleanup" }` for the cleanup rules.
 - The GTM Brain's HOW-WE-SELL.md, for the team's own rules (which fixes may go through, what a next
   step must look like).
 
@@ -78,6 +80,7 @@ never fills in a guess, because a guessed value in the CRM looks exactly like a 
 
 #### Steps
 
+0. **Read Data and CRM domain memory.** `brain { action: "domain", domain: "crm-data" }` to see the last hygiene baseline, confirmed cleanup decisions and method nodes. After presenting the cleanup list, propose updates with `evidence: { note: "<cleanup date or confirmed by person>" }` to `brain/domains/crm-data/state.md` (new counts and what improved) and `brain/domains/crm-data/decisions.md` (only rules the person confirmed). When cleanup also confirms account ownership or routing rules for unowned records, propose them to `brain/domains/ownership/state.md` and `brain/domains/ownership/decisions.md`.
 1. **Run the structural checks.** `metrics { kind: "audit", area: "data_hygiene" }` and
    `metrics { kind: "audit", area: "pipeline" }`: each check with how many records fail, a red, yellow
    or green, and sample records, all computed in code. Use those numbers; don't count again. Checks that
@@ -156,3 +159,9 @@ scheduled run never writes to the CRM: fixes wait for a person.
 - Merge duplicates: it flags them; a person merges in the CRM.
 - Score or tier accounts: use Score accounts.
 - Review or forecast the pipeline: this fixes the data a review reads.
+
+## Show it
+
+Draw the result in your host (an artifact or canvas) when it can, from Root's numbers only. Each problem
+as a tile with how many records it touches, worst first; the top ten as rows with what to change and the
+evidence behind it. Where your host cannot draw, use a table.

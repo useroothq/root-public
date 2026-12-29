@@ -5,13 +5,13 @@
 // at it. Pure: no database.
 //
 // This is one layer of several. The database holds on its own without it (run_readonly_sql in
-// supabase/migrations/2026_11_28_sql_access.sql: a role that can read only the six views, scoped to
+// supabase/migrations/2026_11_28_sql_access.sql: a role that can read only the views, scoped to
 // one workspace, rolled back after every query). This layer exists so a bad query is refused before
 // it reaches the database, with a reason a person can act on.
 import { parse } from 'libpg-query';
 
 /** The views SQL access exposes, in schema root_sql. Keep in step with the migration. */
-export const SQL_VIEWS = ['accounts', 'people', 'deals', 'activities', 'deal_stage_history', 'sync_runs'] as const;
+export const SQL_VIEWS = ['accounts', 'people', 'deals', 'activities', 'deal_stage_history', 'sync_runs', 'facts'] as const;
 const VIEWS = new Set<string>(SQL_VIEWS);
 const SCHEMA = 'root_sql';
 

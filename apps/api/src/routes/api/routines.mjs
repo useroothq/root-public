@@ -9,6 +9,7 @@ import { getSupabaseClient } from '@useroothq/core';
 import { verifySupabaseAuth } from '../../middleware/supabaseAuth.mjs';
 import { nextRunAt, describeTrigger } from '../../lib/routineSchedule.mjs';
 import { runRoutine, tickRoutines } from '../../lib/routineRunner.mjs';
+import { dispatchCallEndedTeamWorkflows } from '../../lib/teamWorkflowRun.mjs';
 import { isWorkspaceMember, canWrite } from '../../lib/authz.mjs';
 import { isBoxJob, boxJobAccess, boxJobRefusal } from '../../lib/retiredBoxJobs.mjs';
 
@@ -30,8 +31,11 @@ const DEFAULT_ROUTINE = {
 function present(r, runs = []) {
   const mine = runs.filter(x => x.routine_id === r.id);
   const last = mine[0] ?? null;
+  // Strip private/secret workflow fields (webhook URLs, email recipients, memory notes) from the
+  // legacy /api/routines list so viewers and teammates never read them here (GET-1944).
+  const { channels: _channels, memory_md: _memoryMd, ...safe } = r;
   return {
-    ...r,
+    ...safe,
     trigger_label: describeTrigger(r),
     unseen: mine.filter(x => x.status === 'ok' && !x.seen_at).length,
     last_run: last ? { id: last.id, status: last.status, thread_id: last.thread_id, started_at: last.started_at, error: last.error } : null,
@@ -295,4 +299,16 @@ routinesInternalRouter.post('/tick', async (_req, res) => {
     console.error('[POST /internal/routines/tick]', err);
     return res.status(500).json({ error: 'internal_error' });
   }
+});
+
+// POST /internal/routines/call-ended — asynchronously dispatch matching live operational workflows on a finished call (GET-1942).
+const CALL_ENDED_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+routinesInternalRouter.post('/call-ended', (req, res) => {
+  const { workspaceId, call } = req.body ?? {};
+  if (!CALL_ENDED_UUID_RE.test(String(workspaceId ?? '')) || !call?.meetingId) {
+    return res.status(400).json({ error: 'workspaceId_and_call_required' });
+  }
+  void dispatchCallEndedTeamWorkflows(getSupabaseClient(), String(workspaceId), call)
+    .catch((err) => console.error('[POST /internal/routines/call-ended]', err?.message ?? err));
+  return res.status(202).json({ accepted: true });
 });

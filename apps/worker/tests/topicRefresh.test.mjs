@@ -8,6 +8,11 @@ test('a workspace that never built topics is not queued', async () => {
   assert.equal(n, 0);
 });
 
+test('a live read with allowBootstrap queues records even before first backfill', async () => {
+  const n = await queueTopics({}, 'ws-new', ['a', 'b'], { allowBootstrap: true, topicWorkspaces: async () => [], delayMs: 10_000_000 });
+  assert.equal(n, 2);
+});
+
 test('a workspace using topics queues each record once', async () => {
   const n = await queueTopics({}, 'ws-1', ['a', 'a', 'b', null], { topicWorkspaces: async () => ['ws-1'], delayMs: 10_000_000 });
   assert.equal(n, 2);

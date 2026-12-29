@@ -15,10 +15,9 @@ info:
     schema names the fields that are always there and leaves the rest open
     (`additionalProperties`), so a client never breaks on a new field.
 
-    Scope: public routes only. Routes that exist only on Root Cloud (`/v2/brain`,
-    `/v2/brains`, `/v2/code`, `/v2/report`) are not in this spec. Many more
-    public `/v2` routes exist (setup, webhooks, plays, the data model); they are listed in the
-    drift test's allowlist (`apps/api/tests/openapiDrift.test.mjs`) until they are documented.
+    Scope: public routes only. Additional public `/v2` routes exist (setup, webhooks, reports,
+    the data model); they are listed in the drift test's allowlist
+    (`apps/api/tests/openapiDrift.test.mjs`) until they are documented.
 
     Auth: `Authorization: Bearer <API key>` (keys start `pk_`). A list route rejects a query
     parameter it does not know with `400 unknown_query_param` rather than ignoring it.
@@ -135,6 +134,12 @@ paths:
       operationId: pipelineOutlook
       tags: [Deals]
       summary: Open deals ranked by how likely they are to close
+      description: |
+        Also carries `this_month`: every open CRM deal judged `likely_this_month` (likely, possible,
+        not_this_month) from what it is waiting on and what holds it, with the CRM close date as one input,
+        never the filter. Each deal has `waiting_on` in plain words with its `source_ref`, and
+        `disagreement` where the evidence and the CRM close date part ways. The account outlook carries
+        the same read for that account's deals.
       parameters:
         - { name: within_days, in: query, schema: { type: integer, minimum: 1 }, description: 'The close window, in days (default 30).' }
         - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 25 } }
@@ -602,7 +607,10 @@ paths:
         No parameters: every topic, newest talked about first (`{ topics }`). `q`: topics and
         points that match (`{ topics, points }`). `topic`: one topic's page (`{ topic }`). `focus`:
         one person's or account's Pulse (`{ record, topics }`). `tag`: every point of one kind
-        (`{ tag, points }`); objections are a buyer's unless `side=all`.
+        (`{ tag, points }`); objections are a buyer's unless `side=all`. `themes`: facts that say the
+        same thing, counted (`{ category, period, themes, definitions }`): each theme of one kind (or
+        `all`) with its facts and distinct accounts in the period, most accounts first. `theme`: one
+        theme and its facts (`{ theme, period, definitions }`); a merged theme's old id finds it.
       parameters:
         - { name: q, in: query, schema: { type: string } }
         - { name: topic, in: query, schema: { type: string }, description: 'A topic id or name.' }
@@ -613,6 +621,15 @@ paths:
             type: string
             examples: [objection, feature_ask, bug, friction, pricing, praise, comparison, buying_signal, churn_risk, referral, pain, goal, must_have]
         - { name: side, in: query, schema: { type: string, enum: [buyers, all] } }
+        - name: themes
+          in: query
+          description: 'Count themes of one kind, or all.'
+          schema:
+            type: string
+            enum: [all, pain, objection, goal, requirement, blocker, risk_signal, expansion_signal, competitor, friction, bug, feature_ask, praise, churn_risk, pricing, must_have]
+        - { name: theme, in: query, schema: { type: string, format: uuid }, description: 'One theme by id.' }
+        - { name: since, in: query, schema: { type: string, format: date }, description: 'With themes or theme: facts said from this date.' }
+        - { name: until, in: query, schema: { type: string, format: date }, description: 'With themes or theme: facts said before this date.' }
         - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
       responses:
         '200':
@@ -755,8 +772,9 @@ paths:
       tags: [Context]
       summary: Run one read-only SQL query over the workspace's warehouse views
       description: |
-        One `SELECT` over the six views `accounts`, `people`, `deals`, `activities`,
-        `deal_stage_history` and `sync_runs`. You read exactly what you read everywhere else: an
+        One `SELECT` over the views `accounts`, `people`, `deals`, `activities`,
+        `deal_stage_history`, `sync_runs` and `facts` (every live fact, one row each, linked to its
+        person, account and deal and the deal's outcome). You read exactly what you read everywhere else: an
         admin or a workspace key the whole workspace, a member of a closed workspace their own book.
         Read-only keys may call it. A query that is not a single read is refused with
         `400 sql_rejected` and the reason in plain words; nothing is ever written. `rows` are arrays
@@ -983,6 +1001,21 @@ components:
         domain: { type: [string, 'null'] }
         industry: { type: [string, 'null'] }
         country: { type: [string, 'null'] }
+        headcount:
+          description: How many people work there, from what calls and emails state and the CRM's employee count. A number, or a range when that is what was said.
+          oneOf:
+            - { type: integer }
+            - { type: object, properties: { min: { type: integer }, max: { type: integer } } }
+            - { type: 'null' }
+        headcount_sources:
+          type: array
+          description: Each source's newest headcount, newest first (conversation, hubspot).
+          items:
+            type: object
+            properties:
+              source: { type: string }
+              value: { oneOf: [{ type: integer }, { type: object }] }
+              observed_at: { type: [string, 'null'] }
         icp_score: { type: [number, 'null'] }
         icp_tier: { type: [string, 'null'] }
         icp_fit: { type: [boolean, 'null'] }
@@ -1159,10 +1192,19 @@ components:
         win_rank: { type: [integer, 'null'] }
         win_rank_of: { type: [integer, 'null'] }
         odds_basis: {}
-        last_activity_at: { type: [string, 'null'], description: "The deal's own last activity, or its account's when nothing is filed on the deal (see last_activity_basis)." }
-        last_activity_basis: { type: [string, 'null'], enum: [deal, account, null], description: 'Whose activity last_activity_at is: deal or account.' }
+        last_activity_at: { type: [string, 'null'], description: "The deal's last activity: what is filed on it and what its people did, or its account's. At an account with several open deals, a person's activity counts for the deal they are on (see last_activity_basis)." }
+        last_activity_basis: { type: [string, 'null'], enum: [deal, account, null], description: 'Whose activity last_activity_at is: deal (filed on it, or its people) or account.' }
         days_quiet: { type: [integer, 'null'], description: 'Open deals: whole days since the last activity, or since the deal opened when it has none.' }
         quiet: { type: [boolean, 'null'], description: "Open deals: quiet by the workspace's quiet_after_days (metrics quiet_deals)." }
+        plan:
+          type: [object, 'null']
+          description: "Open CRM deals: the soonest agreed next step dated today or later (metrics plan), from a booked meeting, a step agreed in a conversation, or a dated step in a rep's note on the deal. Null when it has none. A quiet deal with a plan is paused on purpose."
+          properties:
+            text: { type: [string, 'null'] }
+            date: { type: string, description: 'YYYY-MM-DD' }
+            source: { type: [string, 'null'], enum: [meeting, step, note, null] }
+            source_ref: { type: [string, 'null'] }
+            agreed_at: { type: [string, 'null'] }
         implied: { type: boolean }
       additionalProperties: true
 
@@ -1328,6 +1370,32 @@ components:
             name: { type: [string, 'null'] }
         tag: { type: string }
         side: { type: string }
+        category: { type: string, description: 'With themes: the kind counted, or all.' }
+        themes:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string }
+              category: { type: string }
+              name: { type: string }
+              description: { type: [string, 'null'] }
+              facts: { type: integer }
+              accounts: { type: integer }
+              first_said_at: { type: [string, 'null'] }
+              last_said_at: { type: [string, 'null'] }
+        theme: { $ref: '#/components/schemas/Open' }
+        period:
+          type: object
+          properties:
+            since: { type: [string, 'null'] }
+            until: { type: [string, 'null'] }
+        definitions:
+          type: object
+          description: 'What the theme counts mean (the semantic layer: theme_facts, theme_accounts).'
+          properties:
+            facts: { type: string }
+            accounts: { type: string }
       additionalProperties: true
 
     Task:

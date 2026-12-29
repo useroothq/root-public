@@ -119,10 +119,10 @@ function writeConfig(cfg) {
 /** A key is there to use: from the environment, or saved by a sign-in. */
 const hasKey = () => !!(envApiKey() || readConfig().apiKey);
 
-function apiClient(key) {
+function apiClient(key, url = null) {
   const cfg = readConfig();
   const apiKey = key || envApiKey() || cfg.apiKey;
-  const apiUrl = envApiUrl() || cfg.apiUrl || DEFAULT_API_URL;
+  const apiUrl = url || envApiUrl() || cfg.apiUrl || DEFAULT_API_URL;
 
   if (!apiKey) {
     console.error("No API key found. Run: npx @useroothq/cli login");
@@ -636,8 +636,8 @@ const runnerCmd = program
       process.exit(1);
     }
     const host = await runnerHost();
-    const key = await runnerKey(opts);
-    const api = apiClient(key);
+    const { key, url } = await runnerKey(opts);
+    const api = apiClient(key, url);
     const service = process.env.ROOT_RUNNER_SERVICE === "1";
     const stamp = (line) => (service ? `${new Date().toISOString()} ${line}` : line);
     console.log(stamp(`Reading on your ${apiKey ? `${agent === "codex" ? "OpenAI" : "Anthropic"} API key` : `${agent} plan`}. ${service ? "" : "Stop with Ctrl-C; `npx @useroothq/cli runner install` keeps it going on its own."}`.trim()));
@@ -650,7 +650,7 @@ const runnerCmd = program
       // Removed in the app (GET-1356): the server forgets this machine, then it uninstalls itself.
       onRemoved: async () => {
         await api.softDelete("/v2/runner", { host }).catch(() => {});
-        removeSelf();
+        removeSelf({ workspace: opts.workspace ?? null });
         process.exit(0);
       },
       api: {
@@ -675,16 +675,17 @@ runnerCmd
     const agent = await pickAgent(opts.agent, opts.apiKey ? installedAgents : detectAgents, NO_AGENT);
     // Your own API key (GET-1310): from the environment, or asked for now, and kept in ~/.root (yours only).
     if (opts.apiKey) await saveModelKey(agent);
-    const key = await runnerKey(opts);
+    const { key, url } = await runnerKey(opts);
     // One poll before installing, so a bad key or plan fails here and not silently in the background.
     try {
-      await apiClient(key).softPost("/v2/runner/poll", { agent, host: await runnerHost(), version, limit: 0 });
+      await apiClient(key, url).softPost("/v2/runner/poll", { agent, host: await runnerHost(), version, limit: 0 });
     } catch (e) {
       console.error(`Couldn't connect: ${e.message}`);
       process.exit(1);
     }
     try {
-      const where = installService({ agent, workspace: opts.workspace ?? null, apiKey: !!opts.apiKey });
+      // The service names its server (GET-1896), so signing in to another Root later doesn't move it.
+      const where = installService({ agent, workspace: opts.workspace ?? null, apiKey: !!opts.apiKey, url: opts.workspace ? url : null });
       const on = opts.apiKey ? `your ${agent === "codex" ? "OpenAI" : "Anthropic"} API key` : `your ${agent} plan`;
       console.log(`Connected. Your calls and email are read on ${on}: your history first, then everything new. It starts every time you log in.`);
       if (where.log) console.log(`Log: ${where.log}`);
@@ -698,11 +699,15 @@ runnerCmd
 runnerCmd
   .command("uninstall")
   .description("Stop the runner and stop it starting at login")
-  .action(async () => {
-    const { uninstallService } = await import("./runner.js");
-    const removed = uninstallService();
+  .option("--workspace <id>", "only this workspace's runner (default: every runner on this machine)")
+  .action(async (own, cmd) => {
+    const { uninstallService, withParentOpts, serverFor } = await import("./runner.js");
+    const opts = withParentOpts(cmd, own);
+    const removed = uninstallService({ workspace: opts.workspace ?? null });
     // The server stops waiting on this machine (GET-1307): with no runner left, your reading goes back to credits.
-    if (hasKey()) await apiClient().softDelete("/v2/runner", { host: await runnerHost() }).catch(() => {});
+    const cfg = readConfig();
+    const key = opts.workspace ? cfg.workspaceKeys?.[opts.workspace] : null;
+    if (key || hasKey()) await apiClient(key, serverFor(cfg, { workspace: opts.workspace, env: envApiUrl() }, DEFAULT_API_URL)).softDelete("/v2/runner", { host: await runnerHost() }).catch(() => {});
     console.log(removed ? "Stopped. It won't start at login any more, and your reading is back on credits unless another machine runs it." : "No runner is installed on this machine.");
   });
 
@@ -710,11 +715,16 @@ runnerCmd
   .command("status")
   .description("Whether the runner is installed and running on this machine")
   .action(async () => {
-    const { serviceStatus } = await import("./runner.js");
-    const s = serviceStatus();
-    if (!s.installed) { console.log("Not installed. Run `npx @useroothq/cli@latest runner install`."); return; }
-    console.log(s.running ? "Running." : "Installed, but not running right now.");
-    if (s.log) console.log(`Log: ${s.log}`);
+    const { serviceStatus, installedServices } = await import("./runner.js");
+    const all = installedServices();
+    if (!all.length) { console.log("Not installed. Run `npx @useroothq/cli@latest runner install`."); return; }
+    const cfg = readConfig();
+    for (const w of all) {
+      const s = serviceStatus({ workspace: w.workspace });
+      const which = w.workspace ? `Workspace ${w.workspace}${cfg.workspaceUrls?.[w.workspace] ? ` on ${cfg.workspaceUrls[w.workspace]}` : ""}` : "This machine's runner";
+      console.log(`${which}: ${s.running ? "running." : "installed, but not running right now."}`);
+      if (s.log) console.log(`  Log: ${s.log}`);
+    }
   });
 
 const KEY_ENV = { claude: "ANTHROPIC_API_KEY", codex: "OPENAI_API_KEY" };
@@ -765,30 +775,42 @@ async function pickAgent(asked, detectAgents, noAgent) {
   return agent;
 }
 
-/** The key the runner reads with: for --workspace when given (signing in to it if needed), else the saved one. */
+/**
+ * The key and server the runner reads with: for --workspace when given (signing in to it if needed),
+ * else the saved ones. A workspace's server is saved next to its key (GET-1896), so --url for one
+ * workspace never moves this machine's sign-in or another workspace's runner.
+ */
 async function runnerKey(opts) {
-  if (opts.url) writeConfig({ ...readConfig(), apiUrl: opts.url });
-  if (!hasKey()) await browserLogin(opts.url);
+  const { serverFor, withWorkspaceServer } = await import("./runner.js");
+  if (!opts.workspace) {
+    if (opts.url) writeConfig({ ...readConfig(), apiUrl: opts.url });
+    if (!hasKey()) await browserLogin(opts.url);
+    return { key: envApiKey() || readConfig().apiKey, url: serverFor(readConfig(), { url: opts.url, env: envApiUrl() }, DEFAULT_API_URL) };
+  }
   const cfg = readConfig();
-  const apiUrl = opts.url || envApiUrl() || cfg.apiUrl || DEFAULT_API_URL;
-  let key = envApiKey() || cfg.apiKey;
-  if (!opts.workspace) return key;
+  const apiUrl = serverFor(cfg, { url: opts.url, workspace: opts.workspace, env: envApiUrl() }, DEFAULT_API_URL);
+  const keep = (k) => {
+    const now = readConfig();
+    writeConfig(withWorkspaceServer({ ...now, workspaceKeys: { ...now.workspaceKeys, [opts.workspace]: k } }, opts.workspace, apiUrl));
+  };
+  // The machine's key counts only when it is for the same server.
+  const machineKey = serverFor(cfg, { env: envApiUrl() }, DEFAULT_API_URL) === apiUrl ? envApiKey() || cfg.apiKey : null;
   const kept = cfg.workspaceKeys?.[opts.workspace];
-  for (const k of [key, kept].filter(Boolean)) {
+  for (const k of [kept, machineKey].filter(Boolean)) {
     if ((await fetchWhoami(apiUrl, k))?.workspace?.id === opts.workspace) {
-      if (k !== kept) writeConfig({ ...cfg, workspaceKeys: { ...cfg.workspaceKeys, [opts.workspace]: k } });
-      return k;
+      if (k !== kept || cfg.workspaceUrls?.[opts.workspace] !== apiUrl) keep(k);
+      return { key: k, url: apiUrl };
     }
   }
   console.log("Sign in to the workspace this runner is for.");
-  key = await browserLogin(opts.url, { save: false });
+  // A first sign-in on this machine is saved as its sign-in too, as before.
+  const key = await browserLogin(apiUrl, { save: !hasKey() });
   if ((await fetchWhoami(apiUrl, key))?.workspace?.id !== opts.workspace) {
     console.error("That sign-in is for another workspace. Open the right workspace in the app, then run this again.");
     process.exit(1);
   }
-  const saved = readConfig();
-  writeConfig({ ...saved, workspaceKeys: { ...saved.workspaceKeys, [opts.workspace]: key } });
-  return key;
+  keep(key);
+  return { key, url: apiUrl };
 }
 
 program

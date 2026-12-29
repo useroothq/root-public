@@ -6,12 +6,22 @@
 import { cleanEvidence } from "../../../../packages/core/dist/brain/sections.mjs";
 import { runSteps } from "../../../../packages/core/dist/brain/setup.mjs";
 import * as brain from "../../../../packages/core/dist/brain/files.mjs";
-import { normPath, BRAIN_PATH } from "../../../../packages/core/dist/brain/markdown.mjs";
+import * as gov from "../../../../packages/core/dist/brain/governance.mjs";
+import * as skillsMod from "../../../../packages/core/dist/brain/skills.mjs";
+import { normPath, BRAIN_PATH, BRAND_PATH, slug } from "../../../../packages/core/dist/brain/markdown.mjs";
 import { memDb } from "../../../../packages/core/test/helpers/memDb.mjs";
 
 const RIGHTS = { read: true, propose: true, decide: true, write: true };
 const WS = "00000000-0000-4000-8000-0000000000ws";
-const ME = "00000000-0000-4000-8000-0000000000me";
+const ME = "u1";
+const PEER = "u2";
+const callerOf = (req) => {
+  const auth = String(req?.headers?.authorization ?? "");
+  if (auth.includes("preview-token.member")) {
+    return { userId: PEER, name: "Jordan Reyes", actor: { userId: PEER, kind: "person" }, viewer: { userId: PEER }, rights: { read: true, propose: true, decide: true, write: false } };
+  }
+  return { userId: ME, name: "Avery Castellan", actor: { userId: ME, kind: "person" }, viewer: { userId: ME }, rights: RIGHTS };
+};
 const day = (d) => new Date(Date.now() - d * 864e5).toISOString();
 let n = 0;
 const id = () => `00000000-0000-4000-8000-${String(++n).padStart(12, "0")}`;
@@ -177,8 +187,13 @@ async function fullBrain() {
 
 const db = memDb({
   workspaces: [{ id: WS, name: "Root" }],
-  workspace_members: [{ workspace_id: WS, user_id: ME, role: "owner" }],
-  users: [{ id: ME, name: "Dana Whitlow" }],
+  workspace_members: [
+    { workspace_id: WS, user_id: ME, role: "owner" },
+  ],
+  users: [
+    { id: ME, name: "Avery Castellan" },
+    { id: PEER, name: "Jordan Reyes" },
+  ],
   foundations: [{ workspace_id: WS, kind: "icp", body_md: "# Ideal customer profile\n\nB2B SaaS, 50 to 500 people, sales-led, a RevOps owner, on HubSpot or Salesforce.\n\n## Never a fit\n\nUnder 20 people, no CRM, agencies.", updated_at: day(6) }],
   workspace_context_files: [
     { id: "f-about", workspace_id: WS, kind: "about", title: "Root", body: "# Root\n\nCustomer memory and a GTM brain for revenue teams, used through their own agent.", visibility: "workspace", created_by: ME, created_at: day(20), updated_at: day(9) },
@@ -188,6 +203,7 @@ const db = memDb({
   brain_items: MODE === "small" ? [] : ITEMS.filter((i) => !(i.section === "market" && i.key !== "overview")),
 });
 const actor = { userId: ME, kind: "person" };
+const peerActor = { userId: PEER, kind: "person" };
 const ready = (async () => {
   await brain.migrateBrain(db, WS);
   if (MODE === "small") { await smallBrain(); return; }
@@ -199,6 +215,97 @@ const ready = (async () => {
   await brain.applyDirect(db, WS, { section: "messaging", title: "Proof points", body: "- Harborline cut CRM cleanup from a day a week to none.\n- Fernpoint's forecast calls went from an hour to ten minutes.", evidence: { sources: [{ title: "Harborline case study", url: "https://root.example/customers/harborline" }] } }, actor, { origin: "setup", note: "Added from research" });
   await brain.applyDirect(db, WS, { path: "brain/HOW-WE-SELL.md", replace: HOW_WE_SELL }, actor, { origin: "person", note: "Written" });
   await brain.writeFile(db, WS, { path: "brain/VOICE.md", text: VOICE }, actor, { note: "Rewritten as rules" });
+  await brain.writeFile(db, WS, {
+    path: BRAND_PATH,
+    text: skillsMod.renderBrandTemplate({
+      company: "Root",
+      audience: "RevOps leaders and revenue engineers",
+      positioning: "Open-source foundation for RevOps",
+      avoidWords: ["synergy", "revolutionary", "game-changing", "AI-powered"],
+      visualRules: ["Clean monochrome grid diagrams with Root green accents", "No generic stock art"],
+      examples: ["Build vs Buy v4", "Root context graph guide"],
+    }),
+  }, actor, { note: "Added brand guardrails" });
+  await brain.writeFile(db, WS, {
+    path: skillsMod.BRAND_VERIFICATION_SKILL_PATH,
+    text: skillsMod.brandVerificationSkillTemplate(),
+  }, actor, { note: "Added default brand verification skill" });
+  await brain.writeFile(db, WS, {
+    path: "brain/skills/youtube-script.md",
+    text: skillsMod.renderSkillFile({
+      title: "YouTube script creation",
+      owner: ME,
+      scope: "youtube-scripts",
+      version: "1.2",
+      visibility: "workspace",
+      inputs: ["topic brief", "viewer promise"],
+      outputs: ["format-specific script", "asset CTA"],
+      acceptance_criteria: ["Opens with one clear viewer promise", "Passes brand verification before recording"],
+      body: "Draft GTM Breakdowns and explainer scripts grounded in real buyer language.",
+    }),
+  }, actor, { note: "Added YouTube script skill" });
+  await brain.writeFile(db, WS, {
+    path: "brain/skills/aeo-blog.md",
+    text: skillsMod.renderSkillFile({
+      title: "AEO blog creation",
+      owner: PEER,
+      scope: "aeo-articles",
+      version: "1.1",
+      visibility: "workspace",
+      inputs: ["question cluster", "dated evidence"],
+      outputs: ["evidence-backed article", "FAQ + next step"],
+      acceptance_criteria: ["Answer-first structure", "Sourced numbers only", "Passes brand verification"],
+      body: "Write structured, verifiable AEO articles optimised for AI citations.",
+    }),
+  }, peerActor, { note: "Added AEO blog skill" });
+  await brain.writeFile(db, WS, {
+    path: "brain/skills/feedback-synthesis.md",
+    text: skillsMod.renderSkillFile({
+      title: "Feedback synthesis",
+      owner: null,
+      scope: "feedback-patterns",
+      version: "1.0",
+      visibility: "workspace",
+      inputs: ["call transcripts", "customer notes"],
+      outputs: ["sourced patterns", "proposed actions"],
+      acceptance_criteria: ["Every pattern cites at least 2 independent accounts"],
+      body: "Synthesize recurring product feedback while preserving verbatim buyer quotes.",
+    }),
+  }, actor, { note: "Added feedback synthesis skill" });
+  await brain.writeFile(db, WS, {
+    path: "brain/motions/organic-youtube.md",
+    text: skillsMod.renderMotionFile({
+      title: "Organic YouTube",
+      owner: ME,
+      audience: "RevOps leads and GTM engineers",
+      outcome: "Inbound GitHub installs and team trials",
+      review_rhythm: "Weekly",
+      stages: ["GTM Breakdown video", "Companion guide", "GitHub install", "Team workspace"],
+      assets: ["Weekly YouTube episode", "Companion markdown guide"],
+      calls_to_action: ["Star & clone on GitHub", "Download companion guide"],
+      handoffs: ["High-intent teams -> Outbound / Inbound sales motion (Owner: Leo Brandt)"],
+      tracking: ["UTM guide links", "GitHub referral signups"],
+      success_measures: ["Retention > 45%", "Weekly qualified installs"],
+      related_skills: ["brain/skills/youtube-script.md", "brain/skills/brand-verification.md"],
+    }),
+  }, actor, { note: "Added Organic YouTube motion" });
+  await brain.writeFile(db, WS, {
+    path: "brain/motions/inbound-aeo.md",
+    text: skillsMod.renderMotionFile({
+      title: "Inbound AEO & Search",
+      owner: PEER,
+      audience: "RevOps leaders evaluating context graphs",
+      outcome: "AI answer citations and inbound demo requests",
+      review_rhythm: "Bi-weekly",
+      stages: ["AI citation / article", "Interactive guide", "Workspace signup"],
+      assets: ["AEO pillar articles", "Comparison guides"],
+      calls_to_action: ["Connect your agent via MCP", "Read the RevOps benchmark"],
+      handoffs: ["Inbound team inquiries -> Sales qualification"],
+      tracking: ["AI citation share", "Organic signups"],
+      success_measures: ["Top-3 AI citation rate", "Article-to-signup conversion"],
+      related_skills: ["brain/skills/aeo-blog.md", "brain/skills/brand-verification.md"],
+    }),
+  }, peerActor, { note: "Added Inbound AEO motion" });
   await link("brain/HOW-WE-SELL.md", [{ path: "brain/icp/mid-market-saas.md", label: "Mid-market SaaS" }, { path: "brain/objections/we-already-have-a-crm.md", label: "We already have a CRM" }]);
   await link("brain/MARKET.md", [{ path: "brain/competitors/tallyline.md", label: "Tallyline" }]);
   await link("brain/COMPANY.md", [{ path: "brain/VALUE-PROP.md", label: "Value prop" }, { path: "brain/VOICE.md", label: "Voice" }]);
@@ -215,6 +322,8 @@ const ready = (async () => {
     "brain/personas/cro.md": 16, "brain/icp/agent-first-startups.md": 20, "brain/COMPANY.md": 26, "brain/competitors/ledgerline.md": 40, "brain/icp/core.md": 45,
     "brain/personas/founder-or-gtm-engineer.md": 55, "brain/competitors/brightwater-crm.md": 70, "brain/objections/we-already-have-a-crm.md": 85 };
   if (MODE === "full") await fullBrain();
+  // Add the second reviewer once initial demo files are seeded so preview enforces full mutual review.
+  db.tables.workspace_members.push({ workspace_id: WS, user_id: PEER, role: "admin" });
   for (const r of db.tables.workspace_context_files) if (AGE[r.path] != null) r.updated_at = day(AGE[r.path]);
   await changelogHistory();
 })();
@@ -227,7 +336,10 @@ async function changelogHistory() {
   if (MODE === "small") return;
   const accept = async (input, origin, reason) => {
     const r = await brain.propose(db, WS, input, { kind: "system" }, { origin, reason }).catch(() => null);
-    if (r?.proposal) await brain.decideProposal(db, WS, r.proposal.id, "accept", actor, { writers: { icp: async () => null } });
+    if (r?.proposal) {
+      await brain.decideProposal(db, WS, r.proposal.id, "accept", peerActor, { writers: { icp: async () => null } }).catch(() => null);
+      await brain.decideProposal(db, WS, r.proposal.id, "accept", actor, { writers: { icp: async () => null } }).catch(() => null);
+    }
   };
   await accept({ section: "objections", title: "We already have a CRM", fields: { raised: 9, trend: "rising" }, links: [{ path: "brain/personas/cro.md", label: "CRO" }],
     evidence: { quotes: [q("Our CRO asked why we'd need this on top of HubSpot.", "Imogen Farrow, call, 17 Nov", "Meridian Analytics")], counts: { calls: 3, accounts: 2 } } }, "memory", "Raised on 3 more calls this week");
@@ -241,26 +353,28 @@ async function changelogHistory() {
 }
 const viewer = { userId: ME };
 const fileRow = (f) => { if (!f) return null; const { body, content, versions, ...rest } = f; return rest; };
-const fileView = async (ref) => {
+const fileView = async (ref, v = viewer) => {
   // A new file that is only a suggestion opens on it, as the API does (GET-1425).
-  const f = (await brain.getFile(db, WS, ref, viewer)) ?? (await brain.suggestedFile(db, WS, ref, viewer));
+  const f = (await brain.getFile(db, WS, ref, v)) ?? (await brain.suggestedFile(db, WS, ref, v));
   if (!f) return null;
   return { ...f, proposals: (await brain.listProposals(db, WS, { path: f.path })).map(brain.proposalOut) };
 };
-const overview = async () => {
+const overview = async (req = null) => {
   await ready;
-  const [{ files, folders }, proposals, recent, links] = await Promise.all([brain.listTree(db, WS, viewer), brain.listProposals(db, WS), brain.recentChanges(db, WS, viewer), brain.brainLinks(db, WS, viewer)]);
-  return { files, folders, links, root: BRAIN_PATH, personal: (await brain.personalFile(db, WS, ME)).path, proposals: proposals.map(brain.proposalOut), proposed: proposals.length, recent, rights: RIGHTS };
+  const c = callerOf(req);
+  const [{ files, folders }, proposals, recent, links] = await Promise.all([brain.listTree(db, WS, c.viewer), brain.listProposals(db, WS), brain.recentChanges(db, WS, c.viewer), brain.brainLinks(db, WS, c.viewer)]);
+  return { files, folders, links, root: BRAIN_PATH, personal: (await brain.personalFile(db, WS, c.userId)).path, proposals: proposals.map(brain.proposalOut), proposed: proposals.length, recent, rights: c.rights };
 };
 
 export const brainRoutes = [
   ["GET", /^\/api\/brain\/setup$/, () => SETUP],
   ["POST", /^\/api\/brain\/setup$/, () => SETUP],
-  ["POST", /^\/api\/brain\/learn$/, async () => ({ proposed: 0, merged: 0, skipped: 0, by: {}, ...(await overview()) })],
-  ["GET", /^\/api\/brain$/, overview],
-  ["GET", /^\/api\/brain\/changelog$/, async (_m, query) => {
+  ["POST", /^\/api\/brain\/learn$/, async (_m, _q, req) => ({ proposed: 0, merged: 0, skipped: 0, by: {}, ...(await overview(req)) })],
+  ["GET", /^\/api\/brain$/, async (_m, _q, req) => overview(req)],
+  ["GET", /^\/api\/brain\/changelog$/, async (_m, query, req) => {
     await ready;
-    const files = (await brain.brainChangelog(db, WS, viewer, { limit: Number(query.get("limit")) || 100 })).map((c) => ({ kind: "file", ...c }));
+    const c = callerOf(req);
+    const files = (await brain.brainChangelog(db, WS, c.viewer, { limit: Number(query.get("limit")) || 100 })).map((x) => ({ kind: "file", ...x }));
     // Account updates beside the files (GET-1467), as the API merges them.
     const ago = (h) => new Date(Date.now() - h * 3600e3).toISOString();
     const accounts = [
@@ -271,19 +385,182 @@ export const brainRoutes = [
     ];
     return { changes: [...files, ...accounts].sort((a, b) => String(b.created_at).localeCompare(String(a.created_at))) };
   }],
-  ["GET", /^\/api\/brain\/recent$/, async () => { await ready; return { recent: await brain.recentChanges(db, WS, viewer) }; }],
-  ["GET", /^\/api\/brain\/files$/, async (_m, query) => { await ready; return { files: (await brain.listFiles(db, WS, viewer, { folder: query.get("folder") })).map(fileRow) }; }],
-  ["GET", /^\/api\/brain\/file$/, async (_m, query) => { await ready; const f = await fileView(query.get("id") ?? query.get("path")); return f ? { file: f, rights: RIGHTS } : { error: "not_found" }; }],
-  ["GET", /^\/api\/brain\/search$/, async (_m, query) => { await ready; return { results: (await brain.searchFiles(db, WS, query.get("q") ?? "", viewer)).map(fileRow) }; }],
+  ["GET", /^\/api\/brain\/recent$/, async (_m, _q, req) => { await ready; return { recent: await brain.recentChanges(db, WS, callerOf(req).viewer) }; }],
+  ["GET", /^\/api\/brain\/files$/, async (_m, query, req) => { await ready; return { files: (await brain.listFiles(db, WS, callerOf(req).viewer, { folder: query.get("folder") })).map(fileRow) }; }],
+  ["GET", /^\/api\/brain\/file$/, async (_m, query, req) => { await ready; const c = callerOf(req); const f = await fileView(query.get("id") ?? query.get("path"), c.viewer); return f ? { file: f, rights: c.rights } : { __status: 404, error: "not_found" }; }],
+  ["GET", /^\/api\/brain\/search$/, async (_m, query, req) => { await ready; return { results: (await brain.searchFiles(db, WS, query.get("q") ?? "", callerOf(req).viewer)).map(fileRow) }; }],
   ["PUT", /^\/api\/brain\/file$/, async (_m, _q, req) => {
     await ready;
+    const c = callerOf(req);
     const b = await readBody(req);
-    const row = await brain.writeFile(db, WS, { path: normPath(b.path), text: b.text }, actor, { writers: { icp: async () => null }, note: "Edited" });
-    return { file: await fileView(row.id) };
+    const path = normPath(b.path);
+    const existing = path ? await brain.getFile(db, WS, path, c.viewer, { versions: false }).catch(() => null) : null;
+    const gate = await gov.requiresProposalForWrite(db, WS, { path, row: existing, nextText: b.text, actor: c.actor, origin: "person" });
+    if (gate.required) {
+      const r = await brain.propose(db, WS, { path, replace: b.text, title: b.title ?? null, reason: b.reason ?? "Edited shared Brain file" }, c.actor, { origin: "person", requireEvidence: false, match: false });
+      return { __status: 202, proposal: brain.proposalOut(r.proposal ?? null), routed_to_proposal: true, reason: gate.reason, skipped: r.skipped ?? null };
+    }
+    const row = await brain.writeFile(db, WS, { path, text: b.text }, c.actor, { writers: { icp: async () => null }, note: "Edited" });
+    return { file: await fileView(row.id, c.viewer) };
   }],
-  ["POST", /^\/api\/brain\/proposals\/([^/]+)\/(accept|dismiss)$/, async (m) => {
+  ["DELETE", /^\/api\/brain\/file$/, async (_m, query, req) => {
     await ready;
-    const r = await brain.decideProposal(db, WS, m[1], m[2], actor, { writers: { icp: async () => null } });
-    return { proposal: brain.proposalOut(r.proposal), file: r.file ? fileRow(r.file) : null };
+    const c = callerOf(req);
+    if (!c.rights.write) return { __status: 403, error: "admin_required" };
+    try {
+      const row = await brain.archiveFile(db, WS, String(query.get("path") ?? ""), c.actor, { writers: { icp: async () => null } });
+      return { file: fileRow(brain.fileOf(row)) };
+    } catch (err) {
+      return { __status: err?.status || 400, error: err?.code || err?.message || "archive_failed" };
+    }
+  }],
+  ["POST", /^\/api\/brain\/file\/restore$/, async (_m, _q, req) => {
+    await ready;
+    const c = callerOf(req);
+    if (!c.rights.write) return { __status: 403, error: "admin_required" };
+    const b = await readBody(req);
+    try {
+      const row = await brain.restoreFile(db, WS, String(b?.path ?? ""), c.actor, { writers: { icp: async () => null } });
+      return { file: fileRow(brain.fileOf(row)) };
+    } catch (err) {
+      return { __status: err?.status || 400, error: err?.code || err?.message || "restore_failed" };
+    }
+  }],
+  ["POST", /^\/api\/brain\/proposals\/([^/]+)\/(accept|dismiss)$/, async (m, _q, req) => {
+    await ready;
+    const c = callerOf(req);
+    const b = await readBody(req);
+    try {
+      const r = await brain.decideProposal(db, WS, m[1], m[2], c.actor, {
+        writers: { icp: async () => null },
+        edits: b?.edits ?? null,
+        reason: b?.reason ?? null,
+        expectedRevision: b?.expected_revision ?? null,
+      });
+      return {
+        proposal: brain.proposalOut(r.proposal),
+        file: r.file ? fileRow(r.file) : null,
+        ...(r.pending_review ? {
+          pending_review: true,
+          revision_changed: !!r.revision_changed,
+          approvals_count: r.approvals_count,
+          approvals_required: r.approvals_required,
+        } : {}),
+      };
+    } catch (err) {
+      return { __status: err?.status || 400, error: err?.code || err?.message || "decision_failed" };
+    }
+  }],
+  ["GET", /^\/api\/brain\/policy$/, async (_m, _q, req) => {
+    await ready;
+    const c = callerOf(req);
+    const [state, reviewers, openGov] = await Promise.all([
+      gov.loadApprovalPolicyState(db, WS),
+      gov.eligibleReviewers(db, WS),
+      brain.listProposals(db, WS, { path: gov.GOVERNANCE_PATH, limit: 1 }).catch(() => []),
+    ]);
+    const pendingRaw = openGov[0] ?? null;
+    const pending = pendingRaw ? {
+      ...brain.proposalOut(pendingRaw),
+      author_name: pendingRaw.created_by === PEER ? "Jordan Reyes" : "Avery Castellan",
+      overdue: gov.isProposalOverdue(pendingRaw, state.policy),
+    } : null;
+    return {
+      policy: state.policy,
+      defaults: gov.DEFAULT_APPROVAL_POLICY,
+      rules_meta: gov.APPROVAL_RULES_META,
+      approval_modes: gov.APPROVAL_MODES,
+      dispute_handlings: gov.DISPUTE_HANDLINGS,
+      source_path: gov.GOVERNANCE_PATH,
+      has_custom_file: state.hasFile,
+      pending_proposal: pending,
+      can_propose: c.rights.propose,
+      can_decide: c.rights.decide,
+      current_user_id: c.userId,
+      reviewer_count: reviewers.length,
+    };
+  }],
+  ["POST", /^\/api\/brain\/policy\/propose$/, async (_m, _q, req) => {
+    await ready;
+    const c = callerOf(req);
+    const b = await readBody(req);
+    const patch = b?.policy && typeof b.policy === "object" ? b.policy : (b ?? {});
+    const r = await brain.proposeApprovalPolicy(db, WS, patch, c.actor, { reason: b?.reason ?? "Updated approval policy in Settings" });
+    const [state, reviewers, openGov] = await Promise.all([
+      gov.loadApprovalPolicyState(db, WS),
+      gov.eligibleReviewers(db, WS),
+      brain.listProposals(db, WS, { path: gov.GOVERNANCE_PATH, limit: 1 }).catch(() => []),
+    ]);
+    const pendingRaw = openGov[0] ?? null;
+    return {
+      __status: 202,
+      proposal: brain.proposalOut(r.proposal ?? null),
+      skipped: r.skipped ?? null,
+      policy: state.policy,
+      defaults: gov.DEFAULT_APPROVAL_POLICY,
+      rules_meta: gov.APPROVAL_RULES_META,
+      approval_modes: gov.APPROVAL_MODES,
+      dispute_handlings: gov.DISPUTE_HANDLINGS,
+      source_path: gov.GOVERNANCE_PATH,
+      has_custom_file: state.hasFile,
+      pending_proposal: pendingRaw ? { ...brain.proposalOut(pendingRaw), author_name: pendingRaw.created_by === PEER ? "Jordan Reyes" : "Avery Castellan", overdue: false } : null,
+      can_propose: c.rights.propose,
+      can_decide: c.rights.decide,
+      current_user_id: c.userId,
+      reviewer_count: reviewers.length,
+    };
+  }],
+  ["GET", /^\/api\/brain\/skills$/, async (_m, _q, req) => {
+    await ready;
+    const c = callerOf(req);
+    const skills = await skillsMod.listBrainSkills(db, WS, c.viewer);
+    return {
+      skills,
+      members: [
+        { user_id: ME, role: "owner", name: "Avery Castellan" },
+        { user_id: PEER, role: "admin", name: "Jordan Reyes" },
+      ],
+      rights: c.rights,
+      current_user_id: c.userId,
+    };
+  }],
+  ["POST", /^\/api\/brain\/skills$/, async (_m, _q, req) => {
+    await ready;
+    const c = callerOf(req);
+    const b = await readBody(req);
+    const title = String(b?.title ?? "").trim();
+    const skillSlug = slug(b?.slug || title) || "skill";
+    const path = `brain/skills/${skillSlug}.md`;
+    const visibility = b?.visibility === "personal" ? "personal" : "workspace";
+    const text = skillsMod.renderSkillFile({
+      title,
+      owner: b?.owner ?? (visibility === "personal" ? c.userId : null),
+      scope: b?.scope || skillSlug,
+      version: b?.version || "1.0",
+      visibility,
+      inputs: b?.inputs ?? [],
+      outputs: b?.outputs ?? [],
+      acceptance_criteria: b?.acceptance_criteria ?? [],
+      body: b?.body ?? "",
+    });
+    if (visibility === "personal") {
+      const existing = db.tables.workspace_context_files.find((f) => f.workspace_id === WS && f.path === path);
+      if (existing && (existing.visibility !== "boxes" || existing.created_by !== c.userId)) {
+        return { __status: 409, error: "path_taken", detail: "A shared skill already exists at this path." };
+      }
+      const row = await brain.writeFile(db, WS, { path, text, title }, c.actor, { writers: { icp: async () => null }, note: "Created personal skill", visibility: "boxes" });
+      return { __status: 201, skill: skillsMod.parseSkillFile(row), file: fileRow(brain.fileOf(row)) };
+    }
+    const r = await brain.propose(db, WS, { path, replace: text, title, reason: b?.reason || `New workspace skill: ${title}` }, c.actor, { origin: "person", requireEvidence: false, match: false });
+    return { __status: 202, proposal: brain.proposalOut(r.proposal ?? null), skipped: r.skipped ?? null };
+  }],
+  ["POST", /^\/api\/brain\/brand-check$/, async (_m, _q, req) => {
+    await ready;
+    const b = await readBody(req);
+    return skillsMod.runBrandVerification(db, WS, {
+      draft: b?.draft ?? b?.text ?? "",
+      assetType: b?.asset_type ?? b?.assetType ?? "general",
+      audience: b?.audience ?? "",
+    });
   }],
 ];

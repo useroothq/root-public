@@ -9,6 +9,7 @@
 import { createMessage, firstLookDigest, buildFirstLookPrompt, pageTitle, asDraft, withoutDraft, PROFILE_FOLDER, recordContextVersion } from '@useroothq/core';
 import { googleClientFor } from '../utils/googleClient.mjs';
 import { gmailMessageToData } from '../services/gmailSync.mjs';
+import { historyStart, importPolicy } from '../services/importPolicy.mjs';
 import { listEvents } from '../services/calendarSync.mjs';
 
 const DAY = 86_400_000;
@@ -22,7 +23,7 @@ export async function aboutYouPage(sb, ws, userId) {
 }
 
 /** Headers and previews, newest first: a few pages of what they sent, and of what came in. */
-async function mailHeaders(sb, conn, { pages = 3 } = {}) {
+async function mailHeaders(sb, conn, { pages = 3, since = 0 } = {}) {
   const client = await googleClientFor(sb, conn);
   if (!client) return [];
   const read = async (query) => {
@@ -31,7 +32,7 @@ async function mailHeaders(sb, conn, { pages = 3 } = {}) {
     for (let p = 0; p < pages; p++) {
       const res = await client.tools.execute('GMAIL_FETCH_EMAILS', {
         userId: String(conn.owner_user_id ?? ''), connectedAccountId: conn.composio_connection_id,
-        arguments: { query, max_results: PAGE, include_payload: false, ...(token ? { page_token: token } : {}) },
+        arguments: { query: query + ' after:' + Math.floor(since / 1000), max_results: PAGE, include_payload: false, ...(token ? { page_token: token } : {}) },
       });
       if (res?.successful === false) break;
       const data = res?.data || res?.response_data || {};
@@ -52,10 +53,10 @@ async function mailHeaders(sb, conn, { pages = 3 } = {}) {
   });
 }
 
-async function calendarEvents(sb, conn, now) {
+async function calendarEvents(sb, conn, now, since) {
   const client = await googleClientFor(sb, conn);
   if (!client) return [];
-  return listEvents(client, conn, { timeMin: new Date(now - 90 * DAY).toISOString(), timeMax: new Date(now).toISOString() });
+  return listEvents(client, conn, { timeMin: new Date(Math.max(now - 90 * DAY, since)).toISOString(), timeMax: new Date(now).toISOString() });
 }
 
 /**
@@ -68,12 +69,14 @@ export async function firstLook(sb, ws, userId, { now = Date.now(), deps = {} } 
   const conns = must(await sb.from('workflow_provider_connections')
     .select('id, workspace_id, owner_user_id, managed_by, composio_connection_id, account_email, workflow_providers!inner(name)')
     .eq('workspace_id', ws).eq('owner_user_id', userId).in('workflow_providers.name', ['gmail_oauth', 'google_calendar']));
+  const policy = await importPolicy(sb, ws);
+  const since = historyStart(policy, new Date(now));
   const gmail = conns.filter((c) => c.workflow_providers?.name === 'gmail_oauth');
   const cal = conns.find((c) => c.workflow_providers?.name === 'google_calendar') ?? null;
   const user = must(await sb.from('users').select('name, email').eq('id', userId).limit(1))[0] ?? {};
   const [messages, events] = await Promise.all([
-    gmail[0] ? (deps.mailHeaders ?? mailHeaders)(sb, gmail[0]).catch((err) => { console.warn('[FIRST_LOOK] mail:', err?.message || err); return []; }) : [],
-    cal ? (deps.calendarEvents ?? calendarEvents)(sb, cal, now).catch((err) => { console.warn('[FIRST_LOOK] calendar:', err?.message || err); return []; }) : [],
+    policy.mail !== false && gmail[0] ? (deps.mailHeaders ?? mailHeaders)(sb, gmail[0], { since }).catch((err) => { console.warn('[FIRST_LOOK] mail:', err?.message || err); return []; }) : [],
+    policy.calendar !== false && cal ? (deps.calendarEvents ?? calendarEvents)(sb, cal, now, since).catch((err) => { console.warn('[FIRST_LOOK] calendar:', err?.message || err); return []; }) : [],
   ]);
   const me = { name: user.name ?? null, email: gmail[0]?.account_email ?? user.email ?? null, emails: [user.email, ...gmail.map((g) => g.account_email)].filter(Boolean) };
   const digest = firstLookDigest({ me, messages, events, now });
@@ -91,7 +94,7 @@ export async function firstLook(sb, ws, userId, { now = Date.now(), deps = {} } 
 
 async function write(system, user, meter) {
   // The writing model, before any runner is connected: one call, about a cent (GET-1322).
-  const msg = await createMessage({ meter, feature: 'first-look', tier: 'writing', ...(process.env.FIRST_LOOK_MODEL ? { model: process.env.FIRST_LOOK_MODEL } : {}),
+  const msg = await createMessage({ meter, feature: 'first-look', tier: 'writing',
     max_tokens: 1800, system, messages: [{ role: 'user', content: user }] });
   const text = (msg.content?.find?.((b) => b.type === 'text')?.text ?? '').trim();
   if (!pageTitle(text)) throw new Error('no page in the answer');

@@ -3,7 +3,7 @@
 //
 // Why: the v2 endpoints are the agent surface (MCP, SDK, direct HTTP). The
 // Ops page reads from workspace_system_log; without this nothing the agent
-// does is visible. Every other Root capability (Attio sync, LinkedIn webhook,
+// does is visible. Every other Root capability (CRM sync, LinkedIn webhook,
 // Gmail poller, etc.) already inserts a row — this brings agent ops into the
 // same stream.
 //
@@ -36,34 +36,22 @@ const PATH_LABELS = {
   'GET /v2/deals':            'v2.deals',
   'GET /v2/accounts/outlook': 'v2.account.outlook',
   'GET /v2/people':           'v2.people.get',
-  // Organization, usage, workflows (public API)
+  // Organization and usage (public API)
   'GET /v2/members':             'v2.members',
   'POST /v2/members':            'v2.members.invite',
   'DELETE /v2/members':          'v2.members.remove',
-  'GET /v2/brain':               'v2.brain',
-  'GET /v2/brain/search':        'v2.brain.search',
-  'GET /v2/brain/page':          'v2.brain.page',
-  'PUT /v2/brain/page':          'v2.brain.page.write',
   'GET /v2/icp':                 'v2.icp',
   'PUT /v2/icp':                 'v2.icp.set',
   'POST /v2/icp/closed-deals':   'v2.icp.closed_deals',
   'GET /v2/usage':               'v2.usage',
   'GET /v2/usage/breakdown':     'v2.usage.breakdown',
-  'GET /v2/workflows':           'v2.workflows',
-  'GET /v2/workflows/triggers':  'v2.workflows.triggers',
-  'POST /v2/workflows':          'v2.workflows.create',
-  'PATCH /v2/workflows':         'v2.workflows.update',
-  'DELETE /v2/workflows':        'v2.workflows.delete',
-  'POST /v2/workflows/duplicate': 'v2.workflows.duplicate',
-  'POST /v2/workflows/run':      'v2.workflows.run',
-  'GET /v2/workflows/runs':      'v2.workflows.runs',
-  'GET /v2/rev-plays':           'v2.rev_plays',
-  'GET /v2/rev-plays/templates': 'v2.rev_plays.templates',
-  'POST /v2/rev-plays':          'v2.rev_plays.create',
-  'PATCH /v2/rev-plays':         'v2.rev_plays.update',
-  'POST /v2/rev-plays/test':     'v2.rev_plays.test',
-  'GET /v2/rev-plays/runs':      'v2.rev_plays.run',
   'POST /v2/sql':               'v2.sql',
+  'GET /v2/voice/themes':       'v2.voice.themes',
+  'PATCH /v2/voice/themes':     'v2.voice.themes.update',
+  'GET /v2/voice/facts':        'v2.voice.facts',
+  'GET /v2/voice/graph':        'v2.voice.graph',
+  'GET /v2/voice/mentions':     'v2.voice.mentions',
+  'POST /v2/ingest/activity':   'v2.ingest.activity',
 };
 
 // The LIST read on a router whose '/:id' read shares the same key above (params are stripped).
@@ -177,10 +165,6 @@ function describeCall(req) {
     case 'GET /v2/members':     return 'list_members';
     case 'POST /v2/members':    return `invite_member · ${trunc(body.email)}${body.role ? ` · ${body.role}` : ''}`;
     case 'DELETE /v2/members':  return `remove_member · ${trunc(req.params?.id, 16)}`;
-    case 'GET /v2/brain':       return 'brain';
-    case 'GET /v2/brain/search': return `brain_search · ${trunc(q.q)}`;
-    case 'GET /v2/brain/page':  return `read_page · ${trunc(q.path)}`;
-    case 'PUT /v2/brain/page':  return `save_page · ${trunc(body.path)}`;
     case 'GET /v2/icp':         return 'get_icp';
     case 'PUT /v2/icp':         return 'set_icp';
     case 'POST /v2/icp/closed-deals': {
@@ -190,23 +174,6 @@ function describeCall(req) {
     }
     case 'GET /v2/usage':       return 'usage';
     case 'GET /v2/usage/breakdown': return `usage_breakdown · by ${trunc(q.by ?? 'source', 12)}`;
-    case 'GET /v2/workflows':   return req.params?.id ? `get_workflow · ${trunc(req.params.id, 16)}` : 'list_workflows';
-    case 'GET /v2/workflows/triggers': return 'workflow_triggers';
-    case 'POST /v2/workflows':  return `create_workflow · ${trunc(body.name ?? body.trigger?.type, 32)}`;
-    case 'PATCH /v2/workflows': {
-      const what = ['name', 'trigger', 'steps', 'enabled'].filter(k => body[k] !== undefined);
-      return `update_workflow · ${trunc(req.params?.id, 16)}${what.length ? ` · ${what.join(', ')}` : ''}`;
-    }
-    case 'DELETE /v2/workflows': return `delete_workflow · ${trunc(req.params?.id, 16)}`;
-    case 'POST /v2/workflows/duplicate': return `duplicate_workflow · ${trunc(req.params?.id, 16)}`;
-    case 'POST /v2/workflows/run': return `run_workflow · ${trunc(req.params?.id, 16)}`;
-    case 'GET /v2/workflows/runs': return `workflow_runs · ${trunc(req.params?.id, 16)}`;
-    case 'GET /v2/rev-plays':   return req.params?.id ? `get_rev_play · ${trunc(req.params.id, 16)}` : 'list_rev_plays';
-    case 'GET /v2/rev-plays/templates': return 'rev_play_templates';
-    case 'POST /v2/rev-plays':  return `create_rev_play · ${trunc(body.template ?? body.name ?? body.trigger?.type, 32)}`;
-    case 'PATCH /v2/rev-plays': return `${Object.keys(body).length === 1 && 'enabled' in body ? (body.enabled ? 'enable' : 'disable') : 'update'}_rev_play · ${trunc(req.params?.id, 16)}`;
-    case 'POST /v2/rev-plays/test': return `test_rev_play · ${trunc(req.params?.id, 16)}`;
-    case 'GET /v2/rev-plays/runs': return `rev_play_run · ${trunc(req.params?.runId, 16)}`;
     // The query's hash and length, never its text (GET-1616): the text can carry values from the data.
     case 'POST /v2/sql': {
       const m = req.opLogMeta?.sql;

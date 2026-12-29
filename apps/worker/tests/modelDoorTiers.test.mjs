@@ -8,7 +8,8 @@ import assert from 'node:assert/strict';
 import { createMessage, messageText, writingModel, writingFallbackModel, tierModels } from '../src/lib/llm.mjs';
 
 const realFetch = globalThis.fetch;
-const KEYS = ['EXTRACTION_MODEL', 'EXTRACTION_FALLBACK_MODEL', 'EXTRACTION_PROVIDER', 'EXTRACTION_FALLBACK_PROVIDER',
+const KEYS = ['INGESTION_MODEL', 'FALLBACK_MODEL', 'INGESTION_PROVIDER', 'FALLBACK_PROVIDER',
+  'EXTRACTION_MODEL', 'EXTRACTION_FALLBACK_MODEL', 'EXTRACTION_PROVIDER', 'EXTRACTION_FALLBACK_PROVIDER',
   'WRITING_MODEL', 'WRITING_FALLBACK_MODEL', 'WRITING_PROVIDER', 'OPENROUTER_API_KEY'];
 const saved = Object.fromEntries(KEYS.map(k => [k, process.env[k]]));
 afterEach(() => {

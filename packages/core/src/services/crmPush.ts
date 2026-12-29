@@ -4,7 +4,6 @@
 // Per-provider mapping:
 //   HubSpot   → POST /crm/v3/objects/{type}        (notes / meetings / emails)
 //   Pipedrive → POST /v1/activities                (type-coded: meeting / call / email / task)
-//   Attio     → POST /v2/notes                     (Attio has no Activities API — Notes is idiomatic)
 //
 // Reliability mechanics:
 //   - All fetches go through crmFetch() with a 15s timeout
@@ -112,8 +111,6 @@ const PUSHABLE_TYPES = new Set([
 const ID_COLUMN: Record<string, string> = {
   hubspot:   'hubspot_id',
   pipedrive: 'pipedrive_id',
-  attio:     'attio_id',
-  // salesforce intentionally omitted — still 'coming soon' in UI
 };
 
 interface ContactRow {
@@ -127,7 +124,6 @@ interface ContactRow {
   icp_fit: boolean | null;
   hubspot_id: string | null;
   pipedrive_id: string | null;
-  attio_id: string | null;
   [k: string]: any;
 }
 
@@ -248,7 +244,7 @@ export async function pushActivityToAllCrms(evt: CrmPushEvent): Promise<void> {
 
   const { data: contact } = await supabase
     .from('contacts')
-    .select('id, email, first_name, last_name, company, pipeline_stage, icp_score, icp_fit, hubspot_id, pipedrive_id, attio_id, salesforce_id')
+    .select('id, email, first_name, last_name, company, pipeline_stage, icp_score, icp_fit, hubspot_id, pipedrive_id')
     .eq('id', evt.contactId)
     .single();
   if (!contact?.email) return;
@@ -354,7 +350,6 @@ async function pushOne(
     let engagementId: string | null = null;
     if (provider === 'hubspot')   engagementId = await pushHubSpotEngagement(creds, crmId, evt, dealCrmIds);
     if (provider === 'pipedrive') engagementId = await pushPipedriveActivity(creds, crmId, evt);
-    if (provider === 'attio')     engagementId = await pushAttioNote(creds, crmId, evt);
 
     // Idempotency: record what we pushed so a retry sees it and skips
     if (evt.activityId && engagementId) {
@@ -418,7 +413,6 @@ async function logCrmOp(
 async function findCrmContact(provider: string, creds: Record<string, string | null>, contact: ContactRow): Promise<string | null> {
   if (provider === 'hubspot')   return findHubSpot(creds, contact);
   if (provider === 'pipedrive') return findPipedrive(creds, contact);
-  if (provider === 'attio')     return findAttio(creds, contact);
   return null;
 }
 
@@ -426,7 +420,6 @@ async function findCrmContact(provider: string, creds: Record<string, string | n
 async function createCrmContact(provider: string, creds: Record<string, string | null>, contact: ContactRow): Promise<string | null> {
   if (provider === 'hubspot')   return createHubSpot(creds, contact);
   if (provider === 'pipedrive') return createPipedrive(creds, contact);
-  if (provider === 'attio')     return createAttio(creds, contact);
   return null;
 }
 
@@ -492,45 +485,6 @@ async function createPipedrive(creds: Record<string, string | null>, contact: Co
   }, 'Pipedrive create');
   if (cr.ok) { const d: any = await cr.json(); return d.data?.id ? String(d.data.id) : null; }
   return null;
-}
-
-async function findAttio(creds: Record<string, string | null>, contact: ContactRow): Promise<string | null> {
-  const token = creds.api_key || creds.access_token;
-  if (!token) return null;
-  const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
-  const sr = await crmFetch('https://api.attio.com/v2/objects/people/records/query', {
-    method: 'POST', headers,
-    body: JSON.stringify({ filter: { email_addresses: contact.email }, limit: 1 }),
-  }, 'Attio search');
-  if (sr.ok) {
-    const d: any = await sr.json();
-    const id = d.data?.[0]?.id?.record_id;
-    if (id) return id;
-  }
-  return null;
-}
-
-async function createAttio(creds: Record<string, string | null>, contact: ContactRow): Promise<string | null> {
-  const token = creds.api_key || creds.access_token;
-  if (!token) return null;
-  const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
-  const first = contact.first_name || '';
-  const last = contact.last_name || '';
-  const full = [first, last].filter(Boolean).join(' ') || contact.email;
-
-  // PUT with matching_attribute is an upsert — safe against a race where the
-  // record appeared between our find() and now.
-  const cr = await crmFetch('https://api.attio.com/v2/objects/people/records?matching_attribute=email_addresses', {
-    method: 'PUT', headers,
-    body: JSON.stringify({ data: { values: {
-      email_addresses: [contact.email],
-      // Attio's name attribute requires `full_name` as a string in addition to first/last
-      name: [{ first_name: first, last_name: last, full_name: full }],
-    }}}),
-  }, 'Attio assert');
-  if (cr.ok) { const d: any = await cr.json(); return d.data?.id?.record_id || null; }
-  const errText = await cr.text().catch(() => '');
-  throw new Error(`Attio create ${cr.status}: ${errText.slice(0, 200)}`);
 }
 
 // ─── Push adapters ────────────────────────────────────────────────────────────
@@ -624,39 +578,6 @@ async function pushPipedriveActivity(creds: Record<string, string | null>, crmId
   }
   const d: any = await cr.json().catch(() => null);
   return d?.data?.id ? String(d.data.id) : null;
-}
-
-async function pushAttioNote(creds: Record<string, string | null>, crmId: string, evt: CrmPushEvent): Promise<string | null> {
-  const token = creds.api_key || creds.access_token;
-  const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
-  const lines: string[] = [];
-  if (evt.summary)     lines.push(evt.summary);
-  if (evt.description) lines.push(`_${evt.description}_`);
-  lines.push('');
-  lines.push(`— Logged by Root on ${new Date(evt.occurredAt || Date.now()).toLocaleString()}`);
-
-  // Attio requires a valid RFC-3339 created_at and rejects future dates, so
-  // normalize occurredAt through Date and clamp to now (a "meeting scheduled"
-  // event can carry the meeting's future time).
-  const createdAt = new Date(Math.min(Date.parse(evt.occurredAt || '') || Date.now(), Date.now())).toISOString();
-
-  const cr = await crmFetch('https://api.attio.com/v2/notes', {
-    method: 'POST', headers,
-    body: JSON.stringify({ data: {
-      parent_object:    'people',
-      parent_record_id: crmId,
-      title:            `[Root] ${activityTitle(evt)}`,
-      format:           'markdown',
-      content:          lines.join('\n'),
-      created_at:       createdAt,
-    }}),
-  }, 'Attio push note');
-  if (!cr.ok) {
-    const t = await cr.text().catch(() => '');
-    throw new Error(`Attio ${cr.status}: ${t.slice(0, 200)}`);
-  }
-  const d: any = await cr.json().catch(() => null);
-  return d?.data?.id?.note_id || null;
 }
 
 function activityTitle(evt: CrmPushEvent): string {

@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { HIDDEN_SYSTEM_SKILLS } from '../src/lib/systemSkills.mjs';
+import { REVOPS_DOMAIN_IDS, loadKnowledgeNodes } from '@useroothq/core';
 
 const DIR = fileURLToPath(new URL('../src/systemSkills/', import.meta.url));
 
@@ -21,29 +22,30 @@ const DIR = fileURLToPath(new URL('../src/systemSkills/', import.meta.url));
 export const SKILL_TOOLS = {
   whoami: {},
   brain: {
-    action: ['read', 'list', 'file', 'search', 'proposals', 'propose', 'accept', 'dismiss', 'write', 'move', 'setup', 'learn', 'tidy', 'set_icp', 'rules'],
-    folder: ['icp', 'personas', 'products', 'competitors', 'objections'],
+    action: ['read', 'list', 'file', 'search', 'domain', 'node', 'proposals', 'propose', 'accept', 'dismiss', 'write', 'move', 'archive', 'setup', 'learn', 'tidy', 'report'],
+    domain: ['crm-data', 'icp', 'pipeline', 'forecasting', 'win-loss', 'lifecycle', 'operating-model', 'metrics', 'capacity', 'ownership'],
+    kind: ['pipeline-review', 'pipeline-risk', 'forecast', 'win-loss', 'crm-review', 'icp-review', 'objections', 'coaching', 'leadership-brief', 'account-brief', 'other'],
+    folder: ['icp', 'personas', 'products', 'pillars', 'competitors', 'objections', 'pain-points', 'product-feedback', 'customer-language', 'signals', 'reports', 'domains'],
     section: ['market', 'personas', 'pillars', 'objections', 'competitors', 'signals', 'keywords', 'voice', 'company', 'value-prop', 'how-we-sell', 'icp', 'messaging', 'instructions', 'products'],
   },
   metrics: {
-    kind: ['audit', 'roadmap', 'forecast', 'win_loss', 'revenue', 'crm_coverage', 'customer_success', 'metric', 'definitions'],
-    area: ['icp', 'pipeline', 'process', 'data_hygiene'],
-    period: ['month', 'quarter'],
+    kind: ['audit', 'roadmap', 'forecast', 'win_loss', 'complaints', 'revenue', 'crm_coverage', 'customer_success', 'metric', 'coverage', 'capacity', 'definitions'],
+    area: ['icp', 'pipeline', 'process', 'data_hygiene', 'activity', 'renewals'],
+    period: ['month', 'quarter', 'this_quarter', 'next_quarter', 'this_month', 'next_month'],
   },
-  audit_answers: {},
-  context: { intent: ['draft_email', 'follow_up', 'meeting_prep', 'call_prep', 'account_review', 'full_record'] },
+  brief: { intent: ['draft_email', 'follow_up', 'meeting_prep', 'call_prep', 'account_review', 'full_record'] },
   conversations: {},
   search: {},
   find: { kind: ['people', 'accounts', 'deals', 'outlook'] },
   score: {},
   record: {},
   sql: {},
-  my_desk: {},
+  skills: {},
 };
 const ALIAS = { metrics: 'reports' };
 /** Values GET-1712 adds (get_account, deals, set_icp and rules folded into these tools). Until it merges
  *  the server lacks them; after, the check below holds them like any other. */
-const FROM_1712 = new Set(['brain.action.set_icp', 'brain.action.rules', 'context.intent.full_record', 'find.kind.outlook']);
+const FROM_1712 = new Set();
 
 /** Tools that left the skills (GET-1711). Named on their own, in backticks, they fail too. */
 const GONE = ['plays', 'workflows', 'save_dashboard', 'save_rows', 'save_page', 'dashboards', 'pages', 'read_page', 'tasks', 'records',
@@ -80,7 +82,10 @@ export function toolProblems(text, tools = SKILL_TOOLS) {
     if (!spec) { out.push(`${c.raw}: ${c.tool} is not a skill tool`); continue; }
     for (const [k, vals] of Object.entries(c.args)) {
       if (!spec[k]) continue;
-      for (const v of vals) if (!spec[k].includes(v) && !/^<.*>$/.test(v)) out.push(`${c.raw}: ${c.tool} has no ${k} "${v}"`);
+      for (const v of vals) {
+        if (c.tool === 'metrics' && k === 'period' && /^\d{4}-(?:Q[1-4]|0[1-9]|1[0-2])$/.test(v)) continue;
+        if (!spec[k].includes(v) && !/^<.*>$/.test(v)) out.push(`${c.raw}: ${c.tool} has no ${k} "${v}"`);
+      }
     }
   }
   for (const g of GONE) if (new RegExp(`\`${g}\``).test(text)) out.push(`\`${g}\` is not a skill tool`);
@@ -92,7 +97,7 @@ const files = skillFiles();
 test('the twelve skills are read', () => {
   const slugs = [...new Set(files.map(f => f.slug))].sort();
   assert.deepEqual(slugs, ['build-icp', 'classify-and-score-accounts', 'coach-reps-from-calls', 'create-skill', 'forecast', 'gtm-audit', 'keep-the-crm-clean',
-    'objections', 'pipeline-review', 'premeeting-brief', 'quiet-deals', 'win-loss']);
+    'objections', 'pipeline-review', 'premeeting-brief', 'quiet-deals', 'why-root', 'win-loss']);
 });
 
 test('every tool a skill names is in the target set, with an action it has', () => {
@@ -134,20 +139,39 @@ test('the parser: calls, values, and what is wrong with them', () => {
   assert.deepEqual(toolProblems('`brain { action: "list", folder: "objections" }`'), []);
   assert.match(toolProblems('`plays { action: "playbook" }`')[0], /plays is not a skill tool/);
   assert.match(toolProblems('`brain { action: "delete" }`')[0], /no action "delete"/);
-  assert.match(toolProblems('`context { intent: "draft_post" }`')[0], /no intent/);
+  assert.match(toolProblems('`brief { intent: "draft_post" }`')[0], /no intent/);
   assert.deepEqual(toolProblems('`find { kind: "<people|accounts>" }`'), [], 'a placeholder passes');
   assert.match(toolProblems('then call `save_dashboard`.')[0], /save_dashboard/);
 });
 
+test('every RevOps method node names valid skill tools and values, and domain lists stay in sync', () => {
+  assert.deepEqual([...SKILL_TOOLS.brain.domain].sort(), [...REVOPS_DOMAIN_IDS].sort());
+  const nodes = loadKnowledgeNodes();
+  assert.ok(nodes.length >= 48, `expected all method nodes, got ${nodes.length}`);
+  const problems = nodes.flatMap((n) => toolProblems(n.body).map((p) => `${n.id}: ${p}`));
+  assert.deepEqual(problems, []);
+});
+
 // The contract above must match the server: each value a skill may pass is one the tool takes. The MCP
-// server is read when this checkout has it; Cloud tools (metrics, audit_answers) only in Cloud.
+// server is read when this checkout has it; metrics only in Cloud.
 test('the target set matches the MCP server', async (t) => {
   const server = fileURLToPath(new URL('../../mcp/src/server.js', import.meta.url));
   if (!existsSync(server)) return t.skip('no MCP server in this checkout');
   // In a child process: the server keeps handles open, and this test run must end.
   const script = `const { createServer } = await import(${JSON.stringify(server)});
 const tools = createServer({ toolset: 'all' })._registeredTools;
-const enumOf = (s) => { let d = s; while (d?._def?.innerType) d = d._def.innerType; return d?._def?.values ?? null; };
+const enumOf = (s) => {
+  let d = s;
+  while (d?._def?.innerType) d = d._def.innerType;
+  if (d?._def?.values) return d._def.values;
+  if (Array.isArray(d?._def?.options)) {
+    for (const opt of d._def.options) {
+      const vals = enumOf(opt);
+      if (vals) return vals;
+    }
+  }
+  return null;
+};
 const out = {};
 for (const [name, tool] of Object.entries(tools)) out[name] = Object.fromEntries(Object.entries(tool.inputSchema?.shape ?? {}).map(([k, v]) => [k, enumOf(v)]));
 process.stdout.write(JSON.stringify(out)); process.exit(0);`;
@@ -156,7 +180,7 @@ process.stdout.write(JSON.stringify(out)); process.exit(0);`;
   const registered = JSON.parse(r.stdout);
   for (const [name, spec] of Object.entries(SKILL_TOOLS)) {
     const shape = registered[name] ?? registered[ALIAS[name]];
-    if (!shape) { assert.ok(['metrics', 'audit_answers'].includes(name), `${name} is registered`); continue; }
+    if (!shape) { assert.ok(name === 'metrics', `${name} is registered`); continue; }
     for (const [k, vals] of Object.entries(spec)) {
       const real = shape[k];
       assert.ok(real, `${name}.${k} is a parameter with fixed values`);
