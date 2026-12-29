@@ -4,7 +4,7 @@ import { icpFit, fetchIcpLayers } from '../../lib/icpFit.mjs';
 import { accountMeetings } from '../../lib/calendar.mjs';
 import { resolveDealRef, loadPublicDeal, contextDealBlock } from '../../lib/publicApi.mjs';
 import { accountIntelligence } from '../../lib/accountIntelligence.mjs';
-import { briefForViewer } from '../../lib/recordBriefs.mjs';
+import { briefForViewer, dossierForViewer } from '../../lib/recordBriefs.mjs';
 import { resolveFocusFor, entityVisibleToMember } from '../../lib/visibility.mjs';
 import { accountCrmDiffers, accountIdFor } from '../../lib/crmDiffers.mjs';
 import { loadEntityMentions } from '../../lib/mentionExtraction.mjs';
@@ -87,10 +87,11 @@ contextV2Router.post('/', async (req, res) => {
     const dealBrief = deal && dealRef.status === 'ok' && !dealRef.implied
       ? await briefForViewer(supabase, workspaceId, deal.id, { object: 'deal', readCtx }).catch(() => null)
       : null;
-    const brief = dealBrief ?? await briefForViewer(supabase, workspaceId, resolution.entity_id, {
-      object: context.entity?.type === 'person' ? 'person' : 'company',
-      readCtx,
-    }).catch(() => null);
+    const entityObj = context.entity?.type === 'person' ? 'person' : 'company';
+    const [brief, dossier] = await Promise.all([
+      dealBrief ? Promise.resolve(dealBrief) : briefForViewer(supabase, workspaceId, resolution.entity_id, { object: entityObj, readCtx }).catch(() => null),
+      dossierForViewer(supabase, workspaceId, resolution.entity_id, { object: entityObj, readCtx }).catch(() => null),
+    ]);
     // Where the CRM and the evidence disagree (GET-1854): on the deal for a deal focus, else per deal
     // on the account the focus belongs to. The agent ends its answer with this line.
     let crm_differs = null;
@@ -114,6 +115,7 @@ contextV2Router.post('/', async (req, res) => {
       ...(meetings ? { meetings } : {}),
       ...context,
       ...(brief ? { brief } : {}),
+      ...(dossier ? { dossier } : {}),
       ...(icp ? { icp } : {}),
       ...(layered ? { layered } : {}),
       ...(scorecard ? { scorecard } : {}),

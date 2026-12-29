@@ -217,20 +217,31 @@ export function summaryBlock(claims, r = {}) {
   const briefBody = typeof r?.brief?.body === "string" ? r.brief.body.trim() : "";
   const fallback = typeof by.get("memory_summary") === "string" ? by.get("memory_summary").trim() : "";
   const text = briefBody || fallback;
-  if (!text) return [];
-  const at = briefBody
-    ? (typeof r.brief.refreshed_at === "string" ? r.brief.refreshed_at : null)
-    : (typeof by.get("summary_generated_at") === "string" ? by.get("summary_generated_at") : null);
-  const facts = [...(r.current_position ?? []), ...(r.facts ?? []), ...(r.tech_stack ?? []).flatMap(g => g.facts ?? [])];
-  const when = (f) => f?.date ?? f?.said_at ?? null;
-  const newest = facts.map(when).filter(Boolean).reduce((a, b) => (!a || new Date(b) > new Date(a) ? b : a), null);
-  const newer = at ? new Set(facts.filter(f => when(f) && new Date(when(f)) > new Date(at)).map(f => f.content)).size : 0;
-  const head = at ? `BRIEF (as of ${shortDay(at)} · ${relAge(at)})` : "BRIEF (undated)";
-  const lines = [`${head}:`, ...text.split("\n").map((l) => (l ? `  ${l}` : ""))];
-  if (at && newest && new Date(newest) > new Date(at)) {
-    lines.push(`  ⚠ Written before ${newer} of the facts below (newest ${shortDay(newest)}): where they differ, the facts are current.`);
+  const dossierBody = typeof r?.dossier?.body === "string" ? r.dossier.body.trim() : "";
+  if (!text && !dossierBody) return [];
+  const lines = [];
+  if (text) {
+    const at = briefBody
+      ? (typeof r.brief.refreshed_at === "string" ? r.brief.refreshed_at : null)
+      : (typeof by.get("summary_generated_at") === "string" ? by.get("summary_generated_at") : null);
+    const facts = [...(r.current_position ?? []), ...(r.facts ?? []), ...(r.tech_stack ?? []).flatMap(g => g.facts ?? [])];
+    const when = (f) => f?.date ?? f?.said_at ?? null;
+    const newest = facts.map(when).filter(Boolean).reduce((a, b) => (!a || new Date(b) > new Date(a) ? b : a), null);
+    const newer = at ? new Set(facts.filter(f => when(f) && new Date(when(f)) > new Date(at)).map(f => f.content)).size : 0;
+    const head = at ? `BRIEF (as of ${shortDay(at)} · ${relAge(at)})` : "BRIEF (undated)";
+    lines.push(`${head}:`, ...text.split("\n").map((l) => (l ? `  ${l}` : "")));
+    if (at && newest && new Date(newest) > new Date(at)) {
+      lines.push(`  ⚠ Written before ${newer} of the facts below (newest ${shortDay(newest)}): where they differ, the facts are current.`);
+    }
+    lines.push("");
   }
-  lines.push("");
+  if (dossierBody) {
+    const dAt = typeof r.dossier.refreshed_at === "string" ? r.dossier.refreshed_at : null;
+    const dTitle = typeof r.dossier.title === "string" && r.dossier.title.trim() ? r.dossier.title.trim() : "Dossier";
+    const dHead = dAt ? `DOSSIER — ${dTitle} (as of ${shortDay(dAt)} · ${relAge(dAt)})` : `DOSSIER — ${dTitle}`;
+    lines.push(`${dHead}:`, ...dossierBody.split("\n").map((l) => (l ? `  ${l}` : "")));
+    lines.push("");
+  }
   return lines;
 }
 

@@ -8,7 +8,7 @@ import {
   compressAccount, budgetForIntent, getLatestScorecard, accountStage, ALL_PIPELINE_STAGES, getEntity, listAccountSignals,
   featureRequestsFor, headcountByEntity, labelEntities } from '@useroothq/core';
 import { icpFit, fetchIcpByEntity } from '../../lib/icpFit.mjs';
-import { briefForViewer } from '../../lib/recordBriefs.mjs';
+import { briefForViewer, dossierForViewer } from '../../lib/recordBriefs.mjs';
 import { resolveFocusFor, entityVisibleToMember, viewerVisibleAccountSet, requestBook, inBook } from '../../lib/visibility.mjs';
 import { formatMentionClaim, loadEntityMentions, normalizeMentionKind } from '../../lib/mentionExtraction.mjs';
 import { hasListRows, listRows, hasOwnershipColumns, personStagesForAccounts } from '../../lib/listRows.mjs';
@@ -545,17 +545,19 @@ accountsV2Router.get('/:id', async (req, res) => {
 
     // Who works here and what is being sold to them, in the list shapes (/v2/people, /v2/deals).
     const { people, people_count, deals } = await accountPeopleAndDeals(supabase, req, workspaceId, resolution.entity_id);
-    const brief = await briefForViewer(supabase, workspaceId, resolution.entity_id, {
-      object: record.type === 'person' ? 'person' : 'company',
-      readCtx: readContextFromReq(req),
-    }).catch(() => null);
+    const entityObj = record.type === 'person' ? 'person' : 'company';
+    const readCtx = readContextFromReq(req);
+    const [brief, dossier] = await Promise.all([
+      briefForViewer(supabase, workspaceId, resolution.entity_id, { object: entityObj, readCtx }).catch(() => null),
+      dossierForViewer(supabase, workspaceId, resolution.entity_id, { object: entityObj, readCtx }).catch(() => null),
+    ]);
 
     // Where the CRM and the evidence disagree, per deal on the account (GET-1854).
     const accountId = await accountIdFor(supabase, workspaceId, { id: resolution.entity_id, type: record.type }).catch(() => null);
     const crm_differs = accountId ? await accountCrmDiffers(supabase, req, workspaceId, accountId) : [];
     const third_party_mentions = await loadEntityMentions(supabase, workspaceId, [resolution.entity_id]).catch(() => []);
 
-    let out = { ...record, ...(brief ? { brief } : {}), ...(icp ? { icp } : {}), ...(scorecard ? { scorecard } : {}), people, people_count, deals, feature_requests, crm_differs, third_party_mentions };
+    let out = { ...record, ...(brief ? { brief } : {}), ...(dossier ? { dossier } : {}), ...(icp ? { icp } : {}), ...(scorecard ? { scorecard } : {}), people, people_count, deals, feature_requests, crm_differs, third_party_mentions };
 
     if (intent || compress) {
       const { key_activity, activity_summary } = compressAccount(record, budgetForIntent(intent));

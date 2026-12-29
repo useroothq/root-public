@@ -4,7 +4,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { recordBriefsFor, factLinksAmong, plainBriefBody, briefForViewer } from '../src/lib/recordBriefs.mjs';
+import { recordBriefsFor, factLinksAmong, plainBriefBody, briefForViewer, dossierForViewer } from '../src/lib/recordBriefs.mjs';
 
 function fakeDb(tables) {
   const q = (rows) => {
@@ -48,6 +48,19 @@ test('a brief the facts call for but nobody has written yet says writing', async
     object: 'company', name: 'Harborline', visibleNotes: [note('f-a', 'a')], loadNotes: async () => [], loadEntities: async () => [], schedule: () => {},
   });
   assert.deepEqual(out.map(b => [b.key, b.title, b.status]), [['where_it_stands', 'Current state', 'writing']]);
+});
+
+test('dossierForViewer returns clean working_style dossier and null when absent', async () => {
+  const db = fakeDb({
+    record_briefs: [
+      { key: 'where_it_stands', title: 'Current state', question: 'q', body: 'Status [[f:f-a]]', fact_ids: ['f-a'], status: 'ok', entities: {}, refreshed_at: '2026-12-04T00:00:00Z' },
+      { key: 'working_style', title: 'How they communicate', question: 'q', body: 'Direct and concise [[f:f-a]]', fact_ids: ['f-a'], status: 'ok', entities: {}, refreshed_at: '2026-12-05T00:00:00Z' },
+    ],
+  });
+  const d = await dossierForViewer(db, 'ws', 'e1', { object: 'person' });
+  assert.equal(d?.title, 'How they communicate');
+  assert.equal(d?.body, 'Direct and concise');
+  assert.equal(await dossierForViewer(fakeDb({}), 'ws', 'e1', { object: 'person' }), null);
 });
 
 test('a record with no facts and no briefs gets none, and asks for nothing', async () => {

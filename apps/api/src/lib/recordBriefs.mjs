@@ -475,9 +475,11 @@ export function plainBriefBody(body, entities = {}) {
  * Enforces the same privacy rule as recordBriefsFor: a viewer who cannot read every fact behind the
  * brief gets null instead of leaking restricted facts.
  */
-export async function briefForViewer(supabase, workspaceId, entityId, { object = 'company', readCtx = null } = {}) {
+export async function briefForViewer(supabase, workspaceId, entityId, { object = 'company', readCtx = null, key = WHERE_IT_STANDS } = {}) {
   const rows = await loadRecordBriefs(supabase, workspaceId, entityId);
-  const row = rows.find((r) => r.key === WHERE_IT_STANDS) ?? rows[0];
+  const row = key === WHERE_IT_STANDS
+    ? (rows.find((r) => r.key === WHERE_IT_STANDS) ?? rows[0])
+    : rows.find((r) => r.key === key);
   if (!row || row.status !== 'ok' || !row.body) return null;
 
   const factIds = Array.isArray(row.fact_ids) ? row.fact_ids : [];
@@ -510,10 +512,16 @@ export async function briefForViewer(supabase, workspaceId, entityId, { object =
   const body = plainBriefBody(row.body, row.entities ?? {});
   if (!body) return null;
   return {
-    title: row.title || 'Current state',
+    title: row.title || (key === WORKING_STYLE ? (object === 'person' ? 'How they communicate' : 'How they work') : 'Current state'),
     body,
     refreshed_at: row.refreshed_at ?? null,
   };
+}
+
+/** The stored Dossier (`working_style`) for a Person or Company, behind the same visibility check as briefForViewer. */
+export async function dossierForViewer(supabase, workspaceId, entityId, { object = 'company', readCtx = null } = {}) {
+  if (object !== 'person' && object !== 'company') return null;
+  return briefForViewer(supabase, workspaceId, entityId, { object, readCtx, key: WORKING_STYLE });
 }
 
 // ── On arrival (GET-1812) ─────────────────────────────────────────────────────
