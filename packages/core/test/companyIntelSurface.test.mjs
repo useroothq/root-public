@@ -25,9 +25,8 @@ const PARTS = readFileSync(join(FE, 'record', 'RecordParts.tsx'), 'utf8');
 const PROFILE = readFileSync(join(FE, 'record', 'Profile.tsx'), 'utf8');
 
 test('the company Overview is the brief, carrying every fact', () => {
-  // GET-1804: three tabs, Overview · Activity · Org chart, and the Overview IS the brief. It must
-  // get the FULL fact set, never a capped slice.
-  assert.match(COMPANY, /type Tab = "overview" \| "activity" \| "orgchart";/, 'three tabs: overview, activity, org chart');
+  // GET-1804 + How they work companion tab: Overview · How they work · Activity · Org chart.
+  assert.match(COMPANY, /type Tab = "overview" \| "playbook" \| "activity" \| "orgchart";/, 'four tabs: overview, playbook, activity, org chart');
   assert.match(COMPANY, /<RecordBrief object="company" [^>]*facts=\{intel\}/,
     'the Overview must render the brief over the whole `intel` list');
   assert.doesNotMatch(COMPANY, /intel\.slice\(/, 'the fact list must not be truncated before it reaches the brief');

@@ -32,8 +32,8 @@ test('the brief comes back; hidden facts hide the text; a rewrite is asked for',
   const base = { object: 'company', name: 'Harborline', loadNotes: async () => [], loadEntities: async () => [], schedule: () => { asked += 1; } };
 
   const all = await recordBriefsFor(db, 'ws', 'e1', { ...base, visibleNotes: [note('f-a', 'a'), note('f-b', 'b'), note('f-c', 'c')] });
-  // One brief per record (GET-1811): the topic no longer gets a brief of its own.
-  assert.deepEqual(all.map(b => [b.key, b.status]), [['where_it_stands', 'ok']]);
+  // Current state + companion working_style brief (once >= 3 external facts exist); topics no longer get briefs of their own.
+  assert.deepEqual(all.map(b => [b.key, b.status]), [['where_it_stands', 'ok'], ['working_style', 'writing']]);
   assert.equal(all[0].body, 'All good [[f:f-a]]');
   assert.equal(asked, 1);
 

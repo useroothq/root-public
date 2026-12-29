@@ -20,7 +20,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { ALL_PIPELINE_STAGES, DEFAULT_STAGE, normalizeStage } from "@/config/pipeline";
 import { toast } from "@/components/ui/sonner";
 import { ActivityFeed, TaskList, useTaskToggle, SectionLabel, intelChips, taskSections, type TaskListState } from "@/components/record/RecordParts";
-import { RecordBrief } from "@/components/record/RecordBrief";
+import { RecordBrief, RecordPlaybook } from "@/components/record/RecordBrief";
 import { RecordHeader, ReachIcons, RecordMenu } from "@/components/record/RecordHeader";
 import { AiOverviewCard } from "@/components/account/classic/AiOverviewCard";
 import { cn } from "@/lib/utils";
@@ -67,7 +67,7 @@ const SAVE_ERROR: Record<string, TKey> = {
   invalid_pipeline_stage: "recordPage.person.invalidStage",
   contact_already_exists: "recordPage.person.emailTaken",
 };
-type Tab = "overview" | "activity";
+type Tab = "overview" | "communication" | "activity";
 // The whole funnel, terminals included — this feeds the record's Stage select, which is
 // the manual override. Copied into a mutable array because that's what RecordOverview's
 // `pipelineStages` prop takes.
@@ -259,9 +259,10 @@ export default function PersonDetailView({
       : null;
   const nextTask = [...tasks.open].filter(t => t.due_at).sort((a, b) => new Date(a.due_at).getTime() - new Date(b.due_at).getTime())[0] || tasks.open[0] || null;
 
-  // Overview · Activity (GET-1804). The Overview IS the person's brief.
+  // Overview · Communication · Activity (GET-1804). The Overview IS the person's brief.
   const TABS: RecordTab<Tab>[] = [
     { id: "overview", label: tr("recordPage.tabs.overview") },
+    { id: "communication", label: "Communication" },
     { id: "activity", label: tr("recordPage.activity.activity"), count: acts.length },
   ];
 
@@ -318,6 +319,17 @@ export default function PersonDetailView({
       <RecordTabs<Tab> tabs={TABS} value={tab} onChange={setTab} label={tr("recordPage.person.tabs")} />
       <TabBody>
         {tab === "activity" ? <ActivityFeed acts={acts} />
+          : tab === "communication" ? (
+            <RecordPlaybook
+              object="person"
+              name={name}
+              recordId={c.id}
+              briefs={data?.briefs}
+              links={data?.fact_links}
+              facts={rel ? relFacts : facts}
+              nameOf={id => (id === c.id ? name : null)}
+            />
+          )
           // The Overview is the brief (GET-1804): relationship-aware written brief for every person
           // (Prospect, Client, Network, Partner, Investor, Team, Vendor), followed by facts & mentions.
           : <RecordBrief object="person" recordId={c.id} briefs={data?.briefs} links={data?.fact_links} facts={rel ? relFacts : facts} nameOf={id => (id === c.id ? name : null)}

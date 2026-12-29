@@ -6,8 +6,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  briefSpecs, briefKey, briefFactHash, buildBriefPrompt, parseBrief, briefMarkers, staleBriefs,
-  linksWithin, happenedOf, WHERE_IT_STANDS,
+  briefSpecs, allBriefSpecs, workingStyleSpec, briefKey, briefFactHash, buildBriefPrompt, parseBrief, briefMarkers, staleBriefs,
+  linksWithin, happenedOf, WHERE_IT_STANDS, WORKING_STYLE,
 } from '../dist/db/recordBriefs.js';
 
 const fact = (id, content, extra = {}) => ({ id, content, category: 'pain', intel: true, created_at: '2026-11-20T10:00:00Z', metadata: {}, ...extra });
@@ -31,6 +31,25 @@ test('a record gets one brief, Current state, over every fact (GET-1811)', () =>
   assert.match(specs[0].question, /current state/i);
   assert.deepEqual(specs[0].factIds.sort(), ['f-a', 'f-b', 'f-c', 'f-d']);
   assert.deepEqual(briefSpecs({ object: 'person', name: 'Dana', facts: [] }), []);
+});
+
+test('workingStyleSpec builds a companion guide once >= 3 direct facts exist and tailors prompt for person vs company', () => {
+  assert.equal(workingStyleSpec({ object: 'person', name: 'Dana', facts: facts.slice(0, 2) }), null);
+  const personSpec = workingStyleSpec({ object: 'person', name: 'Dana Whitfield', facts });
+  assert.equal(personSpec?.key, WORKING_STYLE);
+  assert.equal(personSpec?.title, 'How they communicate');
+  const personPrompt = buildBriefPrompt({ spec: personSpec, subject: { object: 'person', name: 'Dana Whitfield' }, facts, entities, today: '2026-12-05' });
+  assert.match(personPrompt, /## Communication style/);
+  assert.match(personPrompt, /observable patterns only/i);
+
+  const companySpec = workingStyleSpec({ object: 'company', name: 'Harborline', facts });
+  assert.equal(companySpec?.key, WORKING_STYLE);
+  assert.equal(companySpec?.title, 'How they work');
+  const companyPrompt = buildBriefPrompt({ spec: companySpec, subject: { object: 'company', name: 'Harborline' }, facts, entities, today: '2026-12-05' });
+  assert.match(companyPrompt, /## How they decide/);
+
+  const all = allBriefSpecs({ object: 'company', name: 'Harborline', facts });
+  assert.deepEqual(all.map(s => s.key), [WHERE_IT_STANDS, WORKING_STYLE]);
 });
 
 test('the writer forms paragraphs in context, under one-or-two-word headings', () => {

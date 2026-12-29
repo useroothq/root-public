@@ -16,8 +16,8 @@
 // text. See packages/core/src/db/recordBriefs.ts for what a brief is.
 
 import {
-  loadRecordBriefs, briefSpecs, briefFactHash, staleBriefs, writeRecordBrief, topicFacts,
-  loadDealCandidates, listClaimLinks, WHERE_IT_STANDS,
+  loadRecordBriefs, allBriefSpecs, briefFactHash, staleBriefs, writeRecordBrief, topicFacts,
+  loadDealCandidates, listClaimLinks, WHERE_IT_STANDS, WORKING_STYLE,
   listNotes, listAccountNotes, listTeamPositions, teamReadContext,
 } from '@useroothq/core';
 import { createMessage, messageText } from './llm.mjs';
@@ -265,7 +265,7 @@ export async function rewriteRecordBriefs(
     facts = topicFacts(mergeNotesUnique(facts, interactionFacts));
   }
   const links = await factLinksAmong(supabase, workspaceId, facts);
-  const specs = briefSpecs({ object, name, facts, links, relationship: resolvedRel });
+  const specs = allBriefSpecs({ object, name, facts, entityId, links, relationship: resolvedRel });
   const todo = (force ? specs : staleBriefs(specs, rows, Date.now(), resolvedRel)).slice(0, MAX_PER_PASS);
   if (!todo.length) return 0;
   const entities = await loadEntities();
@@ -349,7 +349,7 @@ export async function recordBriefsFor(supabase, workspaceId, entityId, { object,
   }
   const seen = new Set([...(visibleNotes ?? []).map((n) => n.id), ...visible.map((n) => n.id)]);
   // What the viewer's facts call for. The rewrite works from the full set; this is the page's list.
-  const specs = briefSpecs({ object, name, facts: visible, relationship: resolvedRel });
+  const specs = allBriefSpecs({ object, name, facts: visible, entityId, relationship: resolvedRel });
   if (!specs.length && !rows.length) return [];
   schedule(supabase, workspaceId, entityId, {
     object, name, loadNotes, loadEntities, relationship: resolvedRel, extraNotes: visibleNotes ?? [],
@@ -357,9 +357,10 @@ export async function recordBriefsFor(supabase, workspaceId, entityId, { object,
 
   const byKey = new Map(rows.map((r) => [r.key, r]));
   const order = specs.map((s) => s.key);
-  // A written brief whose topic is still there, or Where it stands, even when the viewer's own
+  // A written brief whose topic is still there, or Where it stands / Working style, even when the viewer's own
   // facts would not have called for it.
   if (byKey.has(WHERE_IT_STANDS) && !order.includes(WHERE_IT_STANDS)) order.unshift(WHERE_IT_STANDS);
+  if (byKey.has(WORKING_STYLE) && !order.includes(WORKING_STYLE)) order.push(WORKING_STYLE);
   const out = [];
   let activeTeamIds = null;
   for (const key of order) {

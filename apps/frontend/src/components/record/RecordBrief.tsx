@@ -20,6 +20,7 @@ import { useT } from "@/i18n";
 /** A written brief as the api serves it (apps/api/src/lib/recordBriefs.mjs). */
 /** The record's brief, as recordBriefs.ts keys it. */
 const WHERE_IT_STANDS = "where_it_stands";
+export const WORKING_STYLE = "working_style";
 
 export interface RecordBriefView {
   key: string; title: string; question: string;
@@ -346,5 +347,122 @@ function Section({ section }: { section: DocSectionData | undefined }) {
     <Pane title={section.title}>
       <DocSection title="" lines={section.lines} num={num} shown={Infinity} strong />
     </Pane>
+  );
+}
+
+/**
+ * Companion tab for a Person ("How they communicate") or Company ("How they work").
+ * Renders the `working_style` brief with clickable quote citations and live entity chips,
+ * or a quiet threshold notice until at least 3 direct facts/quotes exist.
+ */
+export function RecordPlaybook({
+  object,
+  name,
+  recordId,
+  briefs,
+  links,
+  facts,
+  positions,
+  nameOf,
+}: {
+  object: "company" | "person";
+  name: string;
+  recordId?: string | null;
+  briefs?: RecordBriefView[] | null;
+  links?: ProfileInput["links"];
+  facts: ProfileInput["facts"];
+  positions?: ProfileInput["facts"] | null;
+  nameOf: ProfileInput["nameOf"];
+}) {
+  const { call } = useApi();
+  const queryClient = useQueryClient();
+  const [refreshingNow, setRefreshingNow] = useState(false);
+
+  const triggerRefresh = async () => {
+    if (!recordId || refreshingNow) return;
+    setRefreshingNow(true);
+    try {
+      const endpoint = object === "person"
+        ? `/api/contacts/${encodeURIComponent(recordId)}/refresh-brief`
+        : `/api/companies/${encodeURIComponent(recordId)}/refresh-brief`;
+      await call(endpoint, { method: "POST", body: JSON.stringify({}) });
+      await queryClient.invalidateQueries({ queryKey: [object === "person" ? "contact" : "company", recordId] });
+      window.dispatchEvent(new CustomEvent("root-record-brief-refreshed", { detail: { id: recordId, object } }));
+    } catch { /* silent */ }
+    finally { setRefreshingNow(false); }
+  };
+
+  const cites = useMemo(() => {
+    const m = new Map<string, Cite>();
+    const causes = causesByFact(links, facts);
+    for (const n of [...facts, ...(positions ?? [])]) {
+      const id = n.metadata?.voiced_by_contact_id;
+      const who = (typeof id === "string" && nameOf(id)) || (typeof n.metadata?.speaker === "string" ? n.metadata.speaker : null);
+      m.set(n.id, { ...citeOfNote(n, who), ...causes.get(n.id) });
+    }
+    return m;
+  }, [facts, positions, nameOf, links]);
+
+  const directCount = useMemo(
+    () => facts.filter((f) => f.metadata?.side !== "ours").length,
+    [facts],
+  );
+  const playbook = (briefs ?? []).find((b) => b.key === WORKING_STYLE) ?? null;
+
+  if (!playbook) {
+    const needed = Math.max(0, 3 - directCount);
+    return (
+      <div className="min-w-0 px-3 py-4">
+        <div className="rounded-xl border border-border/70 bg-card/50 p-5">
+          <div className="flex items-start gap-3">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-border/70 bg-background text-muted-foreground">
+              <MessageSquareQuote className="h-4 w-4" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <h3 className="text-[14px] font-semibold text-foreground">
+                {object === "person" ? "How they communicate" : "How they work"}
+              </h3>
+              <p className="mt-1 text-[12.5px] leading-relaxed text-muted-foreground">
+                {object === "person"
+                  ? `Root builds a communication guide for ${name} automatically once there are at least 3 direct quotes or facts from their calls and emails.`
+                  : `Root builds a working guide for ${name} automatically once there are at least 3 direct facts from conversations with their team.`}
+              </p>
+              <div className="mt-3 flex flex-wrap items-center gap-3">
+                <span className="text-[11.5px] tabular-nums text-muted-foreground">
+                  {directCount} of 3 direct {directCount === 1 ? "fact" : "facts"} captured{needed > 0 ? ` · ${needed} more needed` : ""}
+                </span>
+                {directCount >= 3 && recordId && (
+                  <button
+                    type="button"
+                    disabled={refreshingNow}
+                    onClick={() => void triggerRefresh()}
+                    className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-border/70 bg-background px-2.5 text-[12px] font-medium text-foreground transition-colors hover:bg-hover disabled:opacity-50"
+                  >
+                    <RefreshCw className={cn("h-3 w-3", refreshingNow && "animate-spin")} />
+                    <span>{refreshingNow ? "Writing…" : "Generate now"}</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-w-0">
+      <Brief
+        brief={playbook}
+        cites={cites}
+        onRefresh={recordId ? triggerRefresh : undefined}
+        busy={refreshingNow}
+        provenance={
+          directCount > 0
+            ? `${directCount} direct ${directCount === 1 ? "fact" : "facts"} from ${object === "person" ? "their calls and emails" : "conversations across this account"}`
+            : null
+        }
+      />
+    </div>
   );
 }

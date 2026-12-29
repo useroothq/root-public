@@ -28,6 +28,8 @@ import type { Note } from './notes.js';
 import { topicFacts } from './intelTopics.js';
 
 export const WHERE_IT_STANDS = 'where_it_stands';
+export const WORKING_STYLE = 'working_style';
+export const WORKING_STYLE_MIN_FACTS = 3;
 /** The newest facts "Where it stands" reads. */
 export const BRIEF_MAX_FACTS = 120;
 /** A brief that failed is tried again after this long, even when its facts have not changed. */
@@ -142,6 +144,55 @@ function whereItStandsQuestion(object: BriefObject, name: string, relationship?:
 
 /** The record's brief's title: one or two words (GET-1811). */
 export const CURRENT_STATE_TITLE = 'Current state';
+export const PERSON_WORKING_STYLE_TITLE = 'How they communicate';
+export const COMPANY_WORKING_STYLE_TITLE = 'How they work';
+
+function workingStyleQuestion(object: BriefObject, name: string): string {
+  const clean = String(name ?? '').trim();
+  const isGeneric = !clean || /^this (account|deal|person)$/i.test(clean);
+  if (object === 'company') {
+    const label = isGeneric ? 'this organization' : clean;
+    return `How does ${label} work, decide, and communicate across stakeholders, what do they care about most, and how should we engage them?`;
+  }
+  const label = isGeneric ? 'this person' : clean;
+  return `How does ${label} communicate, what do they care about most, and how should we approach them?`;
+}
+
+/**
+ * The companion "How they communicate / How they work" brief spec for a Person or Company.
+ * Built from direct (non-internal-team) facts and speaker-attributed quotes; requires at least
+ * WORKING_STYLE_MIN_FACTS facts so sparse records stay quiet instead of getting generic filler.
+ */
+export function workingStyleSpec({ object, name, facts, entityId = null, links, relationship = null }: {
+  object: BriefObject; name: string; facts: Note[];
+  entityId?: string | null;
+  links?: BriefLink[] | null;
+  relationship?: string | null;
+}): BriefSpec | null {
+  if (object !== 'person' && object !== 'company') return null;
+  const external = topicFacts(facts).filter(f => f.metadata?.side !== 'ours');
+  if (external.length < WORKING_STYLE_MIN_FACTS) return null;
+
+  // For a person, prioritize facts directly spoken/written by them (voiced_by_contact_id or speaker/quote).
+  let selected = external;
+  if (object === 'person' && entityId) {
+    const attributed = external.filter(f =>
+      f.metadata?.voiced_by_contact_id === entityId
+      || typeof f.metadata?.speaker === 'string'
+      || typeof f.metadata?.quote === 'string'
+    );
+    if (attributed.length >= WORKING_STYLE_MIN_FACTS) selected = attributed;
+  }
+
+  const factIds = selected.slice(0, BRIEF_MAX_FACTS).map(f => f.id);
+  return {
+    key: WORKING_STYLE,
+    title: object === 'person' ? PERSON_WORKING_STYLE_TITLE : COMPANY_WORKING_STYLE_TITLE,
+    question: workingStyleQuestion(object, name),
+    factIds,
+    links: linksWithin(factIds, links),
+  };
+}
 
 /**
  * The briefs a record has: one, over every fact (GET-1811). Its sections come from the facts, so a
@@ -160,6 +211,18 @@ export function briefSpecs({ object, name, facts, links, relationship = null }: 
     key: WHERE_IT_STANDS, title: CURRENT_STATE_TITLE,
     question: whereItStandsQuestion(object, name, relationship), factIds, links: linksWithin(factIds, links),
   }];
+}
+
+/** All briefs for a record page: Current state plus the companion working-style brief when enough direct facts exist. */
+export function allBriefSpecs(input: {
+  object: BriefObject; name: string; facts: Note[];
+  entityId?: string | null;
+  links?: BriefLink[] | null;
+  relationship?: string | null;
+}): BriefSpec[] {
+  const base = briefSpecs(input);
+  const style = workingStyleSpec(input);
+  return style ? [...base, style] : base;
 }
 
 /** The briefs to write now: new ones, ones whose facts or relationship changed, and failures past the retry wait. */
@@ -225,13 +288,51 @@ export function buildBriefPrompt({ spec, subject, facts, entities, today, relati
   const factList = mine.map((f, i) => {
     const ours = f.metadata?.side === 'ours';
     const who = typeof f.metadata?.speaker === 'string' ? ` (${ours ? 'owner' : 'said by'} ${f.metadata.speaker})` : '';
+    const quote = typeof f.metadata?.quote === 'string' && f.metadata.quote.trim()
+      ? ` — quote: "${f.metadata.quote.replace(/\s+/g, ' ').trim().slice(0, 240)}"`
+      : '';
     const happened = happenedOf(f);
-    return `[F${i + 1}] ${day((f as Note & { said_at?: string | null }).said_at ?? f.created_at)} [${ours ? 'our team: ' : ''}${f.category || 'general'}] ${(f.content ?? '').replace(/\s+/g, ' ').trim().slice(0, 400)}${happened ? ` (happens or happened ${happened})` : ''}${who}`;
+    return `[F${i + 1}] ${day((f as Note & { said_at?: string | null }).said_at ?? f.created_at)} [${ours ? 'our team: ' : ''}${f.category || 'general'}] ${(f.content ?? '').replace(/\s+/g, ' ').trim().slice(0, 400)}${quote}${happened ? ` (happens or happened ${happened})` : ''}${who}`;
   }).join('\n');
   const tagOf = new Map(mine.map((f, i) => [f.id, `F${i + 1}`]));
   const causes = (spec.links ?? []).filter(l => tagOf.has(l.from) && tagOf.has(l.to))
     .map(l => `[${tagOf.get(l.from)}] because of [${tagOf.get(l.to)}]`).join('\n');
   const records = taggedEntities(entities).map(({ tag, e }) => `[${tag}] ${e.name}${e.detail ? ` (${e.detail})` : ''}`).join('\n');
+
+  if (spec.key === WORKING_STYLE) {
+    const isCompany = subject.object === 'company';
+    const sectionsGuide = isCompany
+      ? 'Use up to three short sections as the evidence supports: ## How they decide, ## What they care about, ## How to engage. Skip any section the facts do not clearly support.'
+      : 'Use up to three short sections as the evidence supports: ## Communication style, ## What they care about, ## How to approach. Skip any section the facts do not clearly support.';
+    const focusGuide = isCompany
+      ? `Focus on how ${subject.name} operates as an organization: who drives vs signs off, speed and decision style, priorities repeated across stakeholders, and practical cues for working with them.`
+      : `Focus on how ${subject.name} actually communicates and thinks, grounded strictly in their own words, questions, objections, and quotes: how direct or detailed they are, what outcomes or proof they care about, and what resonates or creates friction.`;
+
+    return `You write a concise relationship guide about ${isCompany ? 'the organization' : 'the person'} ${subject.name}. Today is ${today}.
+${relationshipBriefContext(relationship)}
+
+The question this guide answers:
+"${spec.question}"
+
+Write it ONLY from the facts and quotes below.
+
+Facts and quotes:
+${factList}
+
+People, companies and deals you may name:
+${records || '(none)'}
+
+How to write it:
+- ${focusGuide}
+- ${sectionsGuide}
+- Describe observable patterns only, never personality-test labels or psychoanalyzing (say "Asks for concrete ROI numbers before discussing pricing [F2]", never "Analytical leader who values trust").
+- Write concise prose or short bullet lines ("- " at the start of a line) that a teammate or agent can scan in 10 seconds before a call or email.
+- After every sentence or bullet that rests on a fact, put its tag: [F3], or [F3, F7] for several. Never invent a pattern that has no fact behind it.
+- Name a person, company or deal by its tag alone: "[P1] prefers short written summaries." Never write the name next to the tag.
+- Plain words, no hype, no em dashes, no bold. Keep it tight: at most about 300 words.
+
+Return ONLY the guide.`;
+  }
 
   return `You write one brief about ${subject.object === 'company' ? 'the organization' : 'the person'} ${subject.name}. Today is ${today}.
 ${relationshipBriefContext(relationship)}

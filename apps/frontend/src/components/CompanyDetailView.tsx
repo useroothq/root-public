@@ -35,7 +35,7 @@ import { EntityAvatar } from "@/components/EntityAvatar";
 import { RecordShell, RecordTabs, TabBody, type RecordTab } from "@/components/record/RecordLayout";
 import ShareMenu from "@/components/ShareMenu";
 import { AiOverviewCard } from "@/components/account/classic/AiOverviewCard";
-import { RecordBrief, type RecordBriefView } from "@/components/record/RecordBrief";
+import { RecordBrief, RecordPlaybook, type RecordBriefView } from "@/components/record/RecordBrief";
 import { ActivityYear } from "@/components/RecordOverview";
 import { ListCard } from "@/components/ui/list";
 import { RelationshipIntel, relationshipCountOf, type Relationship, type RelationshipNotes, type WrittenSections } from "@/components/record/RelationshipIntel";
@@ -62,7 +62,7 @@ import { useT } from "@/i18n";
 
 const apiUrl = import.meta.env.VITE_API_URL ?? "";
 
-type Tab = "overview" | "activity" | "orgchart";
+type Tab = "overview" | "playbook" | "activity" | "orgchart";
 
 type Stakeholder = {
   id: string; name: string; title: string | null; seniority: string | null;
@@ -269,10 +269,10 @@ export default function CompanyDetailView({
     [decisionMakers],
   );
 
-  // Overview · Activity · Org chart (GET-1804). The Overview IS the brief: Root is built for the
-  // agent, not as a CRM, so the page opens on what we know and how we know it.
+  // Overview · How they work · Activity · Org chart (GET-1804).
   const TABS: RecordTab<Tab>[] = [
     { id: "overview", label: tr("recordPage.tabs.overview") },
+    { id: "playbook", label: "How they work" },
     { id: "activity", label: tr("recordPage.activity.activity"), count: feed.length },
     { id: "orgchart", label: tr("recordPage.company.orgChart") },
   ];
@@ -354,6 +354,17 @@ export default function CompanyDetailView({
       <TabBody>
         {tab === "activity" ? (
           <AccountActivityTab items={feed} />
+        ) : tab === "playbook" ? (
+          <RecordPlaybook
+            object="company"
+            name={name}
+            recordId={co.id ?? null}
+            briefs={cd.briefs}
+            links={cd.fact_links}
+            positions={cd.team_positions}
+            facts={intel}
+            nameOf={id => nameById.get(id) ?? null}
+          />
         ) : tab === "orgchart" ? (
           <div className="min-w-0">
             {/* Unnamed decision roles ("the CEO", nobody met yet) as dashed placeholder nodes (GET-800). */}
